@@ -567,9 +567,13 @@ _GraalPyMem_PrepareAlloc(GraalPyMem_t *state, size_t size)
         }
         /* GraalPy change: the barrier counts requested bytes. Garbage that is waiting for the
            Java GC only costs memory if its pages are resident. If the footprint grew by less than half a
-           barrier since the last collection, allow another barrier's worth of requested bytes (up to the
-           maximum) instead of forcing a full collection. */
-        if (state->native_memory_gc_barrier + state->deferred_memory + state->native_memory_gc_barrier <= state->max_native_memory) {
+           barrier since the last collection, allow one more barrier's worth of requested bytes (up to the
+           maximum) instead of forcing a full collection. Only one deferral per collection: the footprint
+           cannot tell resident garbage from freed blocks the system allocator keeps for reuse, so new
+           requests served from that cache leave it flat while garbage grows; with one deferral, the
+           requested bytes not yet collected stay below twice the barrier. */
+        if (state->deferred_memory == 0 &&
+                state->native_memory_gc_barrier + state->native_memory_gc_barrier <= state->max_native_memory) {
             size_t footprint = _GraalPyMem_Footprint();
             if (footprint != 0) {
                 if (state->footprint_base == 0) {
@@ -577,6 +581,8 @@ _GraalPyMem_PrepareAlloc(GraalPyMem_t *state, size_t size)
                 }
                 if (footprint < state->footprint_base + state->native_memory_gc_barrier / 2) {
                     state->deferred_memory += state->native_memory_gc_barrier;
+                    GraalPyPrivate_Log(GRAALPY_LOG_CONFIG, "%s: deferring collection: footprint %lu base %lu deferred %lu request %lu\n",
+                            __func__, footprint, state->footprint_base, state->deferred_memory, size);
                     continue;
                 }
             }
