@@ -2901,6 +2901,10 @@ static PyObject *graalpy_dict_cand_op;
 static Py_ssize_t graalpy_dict_cand_pos;
 static uint64_t graalpy_dict_cand_epoch;
 static int graalpy_dict_mirror_mode = 1; /* 0: off, 1: on, 2: on and every hit verified against Java */
+/* a mirror is being filled: the fill upcall runs Java code, which may run native code (destructors
+   of released objects) or let another thread take the GIL; a PyDict_Next there must not build a
+   mirror, since a build may realloc the very buffer Java is filling */
+static int graalpy_dict_mirror_filling;
 /* verify-mode statistics (only counted in mode 2) */
 static long long graalpy_dict_stat_builds, graalpy_dict_stat_refused, graalpy_dict_stat_verified;
 
@@ -2988,7 +2992,7 @@ PyDict_Next(PyObject *op, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue)
 }
 
 static int
-graalpy_dict_build_mirror(PyObject *op, GraalPyDictMirror *m)
+graalpy_dict_build_mirror_unguarded(PyObject *op, GraalPyDictMirror *m)
 {
     Py_ssize_t *pcap = &graalpy_dict_mirror_cap[m - graalpy_dict_mirrors];
     m->op = NULL;
@@ -3030,6 +3034,19 @@ graalpy_dict_build_mirror(PyObject *op, GraalPyDictMirror *m)
         m->epoch = *graalpy_dict_epoch;
     }
     return 1;
+}
+
+static int
+graalpy_dict_build_mirror(PyObject *op, GraalPyDictMirror *m)
+{
+    if (graalpy_dict_mirror_filling) {
+        /* nested in another build's fill (see graalpy_dict_mirror_filling): use the Java path */
+        return 0;
+    }
+    graalpy_dict_mirror_filling = 1;
+    int r = graalpy_dict_build_mirror_unguarded(op, m);
+    graalpy_dict_mirror_filling = 0;
+    return r;
 }
 
 static int
