@@ -1564,16 +1564,9 @@ public abstract class CApiTransitions {
              * Python's GC, we will also allocate space for 'PyGC_Head'.
              */
             long presize = gc ? CStructs.PyGC_Head.size() : 0;
-            /*
-             * Every stub has at least the GraalPyVarObject fields, zeroed, so that C
-             * reading a stub's ob_size (PyList_Type's sq_length, like CPython's list_length, does not
-             * test the type) stays in bounds and reads 0 for non-var objects. Same malloc size class
-             * as the 24-byte GraalPyObject (16-byte quantum), so no extra memory.
-             */
-            long structSize = Math.max(ctype.size(), CStructs.GraalPyVarObject.size());
-            long allocationSize = structSize + presize + extraSize;
+            long allocationSize = ctype.size() + presize + extraSize;
             long stubPointer = NativeMemory.malloc(allocationSize);
-            NativeMemory.memset(stubPointer, (byte) 0, structSize + presize);
+            NativeMemory.memset(stubPointer, (byte) 0, ctype.size() + presize);
 
             HandleContext handleContext = pythonContext.handleContext;
             long taggedPointer = HandlePointerConverter.stubToPointer(stubPointer);

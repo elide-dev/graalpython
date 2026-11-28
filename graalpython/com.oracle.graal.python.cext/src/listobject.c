@@ -254,13 +254,10 @@ static lenfunc graalpy_list_java_mp_length;
 static Py_ssize_t
 graalpy_list_sq_length(PyObject *op)
 {
-    /* No type test, as CPython's list_length: only a real stub (tag 0b100 in the top bits; tagged ints/floats
-       have no memory) is read; every stub has a zeroed ob_size slot (CApiTransitions), lists keep it valid or -1 */
-    if (((uint64_t)(uintptr_t) op >> 61) == 4) {
-        Py_ssize_t n = ((GraalPyVarObject *) pointer_to_stub(op))->ob_size;
-        if (n >= 0) {
-            return n;
-        }
+    /* only list stubs have the ob_size slot (other stubs are smaller): test the type */
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    if (s != NULL && s->ob_size >= 0) {
+        return s->ob_size;
     }
     return graalpy_list_java_sq_length(op);
 }
@@ -268,13 +265,10 @@ graalpy_list_sq_length(PyObject *op)
 static Py_ssize_t
 graalpy_list_mp_length(PyObject *op)
 {
-    /* No type test, as CPython's list_length: only a real stub (tag 0b100 in the top bits; tagged ints/floats
-       have no memory) is read; every stub has a zeroed ob_size slot (CApiTransitions), lists keep it valid or -1 */
-    if (((uint64_t)(uintptr_t) op >> 61) == 4) {
-        Py_ssize_t n = ((GraalPyVarObject *) pointer_to_stub(op))->ob_size;
-        if (n >= 0) {
-            return n;
-        }
+    /* only list stubs have the ob_size slot (other stubs are smaller): test the type */
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    if (s != NULL && s->ob_size >= 0) {
+        return s->ob_size;
     }
     return graalpy_list_java_mp_length(op);
 }
@@ -284,9 +278,9 @@ graalpy_list_mp_length(PyObject *op)
 static PyObject *
 graalpy_list_clear_meth(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
-    /* no type test, as CPython's list_clear (ml_meth is only valid with a list self); a real stub (top bits 0b100)
-       always has a zeroed or valid ob_size slot (CApiTransitions) */
-    if (((uint64_t)(uintptr_t) self >> 61) != 4 || ((GraalPyVarObject *) pointer_to_stub(self))->ob_size != 0) {
+    /* only list stubs have the ob_size slot (other stubs are smaller): test the type */
+    GraalPyVarObject *s = graalpy_list_stub(self);
+    if (s == NULL || s->ob_size != 0) {
         if (PyList_Clear(self) < 0) {
             return NULL;
         }
