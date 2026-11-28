@@ -1365,6 +1365,8 @@ public final class PythonCextBuiltins {
     private static final int GRAALPY_POISON_NATIVE_MEMORY_ON_FREE = 0x100;
     @CApiConstant //
     private static final int GRAALPY_SAMPLE_NATIVE_MEMORY_ALLOC_SITES = 0x200;
+    @CApiConstant //
+    private static final int GRAALPY_LIST_GETITEM_MATERIALIZES = 0x400;
 
     /*
      * These should be kept so they can be shared across multiple contexts in the same engine, if
@@ -1406,6 +1408,9 @@ public final class PythonCextBuiltins {
         }
         if (language.getEngineOption(PythonOptions.SampleNativeMemoryAllocSites)) {
             options |= GRAALPY_SAMPLE_NATIVE_MEMORY_ALLOC_SITES;
+        }
+        if (language.getEngineOption(PythonOptions.ListGetItemMaterializes)) {
+            options |= GRAALPY_LIST_GETITEM_MATERIALIZES;
         }
         return options;
     }

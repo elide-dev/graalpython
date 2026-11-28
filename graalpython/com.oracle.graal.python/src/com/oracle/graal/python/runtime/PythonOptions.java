@@ -431,6 +431,11 @@ public final class PythonOptions {
     @EngineOption @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Record a lightweight rolling history of GraalPy raw native memory allocation sites for allocator debugging.", stability = OptionStability.EXPERIMENTAL) //
     public static final OptionKey<Boolean> SampleNativeMemoryAllocSites = new OptionKey<>(false);
 
+    @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether PyList_GetItem from C makes the storage of a list that has a managed storage native, so that later reads stay in C. " +
+                    "A native storage holds a reference to every item, which keeps the items' handle-table entries strong until the list has died and a Java collection has released the storage. " +
+                    "Default: false, such reads are answered by Java and leave the storage managed.") //
+    public static final OptionKey<Boolean> ListGetItemMaterializes = new OptionKey<>(false);
+
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Set by the launcher to true (false means that GraalPy is being embedded in an application).") //
     public static final OptionKey<Boolean> RunViaLauncher = new OptionKey<>(false);
 

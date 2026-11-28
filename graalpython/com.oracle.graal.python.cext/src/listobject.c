@@ -223,6 +223,14 @@ PyList_GetItem(PyObject *op, Py_ssize_t i)
     GraalPyVarObject *s = graalpy_list_stub(op);
     if (s != NULL) {
         if (s->ob_size < 0) {
+            /* The storage is managed. Java answers the read and the storage stays managed: a native
+               storage would hold a reference to every item, so each item would stay strongly referenced
+               from the handle table until the list has died and a Java collection has released the
+               storage, one more collection per nesting level (--python.ListGetItemMaterializes). The
+               item returned is borrowed; the list keeps it alive. */
+            if (!GraalPyPrivate_ListGetItemMaterializes()) {
+                return GraalPyPrivate_List_GetItem(op, i);
+            }
             /* Bounds first: an invalid index raises IndexError (Java path) without touching the storage.
                A valid one makes the list's storage a native PyObject* array (as ob_item access does), so
                further reads stay in C. */
