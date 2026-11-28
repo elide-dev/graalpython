@@ -706,15 +706,37 @@ _GraalPyMem_RawRealloc(void *ctx, void *ptr, size_t size)
     if (size == 0)
         size = 1;
 
+#ifdef GRAALPY_MEM_MMAP_MIN
     if (ptr != NULL && AS_MEM_HEAD(ptr)->dummy == GRAALPY_MEM_HEAD_MMAP_MAGIC) { // GraalPy change: mapped block
-        size_t cur = AS_MEM_HEAD(ptr)->size;
-        void *np = _GraalPyMem_RawMalloc(ctx, size);
-        if (np != NULL) {
-            memcpy(np, ptr, cur < size ? cur : size);
-            _GraalPyMem_RawFree(ctx, ptr);
+        mem_head_t *head = AS_MEM_HEAD(ptr);
+        size_t cur = head->size;
+        size_t page = (size_t) sysconf(_SC_PAGESIZE);
+        size_t cur_map = (cur + sizeof(mem_head_t) + page - 1) & ~(page - 1);
+        if (size <= cur) {
+            /* shrink in place: unmap the whole pages past the new end, uncharge the difference */
+            size_t new_map = (size + sizeof(mem_head_t) + page - 1) & ~(page - 1);
+            if (new_map < cur_map) {
+                munmap((char *) head + new_map, cur_map - new_map);
+            }
+            head->size = size;
+            state->allocated_memory -= state->allocated_memory < cur - size ? state->allocated_memory : cur - size;
+            return ptr;
         }
-        return np;
+        /* grow: charge only the growth (the old block is already charged), then move to a new mapping */
+        if (_GraalPyMem_PrepareAlloc(state, size - cur)) {
+            return NULL;
+        }
+        void *m = mmap(NULL, size + sizeof(mem_head_t), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (m == MAP_FAILED) {
+            state->allocated_memory -= size - cur;
+            return NULL;
+        }
+        memcpy(m, head, cur + sizeof(mem_head_t));
+        ((mem_head_t *) m)->size = size;
+        munmap(head, cur_map);
+        return FROM_MEM_HEAD((mem_head_t *) m);
     }
+#endif
     if (ptr != NULL) {
         old = _GraalPyMem_GetValidatedHead(__func__, ptr);
         old_size = old->size;
