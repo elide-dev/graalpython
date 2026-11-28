@@ -275,6 +275,9 @@ static MUST_INLINE int GraalPyPrivate_PoisonNativeMemoryOnFree() {
 static MUST_INLINE int GraalPyPrivate_SampleNativeMemoryAllocSites() {
     return Py_Truffle_Options & GRAALPY_SAMPLE_NATIVE_MEMORY_ALLOC_SITES;
 }
+static MUST_INLINE int GraalPyPrivate_ListGetItemMaterializes() {
+    return Py_Truffle_Options & GRAALPY_LIST_GETITEM_MATERIALIZES;
+}
 
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)
