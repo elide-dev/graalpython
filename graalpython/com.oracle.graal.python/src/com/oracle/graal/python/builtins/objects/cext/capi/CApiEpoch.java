@@ -55,6 +55,14 @@ import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
  * The word is allocated when C first asks for its address ({@link PythonContext#getCApiEpochAddress});
  * until then there is no C-side cache and bumping is a no-op.
  * </p>
+ *
+ * <p>
+ * The word is only read and written with the GIL held, so a plain increment is enough. Some callers
+ * run after the GIL was released (generated upcall wrappers of builtins that run without the GIL or
+ * release it, such as {@code PyEval_SaveThread}); they skip the bump: without the GIL no Python
+ * object can change, and the next GIL acquisition bumps (see {@code PythonContext.acquireGil}).
+ * A bump without the GIL could race with one under the GIL and store an older value.
+ * </p>
  */
 public final class CApiEpoch {
 
@@ -71,7 +79,7 @@ public final class CApiEpoch {
     /** Java code may have run: invalidates every C-side cache stamped with the current epoch. */
     public static void javaRan(PythonContext context) {
         long p = context.peekCApiEpochAddress();
-        if (p != 0) {
+        if (p != 0 && context.ownsGil()) {
             NativeMemory.writeLong(p, NativeMemory.readLong(p) + 1);
         }
     }
