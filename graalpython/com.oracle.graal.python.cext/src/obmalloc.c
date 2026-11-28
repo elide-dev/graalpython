@@ -721,8 +721,9 @@ _GraalPyMem_RawRealloc(void *ctx, void *ptr, size_t size)
         if (size <= cur) {
             /* shrink in place: unmap the whole pages past the new end, uncharge the difference */
             size_t new_map = (size + sizeof(mem_head_t) + page - 1) & ~(page - 1);
-            if (new_map < cur_map) {
-                munmap((char *) head + new_map, cur_map - new_map);
+            if (new_map < cur_map && munmap((char *) head + new_map, cur_map - new_map) != 0) {
+                /* the tail could not be unmapped: keep the block as it is (larger than asked for) */
+                return ptr;
             }
             head->size = size;
             state->allocated_memory -= state->allocated_memory < cur - size ? state->allocated_memory : cur - size;
