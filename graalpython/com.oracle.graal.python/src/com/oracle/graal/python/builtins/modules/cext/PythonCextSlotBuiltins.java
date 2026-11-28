@@ -118,6 +118,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeObjectSequenceStorage;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -133,6 +134,7 @@ public final class PythonCextSlotBuiltins {
     public static long GraalPyPrivate_Get_PyListObject_ob_item(long ptr) {
         PList object = (PList) NativeToPythonInternalNode.executeUncached(ptr, false);
         assert !(object.getSequenceStorage() instanceof NativeByteSequenceStorage);
+        CApiGCStats.sequenceItemsRequested(false, object.getSequenceStorage());
         return PySequenceArrayWrapper.ensureNativeSequence(object);
     }
 
@@ -140,6 +142,7 @@ public final class PythonCextSlotBuiltins {
     public static long GraalPyPrivate_Get_PyTupleObject_ob_item(long ptr) {
         PTuple object = (PTuple) NativeToPythonInternalNode.executeUncached(ptr, false);
         assert !(object.getSequenceStorage() instanceof NativeByteSequenceStorage);
+        CApiGCStats.sequenceItemsRequested(true, object.getSequenceStorage());
         return PySequenceArrayWrapper.ensureNativeSequence(object);
     }
 

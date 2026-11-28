@@ -384,6 +384,9 @@ public final class PythonOptions {
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether the background GC task should be enabled (default) or not.") //
     public static final OptionKey<Boolean> BackgroundGCTask = new OptionKey<>(true);
 
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Print counters of the C API object tracking (handle table, strong/weak transitions, reference-queue drains, forced collections) after each Java collection, to stderr. For diagnosing GC cost.") //
+    public static final OptionKey<Boolean> CApiGCStats = new OptionKey<>(false);
+
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "<time>", help = "Specifies the interval (ms) for the background GC task to monitor the resident set size (RSS)") //
     public static final OptionKey<Integer> BackgroundGCTaskInterval = new OptionKey<>(1000);
 

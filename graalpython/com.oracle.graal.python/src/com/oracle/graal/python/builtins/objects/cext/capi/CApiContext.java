@@ -92,6 +92,7 @@ import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.capsule.PyCapsule;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodesFactory.PyObjectCheckFunctionResultNodeGen;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.FirstToNativeNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
@@ -391,6 +392,7 @@ public final class CApiContext {
         Arrays.fill(singletonNativePtrs, UNINITIALIZED);
 
         this.gcTask = new BackgroundGCTask(context);
+        CApiGCStats.setEnabled(context.getOption(PythonOptions.CApiGCStats));
         this.referenceQueueWatcherTask = new ReferenceQueueWatcherTask(context);
     }
 
@@ -789,6 +791,10 @@ public final class CApiContext {
                 long start = System.nanoTime();
                 PythonUtils.forceFullGC();
                 long gcTime = (System.nanoTime() - start) / 1000000;
+                if (CApiGCStats.isEnabled()) {
+                    CApiGCStats.forcedBackground();
+                    CApiGCStats.report(context.handleContext, "background");
+                }
 
                 if (LOGGER.isLoggable(Level.FINER)) {
                     LOGGER.info(PythonUtils.formatJString("Background GC Task -- GC [%d ms] RSS [%d MB]->[%d MB](%.1f%%)",

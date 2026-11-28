@@ -68,6 +68,7 @@ import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.EnsurePythonObjectNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodes.ToNativeBorrowedNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.PySequenceArrayWrapper;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonNode;
@@ -413,6 +414,7 @@ public final class PythonCextListBuiltins {
                         @Cached PySequenceArrayWrapper.ToNativeStorageNode toNativeStorageNode) {
             SequenceStorage sequenceStorage = self.getSequenceStorage();
             if (sequenceStorage instanceof ObjectSequenceStorage objectStorage) {
+                CApiGCStats.listTraverseConversion();
                 sequenceStorage = toNativeStorageNode.execute(inliningTarget, objectStorage, false);
                 self.setSequenceStorage(sequenceStorage);
             }
