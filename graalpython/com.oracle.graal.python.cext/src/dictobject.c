@@ -2930,7 +2930,7 @@ graalpy_dict_mirror_slot(PyObject *op)
     return &graalpy_dict_mirrors[((uintptr_t) op >> 4) & (GRAALPY_DICT_MIRRORS - 1)];
 }
 
-static int graalpy_dict_next_slow(PyObject *op, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) __attribute__((noinline));
+static Py_NO_INLINE int graalpy_dict_next_slow(PyObject *op, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue);
 
 static inline int
 graalpy_dict_mirror_next(GraalPyDictMirror *m, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue)

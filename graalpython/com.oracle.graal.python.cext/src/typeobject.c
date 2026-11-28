@@ -2526,7 +2526,7 @@ type_is_subtype_base_chain(PyTypeObject *a, PyTypeObject *b)
 
 /* GraalPy change: the MRO walk calls GraalPyTuple_GET_ITEM; kept out of line so that the
    common paths of is_subtype_with_mro need no stack frame. */
-static int __attribute__((noinline))
+static Py_NO_INLINE int
 graalpy_mro_contains(PyObject *a_mro, PyTypeObject *b)
 {
     Py_ssize_t i, n;
