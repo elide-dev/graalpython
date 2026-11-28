@@ -1,0 +1,18 @@
+# The benchmarks of the suite "interp" of .github/elide/codspeed-bench: some of upstream's meso
+# benchmarks, run with Truffle compilation switched off (--engine.Compilation=false, given by the
+# driver to every benchmark of the suite), so that they measure the interpreter alone. One line per
+# benchmark: the file under graalpython/com.oracle.graal.python.benchmarks/python without .py,
+# followed by its harness arguments (-i iterations, then the workload arguments).
+#
+# The sizes are much smaller than those of the suite "meso", so that an iteration takes about 0.2 to
+# 1 s without the compiler. On CodSpeed a row is interp/<name>[<size>], next to meso/<name>[<size>]
+# of the compiled run. Without the compiler there is little warm-up, so ten iterations are enough;
+# the second half is reported.
+#
+# file                      harness arguments
+meso/richards3              -i 10 1         # classes, attribute access, method calls
+meso/bm-float               -i 10 4         # float arithmetic, math functions, object allocation
+meso/nbody3                 -i 10 30000     # float loops over lists and tuples
+meso/raytrace-simple        -i 10 50 50     # a ray tracer: objects, attributes, method calls, floats
+meso/fannkuchredux3         -i 10 8         # list slicing and reversal, integer loops
+meso/fasta3                 -i 10 50000     # list indexing, bisect, string slices
