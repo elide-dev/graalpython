@@ -18,3 +18,11 @@ native-8g        --experimental-options --python.BackgroundGCTask=false --python
 # The serial GC's default policy (Adaptive2) only takes a maximum young generation size; the policy
 # BySpaceAndTime keeps the young generation at that size. Changes the policy and the size together.
 young-1g         --experimental-options --python.BackgroundGCTask=false --vm.XX:InitialCollectionPolicy=BySpaceAndTime --vm.Xmn1g --vm.XX:+PrintGC --log.python.capi.PythonCextBuiltins.level=CONFIG
+# One change each against the default, to separate what young-1g changes together. The default policy
+# (Adaptive2) treats -Xmn as the maximum young generation size; the background task stays on.
+young-64m        --vm.Xmn64m --vm.XX:+PrintGC --log.python.capi.PythonCextBuiltins.level=CONFIG
+young-256m       --vm.Xmn256m --vm.XX:+PrintGC --log.python.capi.PythonCextBuiltins.level=CONFIG
+policy-space-time --vm.XX:InitialCollectionPolicy=BySpaceAndTime --vm.XX:+PrintGC --log.python.capi.PythonCextBuiltins.level=CONFIG
+# The time of every phase of every collection (VerboseGC output; the tables only use the PrintGC lines,
+# the phases are in the benchmark's log), and the collector's totals when the process exits.
+gc-times         --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --vm.XX:+PrintGCSummary --log.python.capi.PythonCextBuiltins.level=CONFIG
