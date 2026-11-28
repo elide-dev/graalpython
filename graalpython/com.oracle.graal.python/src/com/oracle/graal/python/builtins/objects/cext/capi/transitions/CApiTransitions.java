@@ -576,6 +576,10 @@ public abstract class CApiTransitions {
                         }
                         if (count == 0) {
                             assert handleContext.referenceQueuePollingState == RQ_READY;
+                            if (CApiGCStats.enabled) {
+                                CApiGCStats.report(handleContext, null);
+                                CApiGCStats.drainDepth++;
+                            }
                             handleContext.referenceQueuePollingState = RQ_POLLING;
                             polling = true;
                             start = System.nanoTime();
@@ -589,6 +593,17 @@ public abstract class CApiTransitions {
                             LOGGER.fine(PythonUtils.formatJString("releasing %s, no remaining managed references", currentEntry));
                         }
                         boolean isLoggableFiner = LOGGER.isLoggable(Level.FINER);
+                        if (CApiGCStats.enabled) {
+                            if (currentEntry instanceof PythonObjectReference) {
+                                CApiGCStats.drainedPOR++;
+                            } else if (currentEntry instanceof NativeObjectReference) {
+                                CApiGCStats.drainedNOR++;
+                            } else if (currentEntry instanceof NativeStorageReference) {
+                                CApiGCStats.drainedNSR++;
+                            } else {
+                                CApiGCStats.drainedOther++;
+                            }
+                        }
                         if (currentEntry instanceof PythonObjectReference reference) {
                             if (HandlePointerConverter.pointsToPyHandleSpace(reference.pointer)) {
                                 assert !HandlePointerConverter.pointsToPyIntHandle(reference.pointer);
@@ -611,6 +626,9 @@ public abstract class CApiTransitions {
                                         LOGGER.finer(PythonUtils.formatJString("No more references for %s (refcount->0): freeing native stub", reference));
                                     }
                                     freeNativeStub(reference);
+                                    if (CApiGCStats.enabled) {
+                                        CApiGCStats.stubsFreed++;
+                                    }
                                 } else {
                                     if (isLoggableFiner) {
                                         LOGGER.finer(PythonUtils.formatJString("Some native references to %s remain (refcount=%d): not freeing native stub yet", reference, newRefCount));
@@ -678,6 +696,9 @@ public abstract class CApiTransitions {
                 } finally {
                     if (polling && handleContext.referenceQueuePollingState == RQ_POLLING) {
                         handleContext.referenceQueuePollingState = RQ_READY;
+                    }
+                    if (polling && CApiGCStats.enabled) {
+                        CApiGCStats.drainDepth--;
                     }
                 }
             }
@@ -779,6 +800,9 @@ public abstract class CApiTransitions {
             Object savedException = CExtCommonNodes.ReadAndClearNativeException.executeUncached(threadState);
             try {
                 int size = referencesToBeFreed.size();
+                if (CApiGCStats.enabled) {
+                    CApiGCStats.nativeDeallocs += size;
+                }
                 if (LOGGER.isLoggable(Level.FINE)) {
                     LOGGER.fine(PythonUtils.formatJString("releasing %d NativeObjectReference instances", size));
                 }
@@ -1307,6 +1331,7 @@ public abstract class CApiTransitions {
         assert value instanceof PythonObject || value instanceof PythonObjectReference || CApiContext.isSpecialSingleton(value);
         assert context.nativeStubLookup[idx] == null || context.nativeStubLookup[idx] == value;
         context.nativeStubLookup[idx] = value;
+        CApiGCStats.tableWrite(idx);
         if (PythonContext.DEBUG_CAPI) {
             CApiNativeStub prev = HandleContext.putShadowTable(context.nativeStubLookupShadowTable, pointer, value);
             if (prev != null && prev != value) {
@@ -1322,6 +1347,7 @@ public abstract class CApiTransitions {
         assert HandlePointerConverter.pointsToPyHandleSpace(pointer);
         assert context.nativeStubLookup[idx] == value.get();
         context.nativeStubLookup[idx] = value;
+        CApiGCStats.tableWrite(idx);
         if (PythonContext.DEBUG_CAPI) {
             CApiNativeStub prev = HandleContext.putShadowTable(context.nativeStubLookupShadowTable, pointer, value);
             if (prev != value.get()) {
@@ -1341,6 +1367,7 @@ public abstract class CApiTransitions {
         CApiNativeStub result = context.nativeStubLookup[idx];
         assert result instanceof PythonObjectReference || result instanceof PythonObject || CApiContext.isSpecialSingleton(result);
         context.nativeStubLookup[idx] = null;
+        CApiGCStats.tableWrite(idx);
         context.nativeStubLookupFreeStack.push(idx);
         if (PythonContext.DEBUG_CAPI && HandleContext.removeShadowTable(context.nativeStubLookupShadowTable, result) != result) {
             throw CompilerDirectives.shouldNotReachHere();
@@ -1630,6 +1657,7 @@ public abstract class CApiTransitions {
                     ref = PythonObjectReference.createStub(handleContext, (PythonObject) object, false, taggedPointer, idx, gc);
                 }
                 nativeStubLookupPut(handleContext, idx, ref, taggedPointer);
+                CApiGCStats.stubCreated(initialRefCount > MANAGED_REFCNT);
             } catch (OverflowException e) {
                 /*
                  * The OverflowException may be thrown by 'nativeStubLookupReserve' and indicates
@@ -2978,10 +3006,12 @@ public abstract class CApiTransitions {
                     logWeakToStrong(taggedPointer, handleTableIndex, pythonObject);
                 }
                 pythonObjectReference.setStrongReference(pythonObject);
+                CApiGCStats.weakToStrong();
                 if (pythonObjectReference.gc) {
                     gcTrackNode.executeOp(inliningTarget, taggedPointer);
                 }
             } else if (!setStrong && pythonObjectReference.isStrongReference()) {
+                CApiGCStats.strongToWeak();
                 if (isLoggable) {
                     logStrongToWeak(taggedPointer, handleTableIndex, pythonObjectReference.strongReference);
                 }
@@ -3016,7 +3046,9 @@ public abstract class CApiTransitions {
              */
             assert gc || pythonObject.getRefCount() == MANAGED_REFCNT;
 
+            CApiGCStats.strongToWeak();
             if (release) {
+                CApiGCStats.releasedDirect();
                 if (pythonObject instanceof PString stringObject && !stringObject.isMaterialized()) {
                     /*
                      * The native companion is about to be released, so materialization must not

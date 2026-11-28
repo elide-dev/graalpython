@@ -1916,6 +1916,9 @@ public abstract class SequenceStorageNodes {
                         @Cached(inline = false) CStructAccess.WriteObjectNewRefNode write) {
             long memPtr = callocPtrArray(arr.length + 1L);
             write.writeArray(memPtr, arr, length, 0, 0);
+            if (com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.isEnabled()) {
+                com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.storageToNative(arr, length);
+            }
             return NativeObjectSequenceStorage.create(memPtr, length, arr.length, createRef);
         }
     }

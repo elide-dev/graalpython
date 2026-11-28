@@ -18,3 +18,8 @@ native-8g        --experimental-options --python.BackgroundGCTask=false --python
 # The serial GC's default policy (Adaptive2) only takes a maximum young generation size; the policy
 # BySpaceAndTime keeps the young generation at that size. Changes the policy and the size together.
 young-1g         --experimental-options --python.BackgroundGCTask=false --vm.XX:InitialCollectionPolicy=BySpaceAndTime --vm.Xmn1g --vm.XX:+PrintGC --log.python.capi.PythonCextBuiltins.level=CONFIG
+# Per-collection pause phases (-XX:+VerboseGC -XX:+PrintGCTimes) plus GraalPy's C API tracking counters: one
+# "[capi-gc]" line on stderr per reference-queue drain after a collection (handle-table size, strong and weak
+# entries, stubs created, strong/weak flips and the flips caused by the drain itself, distinct table cards
+# written, references drained by kind, collections GraalPy forced). Needs --python.CApiGCStats.
+capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
