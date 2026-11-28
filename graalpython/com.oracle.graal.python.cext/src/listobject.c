@@ -223,7 +223,16 @@ PyList_GetItem(PyObject *op, Py_ssize_t i)
     GraalPyVarObject *s = graalpy_list_stub(op);
     if (s != NULL) {
         if (s->ob_size < 0) {
-            /* C reads an element: the list's storage becomes a native PyObject* array (as for ob_item) */
+            /* Bounds first: an invalid index raises IndexError (Java path) without touching the storage.
+               A valid one makes the list's storage a native PyObject* array (as ob_item access does), so
+               further reads stay in C. */
+            Py_ssize_t size = GraalPyPrivate_List_Size(op);
+            if (size < 0) {
+                return NULL;
+            }
+            if (!valid_index(i, size)) {
+                return GraalPyPrivate_List_GetItem(op, i);
+            }
             GraalPyPrivate_GET_PyListObject_ob_item(op);
         }
         Py_ssize_t n = s->ob_size;

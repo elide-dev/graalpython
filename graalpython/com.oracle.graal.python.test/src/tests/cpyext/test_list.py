@@ -38,6 +38,7 @@
 # SOFTWARE.
 
 import gc
+import unittest
 import sys
 
 from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare
@@ -537,3 +538,33 @@ class TestPyList(CPyExtTestCase):
         callfunction="wrap_PyList_Clear",
         cmpfunc=unhandled_error_compare
     )
+
+
+class TestPyListGetItemIndex(unittest.TestCase):
+    """PyList_GetItem with an invalid index raises IndexError and leaves the list's storage alone."""
+
+    def test_out_of_range(self):
+        from . import CPyExtType
+        ListGetItem = CPyExtType(
+            "ListGetItemIndex",
+            '''
+            static PyObject* getitem(PyObject *cls, PyObject *args) {
+                PyObject *l;
+                Py_ssize_t i;
+                if (!PyArg_ParseTuple(args, "On", &l, &i)) {
+                    return NULL;
+                }
+                return Py_XNewRef(PyList_GetItem(l, i));
+            }
+            ''',
+            tp_methods='{"getitem", (PyCFunction)getitem, METH_VARARGS | METH_STATIC, ""}',
+        )
+        lst = [1, 2, 3]
+        graalpy = sys.implementation.name == "graalpy"
+        if graalpy:
+            before = __graalpython__.get_storage_strategy(lst)
+        self.assertRaises(IndexError, ListGetItem.getitem, lst, 3)
+        self.assertRaises(IndexError, ListGetItem.getitem, lst, -1)
+        if graalpy:
+            self.assertEqual(before, __graalpython__.get_storage_strategy(lst))
+        self.assertEqual(ListGetItem.getitem(lst, 1), 2)
