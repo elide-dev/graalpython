@@ -1,7 +1,10 @@
 name: CodSpeed benchmarks
 # Steady-state wall time of the C API micro benchmarks, the pure Python meso benchmarks and
 # benchmarks of real packages (pydantic, orjson, pandas, numpy, lxml) on a native standalone,
-# reported to CodSpeed (https://app.codspeed.io/elide-dev/graalpython).
+# reported to CodSpeed (https://app.codspeed.io/elide-dev/graalpython). Also some meso benchmarks
+# without the JIT compiler (interp), the start-up of fresh processes (startup) and the peak RSS of
+# fresh processes (memory), which CodSpeed shows as a time, 1 ms per MiB. The run's summary page has
+# the peak RSS of every benchmark.
 #
 # Wall time needs a dedicated machine, so the measurement runs on the self-hosted benchmark runner
 # linux-amd64-bench. The repository variable
@@ -263,6 +266,13 @@ jobs:
           python3 .github/elide/codspeed-bench --python "$GRAALPY" \
             --bench '^micro-native/(c-instantiate-large|c-to-c|c-call-method-obj-args)$'
 
+      # Four iterations each, so that an option the build does not know or a failing benchmark
+      # fails here and not on the benchmark host.
+      - name: Run the interpreter, start-up and memory benchmarks briefly
+        run: |
+          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
+            --suite interp startup memory --max-iterations 4
+
       # Four iterations each: every iteration checks its result.
       - name: Run the package benchmarks briefly
         run: |
@@ -332,9 +342,17 @@ jobs:
             python3 .github/elide/codspeed-bench
             --python "${{ runner.temp }}/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
             --suite-python packages="${{ runner.temp }}/venv/bin/python"
-            --suite micro-native meso packages
+            --suite micro-native meso packages interp startup memory
             --output "${{ env.BENCH_OUTPUT }}"
             --defer-failures
+
+      # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page.
+      - name: Peak RSS table
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$BENCH_OUTPUT/walltime-summary.md" ]; then
+            cat "$BENCH_OUTPUT/walltime-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # A failed benchmark does not stop the others from being reported, but it fails the job.
       - name: Fail on failed benchmarks
@@ -352,7 +370,9 @@ jobs:
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: codspeed-walltime-${{ github.run_attempt }}
-          path: ${{ env.BENCH_OUTPUT }}/*.json
+          path: |
+            ${{ env.BENCH_OUTPUT }}/*.json
+            ${{ env.BENCH_OUTPUT }}/*.md
           retention-days: 14
           if-no-files-found: warn
 

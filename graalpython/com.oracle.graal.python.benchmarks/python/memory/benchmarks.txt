@@ -1,0 +1,16 @@
+# The benchmarks of the suite "memory" of .github/elide/codspeed-bench. Unlike the other suites they
+# are scripts, not harness benchmarks: every iteration runs the script in a fresh process of the
+# interpreter, `<interpreter> <name>.py <workload arguments>`, and the driver takes the wall time and
+# the peak RSS of that process (wait4). Each benchmark gives two rows on CodSpeed: the wall time of
+# a process, memory/<name>[<size>], and its peak RSS as a time, 1 ms per MiB,
+# memory/<name>[<size>][peak-rss: 1 ms = 1 MiB].
+#
+# One line per script in this folder, followed by -i (the number of processes; the second half is
+# reported) and the workload arguments, which are part of the name on CodSpeed.
+#
+# name              harness arguments
+idle                -i 8
+stdlib-imports      -i 8
+objects             -i 8 1000000
+dicts               -i 8 1000000
+strings             -i 8 1000000
