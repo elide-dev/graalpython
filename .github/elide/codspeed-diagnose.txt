@@ -23,3 +23,10 @@ young-1g         --experimental-options --python.BackgroundGCTask=false --vm.XX:
 # entries, stubs created, strong/weak flips and the flips caused by the drain itself, distinct table cards
 # written, references drained by kind, collections GraalPy forced). Needs --python.CApiGCStats.
 capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
+# A/B of the two list-storage changes in one build. "default" and "capi-stats" run the new behaviour (a list
+# that C fills or reads with PyList_SET_ITEM/PyList_SetItem/PyList_GetItem keeps its managed storage); the
+# sets below restore the old behaviour (the list's storage becomes a native array owning a reference to every
+# item). lists-old is timed like "default"; lists-old-gc is the old behaviour with the log of "capi-stats".
+lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true
+lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
+lists-getitem-old --experimental-options --python.ListGetItemMaterializes=true
