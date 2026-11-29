@@ -68,7 +68,8 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  *
  * <p>
  * Reference counts count list slots and C references only; an in-flight Java {@link PComplex} is a
- * value copy plus an unowned (pointer, serial) pair. A struct whose count drops to zero enters a FIFO
+ * plain value copy that does not refer to the struct (exact complex numbers compare by value under
+ * {@code is}, like floats). A struct whose count drops to zero enters a FIFO
  * of {@link #FIFO_SIZE} (pointer, serial) entries; on eviction it is freed if its count is still zero
  * and its serial still matches.
  * </p>
@@ -284,23 +285,13 @@ public final class NativeComplex {
      * only read and written field-wise, so a virtual {@link PComplex} stays virtual.
      */
     public static long materialize(long st, PComplex c) {
-        long p = c.getNativePtr();
-        if (p != 0) {
-            if (UNSAFE.getLong(p + OFF_SERIAL) == c.getSerial()) {
-                count(C_REUSE);
-                return p;
-            }
-            count(C_STALE);
-        }
-        p = alloc(st, c.getReal(), c.getImag());
-        c.setNative(p, UNSAFE.getLong(p + OFF_SERIAL));
-        return p;
+        return alloc(st, c.getReal(), c.getImag());
     }
 
     /** Builds an in-flight complex from a struct (no reference count change). */
     public static PComplex load(PythonLanguage language, long p) {
         return new PComplex(PythonBuiltinClassType.PComplex, PythonBuiltinClassType.PComplex.getInstanceShape(language),
-                        UNSAFE.getDouble(p + OFF_REAL), UNSAFE.getDouble(p + OFF_IMAG), p, UNSAFE.getLong(p + OFF_SERIAL));
+                        UNSAFE.getDouble(p + OFF_REAL), UNSAFE.getDouble(p + OFF_IMAG));
     }
 
     public static double readReal(long p) {

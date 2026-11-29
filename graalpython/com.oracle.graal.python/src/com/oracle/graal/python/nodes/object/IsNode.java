@@ -257,16 +257,17 @@ public abstract class IsNode extends Node implements BinaryOp {
     }
 
     /**
-     * Two in-flight exact complex values are the same object if they were taken from
-     * the same native struct incarnation (same pointer and serial). {@code id()} is not changed.
+     * Exact complex numbers are values, like floats (see {@link #doDD}): a list of them keeps native
+     * structs, and each read makes a new Java object, so two exact complex numbers with the same bits
+     * are the same object. {@code id()} is not changed.
      */
     @Specialization
     public static boolean doComplex(com.oracle.graal.python.builtins.objects.complex.PComplex left, com.oracle.graal.python.builtins.objects.complex.PComplex right) {
         if (left == right) {
             return true;
         }
-        long p = left.getNativePtr();
-        return p != 0 && left.isExact() && right.isExact() && p == right.getNativePtr() && left.getSerial() == right.getSerial();
+        return left.isExact() && right.isExact() && Double.doubleToRawLongBits(left.getReal()) == Double.doubleToRawLongBits(right.getReal()) &&
+                        Double.doubleToRawLongBits(left.getImag()) == Double.doubleToRawLongBits(right.getImag());
     }
 
     /**
