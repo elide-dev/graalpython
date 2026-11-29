@@ -559,7 +559,9 @@ jobs:
   # CodSpeed action and no token for it.
   diagnose:
     name: diagnose
-    if: ${{ inputs.diagnose }}
+    # build and wheels are needed, cpython (an ancestor through check) is skipped: without a status function
+    # the implicit success() would skip this job too.
+    if: ${{ !cancelled() && inputs.diagnose && needs.check.result == 'success' }}
     needs: [build, wheels, check]
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
     timeout-minutes: 100

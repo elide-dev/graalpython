@@ -442,7 +442,8 @@ def main():
     if folder and args.no_suite_options:
         parser.error("--no-suite-options changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
     # So that CPython's times never end up in GraalPy's history on CodSpeed, or the other way round.
-    for python in sorted({pythons.get(b["suite"], args.python) for b in selected if b["id"] not in skip}):
+    # Only when reporting: a local run on another interpreter needs no --interpreter.
+    for python in sorted({pythons.get(b["suite"], args.python) for b in selected if b["id"] not in skip}) if folder else []:
         name = implementation(python)
         if name != args.interpreter:
             parser.error("--interpreter %s, but %s is %s" % (args.interpreter, python, name))
