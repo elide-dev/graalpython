@@ -41,7 +41,7 @@ import gc
 import unittest
 import sys
 
-from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare
+from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare, GRAALPYTHON
 
 
 def _reference_new_list(args):
@@ -146,6 +146,90 @@ class DummyListSubclass(list):
 
 
 class TestPyList(CPyExtTestCase):
+
+    @unittest.skipUnless(GRAALPYTHON, "inspects GraalPy's native object stubs")
+    def test_borrowed_item_survives_release_of_last_owned_reference(self):
+        # An object that C has owned since its stub was created is also an item of a list with a
+        # managed storage. C borrows it with PyList_GetItem, then a nested C function returns the
+        # last owned reference to Java, whose result is discarded. The borrowed pointer must still
+        # point to the object's stub (the list holds the object).
+        module = compile_module_from_string(
+            """
+            #define PY_SSIZE_T_CLEAN
+            #include <Python.h>
+            #include <stdint.h>
+
+            static PyObject* held = NULL;
+
+            static PyObject* give(PyObject* self, PyObject* unused) {
+                // returns the last owned reference
+                PyObject* result = held;
+                held = NULL;
+                return result;
+            }
+
+            /* handle_table_index of a GraalPy stub: after PyObject_HEAD; 0 once the stub was released */
+            static int32_t stub_handle_table_index(PyObject* op) {
+                char* stub = (char*) ((uintptr_t) op & ~((uintptr_t) 1 << 63));
+                return *(int32_t*) (stub + sizeof(PyObject));
+            }
+
+            static PyObject* borrow_then_release(PyObject* self, PyObject* args) {
+                PyObject* lst;
+                PyObject* call_give;
+                if (!PyArg_ParseTuple(args, "OO", &lst, &call_give)) {
+                    return NULL;
+                }
+                held = PyDict_New();
+                if (held == NULL || PyList_Append(lst, held) < 0) {
+                    return NULL;
+                }
+                PyObject* b = PyList_GetItem(lst, 0);
+                if (b == NULL) {
+                    return NULL;
+                }
+                int32_t before = stub_handle_table_index(b);
+                PyObject* r = PyObject_CallNoArgs(call_give);
+                if (r == NULL) {
+                    return NULL;
+                }
+                Py_DECREF(r);
+                int32_t after = stub_handle_table_index(b);
+                PyObject* b2 = PyList_GetItem(lst, 0);
+                if (b2 == NULL) {
+                    return NULL;
+                }
+                return Py_BuildValue("(iiOO)", before, after, b2 == b ? Py_True : Py_False,
+                                     Py_TYPE(b2) == &PyDict_Type ? Py_True : Py_False);
+            }
+
+            static PyMethodDef methods[] = {
+                {"give", (PyCFunction) give, METH_NOARGS, NULL},
+                {"borrow_then_release", (PyCFunction) borrow_then_release, METH_VARARGS, NULL},
+                {NULL, NULL, 0, NULL}
+            };
+
+            static struct PyModuleDef module = {
+                PyModuleDef_HEAD_INIT, "test_list_borrowed_item", NULL, -1, methods
+            };
+
+            PyMODINIT_FUNC PyInit_test_list_borrowed_item(void) {
+                return PyModule_Create(&module);
+            }
+            """,
+            "test_list_borrowed_item",
+        )
+
+        def call_give():
+            module.give()   # the result is dropped: nothing gives the object a new stub here
+
+        for _ in range(3):
+            lst = []
+            before, after, same, is_dict = module.borrow_then_release(lst, call_give)
+            assert before > 0, before
+            assert after == before, (before, after)
+            assert same and is_dict, (same, is_dict)
+            assert lst == [{}], lst
 
     def test_clear_native_storage_gc(self):
         module = compile_module_from_string(

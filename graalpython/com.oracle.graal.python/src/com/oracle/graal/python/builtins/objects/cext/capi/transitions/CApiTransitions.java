@@ -828,13 +828,6 @@ public abstract class CApiTransitions {
     }
 
     /**
-     * Releases a native wrapper. This requires to remove the native wrapper from any lookup tables
-     * and to free potentially allocated native resources. If native wrappers receive
-     * {@code toNative}, either a <it>handle pointer</it> is allocated or some off-heap memory is
-     * allocated. This method takes care of that and will also free any off-heap memory.
-     */
-    @TruffleBoundary
-    /**
      * Called before a borrowed pointer to {@code pythonObject} is handed to C on behalf of a managed
      * container. A stub that the handle table references directly (C has owned a reference since the
      * stub was created) is freed when the last owned reference is returned to Java
@@ -862,6 +855,13 @@ public abstract class CApiTransitions {
         nativeStubLookupReplaceByWeak(handleContext, handleTableIndex, reference, taggedPointer);
     }
 
+    /**
+     * Releases a native wrapper. This requires to remove the native wrapper from any lookup tables
+     * and to free potentially allocated native resources. If native wrappers receive
+     * {@code toNative}, either a <it>handle pointer</it> is allocated or some off-heap memory is
+     * allocated. This method takes care of that and will also free any off-heap memory.
+     */
+    @TruffleBoundary
     public static void releaseNativeWrapper(long nativePointer) {
 
         // If wrapper already received toNative, release the handle or free the native memory.
