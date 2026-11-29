@@ -131,7 +131,28 @@ PyTypeObject PyList_Type = {
     .tp_vectorcall = 0, // GraalPy change: nulled
 };
 
+static inline GraalPyVarObject *graalpy_list_stub(PyObject *op);
+
+/* A list stub with ob_item == NULL has a managed (or empty) storage. Java stores a managed object, a
+   tagged value or NULL into it and takes over the stolen reference, so that the storage stays managed
+   (see GraalPyPrivate_List_SetItemSteal). A native object is stored into a native storage as before:
+   there the list owns its reference, so replacing it later (PyList_SetItem) deallocates it at once,
+   whereas a Java wrapper holding the reference would release it only after a Java collection. */
+static inline int
+graalpy_list_store_in_java(PyObject *op, PyObject *item)
+{
+    if (item != NULL && !points_to_py_handle_space(item)) {
+        return 0;
+    }
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    return s != NULL && s->ob_item == NULL && !GraalPyPrivate_ListSetItemMaterializes();
+}
+
 void GraalPyList_SET_ITEM(PyObject* op, Py_ssize_t index, PyObject* value) {
+    if (graalpy_list_store_in_java(op, value)) {
+        GraalPyPrivate_List_SetItemSteal(op, index, value, 1);
+        return;
+    }
     GraalPyList_ITEMS(op)[index] = value;
 }
 
@@ -170,6 +191,9 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
         return -1;
     }
     // GraalPy change: avoid direct struct access
+    if (graalpy_list_store_in_java(op, newitem)) {
+        return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
+    }
     p = GraalPyList_ITEMS(op) + i;
     Py_XSETREF(*p, newitem);
     return 0;
@@ -223,6 +247,14 @@ PyList_GetItem(PyObject *op, Py_ssize_t i)
     GraalPyVarObject *s = graalpy_list_stub(op);
     if (s != NULL) {
         if (s->ob_size < 0) {
+            /* The storage is managed. Java answers the read and the storage stays managed: a native
+               storage would hold a reference to every item, so each item would stay strongly referenced
+               from the handle table until the list has died and a Java collection has released the
+               storage, one more collection per nesting level (--python.ListGetItemMaterializes). The
+               item returned is borrowed; the list keeps it alive. */
+            if (!GraalPyPrivate_ListGetItemMaterializes()) {
+                return GraalPyPrivate_List_GetItem(op, i);
+            }
             /* Bounds first: an invalid index raises IndexError (Java path) without touching the storage.
                A valid one makes the list's storage a native PyObject* array (as ob_item access does), so
                further reads stay in C. */

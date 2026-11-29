@@ -384,6 +384,9 @@ public final class PythonOptions {
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether the background GC task should be enabled (default) or not.") //
     public static final OptionKey<Boolean> BackgroundGCTask = new OptionKey<>(true);
 
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Print counters of the C API object tracking (handle table, strong/weak transitions, reference-queue drains, forced collections) after each Java collection, to stderr. For diagnosing GC cost.") //
+    public static final OptionKey<Boolean> CApiGCStats = new OptionKey<>(false);
+
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "<time>", help = "Specifies the interval (ms) for the background GC task to monitor the resident set size (RSS)") //
     public static final OptionKey<Integer> BackgroundGCTaskInterval = new OptionKey<>(1000);
 
@@ -427,6 +430,16 @@ public final class PythonOptions {
 
     @EngineOption @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Record a lightweight rolling history of GraalPy raw native memory allocation sites for allocator debugging.", stability = OptionStability.EXPERIMENTAL) //
     public static final OptionKey<Boolean> SampleNativeMemoryAllocSites = new OptionKey<>(false);
+
+    @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether PyList_GetItem from C makes the storage of a list that has a managed storage native, so that later reads stay in C. " +
+                    "A native storage holds a reference to every item, which keeps the items' handle-table entries strong until the list has died and a Java collection has released the storage. " +
+                    "Default: false, such reads are answered by Java and leave the storage managed.") //
+    public static final OptionKey<Boolean> ListGetItemMaterializes = new OptionKey<>(false);
+
+    @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether PyList_SET_ITEM and PyList_SetItem from C make the storage of a list that has a managed storage native and store into it. " +
+                    "A native storage holds a reference to every item, which keeps the items' handle-table entries strong until the list has died and a Java collection has released the storage. " +
+                    "Default: false, Java stores the item into the managed storage.") //
+    public static final OptionKey<Boolean> ListSetItemMaterializes = new OptionKey<>(false);
 
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Set by the launcher to true (false means that GraalPy is being embedded in an application).") //
     public static final OptionKey<Boolean> RunViaLauncher = new OptionKey<>(false);

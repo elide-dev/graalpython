@@ -739,10 +739,14 @@ class TestGCRefCycles(unittest.TestCase):
                                    TestCycleObject *obj = PyObject_New(TestCycleObject, (PyTypeObject *)class);
                                    obj->idx = l;
                                    freed[l] = 0;
+                                   // The stores steal a reference each; keep our own until the
+                                   // result tuple holds the lists.
+                                   Py_INCREF(container0);
+                                   Py_INCREF(container1);
                                    PyList_SET_ITEM(container0, 0, container1);
                                    PyList_SET_ITEM(container0, 1, obj);
                                    PyList_SET_ITEM(container1, 0, container0);
-                                   return Py_BuildValue("(OO)", container0, container1);
+                                   return Py_BuildValue("(NN)", container0, container1);
                                }
 
                                static PyObject* tc_is_freed(PyObject* unused, PyObject* idx) {
@@ -772,8 +776,6 @@ class TestGCRefCycles(unittest.TestCase):
             def assert_is_freed(id): pass
 
         l0, l1 = TestCycle.set_list_item(0)
-        htid_l0 = get_handle_table_id(l0)
-        htid_l1 = get_handle_table_id(l1)
 
         ml0, ml1 = list(), list()
         ml0.append(ml1)
@@ -782,8 +784,8 @@ class TestGCRefCycles(unittest.TestCase):
 
         assert_is_alive(0)
         assert_is_alive(1)
-        assert_is_strong(htid_l0)
-        assert_is_strong(htid_l1)
+        # The lists are filled with PyList_SET_ITEM while their storage is managed, so they hold
+        # their items with Java references and their handle-table entries need not be strong.
         assert l0[0] is l1
         assert l1[0] is l0
         assert ml0[0] is ml1
@@ -793,8 +795,6 @@ class TestGCRefCycles(unittest.TestCase):
         self._trigger_gc()
         assert_is_freed(0)
         assert_is_freed(1)
-        assert_is_strong(htid_l0)
-        assert_is_strong(htid_l1)
 
     def test_module_globals(self):
         self._trigger_gc()

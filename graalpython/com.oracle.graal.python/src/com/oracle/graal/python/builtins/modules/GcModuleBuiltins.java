@@ -45,6 +45,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodes.CheckPrimitiveFunctionResultNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
@@ -201,6 +202,10 @@ public final class GcModuleBuiltins extends PythonBuiltins {
             long freeMemory = runtime.freeMemory();
             try {
                 PythonUtils.forceFullGC();
+                if (CApiGCStats.isEnabled()) {
+                    CApiGCStats.forcedPython();
+                    CApiGCStats.report(PythonContext.get(inliningTarget).handleContext, "gc.collect");
+                }
                 try {
                     Thread.sleep(15);
                 } catch (InterruptedException e) {

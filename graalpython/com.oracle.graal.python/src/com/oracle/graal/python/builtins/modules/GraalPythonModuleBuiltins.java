@@ -1308,6 +1308,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 return -1;
             }
             if (object instanceof PythonObject pythonObject) {
+                if (!pythonObject.isNative()) {
+                    // no stub (any more)
+                    return -1;
+                }
                 long untagged = HandlePointerConverter.pointerToStub(pythonObject.getNativePointer());
                 return CStructAccess.readIntField(untagged, CFields.GraalPyObject__handle_table_index);
             }

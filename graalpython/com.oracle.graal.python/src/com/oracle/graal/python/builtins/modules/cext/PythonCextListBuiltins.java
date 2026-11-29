@@ -68,7 +68,9 @@ import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.EnsurePythonObjectNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodes.ToNativeBorrowedNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.PySequenceArrayWrapper;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
@@ -82,6 +84,7 @@ import com.oracle.graal.python.builtins.objects.list.ListBuiltins.ListExtendNode
 import com.oracle.graal.python.builtins.objects.list.ListBuiltins.ListInsertNode;
 import com.oracle.graal.python.builtins.objects.list.ListBuiltins.ListSortNode;
 import com.oracle.graal.python.builtins.objects.list.PList;
+import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.lib.PySliceNew;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
@@ -129,39 +132,65 @@ public final class PythonCextListBuiltins {
         }
     }
 
-    /** Java fallback of the C {@code PyList_GetItem} (lists whose stub is not mirrored, errors). */
+    /**
+     * Java fallback of the C {@code PyList_GetItem} (lists whose stub is not mirrored, errors). Returns
+     * a borrowed pointer, i.e. one that stays valid only as long as the list holds the item.
+     * Converting the item to a pointer may drain the reference queue, which runs native destructors
+     * that can change the list. So the slot is read again after the conversion, and the pointer is
+     * only returned if the slot still holds the same object; nothing between that check and the
+     * return can drain the queue. (A static method, not a node, so that nothing runs after it
+     * returns: the node path ends with {@code CApiTransitions.maybeGCALot}.)
+     */
     @CApiBuiltin(ret = PyObject, args = {PyObject, Py_ssize_t}, call = Ignored, retConversion = ToNativeBorrowedNode.class, argConversions = {NativeToPythonNode.class, long.class})
-    abstract static class GraalPyPrivate_List_GetItem extends CApiBinaryBuiltinNode {
-
-        @Specialization
-        static Object doPList(PList list, long key,
-                        @Bind Node inliningTarget,
-                        @Bind PythonContext context,
-                        @Cached EnsurePythonObjectNode ensureNode,
-                        @Cached ListGeneralizationNode generalizationNode,
-                        @Cached SetItemScalarNode setItemNode,
-                        @Cached GetItemScalarNode getItemNode,
-                        @Cached PRaiseNode raiseNode) {
+    static long GraalPyPrivate_List_GetItem(long opPtr, long key) {
+        Object op = NativeToPythonInternalNode.executeUncached(opPtr, false);
+        if (!(op instanceof PList list)) {
+            throw raiseNotAList(op);
+        }
+        while (true) {
             SequenceStorage sequenceStorage = list.getSequenceStorage();
             // we must do a bounds-check but we must not normalize the index
             if (key < 0 || key >= sequenceStorage.length()) {
-                throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.LIST_INDEX_OUT_OF_RANGE);
+                throw PRaiseNode.raiseStatic(null, IndexError, ErrorMessages.LIST_INDEX_OUT_OF_RANGE);
             }
-            Object result = getItemNode.execute(inliningTarget, sequenceStorage, (int) key);
-            Object promotedValue = ensureNode.execute(context, result, false);
-            if (promotedValue != result) {
-                sequenceStorage = generalizationNode.execute(inliningTarget, sequenceStorage, promotedValue);
+            Object item = GetItemScalarNode.executeUncached(sequenceStorage, (int) key);
+            // as ToNativeBorrowedNode, e.g. a Java boolean becomes an immortal object
+            Object promotedValue = EnsurePythonObjectNode.executeUncached(PythonContext.get(null), item, false);
+            if (promotedValue != item) {
+                // keep the promoted object alive: the list holds it from now on
+                sequenceStorage = ListGeneralizationNode.executeUncached(sequenceStorage, promotedValue);
                 list.setSequenceStorage(sequenceStorage);
-                setItemNode.execute(inliningTarget, sequenceStorage, (int) key, promotedValue);
-                return promotedValue;
+                SetItemScalarNode.executeUncached(sequenceStorage, (int) key, promotedValue);
+                item = promotedValue;
             }
-            return result;
+            long pointer = PythonToNativeInternalNode.executeUncached(item, false);
+            if (!(item instanceof com.oracle.graal.python.builtins.objects.PythonAbstractObject)) {
+                // a tagged int or float: no memory that the list keeps alive
+                return pointer;
+            }
+            SequenceStorage current = list.getSequenceStorage();
+            if (key < current.length() && GetItemScalarNode.executeUncached(current, (int) key) == item) {
+                if (item instanceof PythonObject pythonObject && pythonObject.ref == null && pythonObject.isNative()) {
+                    // C borrows the item from the list, which holds it with a Java reference only.
+                    // Last, because a destructor run by the conversion may have created the stub.
+                    CApiTransitions.retainStubForBorrowedReference(pythonObject);
+                }
+                return pointer;
+            }
+            // a destructor run by the conversion changed the slot: read it again
         }
+    }
 
-        @Fallback
-        Object fallback(Object list, @SuppressWarnings("unused") Object pos) {
-            throw raiseFallback(list, PythonBuiltinClassType.PList);
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private static com.oracle.graal.python.runtime.exception.PException raiseNotAList(Object obj) {
+        // as CApiBuiltinNode.raiseFallback
+        if (obj == PNone.NO_VALUE) {
+            throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.BAD_ARG_TO_INTERNAL_FUNC_S, "GraalPyPrivate_List_GetItem");
         }
+        if (com.oracle.graal.python.nodes.classes.IsSubtypeNode.getUncached().execute(com.oracle.graal.python.nodes.object.GetClassNode.executeUncached(obj), PythonBuiltinClassType.PList)) {
+            throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.NotImplementedError, ErrorMessages.NATIVE_S_SUBTYPES_NOT_IMPLEMENTED, PythonBuiltinClassType.PList.getName());
+        }
+        throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.EXPECTED_S_NOT_P, PythonBuiltinClassType.PList.getName(), obj);
     }
 
     private static final CApiTiming TIMING_PYLIST_GETITEMREF = CApiTiming.create(false, "PyList_GetItemRef");
@@ -380,6 +409,46 @@ public final class PythonCextListBuiltins {
         }
     }
 
+    /**
+     * {@code PyList_SET_ITEM} and {@code PyList_SetItem} of a list whose storage is managed: stores
+     * the item in the managed storage and takes over the reference that C passes (both functions
+     * steal it). The storage stays managed, so the list holds the item with a Java reference and the
+     * item dies together with the list. Making the storage native instead would give the native array
+     * a reference to every item, and each item would stay strongly referenced from the handle table
+     * until the list has died and a Java collection has released the storage.
+     *
+     * A previous item was held by the managed storage with a Java reference, not a native one. In
+     * CPython, PyList_SET_ITEM leaves the list's reference to the previous item with the caller,
+     * which commonly decrefs it ({@code old = PyList_GET_ITEM(l, i); PyList_SET_ITEM(l, i, v);
+     * Py_DECREF(old)}), so for {@code giveOldToCaller != 0} the caller receives a new native
+     * reference to the previous item. PyList_SetItem releases the previous item itself and passes 0.
+     */
+    @CApiBuiltin(ret = Int, args = {PyObject, Py_ssize_t, PyObject, Int}, call = Ignored, retConversion = int.class, argConversions = {long.class, long.class, long.class, int.class})
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static int GraalPyPrivate_List_SetItemSteal(long opPtr, long index, long itemPtr, int giveOldToCaller) {
+        Object item = NativeToPythonInternalNode.executeUncached(itemPtr, true);
+        Object op = NativeToPythonInternalNode.executeUncached(opPtr, false);
+        if (!(op instanceof PList list)) {
+            throw PythonCextBuiltins.badInternalCall("PyList_SetItem", "op");
+        }
+        SequenceStorage storage = list.getSequenceStorage();
+        if (index < 0 || index >= storage.length()) {
+            throw PRaiseNode.raiseStatic(null, IndexError, ErrorMessages.LIST_ASSIGMENT_INDEX_OUT_OF_RANGE);
+        }
+        Object old = giveOldToCaller != 0 ? com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, (int) index) : null;
+        SequenceStorage generalized = ListGeneralizationNode.executeUncached(storage, item);
+        if (generalized != storage) {
+            list.setSequenceStorage(generalized);
+        }
+        SetItemScalarNode.executeUncached(generalized, (int) index, item);
+        // Only after the store: creating the reference can release native objects, whose destructors
+        // may change the list.
+        if (old != PNone.NO_VALUE && old != null) {
+            PythonToNativeInternalNode.executeNewRefUncached(old);
+        }
+        return 0;
+    }
+
     /** C registers its list.clear ml_meth once at C API initialization. */
     @CApiBuiltin(ret = Int, args = {Pointer}, call = Ignored, retConversion = int.class, argConversions = {long.class})
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
@@ -413,6 +482,7 @@ public final class PythonCextListBuiltins {
                         @Cached PySequenceArrayWrapper.ToNativeStorageNode toNativeStorageNode) {
             SequenceStorage sequenceStorage = self.getSequenceStorage();
             if (sequenceStorage instanceof ObjectSequenceStorage objectStorage) {
+                CApiGCStats.listTraverseConversion();
                 sequenceStorage = toNativeStorageNode.execute(inliningTarget, objectStorage, false);
                 self.setSequenceStorage(sequenceStorage);
             }

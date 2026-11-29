@@ -40,8 +40,12 @@
 import gc
 import unittest
 import sys
+try:
+    import __graalpython__
+except ImportError:
+    __graalpython__ = None
 
-from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare
+from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare, GRAALPYTHON
 
 
 def _reference_new_list(args):
@@ -146,6 +150,155 @@ class DummyListSubclass(list):
 
 
 class TestPyList(CPyExtTestCase):
+
+    @unittest.skipUnless(GRAALPYTHON and hasattr(__graalpython__, "get_handle_table_id"), "inspects GraalPy's native object stubs")
+    def test_borrowed_item_survives_release_of_last_owned_reference(self):
+        # An object that C has owned since its stub was created is also an item of a list with a
+        # managed storage. C borrows it with PyList_GetItem, then a nested C function returns the
+        # last owned reference to Java, whose result is discarded. The borrowed pointer must still
+        # point to the object's stub (the list holds the object): the stub must not be released.
+        module = compile_module_from_string(
+            """
+            #define PY_SSIZE_T_CLEAN
+            #include <Python.h>
+
+            static PyObject* held = NULL;
+
+            static PyObject* give(PyObject* self, PyObject* unused) {
+                // returns the last owned reference
+                PyObject* result = held;
+                held = NULL;
+                return result;
+            }
+
+            static PyObject* borrow_then_release(PyObject* self, PyObject* args) {
+                PyObject* lst;
+                PyObject* call_give;
+                if (!PyArg_ParseTuple(args, "OO", &lst, &call_give)) {
+                    return NULL;
+                }
+                held = PyDict_New();
+                if (held == NULL || PyList_Append(lst, held) < 0) {
+                    return NULL;
+                }
+                PyObject* b = PyList_GetItem(lst, 0);
+                if (b == NULL) {
+                    return NULL;
+                }
+                PyObject* r = PyObject_CallNoArgs(call_give);
+                if (r == NULL) {
+                    return NULL;
+                }
+                Py_DECREF(r);
+                PyObject* b2 = PyList_GetItem(lst, 0);
+                if (b2 == NULL) {
+                    return NULL;
+                }
+                return PyBool_FromLong(b2 == b);
+            }
+
+            static PyMethodDef methods[] = {
+                {"give", (PyCFunction) give, METH_NOARGS, NULL},
+                {"borrow_then_release", (PyCFunction) borrow_then_release, METH_VARARGS, NULL},
+                {NULL, NULL, 0, NULL}
+            };
+
+            static struct PyModuleDef module = {
+                PyModuleDef_HEAD_INIT, "test_list_borrowed_item", NULL, -1, methods
+            };
+
+            PyMODINIT_FUNC PyInit_test_list_borrowed_item(void) {
+                return PyModule_Create(&module);
+            }
+            """,
+            "test_list_borrowed_item",
+        )
+
+        for _ in range(3):
+            lst = []
+            ids = []
+
+            def call_give():
+                # the handle id of the live list item, before and after the last owned reference
+                # is returned (the result is dropped, so nothing gives the object a new stub here)
+                ids.append(__graalpython__.get_handle_table_id(lst[0]))
+                module.give()
+                ids.append(__graalpython__.get_handle_table_id(lst[0]))
+
+            same = module.borrow_then_release(lst, call_give)
+            before, after = ids
+            assert before > 0, ids
+            assert after == before, ids
+            assert same, "PyList_GetItem returned a different pointer for the same item"
+            assert lst == [{}], lst
+
+    def test_setitem_deallocates_replaced_native_object(self):
+        # A native object that only the list owns is deallocated when PyList_SetItem replaces it.
+        module = compile_module_from_string(
+            """
+            #define PY_SSIZE_T_CLEAN
+            #include <Python.h>
+
+            static int freed = 0;
+
+            typedef struct {
+                PyObject_HEAD
+            } NativeItemObject;
+
+            static void native_item_dealloc(PyObject* self) {
+                freed = 1;
+                Py_TYPE(self)->tp_free(self);
+            }
+
+            static PyTypeObject NativeItemType = {
+                PyVarObject_HEAD_INIT(NULL, 0)
+                .tp_name = "test_list_native_item.NativeItem",
+                .tp_basicsize = sizeof(NativeItemObject),
+                .tp_flags = Py_TPFLAGS_DEFAULT,
+                .tp_dealloc = native_item_dealloc,
+            };
+
+            static PyObject* replace_native_item(PyObject* self, PyObject* unused) {
+                freed = 0;
+                PyObject* l = PyList_New(1);
+                if (l == NULL) {
+                    return NULL;
+                }
+                PyObject* item = PyType_GenericAlloc(&NativeItemType, 0);
+                if (item == NULL) {
+                    Py_DECREF(l);
+                    return NULL;
+                }
+                PyList_SET_ITEM(l, 0, item);
+                if (PyList_SetItem(l, 0, Py_NewRef(Py_None)) < 0) {
+                    Py_DECREF(l);
+                    return NULL;
+                }
+                int freed_by_setitem = freed;
+                Py_DECREF(l);
+                return PyBool_FromLong(freed_by_setitem);
+            }
+
+            static PyMethodDef methods[] = {
+                {"replace_native_item", (PyCFunction) replace_native_item, METH_NOARGS, NULL},
+                {NULL, NULL, 0, NULL}
+            };
+
+            static struct PyModuleDef module = {
+                PyModuleDef_HEAD_INIT, "test_list_native_item", NULL, -1, methods
+            };
+
+            PyMODINIT_FUNC PyInit_test_list_native_item(void) {
+                if (PyType_Ready(&NativeItemType) < 0) {
+                    return NULL;
+                }
+                return PyModule_Create(&module);
+            }
+            """,
+            "test_list_native_item",
+        )
+        for _ in range(3):
+            assert module.replace_native_item() is True
 
     def test_clear_native_storage_gc(self):
         module = compile_module_from_string(
@@ -315,16 +468,18 @@ class TestPyList(CPyExtTestCase):
             Py_INCREF(newitem);
             PyList_SET_ITEM(op, idx, newitem);
             int refcnt1 = Py_REFCNT(newitem);
+            Py_INCREF(Py_None);
             PyList_SET_ITEM(op, idx, Py_None);
             int refcnt2 = Py_REFCNT(newitem);
+            // Important! PyList_SET_ITEM does not decref the element that
+            // was previously at idx, but PyList_SetItem does. Let's make
+            // sure that semantic difference is observed. (GraalPy moves a
+            // reference stored into a managed list storage to Java and
+            // hands it back to the caller when SET_ITEM overwrites it, so
+            // the count may also go up.)
             PyList_SET_ITEM(op, idx, newitem);
-            int refcnt3 = Py_REFCNT(newitem);
-            // Important! PyList_SET_ITEM does not change the refcnts,
-            // but PyList_SetItem decrefs the element that was
-            // previously at idx. Let's make sure that semantic
-            // difference is observed
-            if (refcnt1 != refcnt2 || refcnt2 != refcnt3) {
-                return Py_BuildValue("iii", refcnt1, refcnt2, refcnt3);
+            if (refcnt2 < refcnt1) {
+                return Py_BuildValue("ii", refcnt1, refcnt2);
             } else {
                 return op;
             }
