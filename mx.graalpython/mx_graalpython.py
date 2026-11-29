@@ -527,6 +527,13 @@ def libpythonvm_build_args():
         # MAP_JIT memory is mapped next to the (ASLR-slid) dylibs.
         build_args += ['-H:-RandomizeRuntimeCodeCache']
 
+    if not graalos and not _is_overridden_native_image_arg("-R:MaxNewSize"):
+        # The serial collector starts with a 128 MB heap and a young generation of about 48 MB, and is
+        # allowed to grow the young generation to 10% of physical memory. Every page of the young
+        # generation is touched before the first collection and stays resident, so a small program
+        # keeps tens of MB of garbage. A 16 MB young generation bounds that; --vm.Xmn overrides it.
+        build_args += ['-R:MaxNewSize=16777216']
+
     profile = None
     require_profile = get_boolean_env("GRAALPY_REQUIRE_PGO_PROFILE")
     if (
