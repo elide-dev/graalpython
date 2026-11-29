@@ -133,6 +133,23 @@ PyTypeObject PyList_Type = {
 
 static inline GraalPyVarObject *graalpy_list_stub(PyObject *op);
 
+/* A store into the native array of a list from PyList_New: count the filled slots, and when all are
+   filled, let Java adopt the items into a managed storage in one call (CApiTransitions.adoptCBuiltList)
+   instead of waiting until Java takes the list or C releases it. */
+static inline void
+graalpy_list_count_fill(PyObject *op, GraalPyVarObject *s, PyObject *old, PyObject *value)
+{
+    int32_t f = s->ob_base.graalpy_flags;
+    if ((f & (GRAALPY_STUB_BUILT_BY_C | GRAALPY_STUB_ITEMS_EXPOSED)) != GRAALPY_STUB_BUILT_BY_C || (old == NULL) == (value == NULL)) {
+        return;
+    }
+    f += value != NULL ? GRAALPY_STUB_FILL_UNIT : -GRAALPY_STUB_FILL_UNIT;
+    s->ob_base.graalpy_flags = f;
+    if (value != NULL && (Py_ssize_t) (f >> GRAALPY_STUB_FILL_SHIFT) == s->ob_size) {
+        GraalPyPrivate_List_Adopt(op);
+    }
+}
+
 /* A list stub with ob_item == NULL has a managed (or empty) storage. Java stores into it and takes over
    the stolen reference, so that the storage stays managed (see GraalPyPrivate_List_SetItemSteal). */
 static inline int
@@ -146,7 +163,9 @@ void GraalPyList_SET_ITEM(PyObject* op, Py_ssize_t index, PyObject* value) {
     GraalPyVarObject *s = graalpy_list_stub(op);
     if (s != NULL && s->ob_item != NULL) {
         /* native storage, e.g. of a list that C created with PyList_New and fills */
+        PyObject *old = s->ob_item[index];
         s->ob_item[index] = value;
+        graalpy_list_count_fill(op, s, old, value);
         return;
     }
     if (graalpy_list_store_in_java(op)) {
@@ -194,7 +213,10 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
     GraalPyVarObject *s = graalpy_list_stub(op);
     if (s != NULL && s->ob_item != NULL) {
         p = s->ob_item + i;
-        Py_XSETREF(*p, newitem);
+        PyObject *old = *p;
+        *p = newitem;
+        graalpy_list_count_fill(op, s, old, newitem);
+        Py_XDECREF(old);
         return 0;
     }
     if (graalpy_list_store_in_java(op)) {

@@ -142,6 +142,9 @@ public final class PythonCextListBuiltins {
                                     (int) size, true);
                     storage.setBuiltByC(true);
                     result = PFactory.createList(language, storage);
+                    long pointer = PythonToNativeInternalNode.executeNewRefUncached(result);
+                    com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.markCBuiltListStub(pointer);
+                    return pointer;
                 } else {
                     Object[] a = new Object[(int) size];
                     Arrays.fill(a, PNone.NO_VALUE);
@@ -447,6 +450,18 @@ public final class PythonCextListBuiltins {
             list.setSequenceStorage(generalized);
         }
         SetItemScalarNode.executeUncached(generalized, (int) index, item);
+        return 0;
+    }
+
+    /**
+     * C filled every slot of a list from {@code PyList_New} (counted in the stub, see
+     * {@code graalpy_list_count_fill} in listobject.c). Resolving the list adopts its items
+     * ({@code CApiTransitions.adoptCBuiltList}).
+     */
+    @CApiBuiltin(ret = Int, args = {PyObject}, call = Ignored, retConversion = int.class, argConversions = {long.class})
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static int GraalPyPrivate_List_Adopt(long opPtr) {
+        NativeToPythonInternalNode.executeUncached(opPtr, false);
         return 0;
     }
 

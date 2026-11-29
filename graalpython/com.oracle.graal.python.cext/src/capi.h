@@ -139,6 +139,11 @@ typedef struct {
 } GraalPyObject;
 
 #define GRAALPY_STUB_ITEMS_EXPOSED 1
+/* The list comes from PyList_New and its native array is filled by C; the bits from
+   GRAALPY_STUB_FILL_SHIFT count the filled slots (see listobject.c: graalpy_list_count_fill). */
+#define GRAALPY_STUB_BUILT_BY_C 2
+#define GRAALPY_STUB_FILL_SHIFT 2
+#define GRAALPY_STUB_FILL_UNIT (1 << GRAALPY_STUB_FILL_SHIFT)
 
 typedef struct {
     GraalPyObject ob_base;

@@ -719,16 +719,43 @@ public abstract class CApiTransitions {
      * {@code PyList_SET_ITEM}: its native array owns a reference to every item, which would keep each
      * item strongly referenced from the handle table until the list has died, a Java collection has
      * found that and the reference queue has released the array (one more collection per nesting
-     * level). If every slot is filled, C never took the array itself ({@code PySequence_Fast_ITEMS})
-     * and the cycle GC is not running, the items' references move to a managed storage, so that the
-     * list holds its items with Java references. Nested lists that C built the same way are adopted
-     * as their pointers are converted. Otherwise the list keeps its native storage and is tried
-     * again the next time.
+     * level). When every slot is filled, and unless C took the array itself
+     * ({@code PySequence_Fast_ITEMS}) or the cycle GC is running, the items' references move to a
+     * managed storage, so that the list holds its items with Java references. This is tried when
+     * Java resolves the list pointer, when C drops its last reference to the list, and when C fills
+     * the last slot (C counts the filled slots in the stub and calls
+     * {@code GraalPyPrivate_List_Adopt}). Nested lists that C built the same way are adopted as
+     * their pointers are converted. A list that never becomes full keeps its native storage.
      */
+    /**
+     * C dropped its last reference to {@code object}: if it is a list that C built and Java never
+     * took, adopt its items now, so that they die together with the list.
+     */
+    static void adoptIfCBuiltList(PythonObject object) {
+        if (object instanceof PList list && list.getSequenceStorage() instanceof NativeObjectSequenceStorage ns && ns.isBuiltByC()) {
+            adoptCBuiltList(PythonContext.get(null), list, ns);
+        }
+    }
+
+    /** Offset of {@code GraalPyObject.graalpy_flags} (capi.h), in the padding after the handle-table index. */
+    static long stubFlagsAddress(long stub) {
+        return CStructAccess.getFieldPtr(stub, CFields.GraalPyObject__handle_table_index) + Integer.BYTES;
+    }
+
+    /** {@code GRAALPY_STUB_BUILT_BY_C} in capi.h. */
+    static final int STUB_BUILT_BY_C = 2;
+
+    /** Marks the stub of a list from {@code PyList_New}, so that C counts the slots it fills. */
+    public static void markCBuiltListStub(long taggedPointer) {
+        long flags = stubFlagsAddress(HandlePointerConverter.pointerToStub(taggedPointer));
+        NativeMemory.writeInt(flags, NativeMemory.readInt(flags) | STUB_BUILT_BY_C);
+    }
+
     @TruffleBoundary
     static void adoptCBuiltList(PythonContext context, PList list, NativeObjectSequenceStorage storage) {
         long stub = HandlePointerConverter.pointerToStub(list.getNativePointer());
-        int flags = NativeMemory.readInt(CStructAccess.getFieldPtr(stub, CFields.GraalPyObject__handle_table_index) + Integer.BYTES);
+        long flagsAddress = stubFlagsAddress(stub);
+        int flags = NativeMemory.readInt(flagsAddress);
         if ((flags & 1) != 0 || !storage.hasReference()) {
             // C holds the array (GRAALPY_STUB_ITEMS_EXPOSED in capi.h)
             storage.setBuiltByC(false);
@@ -741,10 +768,13 @@ public abstract class CApiTransitions {
         long ptr = storage.getPtr();
         for (int i = 0; i < n; i++) {
             if (NativeMemory.readLongArrayElement(ptr, i) == NULLPTR) {
+                // still being filled: C calls GraalPyPrivate_List_Adopt when the last slot is filled
                 return;
             }
         }
         storage.setBuiltByC(false);
+        // C stops counting filled slots (the stub no longer mirrors a native array anyway)
+        NativeMemory.writeInt(flagsAddress, flags & ~STUB_BUILT_BY_C);
         Object[] items = new Object[n];
         for (int i = 0; i < n; i++) {
             items[i] = NativeToPythonInternalNode.executeUncached(NativeMemory.readLongArrayElement(ptr, i), true);
@@ -3078,7 +3108,9 @@ public abstract class CApiTransitions {
                 if (!keepInGcList && pythonObjectReference.gc) {
                     gcListRemoveNode.executeOp(inliningTarget, taggedPointer);
                 }
+                PythonObject referent = pythonObjectReference.strongReference;
                 pythonObjectReference.setStrongReference(null);
+                adoptIfCBuiltList(referent);
             }
         }
 
@@ -3139,6 +3171,7 @@ public abstract class CApiTransitions {
                 if (!keepInGcList && gc) {
                     gcListRemoveNode.executeOp(inliningTarget, pythonObject.getNativePointer());
                 }
+                adoptIfCBuiltList(pythonObject);
             }
         }
 
