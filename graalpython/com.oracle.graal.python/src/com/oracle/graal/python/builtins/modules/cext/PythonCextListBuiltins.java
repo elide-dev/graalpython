@@ -381,6 +381,46 @@ public final class PythonCextListBuiltins {
         }
     }
 
+    /**
+     * {@code PyList_SET_ITEM} and {@code PyList_SetItem} of a list whose storage is managed: stores
+     * the item in the managed storage and takes over the reference that C passes (both functions
+     * steal it). The storage stays managed, so the list holds the item with a Java reference and the
+     * item dies together with the list. Making the storage native instead would give the native array
+     * a reference to every item, and each item would stay strongly referenced from the handle table
+     * until the list has died and a Java collection has released the storage.
+     *
+     * A previous item was held by the managed storage with a Java reference, not a native one. In
+     * CPython, PyList_SET_ITEM leaves the list's reference to the previous item with the caller,
+     * which commonly decrefs it ({@code old = PyList_GET_ITEM(l, i); PyList_SET_ITEM(l, i, v);
+     * Py_DECREF(old)}), so for {@code giveOldToCaller != 0} the caller receives a new native
+     * reference to the previous item. PyList_SetItem releases the previous item itself and passes 0.
+     */
+    @CApiBuiltin(ret = Int, args = {PyObject, Py_ssize_t, PyObject, Int}, call = Ignored, retConversion = int.class, argConversions = {long.class, long.class, long.class, int.class})
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static int GraalPyPrivate_List_SetItemSteal(long opPtr, long index, long itemPtr, int giveOldToCaller) {
+        Object item = NativeToPythonInternalNode.executeUncached(itemPtr, true);
+        Object op = NativeToPythonInternalNode.executeUncached(opPtr, false);
+        if (!(op instanceof PList list)) {
+            throw PythonCextBuiltins.badInternalCall("PyList_SetItem", "op");
+        }
+        SequenceStorage storage = list.getSequenceStorage();
+        if (index < 0 || index >= storage.length()) {
+            throw PRaiseNode.raiseStatic(null, IndexError, ErrorMessages.LIST_ASSIGMENT_INDEX_OUT_OF_RANGE);
+        }
+        if (giveOldToCaller != 0) {
+            Object old = com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, (int) index);
+            if (old != PNone.NO_VALUE && old != null) {
+                PythonToNativeInternalNode.executeNewRefUncached(old);
+            }
+        }
+        SequenceStorage generalized = ListGeneralizationNode.executeUncached(storage, item);
+        if (generalized != storage) {
+            list.setSequenceStorage(generalized);
+        }
+        SetItemScalarNode.executeUncached(generalized, (int) index, item);
+        return 0;
+    }
+
     /** C registers its list.clear ml_meth once at C API initialization. */
     @CApiBuiltin(ret = Int, args = {Pointer}, call = Ignored, retConversion = int.class, argConversions = {long.class})
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary

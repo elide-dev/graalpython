@@ -436,6 +436,11 @@ public final class PythonOptions {
                     "Default: false, such reads are answered by Java and leave the storage managed.") //
     public static final OptionKey<Boolean> ListGetItemMaterializes = new OptionKey<>(false);
 
+    @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether PyList_SET_ITEM and PyList_SetItem from C make the storage of a list that has a managed storage native and store into it. " +
+                    "A native storage holds a reference to every item, which keeps the items' handle-table entries strong until the list has died and a Java collection has released the storage. " +
+                    "Default: false, Java stores the item into the managed storage.") //
+    public static final OptionKey<Boolean> ListSetItemMaterializes = new OptionKey<>(false);
+
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Set by the launcher to true (false means that GraalPy is being embedded in an application).") //
     public static final OptionKey<Boolean> RunViaLauncher = new OptionKey<>(false);
 

@@ -278,6 +278,9 @@ static MUST_INLINE int GraalPyPrivate_SampleNativeMemoryAllocSites() {
 static MUST_INLINE int GraalPyPrivate_ListGetItemMaterializes() {
     return Py_Truffle_Options & GRAALPY_LIST_GETITEM_MATERIALIZES;
 }
+static MUST_INLINE int GraalPyPrivate_ListSetItemMaterializes() {
+    return Py_Truffle_Options & GRAALPY_LIST_SETITEM_MATERIALIZES;
+}
 
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)

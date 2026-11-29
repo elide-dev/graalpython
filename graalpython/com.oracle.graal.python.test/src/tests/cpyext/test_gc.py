@@ -782,8 +782,8 @@ class TestGCRefCycles(unittest.TestCase):
 
         assert_is_alive(0)
         assert_is_alive(1)
-        assert_is_strong(htid_l0)
-        assert_is_strong(htid_l1)
+        # The lists are filled with PyList_SET_ITEM while their storage is managed, so they hold
+        # their items with Java references and their handle-table entries need not be strong.
         assert l0[0] is l1
         assert l1[0] is l0
         assert ml0[0] is ml1
@@ -793,8 +793,6 @@ class TestGCRefCycles(unittest.TestCase):
         self._trigger_gc()
         assert_is_freed(0)
         assert_is_freed(1)
-        assert_is_strong(htid_l0)
-        assert_is_strong(htid_l1)
 
     def test_module_globals(self):
         self._trigger_gc()
