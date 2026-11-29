@@ -368,8 +368,11 @@ def ident_of(uri):
 
 def implementation(python):
     """-> sys.implementation.name of an interpreter"""
-    out = subprocess.run([python, "-c", "import sys; print(sys.implementation.name)"], capture_output=True,
-                         text=True, timeout=300)
+    try:
+        out = subprocess.run([python, "-c", "import sys; print(sys.implementation.name)"], capture_output=True,
+                             text=True, errors="replace", timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "unknown (%s)" % e
     return out.stdout.strip() if out.returncode == 0 else "exit %d: %s" % (out.returncode, out.stderr[-500:])
 
 
@@ -496,10 +499,10 @@ def main():
             ", informational" if bench["id"] in INFORMATIONAL else ""), flush=True)
     if args.output:
         os.makedirs(args.output, exist_ok=True)
+        # Checked above when reporting; a local run records what its rows ran on.
+        interpreter = args.interpreter if folder else "+".join(sorted({implementation(p) for p in used}))
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
-            result = {"measured": summary, "memory": memory, "failed": failed,
-                      # Checked above when reporting; a local run records what its rows ran on.
-                      "interpreter": args.interpreter if folder else "+".join(sorted({implementation(p) for p in used})),
+            result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": interpreter,
                       "skipped": skipped, "informational": informational}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
