@@ -443,12 +443,11 @@ def main():
         parser.error("--no-suite-options changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
     # So that CPython's times never end up in GraalPy's history on CodSpeed, or the other way round.
     # Only when reporting: a local run on another interpreter needs no --interpreter.
-    for python in sorted({pythons.get(b["suite"], args.python) for b in selected if b["id"] not in skip}) if folder else []:
+    used = sorted({pythons.get(b["suite"], args.python) for b in selected if b["id"] not in skip})
+    for python in used if folder else []:
         name = implementation(python)
         if name != args.interpreter:
             parser.error("--interpreter %s, but %s is %s" % (args.interpreter, python, name))
-    # For the summary: checked above when reporting; a local run records what --python is.
-    interpreter = args.interpreter if folder else implementation(args.python)
     if args.log_dir:
         os.makedirs(args.log_dir, exist_ok=True)
     if args.label:
@@ -498,7 +497,9 @@ def main():
     if args.output:
         os.makedirs(args.output, exist_ok=True)
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
-            result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": interpreter,
+            result = {"measured": summary, "memory": memory, "failed": failed,
+                      # Checked above when reporting; a local run records what its rows ran on.
+                      "interpreter": args.interpreter if folder else "+".join(sorted({implementation(p) for p in used})),
                       "skipped": skipped, "informational": informational}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
