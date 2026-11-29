@@ -739,10 +739,14 @@ class TestGCRefCycles(unittest.TestCase):
                                    TestCycleObject *obj = PyObject_New(TestCycleObject, (PyTypeObject *)class);
                                    obj->idx = l;
                                    freed[l] = 0;
+                                   // The stores steal a reference each; keep our own until the
+                                   // result tuple holds the lists.
+                                   Py_INCREF(container0);
+                                   Py_INCREF(container1);
                                    PyList_SET_ITEM(container0, 0, container1);
                                    PyList_SET_ITEM(container0, 1, obj);
                                    PyList_SET_ITEM(container1, 0, container0);
-                                   return Py_BuildValue("(OO)", container0, container1);
+                                   return Py_BuildValue("(NN)", container0, container1);
                                }
 
                                static PyObject* tc_is_freed(PyObject* unused, PyObject* idx) {
@@ -772,8 +776,6 @@ class TestGCRefCycles(unittest.TestCase):
             def assert_is_freed(id): pass
 
         l0, l1 = TestCycle.set_list_item(0)
-        htid_l0 = get_handle_table_id(l0)
-        htid_l1 = get_handle_table_id(l1)
 
         ml0, ml1 = list(), list()
         ml0.append(ml1)

@@ -407,17 +407,17 @@ public final class PythonCextListBuiltins {
         if (index < 0 || index >= storage.length()) {
             throw PRaiseNode.raiseStatic(null, IndexError, ErrorMessages.LIST_ASSIGMENT_INDEX_OUT_OF_RANGE);
         }
-        if (giveOldToCaller != 0) {
-            Object old = com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, (int) index);
-            if (old != PNone.NO_VALUE && old != null) {
-                PythonToNativeInternalNode.executeNewRefUncached(old);
-            }
-        }
+        Object old = giveOldToCaller != 0 ? com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, (int) index) : null;
         SequenceStorage generalized = ListGeneralizationNode.executeUncached(storage, item);
         if (generalized != storage) {
             list.setSequenceStorage(generalized);
         }
         SetItemScalarNode.executeUncached(generalized, (int) index, item);
+        // Only after the store: creating the reference can release native objects, whose destructors
+        // may change the list.
+        if (old != PNone.NO_VALUE && old != null) {
+            PythonToNativeInternalNode.executeNewRefUncached(old);
+        }
         return 0;
     }
 
