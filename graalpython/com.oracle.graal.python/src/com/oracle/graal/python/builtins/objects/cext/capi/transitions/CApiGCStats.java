@@ -122,8 +122,31 @@ public final class CApiGCStats {
         countUpcalls = value;
     }
 
+    private static final String[] upcallStack = new String[64];
+    private static int upcallDepth;
+    /** Wrappers created for native objects, by "type <- upcall in progress": {count}. */
+    private static final HashMap<String, long[]> wrapperOrigins = new HashMap<>();
+
+    @TruffleBoundary
+    public static void upcallExit() {
+        if (upcallDepth > 0) {
+            upcallDepth--;
+        }
+    }
+
+    /** A Java wrapper is created for the native object at {@code pointer}. */
+    @TruffleBoundary
+    static void wrapperCreated(long pointer) {
+        String upcall = upcallDepth == 0 ? "<no upcall>" : upcallDepth > upcallStack.length ? "<deep>" : upcallStack[upcallDepth - 1];
+        wrapperOrigins.computeIfAbsent(typeName(pointer) + "<-" + upcall, k -> new long[1])[0]++;
+    }
+
     @TruffleBoundary
     public static void upcall(int id, String name) {
+        if (upcallDepth < upcallStack.length) {
+            upcallStack[upcallDepth] = name;
+        }
+        upcallDepth++;
         if (id >= upcallCounts.length) {
             int n = Math.max(id + 1, upcallCounts.length * 2);
             upcallCounts = java.util.Arrays.copyOf(upcallCounts, n);
@@ -401,6 +424,16 @@ public final class CApiGCStats {
             up.append(' ').append(upcallNames[ids.get(i)]).append('=').append(upcallCounts[ids.get(i)]);
         }
         System.err.println(up);
+        if (!wrapperOrigins.isEmpty()) {
+            ArrayList<Map.Entry<String, long[]>> ws = new ArrayList<>(wrapperOrigins.entrySet());
+            ws.sort((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]));
+            StringBuilder w = new StringBuilder("[capi-wrap] line=").append(lines - 1);
+            for (int i = 0; i < Math.min(12, ws.size()); i++) {
+                w.append(' ').append(ws.get(i).getKey().replace(' ', '_')).append('=').append(ws.get(i).getValue()[0]);
+            }
+            System.err.println(w);
+            wrapperOrigins.clear();
+        }
         java.util.Arrays.fill(upcallCounts, 0);
         holders.clear();
         nativeListStores = 0;

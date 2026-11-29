@@ -1100,6 +1100,9 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("            " + retString + builtin.name + ".getCallTarget().call(" + paramString + ");");
                 lines.add("        } finally {");
                 lines.add("            " + epochBump);
+                lines.add("            if (com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.countUpcalls) {");
+                lines.add("                com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.upcallExit();");
+                lines.add("            }");
                 lines.add("        }");
             } else {
                 String retString = isVoidReturn ? "" : "return ";
@@ -1118,6 +1121,9 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 }
                 lines.add("        } finally {");
                 lines.add("            " + epochBump);
+                lines.add("            if (com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.countUpcalls) {");
+                lines.add("                com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.upcallExit();");
+                lines.add("            }");
                 lines.add("        }");
             }
             lines.add("    }");

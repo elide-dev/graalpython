@@ -2873,6 +2873,9 @@ public abstract class CApiTransitions {
     }
 
     private static PythonAbstractNativeObject createAbstractNativeObject(PythonContext pythonContext, PythonThreadState threadState, HandleContext handleContext, boolean transfer, long pointer) {
+        if (CApiGCStats.enabled) {
+            CApiGCStats.wrapperCreated(pointer);
+        }
         pollReferenceQueueIfPending(pythonContext);
         PythonAbstractNativeObject result = new PythonAbstractNativeObject(pointer);
         long refCntDelta = MANAGED_REFCNT - (transfer ? 1 : 0);
