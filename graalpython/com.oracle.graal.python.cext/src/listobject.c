@@ -133,17 +133,23 @@ PyTypeObject PyList_Type = {
 
 static inline GraalPyVarObject *graalpy_list_stub(PyObject *op);
 
-/* A list stub with ob_item == NULL has a managed (or empty) storage. Java stores into it and takes over
-   the stolen reference, so that the storage stays managed (see GraalPyPrivate_List_SetItemSteal). */
+/* A list stub with ob_item == NULL has a managed (or empty) storage. Java stores a managed object, a
+   tagged value or NULL into it and takes over the stolen reference, so that the storage stays managed
+   (see GraalPyPrivate_List_SetItemSteal). A native object is stored into a native storage as before:
+   there the list owns its reference, so replacing it later (PyList_SetItem) deallocates it at once,
+   whereas a Java wrapper holding the reference would release it only after a Java collection. */
 static inline int
-graalpy_list_store_in_java(PyObject *op)
+graalpy_list_store_in_java(PyObject *op, PyObject *item)
 {
+    if (item != NULL && !points_to_py_handle_space(item)) {
+        return 0;
+    }
     GraalPyVarObject *s = graalpy_list_stub(op);
     return s != NULL && s->ob_item == NULL && !GraalPyPrivate_ListSetItemMaterializes();
 }
 
 void GraalPyList_SET_ITEM(PyObject* op, Py_ssize_t index, PyObject* value) {
-    if (graalpy_list_store_in_java(op)) {
+    if (graalpy_list_store_in_java(op, value)) {
         GraalPyPrivate_List_SetItemSteal(op, index, value, 1);
         return;
     }
@@ -185,7 +191,7 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
         return -1;
     }
     // GraalPy change: avoid direct struct access
-    if (graalpy_list_store_in_java(op)) {
+    if (graalpy_list_store_in_java(op, newitem)) {
         return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
     }
     p = GraalPyList_ITEMS(op) + i;

@@ -231,6 +231,74 @@ class TestPyList(CPyExtTestCase):
             assert same and is_dict, (same, is_dict)
             assert lst == [{}], lst
 
+    def test_setitem_deallocates_replaced_native_object(self):
+        # A native object that only the list owns is deallocated when PyList_SetItem replaces it.
+        module = compile_module_from_string(
+            """
+            #define PY_SSIZE_T_CLEAN
+            #include <Python.h>
+
+            static int freed = 0;
+
+            typedef struct {
+                PyObject_HEAD
+            } NativeItemObject;
+
+            static void native_item_dealloc(PyObject* self) {
+                freed = 1;
+                Py_TYPE(self)->tp_free(self);
+            }
+
+            static PyTypeObject NativeItemType = {
+                PyVarObject_HEAD_INIT(NULL, 0)
+                .tp_name = "test_list_native_item.NativeItem",
+                .tp_basicsize = sizeof(NativeItemObject),
+                .tp_flags = Py_TPFLAGS_DEFAULT,
+                .tp_dealloc = native_item_dealloc,
+            };
+
+            static PyObject* replace_native_item(PyObject* self, PyObject* unused) {
+                freed = 0;
+                PyObject* l = PyList_New(1);
+                if (l == NULL) {
+                    return NULL;
+                }
+                PyObject* item = PyType_GenericAlloc(&NativeItemType, 0);
+                if (item == NULL) {
+                    Py_DECREF(l);
+                    return NULL;
+                }
+                PyList_SET_ITEM(l, 0, item);
+                if (PyList_SetItem(l, 0, Py_NewRef(Py_None)) < 0) {
+                    Py_DECREF(l);
+                    return NULL;
+                }
+                int freed_by_setitem = freed;
+                Py_DECREF(l);
+                return PyBool_FromLong(freed_by_setitem);
+            }
+
+            static PyMethodDef methods[] = {
+                {"replace_native_item", (PyCFunction) replace_native_item, METH_NOARGS, NULL},
+                {NULL, NULL, 0, NULL}
+            };
+
+            static struct PyModuleDef module = {
+                PyModuleDef_HEAD_INIT, "test_list_native_item", NULL, -1, methods
+            };
+
+            PyMODINIT_FUNC PyInit_test_list_native_item(void) {
+                if (PyType_Ready(&NativeItemType) < 0) {
+                    return NULL;
+                }
+                return PyModule_Create(&module);
+            }
+            """,
+            "test_list_native_item",
+        )
+        for _ in range(3):
+            assert module.replace_native_item() is True
+
     def test_clear_native_storage_gc(self):
         module = compile_module_from_string(
             """
