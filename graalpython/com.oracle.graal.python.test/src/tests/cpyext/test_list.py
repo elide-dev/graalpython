@@ -40,6 +40,10 @@
 import gc
 import unittest
 import sys
+try:
+    import __graalpython__
+except ImportError:
+    __graalpython__ = None
 
 from . import CPyExtTestCase, CPyExtFunction, compile_module_from_string, unhandled_error_compare, GRAALPYTHON
 
@@ -147,17 +151,16 @@ class DummyListSubclass(list):
 
 class TestPyList(CPyExtTestCase):
 
-    @unittest.skipUnless(GRAALPYTHON, "inspects GraalPy's native object stubs")
+    @unittest.skipUnless(GRAALPYTHON and hasattr(__graalpython__, "get_handle_table_id"), "inspects GraalPy's native object stubs")
     def test_borrowed_item_survives_release_of_last_owned_reference(self):
         # An object that C has owned since its stub was created is also an item of a list with a
         # managed storage. C borrows it with PyList_GetItem, then a nested C function returns the
         # last owned reference to Java, whose result is discarded. The borrowed pointer must still
-        # point to the object's stub (the list holds the object).
+        # point to the object's stub (the list holds the object): the stub must not be released.
         module = compile_module_from_string(
             """
             #define PY_SSIZE_T_CLEAN
             #include <Python.h>
-            #include <stdint.h>
 
             static PyObject* held = NULL;
 
@@ -166,12 +169,6 @@ class TestPyList(CPyExtTestCase):
                 PyObject* result = held;
                 held = NULL;
                 return result;
-            }
-
-            /* handle_table_index of a GraalPy stub: after PyObject_HEAD; 0 once the stub was released */
-            static int32_t stub_handle_table_index(PyObject* op) {
-                char* stub = (char*) ((uintptr_t) op & ~((uintptr_t) 1 << 63));
-                return *(int32_t*) (stub + sizeof(PyObject));
             }
 
             static PyObject* borrow_then_release(PyObject* self, PyObject* args) {
@@ -188,19 +185,16 @@ class TestPyList(CPyExtTestCase):
                 if (b == NULL) {
                     return NULL;
                 }
-                int32_t before = stub_handle_table_index(b);
                 PyObject* r = PyObject_CallNoArgs(call_give);
                 if (r == NULL) {
                     return NULL;
                 }
                 Py_DECREF(r);
-                int32_t after = stub_handle_table_index(b);
                 PyObject* b2 = PyList_GetItem(lst, 0);
                 if (b2 == NULL) {
                     return NULL;
                 }
-                return Py_BuildValue("(iiOO)", before, after, b2 == b ? Py_True : Py_False,
-                                     Py_TYPE(b2) == &PyDict_Type ? Py_True : Py_False);
+                return PyBool_FromLong(b2 == b);
             }
 
             static PyMethodDef methods[] = {
@@ -220,15 +214,22 @@ class TestPyList(CPyExtTestCase):
             "test_list_borrowed_item",
         )
 
-        def call_give():
-            module.give()   # the result is dropped: nothing gives the object a new stub here
-
         for _ in range(3):
             lst = []
-            before, after, same, is_dict = module.borrow_then_release(lst, call_give)
-            assert before > 0, before
-            assert after == before, (before, after)
-            assert same and is_dict, (same, is_dict)
+            ids = []
+
+            def call_give():
+                # the handle id of the live list item, before and after the last owned reference
+                # is returned (the result is dropped, so nothing gives the object a new stub here)
+                ids.append(__graalpython__.get_handle_table_id(lst[0]))
+                module.give()
+                ids.append(__graalpython__.get_handle_table_id(lst[0]))
+
+            same = module.borrow_then_release(lst, call_give)
+            before, after = ids
+            assert before > 0, ids
+            assert after == before, ids
+            assert same, "PyList_GetItem returned a different pointer for the same item"
             assert lst == [{}], lst
 
     def test_setitem_deallocates_replaced_native_object(self):
