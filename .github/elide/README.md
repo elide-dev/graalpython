@@ -60,8 +60,32 @@ The suites of `codspeed-bench` that the workflow runs:
 | `startup` | fresh processes: start-up, imports, a first run | the fork's `startup` |
 | `memory` | peak RSS (and wall time) of fresh processes holding data | the fork's `memory` |
 
-CodSpeed compares the fastest iteration of each row with the base branch. The workflow also writes
-the peak RSS of every benchmark to the run's summary page (`walltime-summary.md`).
+The workflow also writes the peak RSS of every benchmark to the run's summary page
+(`walltime-summary.md`).
+
+### What CodSpeed gets
+
+CodSpeed compares the fastest round of each row with the base branch. On rows where a few iterations
+happen to run without a garbage collection, the fastest round says little about the others (the
+orjson rows once had a fastest iteration of 0.52 s and a median of 2.9 s), and a change that halves
+the median could show as a regression. `codspeed-bench` therefore gives CodSpeed one value per timed
+row: the median of the second half of its iterations (the first half is warm-up), the same in every
+round, with a spread of zero, in the same way as the peak RSS rows (see "Peak RSS on CodSpeed"). With
+`--interpreter cpython` (four iterations) that is the median of the last two. Row names are
+unchanged. `walltime-summary.json` keeps every iteration's duration (`durations_s`) and the
+statistics of the second half (`min_ns`, `median_ns`, `stdev_ns` and so on); the artifact
+`codspeed-walltime-<attempt>` of every run has it.
+
+Some rows land on different speeds for identical source, decided by the build or by the individual
+process (in GraalVM's compiler queue and image build, which the fork cannot change). They cannot
+guard against regressions and only raise false alarms. `INFORMATIONAL` in `codspeed-bench` lists them,
+each with the reason; the fork does not edit upstream's table, where most rows are defined, so the
+list is in the driver, next to `SKIP`. An informational row is measured as before and kept in
+`walltime-summary.json` (under `measured`, and its name and reason under `informational`) and in a
+section of its own on the summary page, but is not reported to CodSpeed, so CodSpeed shows no
+comparison for it. `--list` marks it. Remove its line from `INFORMATIONAL` to report it again; its
+history on CodSpeed continues under the same name. The diagnose job runs informational rows like any
+other.
 
 The standalone and the packages' wheels are built on the pool. The measurement runs on the
 benchmark runner with the label `linux-amd64-bench`, which is shared between repositories, so only
@@ -257,19 +281,22 @@ arguments. It differs from a GraalPy run in three things:
   Any other benchmark that fails fails the job, as on GraalPy.
 - `walltime` runs at most four iterations per benchmark (`--max-iterations 4`): CPython has no
   compiler to warm up, and the sizes are chosen for GraalPy's compiled code, on which CPython is many
-  times slower. The second half is still what is reported.
+  times slower. The median of the second half is still what is reported.
 
 Both interpreters are checked: `codspeed-bench` refuses to run when `--interpreter` is not the
 `sys.implementation.name` of the interpreters it runs, so CPython's times cannot end up in GraalPy's
 history or the other way round. `walltime-summary.json` has `"interpreter"` and `skipped` (also for
-the rows of `SKIP` on GraalPy); the other keys are unchanged.
+the rows of `SKIP` on GraalPy), and `informational` (see "What CodSpeed gets"); the other keys are
+unchanged.
 
 ### Diagnosing noisy rows
 
 A manual run of `elide-codspeed.yml` with the input `diagnose` set measures without reporting to
 CodSpeed. Instead of `walltime`, its job `diagnose` runs the benchmarks selected by the input
 `bench` on the benchmark host once per interpreter option set named in `variants`, with the number
-of iterations of `iterations`:
+of iterations of `iterations`. `bench` is matched against `suite/name` of every suite the walltime
+job measures, so it can select any row, informational rows included (`codspeed-diagnose --suite`
+narrows the suites):
 
 ```sh
 gh workflow run elide-codspeed.yml --ref <branch> -f diagnose=true -f variants=gc-log,default
@@ -281,8 +308,9 @@ artifact `codspeed-diagnose-<attempt>`: every iteration's duration and the peak 
 benchmark process (`<set>/walltime-summary.json`), the complete output of each process with the GC
 log (`<set>/<benchmark>.log`), the collections per iteration (`diagnose-summary.json`) and the tables
 (`diagnose.md`, also on the run's summary page). `check` starts the interpreter once with every set
-first, so that an option the build does not know fails on the pool. `codspeed-bench` refuses
-`--python-arg` when it would report to CodSpeed.
+first, so that an option the build does not know fails on the pool, and fails when `bench` selects
+no benchmark. The job `diagnose` fails when `bench` selects nothing or when no option set measured a
+row. `codspeed-bench` refuses `--python-arg` when it would report to CodSpeed.
 
 ## Runners
 
