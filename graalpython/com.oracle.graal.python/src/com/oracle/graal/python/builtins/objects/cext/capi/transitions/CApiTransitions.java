@@ -834,6 +834,34 @@ public abstract class CApiTransitions {
      * allocated. This method takes care of that and will also free any off-heap memory.
      */
     @TruffleBoundary
+    /**
+     * Called before a borrowed pointer to {@code pythonObject} is handed to C on behalf of a managed
+     * container. A stub that the handle table references directly (C has owned a reference since the
+     * stub was created) is freed when the last owned reference is returned to Java
+     * ({@link UpdateHandleTableReferenceNode#makeDirectReferenceWeak} with {@code release}), which
+     * would leave the borrowed pointer dangling although the container still holds the object. Giving
+     * the stub a (strong) {@link PythonObjectReference} keeps it allocated for as long as the object
+     * lives.
+     */
+    @TruffleBoundary
+    public static void retainStubForBorrowedReference(PythonObject pythonObject) {
+        if (pythonObject.ref != null || !pythonObject.isNative()) {
+            return;
+        }
+        long taggedPointer = pythonObject.getNativePointer();
+        if (!HandlePointerConverter.pointsToPyHandleSpace(taggedPointer)) {
+            return;
+        }
+        HandleContext handleContext = PythonContext.get(null).handleContext;
+        int handleTableIndex = readIntField(HandlePointerConverter.pointerToStub(taggedPointer), CFields.GraalPyObject__handle_table_index);
+        if (handleTableIndex <= 0 || nativeStubLookupGet(handleContext, taggedPointer, handleTableIndex) != pythonObject) {
+            return;
+        }
+        boolean gc = (GetTypeFlagsNode.executeUncached(GetPythonObjectClassNode.executeUncached(pythonObject)) & TypeFlags.HAVE_GC) != 0;
+        PythonObjectReference reference = PythonObjectReference.createStub(handleContext, pythonObject, true, taggedPointer, handleTableIndex, gc);
+        nativeStubLookupReplaceByWeak(handleContext, handleTableIndex, reference, taggedPointer);
+    }
+
     public static void releaseNativeWrapper(long nativePointer) {
 
         // If wrapper already received toNative, release the handle or free the native memory.
