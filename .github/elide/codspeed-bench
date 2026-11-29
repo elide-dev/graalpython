@@ -447,6 +447,8 @@ def main():
         name = implementation(python)
         if name != args.interpreter:
             parser.error("--interpreter %s, but %s is %s" % (args.interpreter, python, name))
+    # For the summary: checked above when reporting; a local run records what --python is.
+    interpreter = args.interpreter if folder else implementation(args.python)
     if args.log_dir:
         os.makedirs(args.log_dir, exist_ok=True)
     if args.label:
@@ -496,7 +498,7 @@ def main():
     if args.output:
         os.makedirs(args.output, exist_ok=True)
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
-            result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": args.interpreter,
+            result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": interpreter,
                       "skipped": skipped, "informational": informational}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
