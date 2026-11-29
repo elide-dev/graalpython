@@ -1367,6 +1367,8 @@ public final class PythonCextBuiltins {
     private static final int GRAALPY_SAMPLE_NATIVE_MEMORY_ALLOC_SITES = 0x200;
     @CApiConstant //
     private static final int GRAALPY_LIST_GETITEM_MATERIALIZES = 0x400;
+    @CApiConstant //
+    private static final int GRAALPY_LIST_SETITEM_MATERIALIZES = 0x800;
 
     /*
      * These should be kept so they can be shared across multiple contexts in the same engine, if
@@ -1411,6 +1413,9 @@ public final class PythonCextBuiltins {
         }
         if (language.getEngineOption(PythonOptions.ListGetItemMaterializes)) {
             options |= GRAALPY_LIST_GETITEM_MATERIALIZES;
+        }
+        if (language.getEngineOption(PythonOptions.ListSetItemMaterializes)) {
+            options |= GRAALPY_LIST_SETITEM_MATERIALIZES;
         }
         return options;
     }

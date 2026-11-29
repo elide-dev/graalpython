@@ -315,16 +315,18 @@ class TestPyList(CPyExtTestCase):
             Py_INCREF(newitem);
             PyList_SET_ITEM(op, idx, newitem);
             int refcnt1 = Py_REFCNT(newitem);
+            Py_INCREF(Py_None);
             PyList_SET_ITEM(op, idx, Py_None);
             int refcnt2 = Py_REFCNT(newitem);
+            // Important! PyList_SET_ITEM does not decref the element that
+            // was previously at idx, but PyList_SetItem does. Let's make
+            // sure that semantic difference is observed. (GraalPy moves a
+            // reference stored into a managed list storage to Java and
+            // hands it back to the caller when SET_ITEM overwrites it, so
+            // the count may also go up.)
             PyList_SET_ITEM(op, idx, newitem);
-            int refcnt3 = Py_REFCNT(newitem);
-            // Important! PyList_SET_ITEM does not change the refcnts,
-            // but PyList_SetItem decrefs the element that was
-            // previously at idx. Let's make sure that semantic
-            // difference is observed
-            if (refcnt1 != refcnt2 || refcnt2 != refcnt3) {
-                return Py_BuildValue("iii", refcnt1, refcnt2, refcnt3);
+            if (refcnt2 < refcnt1) {
+                return Py_BuildValue("ii", refcnt1, refcnt2);
             } else {
                 return op;
             }

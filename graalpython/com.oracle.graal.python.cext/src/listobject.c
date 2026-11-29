@@ -131,7 +131,22 @@ PyTypeObject PyList_Type = {
     .tp_vectorcall = 0, // GraalPy change: nulled
 };
 
+static inline GraalPyVarObject *graalpy_list_stub(PyObject *op);
+
+/* A list stub with ob_item == NULL has a managed (or empty) storage. Java stores into it and takes over
+   the stolen reference, so that the storage stays managed (see GraalPyPrivate_List_SetItemSteal). */
+static inline int
+graalpy_list_store_in_java(PyObject *op)
+{
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    return s != NULL && s->ob_item == NULL && !GraalPyPrivate_ListSetItemMaterializes();
+}
+
 void GraalPyList_SET_ITEM(PyObject* op, Py_ssize_t index, PyObject* value) {
+    if (graalpy_list_store_in_java(op)) {
+        GraalPyPrivate_List_SetItemSteal(op, index, value, 1);
+        return;
+    }
     GraalPyList_ITEMS(op)[index] = value;
 }
 
@@ -170,6 +185,9 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
         return -1;
     }
     // GraalPy change: avoid direct struct access
+    if (graalpy_list_store_in_java(op)) {
+        return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
+    }
     p = GraalPyList_ITEMS(op) + i;
     Py_XSETREF(*p, newitem);
     return 0;
