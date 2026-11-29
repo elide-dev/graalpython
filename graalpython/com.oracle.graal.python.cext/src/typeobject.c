@@ -2092,7 +2092,9 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
         assert(type->tp_itemsize == 0);
         size += _PyInlineValuesSize(type);
     }
-    char *alloc = _PyObject_MallocWithType(type, size + presize);
+    // GraalPy change: zeroed allocation instead of malloc + memset, so that pages of a large
+    // instance that are never written stay non-resident
+    char *alloc = PyObject_Calloc(1, size + presize);
     if (alloc  == NULL) {
         return PyErr_NoMemory();
     }
@@ -2101,10 +2103,8 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
         // GraalPy change: different header layout
         // ((PyObject **)alloc)[0] = NULL;
         // ((PyObject **)alloc)[1] = NULL;
-        memset(alloc, '\0', presize);
         _PyObject_GC_Link(obj);
     }
-    memset(obj, '\0', size);
 
     if (type->tp_itemsize == 0) {
         _PyObject_Init(obj, type);
@@ -2524,6 +2524,22 @@ type_is_subtype_base_chain(PyTypeObject *a, PyTypeObject *b)
     return (b == &PyBaseObject_Type);
 }
 
+/* GraalPy change: the MRO walk calls GraalPyTuple_GET_ITEM; kept out of line so that the
+   common paths of is_subtype_with_mro need no stack frame. */
+static Py_NO_INLINE int
+graalpy_mro_contains(PyObject *a_mro, PyTypeObject *b)
+{
+    Py_ssize_t i, n;
+    assert(PyTuple_Check(a_mro));
+    n = PyTuple_GET_SIZE(a_mro);
+    for (i = 0; i < n; i++) {
+        if (PyTuple_GET_ITEM(a_mro, i) == (PyObject *)b) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int
 is_subtype_with_mro(PyObject *a_mro, PyTypeObject *a, PyTypeObject *b)
 {
@@ -2551,16 +2567,7 @@ is_subtype_with_mro(PyObject *a_mro, PyTypeObject *a, PyTypeObject *b)
     if (a_mro != NULL) {
         /* Deal with multiple inheritance without recursion
            by walking the MRO tuple */
-        Py_ssize_t i, n;
-        assert(PyTuple_Check(a_mro));
-        n = PyTuple_GET_SIZE(a_mro);
-        res = 0;
-        for (i = 0; i < n; i++) {
-            if (PyTuple_GET_ITEM(a_mro, i) == (PyObject *)b) {
-                res = 1;
-                break;
-            }
-        }
+        res = graalpy_mro_contains(a_mro, b);
     }
     else {
         /* a is not completely initialized yet; follow tp_base */

@@ -316,3 +316,45 @@ class TestNativeFloatSubclass(unittest.TestCase):
             assert fn(f) == fn(0.9)
 
         assert math.log(f, 10) == math.log(0.9, 10)
+
+
+class TestSubtypeWithCustomMro(unittest.TestCase):
+    """PyType_IsSubtype and PyFloat_Check follow the MRO, also when a metaclass mro() leaves out a base."""
+
+    def test_mro_without_float(self):
+        from . import CPyExtType
+        SubtypeCheck = CPyExtType(
+            "SubtypeCheckCustomMro",
+            '''
+            static PyObject* is_subtype(PyObject *cls, PyObject *args) {
+                PyObject *a, *b;
+                if (!PyArg_ParseTuple(args, "OO", &a, &b)) {
+                    return NULL;
+                }
+                return PyBool_FromLong(PyType_IsSubtype((PyTypeObject *) a, (PyTypeObject *) b));
+            }
+            static PyObject* float_check(PyObject *cls, PyObject *o) {
+                return PyBool_FromLong(PyFloat_Check(o));
+            }
+            ''',
+            tp_methods='{"is_subtype", (PyCFunction)is_subtype, METH_VARARGS | METH_STATIC, ""}, '
+                       '{"float_check", (PyCFunction)float_check, METH_O | METH_STATIC, ""}',
+        )
+
+        class Meta(type):
+            def mro(cls):
+                return [cls, object]
+
+        class F(float, metaclass=Meta):
+            pass
+
+        self.assertEqual(F.__mro__, (F, object))
+        self.assertFalse(issubclass(F, float))
+        self.assertFalse(SubtypeCheck.is_subtype(F, float))
+        self.assertFalse(SubtypeCheck.float_check(F(1.5)))
+
+        class G(float):
+            pass
+
+        self.assertTrue(SubtypeCheck.is_subtype(G, float))
+        self.assertTrue(SubtypeCheck.float_check(G(1.5)))
