@@ -132,43 +132,64 @@ public final class PythonCextListBuiltins {
         }
     }
 
-    /** Java fallback of the C {@code PyList_GetItem} (lists whose stub is not mirrored, errors). */
+    /**
+     * Java fallback of the C {@code PyList_GetItem} (lists whose stub is not mirrored, errors). Returns
+     * a borrowed pointer, i.e. one that stays valid only as long as the list holds the item.
+     * Converting the item to a pointer may drain the reference queue, which runs native destructors
+     * that can change the list. So the slot is read again after the conversion, and the pointer is
+     * only returned if the slot still holds the same object; nothing between that check and the
+     * return can drain the queue. (A static method, not a node, so that nothing runs after it
+     * returns: the node path ends with {@code CApiTransitions.maybeGCALot}.)
+     */
     @CApiBuiltin(ret = PyObject, args = {PyObject, Py_ssize_t}, call = Ignored, retConversion = ToNativeBorrowedNode.class, argConversions = {NativeToPythonNode.class, long.class})
-    abstract static class GraalPyPrivate_List_GetItem extends CApiBinaryBuiltinNode {
-
-        @Specialization
-        static Object doPList(PList list, long key,
-                        @Bind Node inliningTarget,
-                        @Bind PythonContext context,
-                        @Cached EnsurePythonObjectNode ensureNode,
-                        @Cached ListGeneralizationNode generalizationNode,
-                        @Cached SetItemScalarNode setItemNode,
-                        @Cached GetItemScalarNode getItemNode,
-                        @Cached PRaiseNode raiseNode) {
+    static long GraalPyPrivate_List_GetItem(long opPtr, long key) {
+        Object op = NativeToPythonInternalNode.executeUncached(opPtr, false);
+        if (!(op instanceof PList list)) {
+            throw raiseNotAList(op);
+        }
+        while (true) {
             SequenceStorage sequenceStorage = list.getSequenceStorage();
             // we must do a bounds-check but we must not normalize the index
             if (key < 0 || key >= sequenceStorage.length()) {
-                throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.LIST_INDEX_OUT_OF_RANGE);
+                throw PRaiseNode.raiseStatic(null, IndexError, ErrorMessages.LIST_INDEX_OUT_OF_RANGE);
             }
-            Object result = getItemNode.execute(inliningTarget, sequenceStorage, (int) key);
-            Object promotedValue = ensureNode.execute(context, result, false);
-            if (promotedValue != result) {
-                sequenceStorage = generalizationNode.execute(inliningTarget, sequenceStorage, promotedValue);
+            Object item = GetItemScalarNode.executeUncached(sequenceStorage, (int) key);
+            // as ToNativeBorrowedNode, e.g. a Java boolean becomes an immortal object
+            Object promotedValue = EnsurePythonObjectNode.executeUncached(PythonContext.get(null), item, false);
+            if (promotedValue != item) {
+                // keep the promoted object alive: the list holds it from now on
+                sequenceStorage = ListGeneralizationNode.executeUncached(sequenceStorage, promotedValue);
                 list.setSequenceStorage(sequenceStorage);
-                setItemNode.execute(inliningTarget, sequenceStorage, (int) key, promotedValue);
-                return promotedValue;
+                SetItemScalarNode.executeUncached(sequenceStorage, (int) key, promotedValue);
+                item = promotedValue;
             }
-            if (result instanceof PythonObject pythonObject && pythonObject.ref == null && pythonObject.isNative()) {
+            if (item instanceof PythonObject pythonObject && pythonObject.ref == null && pythonObject.isNative()) {
                 // C borrows the item from the list, which holds it with a Java reference only
                 CApiTransitions.retainStubForBorrowedReference(pythonObject);
             }
-            return result;
+            long pointer = PythonToNativeInternalNode.executeUncached(item, false);
+            if (!(item instanceof com.oracle.graal.python.builtins.objects.PythonAbstractObject)) {
+                // a tagged int or float: no memory that the list keeps alive
+                return pointer;
+            }
+            SequenceStorage current = list.getSequenceStorage();
+            if (key < current.length() && GetItemScalarNode.executeUncached(current, (int) key) == item) {
+                return pointer;
+            }
+            // a destructor run by the conversion changed the slot: read it again
         }
+    }
 
-        @Fallback
-        Object fallback(Object list, @SuppressWarnings("unused") Object pos) {
-            throw raiseFallback(list, PythonBuiltinClassType.PList);
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private static com.oracle.graal.python.runtime.exception.PException raiseNotAList(Object obj) {
+        // as CApiBuiltinNode.raiseFallback
+        if (obj == PNone.NO_VALUE) {
+            throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.BAD_ARG_TO_INTERNAL_FUNC_S, "GraalPyPrivate_List_GetItem");
         }
+        if (com.oracle.graal.python.nodes.classes.IsSubtypeNode.getUncached().execute(com.oracle.graal.python.nodes.object.GetClassNode.executeUncached(obj), PythonBuiltinClassType.PList)) {
+            throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.NotImplementedError, ErrorMessages.NATIVE_S_SUBTYPES_NOT_IMPLEMENTED, PythonBuiltinClassType.PList.getName());
+        }
+        throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.EXPECTED_S_NOT_P, PythonBuiltinClassType.PList.getName(), obj);
     }
 
     private static final CApiTiming TIMING_PYLIST_GETITEMREF = CApiTiming.create(false, "PyList_GetItemRef");
