@@ -42,3 +42,9 @@ trace3           --experimental-options --engine.TraceCompilation
 trace4           --experimental-options --engine.TraceCompilation
 trace5           --experimental-options --engine.TraceCompilation
 trace6           --experimental-options --engine.TraceCompilation
+# Compilation order and inlining: synchronous compilation makes the order fixed.
+sync1            --experimental-options --engine.BackgroundCompilation=false --engine.TraceCompilation
+sync2            --experimental-options --engine.BackgroundCompilation=false --engine.TraceCompilation
+sync3            --experimental-options --engine.BackgroundCompilation=false --engine.TraceCompilation
+noinline1        --experimental-options --engine.Inlining=false --engine.TraceCompilation
+noinline2        --experimental-options --engine.Inlining=false --engine.TraceCompilation
