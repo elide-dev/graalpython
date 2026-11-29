@@ -23,10 +23,15 @@ young-1g         --experimental-options --python.BackgroundGCTask=false --vm.XX:
 # entries, stubs created, strong/weak flips and the flips caused by the drain itself, distinct table cards
 # written, references drained by kind, collections GraalPy forced). Needs --python.CApiGCStats.
 capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
-# A/B of the two list-storage changes in one build. "default" and "capi-stats" run the new behaviour (a list
-# that C fills or reads with PyList_SET_ITEM/PyList_SetItem/PyList_GetItem keeps its managed storage); the
-# sets below restore the old behaviour (the list's storage becomes a native array owning a reference to every
-# item). lists-old is timed like "default"; lists-old-gc is the old behaviour with the log of "capi-stats".
-lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true
-lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
+# A/B of the list-storage changes in one build. "default" and "capi-stats" run the new behaviour: a list that
+# C creates with PyList_New is filled natively and its items move to a managed storage when it is full, when
+# Java takes it or when C drops it (--python.AdoptCBuiltLists), and PyList_GetItem/PyList_SET_ITEM on a list
+# with a managed storage are answered by Java. lists-old restores the old behaviour (the list's storage stays a
+# native array owning a reference to every item); lists-perstore keeps C-built lists managed from the start
+# and stores every item through Java (the state before adoption); lists-getitem-old restores only the
+# materialising PyList_GetItem. The -gc sets add the per-phase GC log and the counters of "capi-stats".
+lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.AdoptCBuiltLists=false
+lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.AdoptCBuiltLists=false --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
+lists-perstore   --experimental-options --python.AdoptCBuiltLists=false
+lists-perstore-gc --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.AdoptCBuiltLists=false --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
 lists-getitem-old --experimental-options --python.ListGetItemMaterializes=true
