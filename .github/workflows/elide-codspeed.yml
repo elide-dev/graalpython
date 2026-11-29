@@ -23,7 +23,7 @@ name: CodSpeed benchmarks
 #
 # The interpreter is GraalPy, unless DEFAULT_INTERPRETER below (or the input "interpreter" of a manual
 # run) says cpython: then the GraalPy build and the wheel build are skipped, the job cpython installs
-# a pinned, optimized CPython 3.12 and downloads the packages' wheels from PyPI, and the same
+# a pinned, optimized CPython of the version GraalPy implements and downloads the packages' wheels from PyPI, and the same
 # benchmarks run on CPython with the same names and arguments, as a baseline that CodSpeed compares
 # with GraalPy on the base branch. The never-merged pull request that sets cpython here is that
 # comparison; a CPython run is refused on the branches whose history CodSpeed keeps.
@@ -60,7 +60,7 @@ env:
   DEFAULT_INTERPRETER: graalpy
   # The CPython of interpreter cpython: a python-build-standalone build (PGO and LTO) of the version
   # GraalPy implements, installed by this version of uv, which pins the build and checks its hash.
-  CPYTHON_BUILD: cpython-3.12.15-linux-x86_64-gnu
+  CPYTHON_BUILD: cpython-3.13.17-linux-x86_64-gnu
   UV_VERSION: 0.13.5
 
 permissions:
@@ -288,7 +288,7 @@ jobs:
           if-no-files-found: error
 
   # Interpreter cpython: CPython and the packages' wheels for the benchmark host, which installs from
-  # them without a network, as for GraalPy. The wheels are PyPI's for CPython 3.12 (numpy's links
+  # them without a network, as for GraalPy. The wheels are PyPI's for that CPython (numpy's links
   # OpenBLAS, unlike the one built for GraalPy).
   cpython:
     name: install CPython
@@ -371,7 +371,8 @@ jobs:
           name: codspeed-package-wheels
           path: ${{ runner.temp }}/wheelhouse
 
-      # BENCH_PYTHON: the interpreter. A CPython built without PGO and LTO, as some distributions'
+      # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
+      # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
       # are, would be a slower baseline than the one users get.
       - name: Unpack the interpreter
         run: |
@@ -381,13 +382,18 @@ jobs:
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cpython.tar"
             python="$RUNNER_TEMP/CPYTHON/bin/python3"
             "$python" - <<'EOF'
-          import sys, sysconfig
+          import re, sys, sysconfig
+          header = open("graalpython/com.oracle.graal.python.cext/include/patchlevel.h").read()
+          graalpy = re.search(r'#define PY_VERSION\s+"(\d+)\.(\d+)', header).groups()
           args = sysconfig.get_config_var("CONFIG_ARGS") or ""
           print(sys.version)
           print(args)
+          print("GraalPy implements Python %s.%s" % graalpy)
+          if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int, graalpy)):
+              sys.exit("not CPython %s.%s: %s" % (graalpy + (sys.version,)))
           missing = [a for a in ("--enable-optimizations", "--with-lto") if a not in args]
-          if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12) or missing:
-              sys.exit("not an optimized CPython 3.12: missing %s" % (missing or sys.version))
+          if missing:
+              sys.exit("CPython built without %s" % ", ".join(missing))
           EOF
           else
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
@@ -454,7 +460,8 @@ jobs:
           name: codspeed-package-wheels
           path: ${{ runner.temp }}/wheelhouse
 
-      # BENCH_PYTHON: the interpreter. A CPython built without PGO and LTO, as some distributions'
+      # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
+      # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
       # are, would be a slower baseline than the one users get.
       - name: Unpack the interpreter
         run: |
@@ -464,13 +471,18 @@ jobs:
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cpython.tar"
             python="$RUNNER_TEMP/CPYTHON/bin/python3"
             "$python" - <<'EOF'
-          import sys, sysconfig
+          import re, sys, sysconfig
+          header = open("graalpython/com.oracle.graal.python.cext/include/patchlevel.h").read()
+          graalpy = re.search(r'#define PY_VERSION\s+"(\d+)\.(\d+)', header).groups()
           args = sysconfig.get_config_var("CONFIG_ARGS") or ""
           print(sys.version)
           print(args)
+          print("GraalPy implements Python %s.%s" % graalpy)
+          if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int, graalpy)):
+              sys.exit("not CPython %s.%s: %s" % (graalpy + (sys.version,)))
           missing = [a for a in ("--enable-optimizations", "--with-lto") if a not in args]
-          if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12) or missing:
-              sys.exit("not an optimized CPython 3.12: missing %s" % (missing or sys.version))
+          if missing:
+              sys.exit("CPython built without %s" % ", ".join(missing))
           EOF
           else
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"

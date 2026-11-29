@@ -219,7 +219,7 @@ for `memory` it is the value of the peak RSS row.
 
 To compare with CPython on the same machine, `--interpreter cpython` leaves out the options of
 `interp` (the rows then measure CPython's interpreter on the same sizes), for example
-`python3 .github/elide/codspeed-bench --python python3.12 --interpreter cpython --suite interp startup memory --output <dir>`.
+`python3 .github/elide/codspeed-bench --python python3.13 --interpreter cpython --suite interp startup memory --output <dir>`.
 See "CPython baseline" for the same on the benchmark host.
 
 ### CPython baseline
@@ -236,11 +236,13 @@ carries the label `perf:bench`; it is refreshed by rebasing it onto `develop`. A
 
 With `cpython` the workflow does not build GraalPy or the wheels. Instead the job `cpython` installs
 CPython with uv (the version pinned in the workflow, `UV_VERSION`), as the python-build-standalone
-build named by `CPYTHON_BUILD`, currently `cpython-3.12.15-linux-x86_64-gnu`: CPython 3.12, the
+build named by `CPYTHON_BUILD`, currently `cpython-3.13.17-linux-x86_64-gnu`: CPython 3.13, the
 version GraalPy implements, built with profile-guided optimization and LTO like the CPython of most
-users. uv pins the build and checks its hash. `check` and `walltime` fail when the interpreter lacks
-`--enable-optimizations` or `--with-lto`, because a slower CPython would flatter GraalPy. The same job
-downloads PyPI's wheels of the versions in `packages/requirements.txt` for CPython 3.12, which
+users. uv pins the build and checks its hash. `check` and `walltime` fail when its version is not the
+one in GraalPy's `patchlevel.h` (after a merge from upstream that moves GraalPy to a new Python
+version, `CPYTHON_BUILD` has to follow) or when it lacks `--enable-optimizations` or `--with-lto`,
+because a slower CPython would flatter GraalPy. The same job
+downloads PyPI's wheels of the versions in `packages/requirements.txt` for that CPython, which
 `check` and `walltime` install without a network with `package-venv`, as for GraalPy. PyPI's numpy
 links OpenBLAS, while the numpy built for GraalPy uses numpy's own fallback routines, so
 `numpy-vectorized` (its linear solve) compares different libraries.
