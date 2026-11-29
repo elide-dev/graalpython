@@ -37,8 +37,6 @@ public abstract class SequenceStorage {
         Double,
         /** Raw pointers to native complex structs. */
         ComplexPtr,
-        /** Native-instance words (instance pointers or None). */
-        InstPtr,
         Generic;
 
         public boolean generalizesFrom(StorageType other) {
@@ -47,7 +45,6 @@ public abstract class SequenceStorage {
                 case Boolean, Byte, Double, Int -> other == Uninitialized || other == Empty || other == Byte;
                 case Long -> other == Uninitialized || other == Empty || other == Byte || other == Int;
                 case ComplexPtr -> other == Uninitialized || other == Empty;
-                case InstPtr -> other == Uninitialized || other == Empty;
                 default -> true;
             };
         }

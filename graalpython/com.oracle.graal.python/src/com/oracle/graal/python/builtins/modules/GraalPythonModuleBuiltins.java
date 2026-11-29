@@ -1465,37 +1465,6 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "native_quiesce", minNumOfPositionalArgs = 0, maxNumOfPositionalArgs = 0, doc = "quiescent point; frees recorded native instances whose count is zero " +
-                    "(recursively). Returns the number freed.")
-    @GenerateNodeFactory
-    public abstract static class NativeQuiesceNode extends PythonBuiltinNode {
-        @Specialization
-        Object quiesce() {
-            return com.oracle.graal.python.runtime.nativeaccess.NativeInstance.quiesce(getContext());
-        }
-    }
-
-    @Builtin(name = "slots_counters", minNumOfPositionalArgs = 0, maxNumOfPositionalArgs = 1, doc = "Measurement only: ((name, count), ...) of native instance events; " +
-                    "pass True to reset. Needs -Dgraalpy.slotsCounters=true, otherwise returns None.")
-    @GenerateNodeFactory
-    public abstract static class SlotsCountersNode extends PythonBuiltinNode {
-        @Specialization
-        @TruffleBoundary
-        Object get(Object reset) {
-            if (!com.oracle.graal.python.runtime.nativeaccess.NativeInstance.COUNTERS) {
-                return PNone.NONE;
-            }
-            long[] counts = com.oracle.graal.python.runtime.nativeaccess.NativeInstance.snapshot(reset == Boolean.TRUE);
-            String[] names = com.oracle.graal.python.runtime.nativeaccess.NativeInstance.COUNTER_NAMES;
-            Object[] result = new Object[counts.length];
-            PythonLanguage language = PythonLanguage.get(null);
-            for (int i = 0; i < counts.length; i++) {
-                result[i] = PFactory.createTuple(language, new Object[]{toTruffleStringUncached(names[i]), counts[i]});
-            }
-            return PFactory.createTuple(language, result);
-        }
-    }
-
     @Builtin(name = "get_current_rss", maxNumOfPositionalArgs = 0)
     @GenerateNodeFactory
     public abstract static class GetCurrentRSS extends PythonBuiltinNode {

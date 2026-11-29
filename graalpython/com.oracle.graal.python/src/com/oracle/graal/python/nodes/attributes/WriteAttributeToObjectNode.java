@@ -154,7 +154,6 @@ public abstract class WriteAttributeToObjectNode extends PNodeWithContext {
     private static boolean writeToDynamicStorageManagedClass(PythonManagedClass klass, TruffleString key, Object value, DynamicObject.PutNode putNode) {
         CompilerAsserts.partialEvaluationConstant(klass.getClass());
         try {
-            com.oracle.graal.python.runtime.nativeaccess.NativeInstance.pinIfNative(value);
             putNode.execute(klass, key, value);
             return true;
         } finally {

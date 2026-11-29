@@ -128,9 +128,6 @@ import com.oracle.graal.python.runtime.sequence.storage.ArrayBasedSequenceStorag
 import com.oracle.graal.python.runtime.sequence.storage.BoolSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.ComplexPtrSequenceStorage;
-import com.oracle.graal.python.runtime.sequence.storage.InstPtrSequenceStorage;
-import com.oracle.graal.python.runtime.nativeaccess.NativeInstance;
-import com.oracle.graal.python.runtime.nativeaccess.NativeSlotNodes;
 import com.oracle.graal.python.builtins.objects.complex.PComplex;
 import com.oracle.graal.python.runtime.nativeaccess.NativeComplex;
 import org.graalvm.nativeimage.ImageInfo;
@@ -293,8 +290,6 @@ public abstract class SequenceStorageNodes {
                     return true;
                 case ComplexPtr:
                     return rhsType == StorageType.ComplexPtr || rhsType == Uninitialized || rhsType == Empty;
-                case InstPtr:
-                    return rhsType == StorageType.InstPtr || rhsType == Uninitialized || rhsType == Empty;
                 case Empty:
                 case Uninitialized:
                     return false;
@@ -330,8 +325,6 @@ public abstract class SequenceStorageNodes {
                     return true;
                 case ComplexPtr:
                     return rhsType == StorageType.ComplexPtr || rhsType == Uninitialized || rhsType == Empty;
-                case InstPtr:
-                    return rhsType == StorageType.InstPtr || rhsType == Uninitialized || rhsType == Empty;
                 case Empty:
                 case Uninitialized:
                     return false;
@@ -389,19 +382,6 @@ public abstract class SequenceStorageNodes {
 
         protected static boolean isComplexPtrType(StorageType et) {
             return et == StorageType.ComplexPtr;
-        }
-
-        /** Pointer-aware list of native-instance words (a subclass of the complex one). */
-        protected static boolean isInstPtr(SequenceStorage s) {
-            return s instanceof InstPtrSequenceStorage;
-        }
-
-        protected static boolean isInstPtrType(StorageType et) {
-            return et == StorageType.InstPtr;
-        }
-
-        protected static boolean isListWordValue(Object v) {
-            return NativeInstance.isListWordValue(v);
         }
     }
 
@@ -657,14 +637,7 @@ public abstract class SequenceStorageNodes {
             return storage.getObjectItemNormalized(idx);
         }
 
-        /** A load builds an in-flight object around the pointer (no count). */
         @Specialization
-        protected static Object doInstPtr(InstPtrSequenceStorage storage, int idx,
-                        @Cached(value = "createForList()", uncached = "getUncachedForList()", inline = false) NativeSlotNodes.FromWordNode fromWord) {
-            return fromWord.execute(storage.getWord(idx));
-        }
-
-        @Specialization(guards = "!isInstPtr(storage)")
         protected static Object doComplexPtr(Node inliningTarget, ComplexPtrSequenceStorage storage, int idx) {
             return storage.getItemNormalized(PythonLanguage.get(inliningTarget), idx);
         }
@@ -1379,14 +1352,7 @@ public abstract class SequenceStorageNodes {
             storage.setObjectItemNormalized(idx, value);
         }
 
-        /** +1 on the stored instance (made native first if needed), -1 on the old word. */
-        @Specialization(guards = "isListWordValue(value)")
-        protected static void doInstPtr(@SuppressWarnings("unused") Node inliningTarget, InstPtrSequenceStorage storage, int idx, Object value,
-                        @Cached(inline = false) NativeSlotNodes.ToWordNode toWord) {
-            storage.setWordOwned(idx, toWord.execute(value));
-        }
-
-        @Specialization(guards = {"value.isExact()", "!isInstPtr(storage)"})
+        @Specialization(guards = "value.isExact()")
         protected static void doComplexPtr(@SuppressWarnings("unused") Node inliningTarget, ComplexPtrSequenceStorage storage, int idx, PComplex value) {
             storage.setItemNormalized(idx, value);
         }
@@ -1805,7 +1771,7 @@ public abstract class SequenceStorageNodes {
         static void doComplexPtr(ComplexPtrSequenceStorage self, SliceInfo sinfo, SequenceStorage values, @SuppressWarnings("unused") boolean canGeneralize,
                         @Bind Node inliningTarget,
                         @Exclusive @Cached PRaiseNode raiseNode) {
-            long[] owned = ownedWords(self, values);
+            long[] owned = complexOwnedPtrs(self.getState(), values);
             if (owned == null) {
                 throw new SequenceStoreException(values.getIndicativeValue());
             }
@@ -1823,7 +1789,7 @@ public abstract class SequenceStorageNodes {
                 if (n == 0) {
                     self.deleteSlice(start, step, slicelen);
                 } else if (n != slicelen) {
-                    releaseOwned(self, owned);
+                    releaseOwned(self.getState(), owned);
                     throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.ATTEMPT_TO_ASSIGN_SEQ_OF_SIZE_TO_SLICE_OF_SIZE, n, slicelen);
                 } else {
                     self.setStepped(start, step, owned, n);
@@ -3047,34 +3013,7 @@ public abstract class SequenceStorageNodes {
         }
 
         protected static boolean isKnownType(Object val) {
-            return val instanceof Byte || val instanceof Integer || val instanceof Long || val instanceof Double || isNativeComplexCandidate(val) || isNativeInstCandidate(val);
-        }
-
-        /**
-         * A native-layout instance or None (once an opt-in class exists) starts a
-         * pointer-aware list (never at image build time).
-         */
-        protected static boolean isNativeInstCandidate(Object val) {
-            return NativeInstance.isListWordValue(val) && !ImageInfo.inImageBuildtimeCode();
-        }
-
-        @Specialization(guards = "isNativeInstCandidate(val)")
-        static InstPtrSequenceStorage doEmptyInst(Node inliningTarget, @SuppressWarnings("unused") EmptySequenceStorage s, @SuppressWarnings("unused") Object val) {
-            return new InstPtrSequenceStorage(NativeInstance.state(PythonContext.get(inliningTarget)), ArrayBasedSequenceStorage.DEFAULT_CAPACITY);
-        }
-
-        protected static boolean isInstOrSame(Object val) {
-            return NativeInstance.isListWordValue(val) || val instanceof InstPtrSequenceStorage;
-        }
-
-        @Specialization(guards = "isInstOrSame(val)")
-        static InstPtrSequenceStorage doInstInst(InstPtrSequenceStorage s, @SuppressWarnings("unused") Object val) {
-            return s;
-        }
-
-        @Specialization(guards = "!isInstOrSame(val)")
-        static ObjectSequenceStorage doInstGeneric(Node inliningTarget, InstPtrSequenceStorage s, @SuppressWarnings("unused") Object val) {
-            return generalizeComplexPtr(PythonLanguage.get(inliningTarget), s);
+            return val instanceof Byte || val instanceof Integer || val instanceof Long || val instanceof Double || isNativeComplexCandidate(val);
         }
 
         /** An exact complex that starts a pointer list (never at image build time). */
@@ -3088,15 +3027,15 @@ public abstract class SequenceStorageNodes {
         }
 
         protected static boolean isExactComplexOrSame(Object val) {
-            return val instanceof PComplex c && c.isExact() || val instanceof ComplexPtrSequenceStorage c2 && !c2.isInst();
+            return val instanceof PComplex c && c.isExact() || val instanceof ComplexPtrSequenceStorage;
         }
 
-        @Specialization(guards = {"isExactComplexOrSame(val)", "!s.isInst()"})
+        @Specialization(guards = "isExactComplexOrSame(val)")
         static ComplexPtrSequenceStorage doComplexComplex(ComplexPtrSequenceStorage s, @SuppressWarnings("unused") Object val) {
             return s;
         }
 
-        @Specialization(guards = {"!isExactComplexOrSame(val)", "!s.isInst()"})
+        @Specialization(guards = "!isExactComplexOrSame(val)")
         static ObjectSequenceStorage doComplexGeneric(Node inliningTarget, ComplexPtrSequenceStorage s, @SuppressWarnings("unused") Object val) {
             return generalizeComplexPtr(PythonLanguage.get(inliningTarget), s);
         }
@@ -3300,11 +3239,6 @@ public abstract class SequenceStorageNodes {
     abstract static class CreateEmptyForTypeNode extends SequenceStorageBaseNode {
 
         public abstract ArrayBasedSequenceStorage execute(Node inliningTarget, StorageType type, int cap);
-
-        @Specialization(guards = "isInstPtrType(type)")
-        static InstPtrSequenceStorage doInstPtr(Node inliningTarget, @SuppressWarnings("unused") StorageType type, int cap) {
-            return new InstPtrSequenceStorage(NativeInstance.state(PythonContext.get(inliningTarget)), Math.max(cap, 1));
-        }
 
         @Specialization(guards = "isComplexPtrType(type)")
         static ComplexPtrSequenceStorage doComplexPtr(Node inliningTarget, @SuppressWarnings("unused") StorageType type, int cap) {
@@ -3823,7 +3757,7 @@ public abstract class SequenceStorageNodes {
         static void doComplexPtr(ComplexPtrSequenceStorage s, int idx) {
             long p = s.removePtr(idx);
             if (p != 0) {
-                s.decw(p);
+                NativeComplex.decref(s.getState(), p);
             }
         }
 
@@ -3996,9 +3930,8 @@ public abstract class SequenceStorageNodes {
         public abstract StorageType execute(Node inliningTarget, SequenceStorage s);
 
         @Specialization
-        static StorageType type(ComplexPtrSequenceStorage s) {
-            // The instance-word subclass reports InstPtr
-            return s.getElementType();
+        static StorageType type(@SuppressWarnings("unused") ComplexPtrSequenceStorage s) {
+            return StorageType.ComplexPtr;
         }
 
         @Specialization
@@ -4231,35 +4164,17 @@ public abstract class SequenceStorageNodes {
 
         protected abstract SequenceStorage execute(Node inliningTarget, ArrayBasedSequenceStorage storage, int index, Object value);
 
-        @Specialization(guards = "isListWordValue(value)")
-        static SequenceStorage doInstPtr(InstPtrSequenceStorage storage, int idx, Object value,
-                        @Cached(inline = false) NativeSlotNodes.ToWordNode toWord) {
-            storage.insertWordOwned(idx, toWord.execute(value));
-            return storage;
-        }
-
-        @Specialization(guards = "!isListWordValue(value)")
-        static SequenceStorage doInstPtrGeneralize(Node inliningTarget, InstPtrSequenceStorage storage, int idx, Object value) {
-            ObjectSequenceStorage newStorage = generalizeComplexPtr(PythonLanguage.get(inliningTarget), storage);
-            newStorage.insertItem(idx, value);
-            return newStorage;
-        }
-
-        @Specialization(guards = {"value.isExact()", "!storage.isInst()"})
+        @Specialization(guards = "value.isExact()")
         static SequenceStorage doComplexPtr(ComplexPtrSequenceStorage storage, int idx, PComplex value) {
             storage.insertItem(idx, value);
             return storage;
         }
 
-        @Specialization(guards = {"!isExactComplex(value)", "!storage.isInst()"})
+        @Specialization(guards = "!isExactComplex(value)")
         static SequenceStorage doComplexPtrGeneralize(Node inliningTarget, ComplexPtrSequenceStorage storage, int idx, Object value) {
             ObjectSequenceStorage newStorage = generalizeComplexPtr(PythonLanguage.get(inliningTarget), storage);
             newStorage.insertItem(idx, value);
             return newStorage;
-        }
-
-        protected static boolean isListWordValue(Object v) {
-            return NativeInstance.isListWordValue(v);
         }
 
         protected static boolean isExactComplex(Object value) {
@@ -4701,54 +4616,8 @@ public abstract class SequenceStorageNodes {
     @TruffleBoundary
     public static ObjectSequenceStorage generalizeComplexPtr(PythonLanguage language, ComplexPtrSequenceStorage s) {
         Object[] boxed = s.getCopyOfInternalArray(language);
-        // The object storage pins boxed instances before the list's references are dropped
-        ObjectSequenceStorage res = new ObjectSequenceStorage(boxed);
-        if (s.isInst()) {
-            NativeInstance.count(NativeInstance.C_LIST_GENERALIZE);
-        }
         s.releaseAllAndClear();
-        return res;
-    }
-
-    /**
-     * Counted words for every element of {@code values} if they all fit {@code self}'s kind (pointer
-     * storage of the same kind, empty storage, or object storage of fitting values); else null.
-     */
-    @TruffleBoundary
-    static long[] ownedWords(ComplexPtrSequenceStorage self, SequenceStorage values) {
-        if (!self.isInst()) {
-            if (values instanceof ComplexPtrSequenceStorage c && c.isInst()) {
-                return null;
-            }
-            return complexOwnedPtrs(self.getState(), values);
-        }
-        if (values instanceof InstPtrSequenceStorage c) {
-            return c.getCountedPtrs();
-        } else if (values instanceof EmptySequenceStorage) {
-            return new long[0];
-        } else if (values instanceof ObjectSequenceStorage o) {
-            Object[] arr = o.getInternalObjectArray();
-            int n = o.length();
-            for (int i = 0; i < n; i++) {
-                if (!NativeInstance.isListWordValue(arr[i])) {
-                    return null;
-                }
-            }
-            PythonContext ctx = PythonContext.get(null);
-            long st = NativeInstance.state(ctx);
-            long[] res = new long[n];
-            for (int i = 0; i < n; i++) {
-                res[i] = NativeInstance.toWordGeneric(ctx, st, arr[i]);
-            }
-            return res;
-        }
-        return null;
-    }
-
-    static void releaseOwned(ComplexPtrSequenceStorage self, long[] owned) {
-        for (long w : owned) {
-            self.decw(w);
-        }
+        return new ObjectSequenceStorage(boxed);
     }
 
     /**
@@ -4779,5 +4648,9 @@ public abstract class SequenceStorageNodes {
         return null;
     }
 
-
+    static void releaseOwned(long state, long[] owned) {
+        for (long p : owned) {
+            NativeComplex.decref(state, p);
+        }
+    }
 }

@@ -31,7 +31,6 @@ import com.oracle.graal.python.builtins.objects.complex.PComplex;
 import com.oracle.graal.python.runtime.AsyncHandler;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.nativeaccess.NativeComplex;
-import com.oracle.graal.python.runtime.nativeaccess.NativeInstance;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -46,20 +45,10 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
 
     protected long[] values;
     protected final long state;
-    /**
-     * Element kind. false = raw complex pointers; true = native-instance
-     * words ({@link InstPtrSequenceStorage}: counted instance pointer or the {@code None} word).
-     */
-    protected final boolean inst;
     private Cleaner cleaner;
 
     public ComplexPtrSequenceStorage(long state, int capacity) {
-        this(state, capacity, false);
-    }
-
-    protected ComplexPtrSequenceStorage(long state, int capacity, boolean inst) {
         this.state = state;
-        this.inst = inst;
         this.values = new long[capacity];
         this.capacity = capacity;
         this.length = 0;
@@ -67,12 +56,7 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
 
     /** Takes ownership of {@code length} counted references in {@code elements}. */
     public ComplexPtrSequenceStorage(long state, long[] elements, int length) {
-        this(state, elements, length, false);
-    }
-
-    protected ComplexPtrSequenceStorage(long state, long[] elements, int length, boolean inst) {
         this.state = state;
-        this.inst = inst;
         this.values = elements;
         this.capacity = elements.length;
         this.length = length;
@@ -86,42 +70,20 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
         return new ComplexPtrSequenceStorage(state, elements, len);
     }
 
-    public final boolean isInst() {
-        return inst;
-    }
+    // ------------------------------------------------------------------ reference operations
 
-    // ------------------------------------------------------------------ reference operations by kind
-
-    /** Adds the reference a word holds (instance words: only tag-0 pointers hold one). */
-    static void incw(boolean inst, long w) {
-        if (inst) {
-            if ((w & 3) == 0 && w != 0) {
-                NativeInstance.checkStruct(w);
-                NativeInstance.incref(w);
-            }
-        } else if (w != 0) {
+    /** Adds the reference a slot holds. */
+    public final void incw(long w) {
+        if (w != 0) {
             NativeComplex.incref(w);
         }
     }
 
-    /** Drops the reference a word holds. */
-    static void decw(boolean inst, long st, long w) {
-        if (inst) {
-            if ((w & 3) == 0 && w != 0) {
-                NativeInstance.checkStruct(w);
-                NativeInstance.decref(st, w);
-            }
-        } else if (w != 0) {
-            NativeComplex.decref(st, w);
-        }
-    }
-
-    public final void incw(long w) {
-        incw(inst, w);
-    }
-
+    /** Drops the reference a slot holds. */
     public final void decw(long w) {
-        decw(inst, state, w);
+        if (w != 0) {
+            NativeComplex.decref(state, w);
+        }
     }
 
     public long getState() {
@@ -133,13 +95,11 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
     static final class Cleaner extends AsyncHandler.SharedFinalizer.FinalizableReference {
         long[] values;
         final long state;
-        final boolean inst;
 
         Cleaner(ComplexPtrSequenceStorage storage, AsyncHandler.SharedFinalizer finalizer) {
             super(storage, finalizer);
             this.values = storage.values;
             this.state = storage.state;
-            this.inst = storage.inst;
         }
 
         @Override
@@ -149,13 +109,7 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
             if (v == null) {
                 return null;
             }
-            if (inst) {
-                return (context, access) -> {
-                    NativeInstance.count(NativeInstance.C_LIST_CLEANER);
-                    releaseAll(true, state, v, v.length);
-                };
-            }
-            return (context, access) -> releaseAll(false, state, v, v.length);
+            return (context, access) -> releaseAll(state, v, v.length);
         }
     }
 
@@ -178,12 +132,12 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
         }
     }
 
-    static void releaseAll(boolean inst, long st, long[] v, int n) {
+    static void releaseAll(long st, long[] v, int n) {
         for (int i = 0; i < n; i++) {
             long p = v[i];
             if (p != 0) {
                 v[i] = 0;
-                decw(inst, st, p);
+                NativeComplex.decref(st, p);
             }
         }
     }
@@ -194,7 +148,7 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
      */
     public void releaseAllAndClear() {
         // whole array: a failed bulk operation may have left counted slots above length
-        releaseAll(inst, state, values, values.length);
+        releaseAll(state, values, values.length);
         length = 0;
     }
 
@@ -341,13 +295,11 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
     }
 
     public PComplex getItemNormalized(PythonLanguage language, int idx) {
-        assert !inst;
         return NativeComplex.load(language, values[idx]);
     }
 
     /** Overwrites a live slot: materialise, +1 new, write, -1 old. */
     public void setItemNormalized(int idx, PComplex value) {
-        assert !inst;
         long p = NativeComplex.materialize(state, value);
         NativeComplex.incref(p);
         long old = values[idx];
@@ -361,7 +313,6 @@ public class ComplexPtrSequenceStorage extends ArrayBasedSequenceStorage {
 
     /** Writes a slot that holds no reference (append / insert after shifting). */
     public void initItemNormalized(int idx, PComplex value) {
-        assert !inst;
         long p = NativeComplex.materialize(state, value);
         NativeComplex.incref(p);
         ensureCleaner();
