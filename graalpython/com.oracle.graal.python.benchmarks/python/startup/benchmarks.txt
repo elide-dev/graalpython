@@ -1,0 +1,12 @@
+# The benchmarks of the suite "startup" of .github/elide/codspeed-bench: one line per benchmark file
+# in this folder, followed by its harness arguments (-i iterations, then the workload arguments).
+#
+# One iteration starts the workload argument's number of fresh processes of the interpreter, one
+# after the other, so that it takes at least about 0.3 s; the argument is part of the name on
+# CodSpeed. Every process starts cold, so there is no warm-up to wait for in them; the first half of
+# the iterations is still not reported, as in the other suites.
+#
+# name              harness arguments
+pass                -i 10 10        # -c pass
+stdlib-imports      -i 10 3         # imports of a fixed set of standard library modules
+first-run           -i 10 3         # a small pure Python workload, run once

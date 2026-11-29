@@ -10,8 +10,11 @@
 #
 # --python-arg passes options to the interpreter, for diagnostic runs (codspeed-diagnose); such runs
 # are never reported to CodSpeed.
+#
+# The suite "memory" does not use the harness: every iteration is a fresh process of a script, and
+# its duration and peak RSS are taken from that process. Each of its benchmarks gets a second
+# CodSpeed result whose "time" is the peak RSS, 1 ms per MiB (MEMORY_SUFFIX).
 
-#!/usr/bin/env python3
 import argparse
 import importlib.util
 import json
@@ -37,14 +40,26 @@ SUITES = {
     "meso": ("MESO_BENCHMARKS", "meso"),
     "micro": ("MICRO_BENCHMARKS", "micro"),
 }
-# The fork's suites: suite name -> directory under BENCH_REL. Upstream's table file is not edited, so
-# the directory has its own table, benchmarks.txt.
+# The fork's suites: suite name -> directory under BENCH_REL and how its benchmarks run. Upstream's
+# table file is not edited, so the directory has its own table, benchmarks.txt.
 OWN_SUITES = {
     # Benchmarks of real packages. They need an interpreter that has the packages of
     # requirements.txt in that directory installed, see --suite-python.
-    "packages": "packages",
+    "packages": {"directory": "packages"},
+    # Some of the meso benchmarks on smaller sizes with Truffle compilation switched off: the speed
+    # of the interpreter alone. Its table names the files in meso. The options are part of what the
+    # suite measures, so unlike --python-arg they are also given when reporting to CodSpeed.
+    "interp": {"directory": "interp", "python_args": ["--experimental-options", "--engine.Compilation=false"]},
+    # Every iteration starts fresh processes of the interpreter and waits for them.
+    "startup": {"directory": "startup"},
+    # Scripts run without the harness, one fresh process per iteration.
+    "memory": {"directory": "memory", "process": True},
 }
 DEFAULT_SUITES = ["micro-native", "meso"]
+
+# Appended to the name of the second result of a benchmark of the suite "memory", which carries the
+# peak RSS of its processes as a time.
+MEMORY_SUFFIX = "[peak-rss: 1 ms = 1 MiB]"
 
 # The second half of the iterations are the samples, so this gives at least four.
 MIN_ITERATIONS = 8
@@ -108,23 +123,28 @@ def split_args(harness_args):
     return iterations, options, workload
 
 
-def benchmarks(suites, pattern):
+def benchmarks(suites, pattern, suite_options=True):
     for suite in suites:
+        config = OWN_SUITES.get(suite, {})
         if suite in OWN_SUITES:
-            directory, table = OWN_SUITES[suite], load_own_table(OWN_SUITES[suite])
+            directory, table = config["directory"], load_own_table(config["directory"])
         else:
             directory, table = SUITES[suite][1], load_table(SUITES[suite][0])
         for name, harness_args in table.items():
+            # A name with a directory is a file in that directory under BENCH_REL, e.g. meso/richards3.
+            other_directory, _, name = name.rpartition("/")
             ident = "%s/%s" % (suite, name)
             if pattern and not re.search(pattern, ident):
                 continue
             iterations, options, workload = split_args(list(harness_args))
-            rel = "%s/%s/%s.py" % (BENCH_REL, directory, name)
+            rel = "%s/%s/%s.py" % (BENCH_REL, other_directory or directory, name)
             # The identity CodSpeed keeps the history under. The workload size is part of it, the
             # iteration count is not.
             uri = "%s::%s%s" % (rel, ident, "[%s]" % ",".join(workload) if workload else "")
             yield {"id": ident, "suite": suite, "uri": uri, "file": os.path.join(REPO, rel),
-                   "iterations": iterations, "options": options, "workload": workload}
+                   "iterations": iterations, "options": options, "workload": workload,
+                   "python_args": config.get("python_args", []) if suite_options else [],
+                   "process": config.get("process", False)}
 
 
 def quantile(values, p):
@@ -152,20 +172,25 @@ def walltime_stats(durations_s):
     }
 
 
-def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None):
-    """-> (status, durations in seconds, pid, output tail, peak RSS of the process in KiB)"""
-    iterations = max(bench["iterations"], min_iterations)
-    if max_iterations:
-        iterations = min(iterations, max_iterations)
-    cmd = ([python] + list(python_args) + [HARNESS, bench["file"], "-i", str(iterations)] + bench["options"]
-           + bench["workload"])
-    # With CI set the harness stops early once long iterations look stable; every iteration is wanted here.
-    env = {k: v for k, v in os.environ.items() if k != "CI"}
-    # Some C API benchmarks call functions that the public headers do not declare. GCC 14 and
-    # clang 16 made that an error; it was a warning when the benchmarks were written.
-    env["CFLAGS"] = (env.get("CFLAGS", "") + " -Wno-error=implicit-function-declaration").strip()
-    proc = subprocess.Popen(cmd, cwd=os.path.dirname(bench["file"]), env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace")
+def memory_stats(rss_kb, rounds):
+    """Walltime statistics that carry a peak RSS instead of a time, 1 ms per MiB, the same in every round."""
+    ns = rss_kb / 1024 * 1e6
+    return {
+        "min_ns": ns, "max_ns": ns, "mean_ns": ns, "stdev_ns": 0.0,
+        "q1_ns": ns, "median_ns": ns, "q3_ns": ns,
+        "rounds": rounds, "total_time": ns * rounds / 1e9,
+        "iqr_outlier_rounds": 0, "stdev_outlier_rounds": 0,
+        "iter_per_round": 1, "warmup_iters": 0,
+    }
+
+
+def spawn(cmd, cwd, env, timeout):
+    """Runs one process. -> (status or None after exit 0, output, pid, peak RSS in KiB, wall time in seconds)
+
+    On Linux the peak RSS is the maximum of the process and of the children it waited for."""
+    started = time.monotonic()
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace")
     # The process is reaped with wait4 for its resource usage: getrusage(RUSAGE_CHILDREN) would give
     # the maximum over all benchmarks run so far.
     timed_out = threading.Event()
@@ -187,38 +212,100 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
     finally:
         timer.cancel()
         proc.stdout.close()
-    max_rss_kb = usage.ru_maxrss  # KiB on Linux, bytes on macOS
+    elapsed = time.monotonic() - started
+    # KiB on Linux, bytes on macOS
+    rss_kb = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+    if timed_out.is_set():
+        return "timeout after %ds" % timeout, out, proc.pid, rss_kb, elapsed
+    if proc.returncode != 0:
+        return "exit %d" % proc.returncode, out, proc.pid, rss_kb, elapsed
+    return None, out, proc.pid, rss_kb, elapsed
+
+
+def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None):
+    """-> (status, durations in seconds, pid, output tail, peak RSS in KiB of each process)
+
+    A benchmark of the harness is one process; one of the suite "memory" is one process per iteration."""
+    iterations = max(bench["iterations"], min_iterations)
+    if max_iterations:
+        iterations = min(iterations, max_iterations)
+    interpreter = [python] + bench["python_args"] + list(python_args)
+    # With CI set the harness stops early once long iterations look stable; every iteration is wanted here.
+    env = {k: v for k, v in os.environ.items() if k != "CI"}
+    # Some C API benchmarks call functions that the public headers do not declare. GCC 14 and
+    # clang 16 made that an error; it was a warning when the benchmarks were written.
+    env["CFLAGS"] = (env.get("CFLAGS", "") + " -Wno-error=implicit-function-declaration").strip()
+    cwd = os.path.dirname(bench["file"])
+    if bench["process"]:
+        # The duration is the whole life of the process, from the start of the interpreter to its exit.
+        cmd = interpreter + [bench["file"]] + bench["workload"]
+        durations, rss, outputs, pid = [], [], [], None
+        for _ in range(iterations):
+            status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
+            outputs.append(out)
+            rss.append(rss_kb)
+            if status:
+                break
+            durations.append(elapsed)
+        out = "".join(outputs)
+    else:
+        cmd = interpreter + [HARNESS, bench["file"], "-i", str(iterations)] + bench["options"] + bench["workload"]
+        status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
+        rss = [rss_kb]
     if log:
         with open(log, "w") as f:
             f.write(" ".join(cmd) + "\n" + out)
-    if timed_out.is_set():
-        return "timeout after %ds" % timeout, [], proc.pid, out[-3000:], max_rss_kb
-    if proc.returncode != 0:
-        return "exit %d" % proc.returncode, [], proc.pid, out[-3000:], max_rss_kb
-    # Full precision; the per-iteration lines are rounded to a millisecond.
-    match = re.search(r"^### RAW DURATIONS: \[([^\]]*)\]", out, re.M)
-    durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
+    if status:
+        return status, [], pid, out[-3000:], rss
+    if not bench["process"]:
+        # Full precision; the per-iteration lines are rounded to a millisecond.
+        match = re.search(r"^### RAW DURATIONS: \[([^\]]*)\]", out, re.M)
+        durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
     if len(durations) != iterations:
-        return "%d of %d iterations reported" % (len(durations), iterations), [], proc.pid, out[-3000:], max_rss_kb
+        return "%d of %d iterations reported" % (len(durations), iterations), [], pid, out[-3000:], rss
     if any(not math.isfinite(d) or d <= 0 for d in durations):
-        return "non-positive duration", [], proc.pid, out[-3000:], max_rss_kb
-    return "ok", durations, proc.pid, "", max_rss_kb
+        return "non-positive duration", [], pid, out[-3000:], rss
+    return "ok", durations, pid, "", rss
 
 
-def write_result(folder, bench, stats, pid):
+def memory_result(bench, rss):
+    """-> (name of the peak RSS result, peak RSS in KiB): the median over the processes whose durations are
+    the samples, the second half."""
+    return bench["uri"] + MEMORY_SUFFIX, statistics.median(rss[len(rss) // 2:])
+
+
+def write_result(folder, bench, stats, pid, memory=None):
+    """memory: (uri, statistics) of a second result in the same file."""
     results = os.path.join(folder, "results")
     os.makedirs(results, exist_ok=True)
+    config = {"warmup_time_ns": None, "min_round_time_ns": None, "max_time_ns": None, "max_rounds": None}
+    entries = [(bench["uri"], stats)] + ([memory] if memory else [])
     report = {
         "creator": dict(CREATOR, pid=pid),
         "instrument": {"type": "walltime"},
-        "benchmarks": [{
-            "name": bench["uri"].split("::", 1)[1], "uri": bench["uri"],
-            "config": {"warmup_time_ns": None, "min_round_time_ns": None, "max_time_ns": None, "max_rounds": None},
-            "stats": stats,
-        }],
+        "benchmarks": [{"name": uri.split("::", 1)[1], "uri": uri, "config": config, "stats": s}
+                       for uri, s in entries],
     }
     with open(os.path.join(results, "%d.json" % pid), "w") as f:
         json.dump(report, f)
+
+
+def markdown_table(summary, label):
+    """The peak RSS of every benchmark, for the job summary of the workflow run."""
+    lines = ["### Peak RSS%s" % (" (%s)" % label if label else ""), "",
+             "CodSpeed only shows times. The peak RSS of a harness benchmark is that of its whole process, all"
+             " iterations; in the suite memory it is the median over the processes of the second half"
+             " of the iterations, each a fresh process.", "",
+             "| benchmark | median s | min s | peak RSS MiB | of |", "|---|---:|---:|---:|---|"]
+    for uri, data in summary["measured"].items():
+        per_process = "rss_kb_per_process" in data
+        rss_kb = data["peak_rss_kb"] if per_process else data["max_rss_kb"]
+        lines.append("| `%s` | %.4f | %.4f | %.1f | %s |" % (
+            uri.split("::", 1)[1], data["median_ns"] / 1e9, data["min_ns"] / 1e9, rss_kb / 1024,
+            "one process" if per_process else "harness process"))
+    if summary["failed"]:
+        lines += ["", "Failed: " + ", ".join("`%s`" % ident for ident in summary["failed"])]
+    return "\n".join(lines) + "\n"
 
 
 def main():
@@ -232,6 +319,9 @@ def main():
     parser.add_argument("--python-arg", action="append", default=[], metavar="ARG",
                         help="option for the interpreter, before the harness, e.g. --python-arg=--vm.XX:+PrintGC; "
                              "repeatable. Not allowed when reporting to CodSpeed")
+    parser.add_argument("--no-suite-options", action="store_true",
+                        help="leave out the interpreter options that belong to a suite (those of interp), e.g. to "
+                             "run the suites on CPython; not allowed when reporting to CodSpeed")
     parser.add_argument("--label", help="name of this configuration in the output and walltime-summary.json")
     parser.add_argument("--log-dir", help="directory for the complete output of every benchmark process")
     parser.add_argument("--min-iterations", type=int, default=MIN_ITERATIONS)
@@ -261,17 +351,20 @@ def main():
     absolute = lambda path: os.path.abspath(path) if os.path.exists(path) else path
     args.python = absolute(args.python)
     pythons = {suite: absolute(path) for suite, path in pythons.items()}
-    selected = list(benchmarks(args.suite, args.bench))
+    selected = list(benchmarks(args.suite, args.bench, not args.no_suite_options))
     if not selected:
         parser.error("no benchmark selected")
     if args.list:
         for bench in selected:
-            print(bench["uri"], "(skipped: %s)" % SKIP[bench["id"]] if bench["id"] in SKIP else "")
+            notes = bench["python_args"] + (["(skipped: %s)" % SKIP[bench["id"]]] if bench["id"] in SKIP else [])
+            print(" ".join([bench["uri"]] + notes))
         return 0
 
     folder = os.environ.get("CODSPEED_PROFILE_FOLDER")
     if folder and args.python_arg:
         parser.error("--python-arg changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
+    if folder and args.no_suite_options:
+        parser.error("--no-suite-options changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
     if args.log_dir:
         os.makedirs(args.log_dir, exist_ok=True)
     if args.label:
@@ -279,7 +372,7 @@ def main():
               flush=True)
     if not folder:
         print("CODSPEED_PROFILE_FOLDER is not set: nothing is reported to CodSpeed", flush=True)
-    failed, measured, summary = [], 0, {}
+    failed, measured, summary, memory = [], 0, {}, {}
     print("%-48s %10s %10s %7s  %s" % ("benchmark", "median s", "stdev s", "rounds", "status"), flush=True)
     for bench in selected:
         if bench["id"] in SKIP:
@@ -287,29 +380,45 @@ def main():
             continue
         started = time.monotonic()
         log = os.path.join(args.log_dir, bench["id"].replace("/", "__") + ".log") if args.log_dir else None
-        status, durations, pid, tail, max_rss_kb = run_one(pythons.get(bench["suite"], args.python), bench,
-                                                           args.min_iterations, args.max_iterations, args.timeout,
-                                                           args.python_arg, log)
+        status, durations, pid, tail, rss = run_one(pythons.get(bench["suite"], args.python), bench,
+                                                    args.min_iterations, args.max_iterations, args.timeout,
+                                                    args.python_arg, log)
         if status != "ok":
             failed.append(bench["id"])
             print("%-48s %10s %10s %7s  FAILED: %s" % (bench["id"], "-", "-", "-", status), flush=True)
             print(tail, flush=True)
             continue
         stats = walltime_stats(durations)
-        if folder:
-            write_result(folder, bench, stats, pid)
         # The summary also keeps every iteration's duration, which CodSpeed does not take.
-        summary[bench["uri"]] = dict(stats, durations_s=durations, max_rss_kb=max_rss_kb)
+        summary[bench["uri"]] = dict(stats, durations_s=durations, max_rss_kb=max(rss))
+        if bench["process"]:
+            memory_uri, rss_kb = memory_result(bench, rss)
+            summary[bench["uri"]].update(rss_kb_per_process=rss, peak_rss_kb=rss_kb)
+            # Kept apart from the times: a peak RSS that CodSpeed takes as a time, 1 ms per MiB.
+            memory[memory_uri] = {"kind": "memory", "metric": "peak RSS", "unit": "KiB",
+                                  "codspeed_scale": "1 ms = 1 MiB", "of": bench["uri"], "peak_rss_kb": rss_kb,
+                                  "rss_kb_per_process": rss}
+        else:
+            rss_kb = max(rss)
+        if folder:
+            write_result(folder, bench, stats, pid,
+                         (memory_uri, memory_stats(rss_kb, stats["rounds"])) if bench["process"] else None)
         measured += 1
-        print("%-48s %10.4f %10.4f %7d  ok (%ds)" % (bench["id"], stats["median_ns"] / 1e9, stats["stdev_ns"] / 1e9,
-                                                      stats["rounds"], time.monotonic() - started), flush=True)
+        print("%-48s %10.4f %10.4f %7d  ok (%ds, %d MiB)" % (bench["id"], stats["median_ns"] / 1e9,
+                                                             stats["stdev_ns"] / 1e9, stats["rounds"],
+                                                             time.monotonic() - started, rss_kb / 1024), flush=True)
     if args.output:
         os.makedirs(args.output, exist_ok=True)
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
-            result = {"measured": summary, "failed": failed}
+            result = {"measured": summary, "memory": memory, "failed": failed}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
+            suite_options = {b["suite"]: b["python_args"] for b in selected if b["python_args"]}
+            if suite_options:
+                result.update(suite_python_args=suite_options)
             json.dump(result, f, indent=1)
+        with open(os.path.join(args.output, "walltime-summary.md"), "w") as f:
+            f.write(markdown_table(result, args.label))
     print("%d measured, %d failed%s" % (measured, len(failed), ": " + ", ".join(failed) if failed else ""))
     if not measured:
         return 1
