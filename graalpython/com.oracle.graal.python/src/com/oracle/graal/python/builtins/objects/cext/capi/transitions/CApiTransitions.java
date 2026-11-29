@@ -722,9 +722,9 @@ public abstract class CApiTransitions {
      * level). When every slot is filled, and unless C took the array itself
      * ({@code PySequence_Fast_ITEMS}) or the cycle GC is running, the items' references move to a
      * managed storage, so that the list holds its items with Java references. This is tried when
-     * Java resolves the list pointer, when C drops its last reference to the list, and when C fills
-     * the last slot (C counts the filled slots in the stub and calls
-     * {@code GraalPyPrivate_List_Adopt}). Nested lists that C built the same way are adopted as
+     * Java resolves the list pointer, when C drops its last reference to the list, and, if one of
+     * those found empty slots, when C fills the last slot (C counts the filled slots in the stub and
+     * calls {@code GraalPyPrivate_List_Adopt}). Nested lists that C built the same way are adopted as
      * their pointers are converted. A list that never becomes full keeps its native storage.
      */
     /**
@@ -744,6 +744,8 @@ public abstract class CApiTransitions {
 
     /** {@code GRAALPY_STUB_BUILT_BY_C} in capi.h. */
     static final int STUB_BUILT_BY_C = 2;
+    /** {@code GRAALPY_STUB_ADOPT_ON_FILL} in capi.h. */
+    static final int STUB_ADOPT_ON_FILL = 4;
 
     /** Marks the stub of a list from {@code PyList_New}, so that C counts the slots it fills. */
     public static void markCBuiltListStub(long taggedPointer) {
@@ -768,7 +770,8 @@ public abstract class CApiTransitions {
         long ptr = storage.getPtr();
         for (int i = 0; i < n; i++) {
             if (NativeMemory.readLongArrayElement(ptr, i) == NULLPTR) {
-                // still being filled: C calls GraalPyPrivate_List_Adopt when the last slot is filled
+                // still being filled: let C call GraalPyPrivate_List_Adopt when the last slot is filled
+                NativeMemory.writeInt(flagsAddress, flags | STUB_ADOPT_ON_FILL);
                 return;
             }
         }

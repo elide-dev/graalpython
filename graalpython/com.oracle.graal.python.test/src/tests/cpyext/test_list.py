@@ -253,7 +253,48 @@ class TestPyList(CPyExtTestCase):
                 return l;
             }
 
+            static PyObject* hand_empty_then_fill(PyObject* self, PyObject* d) {
+                // orjson's pattern: the parent gets the list before it is filled
+                PyObject* l = PyList_New(2);
+                if (PyDict_SetItemString(d, "x", l) < 0) {
+                    return NULL;
+                }
+                Py_DECREF(l);
+                PyList_SET_ITEM(l, 0, PyUnicode_FromString("h0"));
+                PyList_SET_ITEM(l, 1, PyUnicode_FromString("h1"));
+                Py_RETURN_NONE;
+            }
+
+            static PyObject* build_and_drop(PyObject* self, PyObject* arg) {
+                // a list that only C ever sees
+                Py_ssize_t n = PyLong_AsSsize_t(arg);
+                Py_ssize_t total = 0;
+                for (Py_ssize_t k = 0; k < n; k++) {
+                    PyObject* l = PyList_New(3);
+                    for (int i = 0; i < 3; i++) {
+                        PyList_SET_ITEM(l, i, PyUnicode_FromFormat("d%zd-%d", k, i));
+                    }
+                    total += PyList_GET_SIZE(l);
+                    Py_DECREF(l);
+                }
+                return PyLong_FromSsize_t(total);
+            }
+
+            static PyObject* null_over_item(PyObject* self, PyObject* unused) {
+                PyObject* l = PyList_New(2);
+                PyList_SET_ITEM(l, 0, PyUnicode_FromString("n0"));
+                PyList_SET_ITEM(l, 1, PyUnicode_FromString("n1"));
+                PyObject* old = PyList_GET_ITEM(l, 1);
+                PyList_SET_ITEM(l, 1, NULL);
+                Py_DECREF(old);
+                PyList_SET_ITEM(l, 1, PyUnicode_FromString("n1-again"));
+                return l;
+            }
+
             static PyMethodDef methods[] = {
+                {"hand_empty_then_fill", (PyCFunction) hand_empty_then_fill, METH_O, NULL},
+                {"build_and_drop", (PyCFunction) build_and_drop, METH_O, NULL},
+                {"null_over_item", (PyCFunction) null_over_item, METH_NOARGS, NULL},
                 {"nested", (PyCFunction) nested, METH_O, NULL},
                 {"exposed", (PyCFunction) exposed, METH_NOARGS, NULL},
                 {"handed_then_replaced", (PyCFunction) handed_then_replaced, METH_O, NULL},
@@ -279,6 +320,11 @@ class TestPyList(CPyExtTestCase):
             assert module.handed_then_replaced(d) == "a1"
             assert d["l"] == ["a0-replaced", "a1", "a2-set"], d["l"]
             assert module.append_then_fill() == ["f0", "f1", "appended"]
+            d = {}
+            module.hand_empty_then_fill(d)
+            assert d["x"] == ["h0", "h1"], d["x"]
+            assert module.build_and_drop(1000) == 3000
+            assert module.null_over_item() == ["n0", "n1-again"]
             del n, d
             gc.collect()
 

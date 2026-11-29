@@ -133,9 +133,10 @@ PyTypeObject PyList_Type = {
 
 static inline GraalPyVarObject *graalpy_list_stub(PyObject *op);
 
-/* A store into the native array of a list from PyList_New: count the filled slots, and when all are
-   filled, let Java adopt the items into a managed storage in one call (CApiTransitions.adoptCBuiltList)
-   instead of waiting until Java takes the list or C releases it. */
+/* A store into the native array of a list from PyList_New: count the filled slots. If Java already tried
+   to adopt the list while it had empty slots (GRAALPY_STUB_ADOPT_ON_FILL), let it adopt the items into a
+   managed storage in one call when the last slot is filled (CApiTransitions.adoptCBuiltList); otherwise
+   that happens when Java takes the list or C releases it, without an extra call. */
 static inline void
 graalpy_list_count_fill(PyObject *op, GraalPyVarObject *s, PyObject *old, PyObject *value)
 {
@@ -145,7 +146,7 @@ graalpy_list_count_fill(PyObject *op, GraalPyVarObject *s, PyObject *old, PyObje
     }
     f += value != NULL ? GRAALPY_STUB_FILL_UNIT : -GRAALPY_STUB_FILL_UNIT;
     s->ob_base.graalpy_flags = f;
-    if (value != NULL && (Py_ssize_t) (f >> GRAALPY_STUB_FILL_SHIFT) == s->ob_size) {
+    if (value != NULL && (f & GRAALPY_STUB_ADOPT_ON_FILL) && (Py_ssize_t) (f >> GRAALPY_STUB_FILL_SHIFT) == s->ob_size) {
         GraalPyPrivate_List_Adopt(op);
     }
 }
