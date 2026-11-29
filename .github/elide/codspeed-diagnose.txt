@@ -30,3 +30,15 @@ capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --exp
 lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true
 lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
 lists-getitem-old --experimental-options --python.ListGetItemMaterializes=true
+# Run-to-run variation of one build: identical sets, one process each. "plain*" run as "default";
+# "trace*" add the log of the run-time compiler.
+plain1
+plain2
+plain3
+plain4
+trace1           --experimental-options --engine.TraceCompilation
+trace2           --experimental-options --engine.TraceCompilation
+trace3           --experimental-options --engine.TraceCompilation
+trace4           --experimental-options --engine.TraceCompilation
+trace5           --experimental-options --engine.TraceCompilation
+trace6           --experimental-options --engine.TraceCompilation
