@@ -527,6 +527,14 @@ def libpythonvm_build_args():
         # MAP_JIT memory is mapped next to the (ASLR-slid) dylibs.
         build_args += ['-H:-RandomizeRuntimeCodeCache']
 
+    if not graalos and not _is_overridden_native_image_arg("-H:MaxSurvivorSpaces"):
+        # The serial GC copies an object between survivor spaces at every young collection until it
+        # reaches the tenuring age (up to 15; Adaptive2 starts at 8 and only raises it). Data that
+        # lives for many young collections, such as what a C extension builds for one call into it,
+        # is then copied that many times. Fewer survivor spaces promote it sooner, at the price of
+        # more garbage in the old generation. GRAALPY_MAX_SURVIVOR_SPACES overrides the value.
+        build_args += [f"-H:MaxSurvivorSpaces={os.environ.get('GRAALPY_MAX_SURVIVOR_SPACES', '3')}"]
+
     profile = None
     require_profile = get_boolean_env("GRAALPY_REQUIRE_PGO_PROFILE")
     if (
