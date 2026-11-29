@@ -188,6 +188,100 @@ class TestPyList(CPyExtTestCase):
         for _ in range(5):
             gc.collect()
 
+    def test_c_built_lists(self):
+        # Lists that C creates with PyList_New and fills with PyList_SET_ITEM: filled natively,
+        # handed to Java, nested, exposed through PySequence_Fast_ITEMS, and modified afterwards.
+        module = compile_module_from_string(
+            """
+            #define PY_SSIZE_T_CLEAN
+            #include <Python.h>
+
+            static PyObject* nested(PyObject* self, PyObject* arg) {
+                Py_ssize_t n = PyLong_AsSsize_t(arg);
+                PyObject* outer = PyList_New(n);
+                for (Py_ssize_t i = 0; i < n; i++) {
+                    PyObject* inner = PyList_New(2);
+                    PyList_SET_ITEM(inner, 0, PyUnicode_FromFormat("s%zd", i));
+                    PyList_SET_ITEM(inner, 1, PyLong_FromSsize_t(i * 1000003));
+                    PyList_SET_ITEM(outer, i, inner);
+                }
+                return outer;
+            }
+
+            static PyObject* exposed(PyObject* self, PyObject* unused) {
+                PyObject* l = PyList_New(2);
+                PyObject** items = PySequence_Fast_ITEMS(l);
+                PyList_SET_ITEM(l, 0, PyUnicode_FromString("e0"));
+                PyList_SET_ITEM(l, 1, PyUnicode_FromString("e1"));
+                PyObject* r = PyObject_Repr(l);
+                Py_XDECREF(r);
+                PyObject* old = items[1];
+                items[1] = PyUnicode_FromString("e1-replaced");
+                Py_DECREF(old);
+                return l;
+            }
+
+            static PyObject* handed_then_replaced(PyObject* self, PyObject* d) {
+                PyObject* l = PyList_New(3);
+                for (int i = 0; i < 3; i++) {
+                    PyList_SET_ITEM(l, i, PyUnicode_FromFormat("a%d", i));
+                }
+                if (PyDict_SetItemString(d, "l", l) < 0) {
+                    return NULL;
+                }
+                PyObject* old = PyList_GET_ITEM(l, 0);
+                PyList_SET_ITEM(l, 0, PyUnicode_FromString("a0-replaced"));
+                Py_DECREF(old);
+                if (PyList_SetItem(l, 2, PyUnicode_FromString("a2-set")) < 0) {
+                    return NULL;
+                }
+                PyObject* one = PyList_GET_ITEM(l, 1);
+                Py_INCREF(one);
+                Py_DECREF(l);
+                return one;
+            }
+
+            static PyObject* append_then_fill(PyObject* self, PyObject* unused) {
+                PyObject* l = PyList_New(2);
+                PyObject* x = PyUnicode_FromString("appended");
+                if (PyList_Append(l, x) < 0) {
+                    return NULL;
+                }
+                Py_DECREF(x);
+                PyList_SET_ITEM(l, 0, PyUnicode_FromString("f0"));
+                PyList_SET_ITEM(l, 1, PyUnicode_FromString("f1"));
+                return l;
+            }
+
+            static PyMethodDef methods[] = {
+                {"nested", (PyCFunction) nested, METH_O, NULL},
+                {"exposed", (PyCFunction) exposed, METH_NOARGS, NULL},
+                {"handed_then_replaced", (PyCFunction) handed_then_replaced, METH_O, NULL},
+                {"append_then_fill", (PyCFunction) append_then_fill, METH_NOARGS, NULL},
+                {NULL, NULL, 0, NULL}
+            };
+
+            static struct PyModuleDef module = {
+                PyModuleDef_HEAD_INIT, "test_c_built_lists", NULL, -1, methods
+            };
+
+            PyMODINIT_FUNC PyInit_test_c_built_lists(void) {
+                return PyModule_Create(&module);
+            }
+            """,
+            "test_c_built_lists",
+        )
+        for round in range(3):
+            n = module.nested(50)
+            assert n == [["s%d" % i, i * 1000003] for i in range(50)], n
+            assert module.exposed() == ["e0", "e1-replaced"]
+            d = {}
+            assert module.handed_then_replaced(d) == "a1"
+            assert d["l"] == ["a0-replaced", "a1", "a2-set"], d["l"]
+            assert module.append_then_fill() == ["f0", "f1", "appended"]
+            del n, d
+            gc.collect()
+
     test_PyList_New = CPyExtFunction(
         _reference_new_list,
         lambda: (

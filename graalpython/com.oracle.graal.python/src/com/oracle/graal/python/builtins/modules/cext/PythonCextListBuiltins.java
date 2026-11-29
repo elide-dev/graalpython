@@ -102,6 +102,18 @@ import com.oracle.truffle.api.nodes.Node;
 
 public final class PythonCextListBuiltins {
 
+    /** See {@code --python.AdoptCBuiltLists}. */
+    @com.oracle.truffle.api.CompilerDirectives.CompilationFinal private static boolean adoptCBuiltLists = true;
+
+    public static void setAdoptCBuiltLists(boolean value) {
+        com.oracle.truffle.api.CompilerDirectives.transferToInterpreterAndInvalidate();
+        adoptCBuiltLists = value;
+    }
+
+    public static boolean adoptCBuiltLists() {
+        return adoptCBuiltLists;
+    }
+
     private static final CApiTiming TIMING_PYLIST_NEW = CApiTiming.create(false, "PyList_New");
 
     @CApiBuiltin(ret = PyObject, args = {Py_ssize_t}, call = Direct, acquireGil = false, retConversion = PythonToNativeNewRefNode.class, argConversions = {long.class})
@@ -120,9 +132,21 @@ public final class PythonCextListBuiltins {
                 if (!PInt.fitsInInt(size)) {
                     throw PRaiseNode.raiseStatic(null, MemoryError);
                 }
-                Object[] a = new Object[(int) size];
-                Arrays.fill(a, PNone.NO_VALUE);
-                result = PFactory.createList(language, a);
+                if (adoptCBuiltLists) {
+                    /*
+                     * C fills the list with PyList_SET_ITEM: give it a native array, so that the
+                     * stores stay in C, and move the items to a managed storage when Java takes the
+                     * list (CApiTransitions.adoptCBuiltList).
+                     */
+                    NativeObjectSequenceStorage storage = NativeObjectSequenceStorage.create(com.oracle.graal.python.runtime.nativeaccess.NativeMemory.callocPtrArray(size + 1), (int) size,
+                                    (int) size, true);
+                    storage.setBuiltByC(true);
+                    result = PFactory.createList(language, storage);
+                } else {
+                    Object[] a = new Object[(int) size];
+                    Arrays.fill(a, PNone.NO_VALUE);
+                    result = PFactory.createList(language, a);
+                }
             }
             return PythonToNativeInternalNode.executeNewRefUncached(result);
         } finally {

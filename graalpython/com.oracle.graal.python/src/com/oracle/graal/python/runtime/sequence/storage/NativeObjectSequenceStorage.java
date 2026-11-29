@@ -44,8 +44,23 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 
 public final class NativeObjectSequenceStorage extends NativeSequenceStorage {
 
+    /**
+     * The storage of a list that C created with {@code PyList_New} and fills with
+     * {@code PyList_SET_ITEM}. Once filled, its items are moved to a managed storage when Java first
+     * takes the list (see {@code CApiTransitions.adoptCBuiltList}).
+     */
+    private boolean builtByC;
+
     private NativeObjectSequenceStorage(long ptr, int length, int capacity) {
         super(ptr, length, capacity);
+    }
+
+    public boolean isBuiltByC() {
+        return builtByC;
+    }
+
+    public void setBuiltByC(boolean builtByC) {
+        this.builtByC = builtByC;
     }
 
     /**

@@ -393,6 +393,7 @@ public final class CApiContext {
 
         this.gcTask = new BackgroundGCTask(context);
         CApiGCStats.setEnabled(context.getOption(PythonOptions.CApiGCStats));
+        com.oracle.graal.python.builtins.modules.cext.PythonCextListBuiltins.setAdoptCBuiltLists(context.getOption(PythonOptions.AdoptCBuiltLists));
         this.referenceQueueWatcherTask = new ReferenceQueueWatcherTask(context);
     }
 

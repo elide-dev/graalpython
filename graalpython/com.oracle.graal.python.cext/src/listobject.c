@@ -143,6 +143,12 @@ graalpy_list_store_in_java(PyObject *op)
 }
 
 void GraalPyList_SET_ITEM(PyObject* op, Py_ssize_t index, PyObject* value) {
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    if (s != NULL && s->ob_item != NULL) {
+        /* native storage, e.g. of a list that C created with PyList_New and fills */
+        s->ob_item[index] = value;
+        return;
+    }
     if (graalpy_list_store_in_java(op)) {
         GraalPyPrivate_List_SetItemSteal(op, index, value, 1);
         return;
@@ -185,6 +191,12 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
         return -1;
     }
     // GraalPy change: avoid direct struct access
+    GraalPyVarObject *s = graalpy_list_stub(op);
+    if (s != NULL && s->ob_item != NULL) {
+        p = s->ob_item + i;
+        Py_XSETREF(*p, newitem);
+        return 0;
+    }
     if (graalpy_list_store_in_java(op)) {
         return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
     }
@@ -219,6 +231,10 @@ PyObject **
 GraalPyList_ITEMS(PyObject *op)
 {
     GraalPyVarObject *s = graalpy_list_stub(op);
+    if (s != NULL) {
+        /* C may keep this pointer: Java must not move the storage away (see AdoptCBuiltLists) */
+        s->ob_base.graalpy_flags |= GRAALPY_STUB_ITEMS_EXPOSED;
+    }
     if (s != NULL && s->ob_item != NULL) {
         return s->ob_item;
     }

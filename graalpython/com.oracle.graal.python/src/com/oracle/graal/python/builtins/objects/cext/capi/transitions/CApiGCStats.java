@@ -79,6 +79,8 @@ public final class CApiGCStats {
     private static final HashMap<String, long[]> holders = new HashMap<>();
     private static final HashMap<Long, String> typeNames = new HashMap<>();
     static long nativeListStores;
+    static long listsAdopted;
+    static long itemsAdopted;
 
     // deltas
     static long stubsStrong;
@@ -129,6 +131,13 @@ public final class CApiGCStats {
         }
         upcallCounts[id]++;
         upcallNames[id] = name;
+    }
+
+    static void listAdopted(int n) {
+        if (enabled) {
+            listsAdopted++;
+            itemsAdopted += n;
+        }
     }
 
     /** A C API call stored into a list whose storage is native (the store takes a native reference). */
@@ -367,6 +376,7 @@ public final class CApiGCStats {
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         sb.append(" nativeListStores=").append(nativeListStores);
+        sb.append(" adopted=").append(listsAdopted).append('/').append(itemsAdopted);
         if (!holders.isEmpty()) {
             ArrayList<Map.Entry<String, long[]>> hs = new ArrayList<>(holders.entrySet());
             hs.sort((a, b) -> Long.compare(b.getValue()[1] * 1000000L + b.getValue()[0], a.getValue()[1] * 1000000L + a.getValue()[0]));
@@ -394,6 +404,7 @@ public final class CApiGCStats {
         java.util.Arrays.fill(upcallCounts, 0);
         holders.clear();
         nativeListStores = 0;
+        listsAdopted = itemsAdopted = 0;
         stubsStrong = stubsWeak = strongToWeak = strongToWeakInDrain = weakToStrong = weakToStrongInDrain = 0;
         releasedDirect = tableWrites = 0;
         dirtyCards.clear();

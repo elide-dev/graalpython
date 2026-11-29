@@ -132,7 +132,13 @@ Py_LOCAL_SYMBOL void GraalPyPrivate_DebugTrace(void);
 typedef struct {
     PyObject_HEAD
     int32_t handle_table_index;
+    /* In the padding after handle_table_index, so the layout does not change. Zero when the stub
+       is allocated. GRAALPY_STUB_ITEMS_EXPOSED: C took the item array of this list (PySequence_Fast_ITEMS),
+       so its native storage must stay where it is. */
+    int32_t graalpy_flags;
 } GraalPyObject;
+
+#define GRAALPY_STUB_ITEMS_EXPOSED 1
 
 typedef struct {
     GraalPyObject ob_base;

@@ -441,6 +441,10 @@ public final class PythonOptions {
                     "Default: false, Java stores the item into the managed storage.") //
     public static final OptionKey<Boolean> ListSetItemMaterializes = new OptionKey<>(false);
 
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether a list that C creates with PyList_New gets a native item array that C fills directly, " +
+                    "whose items move to a managed storage when Java first takes the list (default). If false, the list is managed from the start and every PyList_SET_ITEM calls into Java.") //
+    public static final OptionKey<Boolean> AdoptCBuiltLists = new OptionKey<>(true);
+
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Set by the launcher to true (false means that GraalPy is being embedded in an application).") //
     public static final OptionKey<Boolean> RunViaLauncher = new OptionKey<>(false);
 

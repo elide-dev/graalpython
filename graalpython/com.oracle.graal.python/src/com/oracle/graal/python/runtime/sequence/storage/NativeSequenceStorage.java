@@ -156,6 +156,17 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
         return reference != null;
     }
 
+    /**
+     * The items' native references have been moved elsewhere (a managed storage took them over):
+     * releasing this storage must only free its memory, and the list's stub no longer mirrors it.
+     */
+    public final void giveUpItemReferences() {
+        if (reference != null) {
+            reference.setSize(0);
+        }
+        mirrorOwner = null;
+    }
+
     public final void setNewLength(int length) {
         assert length <= capacity;
         this.length = length;

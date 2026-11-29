@@ -132,6 +132,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
+import com.oracle.graal.python.runtime.sequence.storage.NativeObjectSequenceStorage;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.NativeSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
@@ -711,6 +712,46 @@ public abstract class CApiTransitions {
                 handleContext.referenceQueueCoordinator.finishDrain();
             }
         }
+    }
+
+    /**
+     * Java takes a list that C created with {@code PyList_New} and filled with
+     * {@code PyList_SET_ITEM}: its native array owns a reference to every item, which would keep each
+     * item strongly referenced from the handle table until the list has died, a Java collection has
+     * found that and the reference queue has released the array (one more collection per nesting
+     * level). If every slot is filled, C never took the array itself ({@code PySequence_Fast_ITEMS})
+     * and the cycle GC is not running, the items' references move to a managed storage, so that the
+     * list holds its items with Java references. Nested lists that C built the same way are adopted
+     * as their pointers are converted. Otherwise the list keeps its native storage and is tried
+     * again the next time.
+     */
+    @TruffleBoundary
+    static void adoptCBuiltList(PythonContext context, PList list, NativeObjectSequenceStorage storage) {
+        long stub = HandlePointerConverter.pointerToStub(list.getNativePointer());
+        int flags = NativeMemory.readInt(CStructAccess.getFieldPtr(stub, CFields.GraalPyObject__handle_table_index) + Integer.BYTES);
+        if ((flags & 1) != 0 || !storage.hasReference()) {
+            // C holds the array (GRAALPY_STUB_ITEMS_EXPOSED in capi.h)
+            storage.setBuiltByC(false);
+            return;
+        }
+        if (CStructAccess.readIntField(context.getCApiContext().getGCState(), CFields.GCState__collecting) != 0) {
+            return;
+        }
+        int n = storage.length();
+        long ptr = storage.getPtr();
+        for (int i = 0; i < n; i++) {
+            if (NativeMemory.readLongArrayElement(ptr, i) == NULLPTR) {
+                return;
+            }
+        }
+        storage.setBuiltByC(false);
+        Object[] items = new Object[n];
+        for (int i = 0; i < n; i++) {
+            items[i] = NativeToPythonInternalNode.executeUncached(NativeMemory.readLongArrayElement(ptr, i), true);
+        }
+        storage.giveUpItemReferences();
+        list.setSequenceStorage(new com.oracle.graal.python.runtime.sequence.storage.ObjectSequenceStorage(items));
+        CApiGCStats.listAdopted(n);
     }
 
     private static void logReferenceQueueDrain(HandleContext handleContext, boolean watcherHandoff, int count, long start) {
@@ -2321,6 +2362,9 @@ public abstract class CApiTransitions {
                     }
                     CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw CompilerDirectives.shouldNotReachHere("reference was collected: " + Long.toHexString(pointer));
+                }
+                if (result instanceof PList list && list.getSequenceStorage() instanceof NativeObjectSequenceStorage ns && ns.isBuiltByC()) {
+                    adoptCBuiltList(pythonContext, list, ns);
                 }
             } else {
                 IdReference<?> lookup = nativeLookupGet(handleContext, pointer);
