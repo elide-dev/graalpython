@@ -687,7 +687,11 @@ public abstract class CApiTransitions {
                             }
                         } else if (currentEntry instanceof NativeStorageReference reference) {
                             handleContext.nativeStorageReferences.remove(reference);
+                            long before = CApiGCStats.flipsInDrain();
                             processNativeStorageReference(reference);
+                            if (CApiGCStats.enabled) {
+                                CApiGCStats.holderReleased("<native sequence storage>", CApiGCStats.flipsInDrain() - before);
+                            }
                         } else if (currentEntry instanceof PyCapsuleReference reference) {
                             handleContext.pyCapsuleReferences.remove(reference);
                             processPyCapsuleReference(reference);
@@ -811,8 +815,20 @@ public abstract class CApiTransitions {
                     NativeMemory.writeLongArrayElement(pointer, i, referencesToBeFreed.get(i));
                 }
                 try {
-                    ExternalFunctionInvoker.invokeBULK_DEALLOC(
-                                    CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_BULK_DEALLOC).getAddress(), pointer, size);
+                    if (CApiGCStats.enabled) {
+                        // one at a time, so that the flips each deallocation causes can be attributed
+                        for (int i = 0; i < size; i++) {
+                            long obj = referencesToBeFreed.get(i);
+                            String holder = CApiGCStats.typeName(obj);
+                            long before = CApiGCStats.flipsInDrain();
+                            ExternalFunctionInvoker.invokeBULK_DEALLOC(
+                                            CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_BULK_DEALLOC).getAddress(), pointer + 8L * i, 1);
+                            CApiGCStats.holderReleased(holder, CApiGCStats.flipsInDrain() - before);
+                        }
+                    } else {
+                        ExternalFunctionInvoker.invokeBULK_DEALLOC(
+                                        CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_BULK_DEALLOC).getAddress(), pointer, size);
+                    }
                 } catch (Throwable t) {
                     throw CompilerDirectives.shouldNotReachHere(t);
                 }

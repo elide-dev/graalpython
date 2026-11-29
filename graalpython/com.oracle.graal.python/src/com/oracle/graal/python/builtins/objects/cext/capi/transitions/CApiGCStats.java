@@ -42,8 +42,11 @@ package com.oracle.graal.python.builtins.objects.cext.capi.transitions;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CApiNativeStub;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
@@ -68,6 +71,14 @@ public final class CApiGCStats {
     private static final int CARD_SHIFT = 7;
 
     @CompilationFinal static boolean enabled;
+    /** Read by the generated upcall wrappers, which are not partially evaluated. */
+    public static boolean countUpcalls;
+    private static long[] upcallCounts = new long[0];
+    private static String[] upcallNames = new String[0];
+    /** Per releasing holder (native type name or storage kind): {releases, strong-to-weak flips}. */
+    private static final HashMap<String, long[]> holders = new HashMap<>();
+    private static final HashMap<Long, String> typeNames = new HashMap<>();
+    static long nativeListStores;
 
     // deltas
     static long stubsStrong;
@@ -106,6 +117,66 @@ public final class CApiGCStats {
     public static void setEnabled(boolean value) {
         CompilerDirectives.transferToInterpreterAndInvalidate();
         enabled = value;
+        countUpcalls = value;
+    }
+
+    @TruffleBoundary
+    public static void upcall(int id, String name) {
+        if (id >= upcallCounts.length) {
+            int n = Math.max(id + 1, upcallCounts.length * 2);
+            upcallCounts = java.util.Arrays.copyOf(upcallCounts, n);
+            upcallNames = java.util.Arrays.copyOf(upcallNames, n);
+        }
+        upcallCounts[id]++;
+        upcallNames[id] = name;
+    }
+
+    /** A C API call stored into a list whose storage is native (the store takes a native reference). */
+    public static void listStore(Object list) {
+        if (enabled) {
+            listStoreBoundary(list);
+        }
+    }
+
+    @TruffleBoundary
+    private static void listStoreBoundary(Object list) {
+        if (list instanceof com.oracle.graal.python.builtins.objects.list.PList l &&
+                        l.getSequenceStorage() instanceof com.oracle.graal.python.runtime.sequence.storage.NativeSequenceStorage) {
+            nativeListStores++;
+        }
+    }
+
+    /** Name of the type of a native object (tp_name), cached per type pointer. */
+    @TruffleBoundary
+    static String typeName(long obj) {
+        long type = com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readPtrField(obj, com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyObject__ob_type);
+        String name = typeNames.get(type);
+        if (name == null) {
+            long tpName = type == 0 ? 0 : com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readPtrField(type, com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTypeObject__tp_name);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; tpName != 0 && i < 80; i++) {
+                byte b = com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readByte(tpName + i);
+                if (b == 0) {
+                    break;
+                }
+                sb.append((char) b);
+            }
+            name = sb.length() == 0 ? "?" : sb.toString();
+            typeNames.put(type, name);
+        }
+        return name;
+    }
+
+    /** {@code holder} was released in a reference-queue drain and caused {@code flips} strong-to-weak flips. */
+    @TruffleBoundary
+    static void holderReleased(String holder, long flips) {
+        long[] c = holders.computeIfAbsent(holder, k -> new long[2]);
+        c[0]++;
+        c[1] += flips;
+    }
+
+    static long flipsInDrain() {
+        return strongToWeakInDrain;
     }
 
     public static boolean isEnabled() {
@@ -295,7 +366,34 @@ public final class CApiGCStats {
         sb.append(" toNative=").append(storagesToNative).append('/').append(storagesToNativeEmpty).append('/').append(storageItems);
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
+        sb.append(" nativeListStores=").append(nativeListStores);
+        if (!holders.isEmpty()) {
+            ArrayList<Map.Entry<String, long[]>> hs = new ArrayList<>(holders.entrySet());
+            hs.sort((a, b) -> Long.compare(b.getValue()[1] * 1000000L + b.getValue()[0], a.getValue()[1] * 1000000L + a.getValue()[0]));
+            sb.append(" | holders:");
+            for (int i = 0; i < Math.min(8, hs.size()); i++) {
+                sb.append(' ').append(hs.get(i).getKey().replace(' ', '_')).append('=').append(hs.get(i).getValue()[0]).append('/').append(hs.get(i).getValue()[1]);
+            }
+        }
         System.err.println(sb);
+        StringBuilder up = new StringBuilder("[capi-up] line=").append(lines - 1);
+        long total = 0;
+        ArrayList<Integer> ids = new ArrayList<>();
+        for (int i = 0; i < upcallCounts.length; i++) {
+            if (upcallCounts[i] != 0) {
+                total += upcallCounts[i];
+                ids.add(i);
+            }
+        }
+        ids.sort((a, b) -> Long.compare(upcallCounts[b], upcallCounts[a]));
+        up.append(" total=").append(total);
+        for (int i = 0; i < Math.min(30, ids.size()); i++) {
+            up.append(' ').append(upcallNames[ids.get(i)]).append('=').append(upcallCounts[ids.get(i)]);
+        }
+        System.err.println(up);
+        java.util.Arrays.fill(upcallCounts, 0);
+        holders.clear();
+        nativeListStores = 0;
         stubsStrong = stubsWeak = strongToWeak = strongToWeakInDrain = weakToStrong = weakToStrongInDrain = 0;
         releasedDirect = tableWrites = 0;
         dirtyCards.clear();

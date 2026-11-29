@@ -203,6 +203,7 @@ public final class PythonCextListBuiltins {
             Object op = NativeToPythonInternalNode.executeUncached(opPtr, false);
             Object item = NativeToPythonInternalNode.executeUncached(itemPtr, false);
             if (op instanceof PList list && item != PNone.NO_VALUE) {
+                CApiGCStats.listStore(list);
                 PListAppendNode.executeUncached(list, item);
                 return 0;
             }
@@ -253,6 +254,7 @@ public final class PythonCextListBuiltins {
                         @Bind Node inliningTarget,
                         @Cached ListBuiltins.SetSubscriptNode setItemNode,
                         @Cached PySliceNew sliceNode) {
+            CApiGCStats.listStore(list);
             setItemNode.executeVoid(null, list, sliceNode.execute(inliningTarget, iLow, iHigh, PNone.NONE), s);
             return 0;
         }
@@ -269,6 +271,7 @@ public final class PythonCextListBuiltins {
         @Specialization
         static int extend(PList list, Object iterable,
                         @Cached ListExtendNode extendNode) {
+            CApiGCStats.listStore(list);
             extendNode.execute(null, list, iterable);
             return 0;
         }
@@ -286,6 +289,7 @@ public final class PythonCextListBuiltins {
         @Specialization
         Object extend(PList list, Object iterable,
                         @Cached ListExtendNode extendNode) {
+            CApiGCStats.listStore(list);
             extendNode.execute(null, list, iterable);
             return PNone.NONE;
         }
@@ -339,6 +343,7 @@ public final class PythonCextListBuiltins {
         @Specialization
         static int insert(PList list, Object i, Object item,
                         @Cached ListInsertNode insertNode) {
+            CApiGCStats.listStore(list);
             insertNode.execute(null, list, i, item);
             return 0;
         }

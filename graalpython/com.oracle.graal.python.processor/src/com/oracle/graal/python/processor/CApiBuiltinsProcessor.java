@@ -1087,6 +1087,9 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("    @SuppressWarnings(\"try\")");
             }
             lines.add("    public static " + capiTypeToJavaPrimitiveType(builtin.returnType) + " upcall_" + builtin.name + "(" + argString + ") {");
+            lines.add("        if (com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.countUpcalls) {");
+            lines.add("            com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.upcall(" + builtin.id + ", \"" + builtin.name + "\");");
+            lines.add("        }");
             String paramString = IntStream.range(0, builtin.arguments.length).mapToObj(i -> argName(i)).collect(Collectors.joining(", "));
             boolean isVoidReturn = isVoid(builtin.returnType);
             // Every upcall bumps the "Java ran" epoch on exit (see CApiEpoch)
