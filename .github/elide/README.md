@@ -217,10 +217,50 @@ over all iterations, including the compiler's memory; for `startup` on Linux it 
 harness process and the processes it started (`wait4` counts the children a process waited for);
 for `memory` it is the value of the peak RSS row.
 
-To compare with CPython on the same machine, `--no-suite-options` leaves out the options of
+To compare with CPython on the same machine, `--interpreter cpython` leaves out the options of
 `interp` (the rows then measure CPython's interpreter on the same sizes), for example
-`python3 .github/elide/codspeed-bench --python python3 --no-suite-options --label cpython --suite interp startup memory --output <dir>`.
-It is refused when reporting to CodSpeed.
+`python3 .github/elide/codspeed-bench --python python3.12 --interpreter cpython --suite interp startup memory --output <dir>`.
+See "CPython baseline" for the same on the benchmark host.
+
+### CPython baseline
+
+CodSpeed compares a row only with the same row of the base branch, so the comparison with CPython is
+a run of the same workflow on CPython, in a pull request that is never merged: on its report every
+row of `develop` (GraalPy) is set against the same row on CPython.
+
+`DEFAULT_INTERPRETER` at the top of `elide-codspeed.yml` is `graalpy`. The never-merged pull request
+"CPython baseline for CodSpeed (do not merge)", branch `bench/cpython`, sets it to `cpython` and
+carries the label `perf:bench`; it is refreshed by rebasing it onto `develop`. A manual run takes
+`-f interpreter=cpython`. The job `config` refuses `cpython` on pushes and on `develop` and
+`elide-*.x`, whose history CodSpeed keeps, and with `diagnose`.
+
+With `cpython` the workflow does not build GraalPy or the wheels. Instead the job `cpython` installs
+CPython with uv (the version pinned in the workflow, `UV_VERSION`), as the python-build-standalone
+build named by `CPYTHON_BUILD`, currently `cpython-3.12.15-linux-x86_64-gnu`: CPython 3.12, the
+version GraalPy implements, built with profile-guided optimization and LTO like the CPython of most
+users. uv pins the build and checks its hash. `check` and `walltime` fail when the interpreter lacks
+`--enable-optimizations` or `--with-lto`, because a slower CPython would flatter GraalPy. The same job
+downloads PyPI's wheels of the versions in `packages/requirements.txt` for CPython 3.12, which
+`check` and `walltime` install without a network with `package-venv`, as for GraalPy. PyPI's numpy
+links OpenBLAS, while the numpy built for GraalPy uses numpy's own fallback routines, so
+`numpy-vectorized` (its linear solve) compares different libraries.
+
+`codspeed-bench --interpreter cpython` runs the same benchmarks with the same names and workload
+arguments. It differs from a GraalPy run in three things:
+
+- The interpreter options of a suite (those of `interp`) are not given; `interp` then measures
+  CPython's interpreter, which is all CPython has, on the small sizes.
+- The benchmarks of `CPYTHON_SKIP` in `codspeed-bench`, which cannot run on CPython, are not run.
+  They are listed with the reason under `skipped` in `walltime-summary.json` and on the summary page.
+  Any other benchmark that fails fails the job, as on GraalPy.
+- `walltime` runs at most four iterations per benchmark (`--max-iterations 4`): CPython has no
+  compiler to warm up, and the sizes are chosen for GraalPy's compiled code, on which CPython is many
+  times slower. The second half is still what is reported.
+
+Both interpreters are checked: `codspeed-bench` refuses to run when `--interpreter` is not the
+`sys.implementation.name` of the interpreters it runs, so CPython's times cannot end up in GraalPy's
+history or the other way round. `walltime-summary.json` has `"interpreter"` and `skipped` (also for
+the rows of `SKIP` on GraalPy); the other keys are unchanged.
 
 ### Diagnosing noisy rows
 
