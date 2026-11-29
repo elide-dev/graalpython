@@ -163,10 +163,6 @@ public final class PythonCextListBuiltins {
                 SetItemScalarNode.executeUncached(sequenceStorage, (int) key, promotedValue);
                 item = promotedValue;
             }
-            if (item instanceof PythonObject pythonObject && pythonObject.ref == null && pythonObject.isNative()) {
-                // C borrows the item from the list, which holds it with a Java reference only
-                CApiTransitions.retainStubForBorrowedReference(pythonObject);
-            }
             long pointer = PythonToNativeInternalNode.executeUncached(item, false);
             if (!(item instanceof com.oracle.graal.python.builtins.objects.PythonAbstractObject)) {
                 // a tagged int or float: no memory that the list keeps alive
@@ -174,6 +170,11 @@ public final class PythonCextListBuiltins {
             }
             SequenceStorage current = list.getSequenceStorage();
             if (key < current.length() && GetItemScalarNode.executeUncached(current, (int) key) == item) {
+                if (item instanceof PythonObject pythonObject && pythonObject.ref == null && pythonObject.isNative()) {
+                    // C borrows the item from the list, which holds it with a Java reference only.
+                    // Last, because a destructor run by the conversion may have created the stub.
+                    CApiTransitions.retainStubForBorrowedReference(pythonObject);
+                }
                 return pointer;
             }
             // a destructor run by the conversion changed the slot: read it again
