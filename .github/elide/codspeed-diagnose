@@ -225,7 +225,7 @@ def markdown(results, names):
 def main():
     parser = argparse.ArgumentParser(description="Run benchmarks under several interpreter option sets.")
     parser.add_argument("--python", required=True, help="interpreter (a virtual environment's python)")
-    parser.add_argument("--suite", default="packages")
+    parser.add_argument("--suite", nargs="+", default=["packages"])
     parser.add_argument("--bench", required=True, help="regular expression matched against suite/name")
     parser.add_argument("--variants", default="all", help="comma-separated names from codspeed-diagnose.txt")
     parser.add_argument("--iterations", type=int, default=30)
@@ -251,7 +251,7 @@ def main():
     if not args.analyse_only:
         for name in names:
             out = os.path.join(args.output, name)
-            cmd = [sys.executable, DRIVER, "--python", args.python, "--suite", args.suite, "--bench", args.bench,
+            cmd = [sys.executable, DRIVER, "--python", args.python, "--suite", *args.suite, "--bench", args.bench,
                    "--min-iterations", str(args.iterations), "--max-iterations", str(args.iterations),
                    "--timeout", str(args.timeout), "--label", name, "--output", out, "--log-dir", out,
                    "--defer-failures"]
