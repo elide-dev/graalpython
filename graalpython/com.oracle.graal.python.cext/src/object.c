@@ -349,16 +349,31 @@ Py_DecRef(PyObject *o)
     Py_XDECREF(o);
 }
 
+/* GraalPy change: C took a counted reference to a handle stub with FLAG_WEAK or FLAG_UNTRACKED set
+ * (HandleStubs.java), after the increment. FLAG_WEAK is cleared here, before Java code runs: the
+ * thread can stop at a safepoint as soon as it enters Java, and a collection then reads the count
+ * precisely and would ignore it while the flag is set, although C now owns a reference. While this
+ * thread holds the GIL and runs C code, every collection treats all handle stubs as roots and no
+ * referent dies, so the collector writes no flags word meanwhile; Java writes flags only under the
+ * GIL. Clearing the bit of a stub whose object already died leaves the collector's link bits alone.
+ * Java then clears FLAG_UNTRACKED and puts the stub into the C collector's lists. */
+static void
+_GraalPy_HandleStub_LeaveSlowState(PyObject *o, PyObject *stub)
+{
+    ((uint64_t *)stub)[5] &= ~(uint64_t)1; // HandleStubs.FLAG_WEAK
+    GraalPyPrivate_HandleStub_IncRef(o);
+}
+
 void
 _Py_IncRef(PyObject *o)
 {
     // GraalPy change: a handle stub is counted in place; with a slow flag set (the inline
-    // Py_INCREF calls this then), Java leaves the weak or untracked state
+    // Py_INCREF calls this then), it leaves the weak or untracked state
     PyObject *stub = _GraalPy_HandleStub(o);
     if (stub != NULL) {
         stub->ob_refcnt++;
         if (((const uint64_t *)stub)[5] & _GRAALPY_HANDLE_SLOW_INCREF) {
-            GraalPyPrivate_HandleStub_IncRef(o);
+            _GraalPy_HandleStub_LeaveSlowState(o, stub);
         }
         return;
     }
@@ -3222,7 +3237,7 @@ _Py_SetRefcnt(PyObject *ob, Py_ssize_t refcnt)
     dest->ob_refcnt = refcnt;
     // GraalPy change: a handle stub that gains references leaves a weak or untracked state
     if (refcnt > old && _GraalPy_HandleStub(ob) != NULL && (((const uint64_t *)dest)[5] & _GRAALPY_HANDLE_SLOW_INCREF)) {
-        GraalPyPrivate_HandleStub_IncRef(ob);
+        _GraalPy_HandleStub_LeaveSlowState(ob, dest);
     }
 }
 

@@ -86,12 +86,14 @@ import sun.misc.Unsafe;
  *
  * <p>
  * Ownership of the words: the collector writes only the handle word (and, after the object died,
- * the link bits of the flags word). C and Java write {@code ob_refcnt}. Only Java writes the
- * {@code FLAG_*} bits, under the GIL and through {@link HandleStubSupport#setFlags}, which is atomic
+ * the link bits of the flags word). C and Java write {@code ob_refcnt}. Java writes the
+ * {@code FLAG_*} bits under the GIL and through {@link HandleStubSupport#setFlags}, which is atomic
  * with respect to the collector. While {@code ob_refcnt > MANAGED_REFCNT} and {@link #FLAG_WEAK} is
  * clear, the object is a root of the Java collector. {@code Py_INCREF} and {@code Py_DECREF} are
  * plain memory operations unless a flag in {@link #SLOW_INCREF_FLAGS} is set; then an increment
- * calls {@link #makeStrong}.
+ * clears {@link #FLAG_WEAK} itself, in C ({@code object.c}: a collection while this thread runs C
+ * code with the GIL writes no flags word, and one after it enters Java must already see the
+ * flag clear), and calls {@link #makeStrong}.
  *
  * <p>
  * Native code changes counts only with the GIL. The registry's owner word names the thread that
