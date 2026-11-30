@@ -63,6 +63,7 @@ import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -182,6 +183,10 @@ public final class HandleStubs {
     long nstrPeers;
     long nstrFreedInDrain;
     long nstrKept;
+    long nstrFromJava;
+
+    /** Strings Python created get a native copy of their characters up to this many code points. */
+    static final int NSTR_COPY_LIMIT = 4096;
 
     HandleStubs(HandleContext handleContext) {
         this.handleContext = handleContext;
@@ -509,15 +514,81 @@ public final class HandleStubs {
         return peer;
     }
 
-    /** C's native string counters followed by peers, freed in drain, kept. */
+    /**
+     * A native string for an exact str that Python created and passes to C for the first time,
+     * bound to it at once: the characters are copied (they are immutable), so C reads them without
+     * entering Java, and the native string lives exactly as long as the str (or longer while C holds
+     * references, which keep the str alive). Returns the tagged pointer, or 0 to use the stub of the
+     * handle table instead (no registry, long or unusual strings, out of memory).
+     */
+    @TruffleBoundary
+    public long nativeStringForPythonString(PythonContext context, PString s, long initialRefCount) {
+        if (strType == 0 || registry == 0) {
+            return 0;
+        }
+        TruffleString ts = s.getMaterialized();
+        int len = ts.codePointLengthUncached(PythonUtils.TS_ENCODING);
+        if (len == 0 || len > NSTR_COPY_LIMIT) {
+            return 0;
+        }
+        TruffleString.CodeRange range = ts.getCodeRangeUncached(PythonUtils.TS_ENCODING);
+        int kind;
+        boolean ascii = false;
+        TruffleString.Encoding enc;
+        if (range == TruffleString.CodeRange.ASCII) {
+            kind = 1;
+            ascii = true;
+            enc = TruffleString.Encoding.US_ASCII;
+        } else if (range == TruffleString.CodeRange.LATIN_1) {
+            kind = 1;
+            enc = TruffleString.Encoding.ISO_8859_1;
+        } else if (range == TruffleString.CodeRange.BMP) {
+            kind = 2;
+            enc = TruffleString.Encoding.UTF_16;
+        } else if (range == TruffleString.CodeRange.VALID) {
+            kind = 4;
+            enc = TruffleString.Encoding.UTF_32;
+        } else {
+            // lone surrogates: keep the previous path, which picks the kind lazily
+            return 0;
+        }
+        drainIfPending(context);
+        long stub;
+        try {
+            stub = ExternalFunctionInvoker.invokePYMEM_ALLOC(CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_NATIVE_STR_NEW_FOR_JAVA).getAddress(), len, kind | (ascii ? 0x100 : 0));
+        } catch (Throwable t) {
+            throw CompilerDirectives.shouldNotReachHere(t);
+        }
+        if (stub == 0) {
+            return 0;
+        }
+        TruffleString t = ts.switchEncodingUncached(enc);
+        CStructAccess.WriteTruffleStringNode.executeUncached(stub + CStructs.GraalPyUnicodeObject.size(), 0, t, 0, len * kind, enc);
+        UNSAFE.putLong(stub + COUNT_OFFSET, initialRefCount);
+        if (!support().bind(registry, stub, s)) {
+            UNSAFE.putLong(stub + COUNT_OFFSET, 0);
+            if (nstrFreeBuffer == 0) {
+                nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
+            }
+            UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
+            nstrFreePending++;
+            flushNativeStringFrees();
+            return 0;
+        }
+        nstrFromJava++;
+        return CApiTransitions.HandlePointerConverter.stubToPointer(stub);
+    }
+
+    /** C's native string counters followed by peers, freed in drain, kept, made for Python strings. */
     public long[] nativeStringStatistics() {
-        long[] r = new long[NSTR_COUNTER_NAMES.length + 3];
+        long[] r = new long[NSTR_COUNTER_NAMES.length + 4];
         for (int i = 0; i < NSTR_COUNTER_NAMES.length && i < nstrCounterCount; i++) {
             r[i] = UNSAFE.getLong(nstrCounters + (long) i * Long.BYTES);
         }
         r[NSTR_COUNTER_NAMES.length] = nstrPeers;
         r[NSTR_COUNTER_NAMES.length + 1] = nstrFreedInDrain;
         r[NSTR_COUNTER_NAMES.length + 2] = nstrKept;
+        r[NSTR_COUNTER_NAMES.length + 3] = nstrFromJava;
         return r;
     }
 

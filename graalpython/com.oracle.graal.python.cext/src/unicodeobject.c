@@ -15901,17 +15901,17 @@ graalpy_nstr(PyObject *op)
 }
 
 /* A new native string with count 1, no peer, the NUL code unit written and the characters not
-   written. */
-static PyObject *
-graalpy_nstr_alloc(Py_ssize_t length, int kind, int ascii)
+   written; NULL (no exception set) if out of memory. */
+static GraalPyUnicodeObject *
+graalpy_nstr_alloc_raw(Py_ssize_t length, int kind, int ascii, unsigned int interned)
 {
     /* a Java string holds at most INT32_MAX bytes: the limit of the managed path */
     if (length < 0 || (size_t) length >= (size_t) INT32_MAX / (size_t) kind) {
-        return PyErr_NoMemory();
+        return NULL;
     }
     GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) PyObject_Malloc(sizeof(GraalPyUnicodeObject) + ((size_t) length + 1) * (size_t) kind);
     if (u == NULL) {
-        return PyErr_NoMemory();
+        return NULL;
     }
     ((PyObject *) u)->ob_refcnt = 1;
     ((PyObject *) u)->ob_type = &PyUnicode_Type;
@@ -15919,12 +15919,35 @@ graalpy_nstr_alloc(Py_ssize_t length, int kind, int ascii)
     u->length = length;
     u->hash = -1;
     u->handle_flags = 0;
-    u->state = GraalPyUnicodeObject_CreateState(kind, ascii, GRAALPY_UNICODE_INTERN_STATE_NOT_INTERNED) | GRAALPY_UNICODE_IS_COMPACT_FLAG;
+    u->state = GraalPyUnicodeObject_CreateState(kind, ascii, interned) | GRAALPY_UNICODE_IS_COMPACT_FLAG;
     u->utf8_length = 0;
     u->utf8 = NULL;
     u->data = u + 1;
     memset((char *) (u + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
+    return u;
+}
+
+static PyObject *
+graalpy_nstr_alloc(Py_ssize_t length, int kind, int ascii)
+{
+    GraalPyUnicodeObject *u = graalpy_nstr_alloc_raw(length, kind, ascii, GRAALPY_UNICODE_INTERN_STATE_NOT_INTERNED);
+    if (u == NULL) {
+        return PyErr_NoMemory();
+    }
     return (PyObject *) stub_to_pointer(u);
+}
+
+/* Called from Java only: a native string for an exact str that Python created and passes to C.
+   'kind_ascii' is the kind, plus 256 if ASCII. Java writes the characters and the count and binds
+   the string to the str object at once (HandleStubs.nativeStringForPythonString). Whether the str
+   is interned is asked lazily, as for other strings Python created. NULL if out of memory. */
+GraalPy_CAPI_HELPER_SYMBOL void *
+GraalPyPrivate_NativeStr_NewForJava(size_t length, size_t kind_ascii)
+{
+    if (length > (size_t) PY_SSIZE_T_MAX) {
+        return NULL;
+    }
+    return graalpy_nstr_alloc_raw((Py_ssize_t) length, (int) (kind_ascii & 0xff), (kind_ascii & 0x100) != 0, GRAALPY_UNICODE_INTERN_STATE_UNDETERMINED);
 }
 
 static inline void *

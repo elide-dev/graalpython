@@ -349,7 +349,7 @@ public final class CApiGCStats {
             sb.append(' ').append(HandleStubs.NSTR_COUNTER_NAMES[i]).append('=').append(ns[i]);
         }
         int k = HandleStubs.NSTR_COUNTER_NAMES.length;
-        sb.append(" peers=").append(ns[k]).append(" freedInDrain=").append(ns[k + 1]).append(" kept=").append(ns[k + 2]);
+        sb.append(" peers=").append(ns[k]).append(" freedInDrain=").append(ns[k + 1]).append(" kept=").append(ns[k + 2]).append(" fromPython=").append(ns[k + 3]);
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         System.err.println(sb);

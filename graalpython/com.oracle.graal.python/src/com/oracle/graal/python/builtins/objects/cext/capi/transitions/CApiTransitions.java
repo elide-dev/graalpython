@@ -1580,6 +1580,13 @@ public abstract class CApiTransitions {
                 if (!((PString) pythonObject).isMaterialized()) {
                     throw CompilerDirectives.shouldNotReachHere("unmaterialized PString should already have a native unicode stub");
                 }
+                if (initialRefCount != IMMORTAL_REFCNT && PGuards.isBuiltinPString((PString) pythonObject)) {
+                    // an exact str: a native string with a copy of its characters, if possible
+                    long p = PythonContext.get(inliningTarget).handleContext.handleStubs.nativeStringForPythonString(PythonContext.get(inliningTarget), (PString) pythonObject, initialRefCount);
+                    if (p != 0) {
+                        return p;
+                    }
+                }
             } else {
                 ctype = CStructs.GraalPyObject;
             }

@@ -89,13 +89,13 @@ def _collect_both(rounds=2):
 
 
 # index of the counters in native_string_counts()
-NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT = range(12)
+NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON = range(13)
 
 
 def _native_counts():
     if GRAALPYTHON and hasattr(__graalpython__, "native_string_counts"):
         c = __graalpython__.native_string_counts()
-        if len(c) == 12 and sum(c[:5]) > 0:
+        if len(c) == 13 and sum(c[:5]) > 0:
             return c
     return None
 
@@ -149,6 +149,27 @@ MODULE = compile_module_from_string(
         kept_data = PyUnicode_DATA(s);
         memcpy(expected_utf8, bytes, n);
         expected_utf8[n] = '\0';
+        Py_RETURN_NONE;
+    }
+
+    /* Keeps borrowed pointers to the last item of a list that Python filled. */
+    static PyObject* borrow_existing(PyObject *self, PyObject *owner) {
+        PyObject *s = PyList_GetItem(owner, PyList_Size(owner) - 1);
+        if (s == NULL) {
+            return NULL;
+        }
+        kept_item = s;
+        kept_utf8 = PyUnicode_AsUTF8AndSize(s, &kept_utf8_len);
+        if (kept_utf8 == NULL) {
+            return NULL;
+        }
+        if (kept_utf8_len >= (Py_ssize_t) sizeof(expected_utf8)) {
+            PyErr_SetString(PyExc_ValueError, "too long");
+            return NULL;
+        }
+        kept_data = PyUnicode_DATA(s);
+        memcpy(expected_utf8, kept_utf8, kept_utf8_len);
+        expected_utf8[kept_utf8_len] = '\0';
         Py_RETURN_NONE;
     }
 
@@ -434,6 +455,7 @@ MODULE = compile_module_from_string(
     static PyMethodDef methods[] = {
         {"make_and_borrow", make_and_borrow, METH_VARARGS, NULL},
         {"churn", churn, METH_O, NULL},
+        {"borrow_existing", borrow_existing, METH_O, NULL},
         {"check_borrowed", check_borrowed, METH_O, NULL},
         {"address", address, METH_O, NULL},
         {"make_and_hold", make_and_hold, METH_O, NULL},
@@ -509,6 +531,25 @@ class TestNativeStrings(unittest.TestCase):
                     s = MODULE.check_borrowed(owner)
                     self.assertEqual(s, text)
                 del s
+
+    def test_python_created_string_seen_by_c(self):
+        before = _native_counts()
+        texts = ["".join(["python ", "made"]), "".join(["caf", "\u00e9 ", "\u03b1"]), "".join(["x", "\U0001f600"])]
+        for text in texts:
+            kind = 1 if max(map(ord, text)) < 256 else 2 if max(map(ord, text)) < 65536 else 4
+            self.assertEqual(MODULE.describe(text), (kind, len(text), int(text.isascii()), text.encode("utf-8")))
+            # Borrowed pointers into a string a list owns stay valid. (A str Python made may be passed
+            # to C as a new object at each call, so its address across calls is not compared here;
+            # that is so with or without native strings.)
+            owner = [text]
+            MODULE.borrow_existing(owner)
+            for _ in range(2):
+                MODULE.churn(10_000)
+                _collect_both(1)
+                self.assertEqual(MODULE.check_borrowed(owner), text)
+        after = _native_counts()
+        if before is not None:
+            self.assertGreaterEqual(_delta(before, after, FROM_PYTHON), len(texts))
 
     def test_identity_across_exposures(self):
         s = MODULE.make_and_hold("held é".encode())
