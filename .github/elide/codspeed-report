@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+# Writes the performance report of a run of .github/workflows/elide-codspeed.yml as Markdown, for the
+# comment on a pull request and the run's summary page. Runs on CPython, standard library only.
+#
+# It reads three walltime-summary.json files of codspeed-bench: the new run (--new), the run it is
+# compared with (--base, a run of develop) and a run on CPython (--cpython, of the branch
+# bench/cpython). Base and CPython may be missing, unreadable or of an older format: their columns are
+# then left out and a line says why. Each row is compared by the value CodSpeed gets, the median of the
+# second half of its iterations (median_ns; files that predate it give the median of durations_s).
+#
+# CodSpeed's own comment gives one mean over all rows, and the rows of the suites move in different
+# directions, so this report gives the geometric mean per suite, the rows that changed by more than
+# THRESHOLD, and the ratio to CPython. Informational rows (INFORMATIONAL in codspeed-bench) are listed
+# but kept out of the means, the counts and the verdict.
+#
+# python3 .github/elide/codspeed-report --self-test runs the tests.
+
+import argparse
+import json
+import math
+import os
+import sys
+import tempfile
+import unittest
+
+# A row "changed" when its median moved by more than this fraction.
+THRESHOLD = 0.05
+# The verdict calls a suite unchanged when its geometric mean moved by at most SUITE_THRESHOLD, and
+# a move of up to SUITE_SPREAD one that runs of identical source also show (packages 2.7% and memory
+# 3.4% between two runs of one commit).
+SUITE_THRESHOLD = 0.02
+SUITE_SPREAD = 0.05
+# A peak RSS is listed when it moved by more than this fraction.
+RSS_THRESHOLD = 0.10
+# Run-to-run spread of package rows on identical source, at worst: a smaller change needs a second run.
+PACKAGES_SPREAD = 0.10
+# GitHub refuses comments longer than 65,536 characters; the list of all rows is cut to stay below,
+# counted in bytes of UTF-8 to be safe.
+MAX_CHARS = 65000
+# The first line of the report, by which the workflow finds its comment on the pull request.
+MARKER = "<!-- elide-codspeed-report -->"
+SUITE_ORDER = ["packages", "micro-native", "meso", "interp", "startup", "memory"]
+
+
+def median(values):
+    values = sorted(values)
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+
+
+def seconds(data):
+    """The time CodSpeed gets for a row, in seconds, or None."""
+    ns = data.get("median_ns")
+    if isinstance(ns, (int, float)) and ns > 0:
+        return ns / 1e9
+    durations = [d for d in data.get("durations_s") or [] if isinstance(d, (int, float))]
+    if len(durations) >= 2:
+        return median(durations[len(durations) // 2:])
+    return None
+
+
+def peak_rss_kb(data):
+    """Peak RSS of a row as in walltime-summary.md: one process for the suite memory, else the harness process."""
+    value = data.get("peak_rss_kb") if "rss_kb_per_process" in data else data.get("max_rss_kb")
+    return value if isinstance(value, (int, float)) and value > 0 else None
+
+
+def load(path, expected, what, missing):
+    """-> (summary or None, note or None). expected: the interpreter the file must be of."""
+    if not path:
+        return None, "No %s: %s." % (what, missing or "none found")
+    try:
+        with open(path, encoding="utf-8") as f:
+            summary = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, "No %s: cannot read its walltime-summary.json (%s)." % (what, e)
+    if not isinstance(summary, dict) or not isinstance(summary.get("measured"), dict):
+        return None, "No %s: its walltime-summary.json has no measured rows." % what
+    # Files written before the field existed are of GraalPy runs.
+    interpreter = summary.get("interpreter", "graalpy")
+    if interpreter != expected:
+        return None, "No %s: its walltime-summary.json is of %s, not %s." % (what, interpreter, expected)
+    return summary, None
+
+
+def name_of(uri):
+    """suite/name[size] of a row's URI"""
+    return uri.split("::", 1)[-1]
+
+
+def ident_of(uri):
+    """suite/name of a row's URI"""
+    return name_of(uri).split("[", 1)[0]
+
+
+def suite_of(uri):
+    return ident_of(uri).split("/", 1)[0]
+
+
+def suite_key(suite):
+    return (SUITE_ORDER.index(suite) if suite in SUITE_ORDER else len(SUITE_ORDER), suite)
+
+
+def geomean(ratios):
+    return math.exp(sum(math.log(r) for r in ratios) / len(ratios)) if ratios else None
+
+
+def fmt_time(s):
+    if s is None:
+        return "–"
+    if s >= 10:
+        return "%.1f s" % s
+    if s >= 1:
+        return "%.2f s" % s
+    if s >= 0.1:
+        return "%.3f s" % s
+    return "%.1f ms" % (s * 1e3)
+
+
+def fmt_change(r, threshold=None):
+    """A ratio of times of the same interpreter as the change of the time, -12.3%; bold beyond threshold."""
+    if r is None:
+        return "–"
+    text = "%+.1f%%" % ((r - 1) * 100)
+    return "**%s**" % text if threshold and abs(r - 1) > threshold else text
+
+
+def fmt_cpython(r):
+    """A ratio of GraalPy's time to CPython's: 8.33× faster (0.12), 2.10× slower (2.1), 12.6× faster"""
+    if r is None:
+        return "–"
+    factor = 1 / r if r < 1 else r
+    if factor < 1.005:
+        return "same"
+    rounded = round(factor, 2)
+    return ("%.0f" if rounded >= 100 else "%.1f" if rounded >= 10 else "%.2f") % factor + "× " + \
+        ("faster" if r < 1 else "slower")
+
+
+def fmt_words(r):
+    """A suite's move for the verdict: 12% faster"""
+    change = abs(r - 1) * 100
+    return ("%.0f%%" if change >= 10 else "%.1f%%") % change + (" faster" if r < 1 else " slower")
+
+
+def ratio(a, b):
+    return a / b if a and b else None
+
+
+def table(header, rows, align):
+    lines = ["| " + " | ".join(header) + " |", "|" + "|".join(align) + "|"]
+    return lines + ["| " + " | ".join(row) + " |" for row in rows]
+
+
+class Report:
+    def __init__(self, args):
+        self.args = args
+        self.notes = []
+        self.new, note = load(args.new, "graalpy", "new run", None)
+        if self.new is None:
+            raise SystemExit(note)
+        self.base, note = load(args.base, "graalpy", "base run", args.base_missing)
+        if note:
+            self.notes.append(note)
+        self.cpython, note = load(args.cpython, "cpython", "CPython run", args.cpython_missing)
+        if note:
+            self.notes.append(note)
+        self.label = args.new_label
+        # The new run decides which rows are informational; files from before the list existed take the base's.
+        if "informational" in self.new or not self.base or "informational" not in self.base:
+            self.informational = dict(self.new.get("informational") or {})
+        else:
+            self.informational = dict(self.base["informational"])
+            self.notes.append("The new run's walltime-summary.json has no list of informational rows; the base"
+                              " run's is used.")
+        new, base, cpython = (s["measured"] if s else {} for s in (self.new, self.base, self.cpython))
+        self.rows = []
+        for uri, data in new.items():
+            row = {"uri": uri, "name": name_of(uri), "suite": suite_of(uri),
+                   "informational": ident_of(uri) in self.informational,
+                   "new": seconds(data), "base": seconds(base[uri]) if uri in base else None,
+                   "cpython": seconds(cpython[uri]) if uri in cpython else None,
+                   "rss_new": peak_rss_kb(data), "rss_base": peak_rss_kb(base[uri]) if uri in base else None,
+                   "rss_cpython": peak_rss_kb(cpython[uri]) if uri in cpython else None,
+                   "rss_of": "one process" if "rss_kb_per_process" in data else "harness process"}
+            row["change"] = ratio(row["new"], row["base"])
+            row["vs_cpython"] = ratio(row["new"], row["cpython"])
+            self.rows.append(row)
+        self.rows.sort(key=lambda row: (suite_key(row["suite"]), row["name"]))
+        failed = set(self.new.get("failed") or [])
+        self.failed = sorted(failed)
+        # Rows of the base that this run has not measured, and did not fail: removed or renamed.
+        self.gone = sorted(name_of(uri) for uri in base if uri not in new and ident_of(uri) not in failed)
+        self.added = sorted(row["name"] for row in self.rows if self.base and row["base"] is None)
+
+    def suites(self):
+        """-> [(suite, rows, change, faster, slower, vs_cpython, base_vs_cpython)]"""
+        result = []
+        for suite in sorted({row["suite"] for row in self.rows}, key=suite_key):
+            rows = [row for row in self.rows if row["suite"] == suite and not row["informational"]]
+            changes = [row["change"] for row in rows if row["change"]]
+            # The same rows for both, so that the two columns show the movement and not a change of rows.
+            common = [row for row in rows if row["cpython"] and row["new"] and (row["base"] or not self.base)]
+            result.append((suite, len(rows), geomean(changes),
+                           sum(1 for r in changes if r < 1 - THRESHOLD), sum(1 for r in changes if r > 1 + THRESHOLD),
+                           geomean([row["new"] / row["cpython"] for row in common]),
+                           geomean([row["base"] / row["cpython"] for row in common if row["base"]])))
+        return result
+
+    def verdict(self, suites):
+        parts = []
+        if self.failed:
+            parts.append("**%d row%s failed** (%s)." % (len(self.failed), "s" if len(self.failed) > 1 else "",
+                                                        ", ".join("`%s`" % f for f in self.failed)))
+        if not self.base:
+            text = "No base run to compare with."
+            standing = [(s, vs) for s, _, _, _, _, vs, _ in suites if vs]
+            if standing:
+                text += " Against CPython: " + ", ".join("%s %s" % (s, fmt_cpython(vs)) for s, vs in standing) + "."
+            parts.append(text)
+            return " ".join(parts)
+        compared = [(s, change) for s, _, change, _, _, _, _ in suites if change]
+        large = [(s, c) for s, c in compared if abs(c - 1) > SUITE_SPREAD]
+        small = [(s, c) for s, c in compared if SUITE_THRESHOLD < abs(c - 1) <= SUITE_SPREAD]
+        still = [s for s, c in compared if abs(c - 1) <= SUITE_THRESHOLD]
+        words = lambda moved: ", ".join("%s %s" % (s, fmt_words(c)) for s, c in moved)
+        if not large and not small:
+            text = "No suite moved by more than %.0f%%." % (SUITE_THRESHOLD * 100)
+        else:
+            text = words(large) if large else "No suite moved by more than %.0f%%:" % (SUITE_SPREAD * 100)
+            if small:
+                text += ("; " if large else " ") + words(small) + \
+                        " (within %.0f%%, which runs of identical source also show)" % (SUITE_SPREAD * 100)
+            if still:
+                text += "; %s unchanged (within %.0f%%)" % (", ".join(still), SUITE_THRESHOLD * 100)
+            text += "."
+        changed = sum(1 for row in self.rows if not row["informational"] and row["change"]
+                      and abs(row["change"] - 1) > THRESHOLD)
+        parts.append(text + " %d row%s changed by more than %.0f%%." % (changed, "" if changed == 1 else "s",
+                                                                       THRESHOLD * 100))
+        packages = dict(large).get("packages")
+        if packages and abs(packages - 1) < PACKAGES_SPREAD:
+            parts.append("The move of packages is below the run-to-run spread of single package rows (about %.0f%%);"
+                         " a second run would confirm it." % (PACKAGES_SPREAD * 100))
+        return " ".join(parts)
+
+    def suite_table(self, suites):
+        header, align = ["Suite", "Rows"], ["---", "--:"]
+        if self.base:
+            header += ["%s vs base" % self.label, "faster", "slower"]
+            align += ["--:", "--:", "--:"]
+        if self.cpython:
+            header += ["%s vs CPython" % self.label] + (["base vs CPython"] if self.base else [])
+            align += ["--:"] + (["--:"] if self.base else [])
+        rows = []
+        for suite, n, change, faster, slower, vs, base_vs in suites:
+            row = [suite, str(n)]
+            if self.base:
+                row += [fmt_change(change, SUITE_SPREAD), str(faster), str(slower)]
+            if self.cpython:
+                row += [fmt_cpython(vs)] + ([fmt_cpython(base_vs)] if self.base else [])
+            rows.append(row)
+        return table(header, rows, align)
+
+    def row_table(self, rows, all_columns=False):
+        header, align = ["Row"], ["---"]
+        if self.base:
+            header += ["base", self.label, "%s vs base" % self.label]
+            align += ["--:", "--:", "--:"]
+        else:
+            header += [self.label]
+            align += ["--:"]
+        if self.cpython:
+            header += (["CPython"] if all_columns else []) + ["%s vs CPython" % self.label]
+            align += (["--:"] if all_columns else []) + ["--:"]
+        lines = []
+        for row in rows:
+            name = "`%s`" % row["name"] + (" (informational)" if row["informational"] and all_columns else "")
+            line = [name]
+            if self.base:
+                line += [fmt_time(row["base"]), fmt_time(row["new"]), fmt_change(row["change"], all_columns and THRESHOLD)]
+            else:
+                line += [fmt_time(row["new"])]
+            if self.cpython:
+                line += ([fmt_time(row["cpython"])] if all_columns else []) + [fmt_cpython(row["vs_cpython"])]
+            lines.append(line)
+        return table(header, lines, align)
+
+    def rss_section(self):
+        if not self.base:
+            return []
+        moved = [row for row in self.rows if row["rss_new"] and row["rss_base"]
+                 and abs(row["rss_new"] / row["rss_base"] - 1) > RSS_THRESHOLD]
+        title = "#### Peak RSS"
+        if not moved:
+            return [title, "", "No peak RSS changed by more than %.0f%%." % (RSS_THRESHOLD * 100)]
+        moved.sort(key=lambda row: -abs(math.log(row["rss_new"] / row["rss_base"])))
+        header = ["Row", "base MiB", "%s MiB" % self.label, "%s vs base" % self.label]
+        align = ["---", "--:", "--:", "--:"]
+        if self.cpython:
+            header.append("CPython MiB")
+            align.append("--:")
+        header.append("of")
+        align.append("---")
+        lines = []
+        for row in moved:
+            line = ["`%s`" % row["name"], "%.0f" % (row["rss_base"] / 1024), "%.0f" % (row["rss_new"] / 1024),
+                    fmt_change(row["rss_new"] / row["rss_base"])]
+            if self.cpython:
+                line.append("%.0f" % (row["rss_cpython"] / 1024) if row["rss_cpython"] else "–")
+            lines.append(line + [row["rss_of"]])
+        return [title, "", "Rows whose peak RSS changed by more than %.0f%%; the peak RSS of a harness benchmark is"
+                " that of its whole process, all iterations." % (RSS_THRESHOLD * 100), ""] + table(header, lines, align)
+
+    def footer(self):
+        a = self.args
+        lines = []
+        if a.new_sha:
+            lines.append("%s: `%s`%s." % ("Pull request head" if self.label == "PR" else "This run", a.new_sha[:10],
+                                          " ([run](%s))" % a.new_url if a.new_url else ""))
+        if self.base:
+            text = "Base: %s of `%s` at `%s`" % ("[run](%s)" % a.base_url if a.base_url else "a run",
+                                                 a.base_branch, (a.base_sha or "?")[:10])
+            if a.base_kind == "merge-base":
+                text += ", the merge base."
+            elif a.base_kind == "parent":
+                text += ", the parent commit."
+            elif a.wanted:
+                text += ", the latest successful run of `%s`: the commit to compare with, `%s`, has no successful" \
+                        " run whose measurements are still kept." % (a.base_branch, a.wanted[:10])
+            else:
+                text += ", the latest successful run of `%s`." % a.base_branch
+            lines.append(text)
+        if self.cpython:
+            lines.append("CPython: %s of `%s` at `%s`." % ("[run](%s)" % a.cpython_url if a.cpython_url else "a run",
+                                                           a.cpython_branch, (a.cpython_sha or "?")[:10]))
+        lines.append("Times are the median of the second half of each row's iterations, the value CodSpeed gets."
+                     " \"vs base\" is the change of the time, negative is faster; \"vs CPython\" is how many times"
+                     " faster or slower GraalPy is than CPython. Suite figures are geometric means over the rows"
+                     " measured on all sides, without the informational rows; faster and slower count the rows"
+                     " whose time changed by more than %.0f%%." % (THRESHOLD * 100))
+        lines.append("Run-to-run spread on identical source: most rows within 1–2%, the worst about 10–14%."
+                     " Differences below about 10% on package rows need a second run.")
+        return ["---", ""] + ["<sub>%s</sub>" % line + "<br>" for line in lines[:-1]] + ["<sub>%s</sub>" % lines[-1]]
+
+    def render(self):
+        suites = self.suites()
+        title = "### Benchmarks: %s against %s" % (
+            "this pull request" if self.label == "PR" else "this run",
+            "`%s`" % self.args.base_branch if self.base else "nothing")
+        if not self.base and self.cpython:
+            title = "### Benchmarks: this %s against CPython" % ("pull request" if self.label == "PR" else "run")
+        head = [MARKER, title, "", self.verdict(suites), ""] + self.suite_table(suites) + [""]
+        for note in self.notes:
+            head += ["> " + note]
+        if self.notes:
+            head.append("")
+        if self.base:
+            changed = [row for row in self.rows if not row["informational"] and row["change"]
+                       and abs(row["change"] - 1) > THRESHOLD]
+            changed.sort(key=lambda row: -abs(math.log(row["change"])))
+            head += ["#### Rows that changed by more than %.0f%%" % (THRESHOLD * 100), ""]
+            head += self.row_table(changed) if changed else ["None."]
+            head.append("")
+        if self.added:
+            head += ["New rows, not in the base run: %s" % ", ".join("`%s`" % n for n in self.added), ""]
+        if self.gone:
+            head += ["Rows of the base run that this run did not measure: %s" % ", ".join("`%s`" % n for n in self.gone),
+                     ""]
+        informational = [row for row in self.rows if row["informational"]]
+        if informational:
+            if self.base:
+                informational.sort(key=lambda row: -abs(math.log(row["change"])) if row["change"] else 0)
+            reasons = ["- `%s`: %s" % (ident, why) for ident, why in sorted(self.informational.items())]
+            head += ["<details><summary>Informational rows (%d), kept out of the figures above</summary>" %
+                     len(informational), ""] + self.row_table(informational) + \
+                    ["", "Their speed differs between builds or processes of the same source:", ""] + reasons + \
+                    ["", "</details>", ""]
+        tail = [""] + self.rss_section() + [""] + self.footer()
+        all_rows = self.row_table(self.rows, all_columns=True)
+        opening = ["<details><summary>All rows (%d)</summary>" % len(self.rows), ""]
+        closing = ["", "</details>"]
+        size = lambda lines: sum(len(line.encode()) + 1 for line in lines)
+        budget = MAX_CHARS - size(head) - size(tail) - size(opening) - size(closing) - 200
+        kept = all_rows[:2]
+        for line in all_rows[2:]:
+            if size(kept) + size([line]) > budget:
+                break
+            kept.append(line)
+        if len(kept) < len(all_rows):
+            closing = ["", "%d rows left out for GitHub's size limit; the run's artifact codspeed-walltime has all."
+                       % (len(all_rows) - len(kept))] + closing
+        text = "\n".join(head + opening + kept + closing + tail) + "\n"
+        if len(text.encode()) > MAX_CHARS:
+            text = "\n".join([MARKER, title, "", self.verdict(suites), "", "The report is too long for a comment;"
+                              " see the run's summary page."]) + "\n"
+        return text
+
+
+def parser():
+    p = argparse.ArgumentParser(description="Markdown report of a CodSpeed walltime run against a base and CPython.")
+    p.add_argument("--new", help="walltime-summary.json of the run to report")
+    p.add_argument("--base", help="walltime-summary.json of the base run (GraalPy)")
+    p.add_argument("--cpython", help="walltime-summary.json of a CPython run")
+    p.add_argument("--new-label", default="PR", help="name of the new run in the column headers")
+    p.add_argument("--new-sha")
+    p.add_argument("--new-url")
+    p.add_argument("--base-branch", default="develop")
+    p.add_argument("--base-sha")
+    p.add_argument("--base-url")
+    p.add_argument("--base-kind", choices=["merge-base", "parent", "latest"], default="latest",
+                   help="which run of the base branch --base is: of the merge base, of the parent commit of the new"
+                        " run's commit, or the latest")
+    p.add_argument("--wanted", help="with --base-kind latest: the commit to compare with, which had no usable run")
+    p.add_argument("--base-missing", help="why there is no --base")
+    p.add_argument("--cpython-branch", default="bench/cpython")
+    p.add_argument("--cpython-sha")
+    p.add_argument("--cpython-url")
+    p.add_argument("--cpython-missing", help="why there is no --cpython")
+    p.add_argument("--output", help="file for the report; default: standard output")
+    p.add_argument("--self-test", action="store_true", help="run the tests and exit")
+    return p
+
+
+def main(argv=None):
+    p = parser()
+    args = p.parse_args(argv)
+    if args.self_test:
+        result = unittest.main(argv=[sys.argv[0]], exit=False, verbosity=2).result
+        return 0 if result.wasSuccessful() else 1
+    if not args.new:
+        p.error("--new is required")
+    text = Report(args).render()
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.buffer.write(text.encode())
+    return 0
+
+
+# Tests, with summaries written for them.
+
+PREFIX = "graalpython/com.oracle.graal.python.benchmarks/python/"
+
+
+def uri(ident, size="1"):
+    return "%s%s.py::%s[%s]" % (PREFIX, ident.split("/")[0], ident, size)
+
+
+def summary(times, interpreter="graalpy", informational=None, failed=(), rss=None, old=False):
+    """times: suite/name -> seconds. old: a file from before median_ns, interpreter and informational."""
+    measured = {}
+    for ident, s in times.items():
+        data = {"durations_s": [s * 3, s * 2, s, s], "max_rss_kb": (rss or {}).get(ident, 100 * 1024)}
+        if not old:
+            data["median_ns"] = s * 1e9
+        measured[uri(ident)] = data
+    result = {"measured": measured, "memory": {}, "failed": list(failed)}
+    if not old:
+        result.update(interpreter=interpreter, informational=informational or {}, skipped={})
+    return result
+
+
+BASE_TIMES = {"packages/a": 2.0, "packages/b": 1.0, "micro-native/c": 0.5, "meso/d": 1.0, "meso/e": 3.0,
+              "meso/noisy": 1.0}
+CPYTHON_TIMES = {"packages/a": 0.5, "packages/b": 0.25, "micro-native/c": 0.1, "meso/d": 10.0, "meso/e": 30.0,
+                 "meso/noisy": 10.0}
+NOISY = {"meso/noisy": "two levels"}
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def write(self, name, content):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w") as f:
+            json.dump(content, f)
+        return path
+
+    def render(self, new, base=None, cpython=None, extra=()):
+        argv = ["--new", self.write("new.json", new)]
+        if base is not None:
+            argv += ["--base", self.write("base.json", base)]
+        if cpython is not None:
+            argv += ["--cpython", self.write("cpython.json", cpython)]
+        return Report(parser().parse_args(argv + list(extra))).render()
+
+    def test_identical(self):
+        text = self.render(summary(BASE_TIMES, informational=NOISY), summary(BASE_TIMES, informational=NOISY),
+                           summary(CPYTHON_TIMES, "cpython", NOISY))
+        self.assertTrue(text.startswith(MARKER + "\n"))
+        self.assertIn("No suite moved by more than 2%. 0 rows changed by more than 5%.", text)
+        self.assertIn("| packages | 2 | +0.0% | 0 | 0 | 4.00× slower | 4.00× slower |", text)
+        self.assertIn("| meso | 2 | +0.0% | 0 | 0 | 10.0× faster | 10.0× faster |", text)
+
+    def test_change(self):
+        times = dict(BASE_TIMES, **{"meso/d": 0.5, "meso/noisy": 3.0})
+        text = self.render(summary(times, informational=NOISY), summary(BASE_TIMES, informational=NOISY),
+                           summary(CPYTHON_TIMES, "cpython", NOISY))
+        # meso/noisy tripled, but is informational: only meso/d counts.
+        self.assertIn("meso 29% faster; packages, micro-native unchanged (within 2%). 1 row changed by more than 5%.",
+                      text)
+        self.assertIn("| meso | 2 | **-29.3%** | 1 | 0 | 14.1× faster | 10.0× faster |", text)
+        changed = text.split("#### Rows that changed")[1].split("<details>")[0]
+        self.assertIn("| `meso/d[1]` | 1.00 s | 0.500 s | -50.0% | 20.0× faster |", changed)
+        self.assertNotIn("noisy", changed)
+        informational = text.split("<summary>Informational rows (1)")[1].split("</details>")[0]
+        self.assertIn("`meso/noisy[1]` | 1.00 s | 3.00 s | +200.0% | 3.33× faster |", informational)
+        self.assertIn("- `meso/noisy`: two levels", informational)
+
+    def test_packages_within_spread(self):
+        times = dict(BASE_TIMES, **{"packages/a": 2.2, "packages/b": 1.1})
+        text = self.render(summary(times), summary(BASE_TIMES))
+        self.assertIn("packages 10% slower", text)
+        times = dict(BASE_TIMES, **{"packages/a": 2.1, "packages/b": 1.1})
+        text = self.render(summary(times), summary(BASE_TIMES))
+        self.assertIn("packages 7.5% slower", text)
+        self.assertIn("below the run-to-run spread of single package rows", text)
+
+    def test_spread(self):
+        # 2 to 5%: named, but as what runs of identical source also show.
+        times = dict(BASE_TIMES, **{"packages/a": 1.94, "packages/b": 0.97})
+        text = self.render(summary(times), summary(BASE_TIMES))
+        self.assertIn("No suite moved by more than 5%: packages 3.0% faster (within 5%, which runs of identical source"
+                      " also show); micro-native, meso unchanged (within 2%). 0 rows changed by more than 5%.", text)
+        times["meso/d"] = 1.5
+        text = self.render(summary(times), summary(BASE_TIMES))
+        self.assertIn("meso 14% slower; packages 3.0% faster (within 5%, which runs of identical source also show);"
+                      " micro-native unchanged (within 2%). 1 row changed by more than 5%.", text)
+
+    def test_missing_base(self):
+        text = self.render(summary(BASE_TIMES), cpython=summary(CPYTHON_TIMES, "cpython"),
+                           extra=["--base-missing", "the artifact has expired"])
+        self.assertIn("> No base run: the artifact has expired.", text)
+        self.assertIn("No base run to compare with. Against CPython: packages 4.00× slower", text)
+        self.assertIn("| Suite | Rows | PR vs CPython |", text)
+        self.assertNotIn("vs base |", text)
+        self.assertNotIn("Rows that changed", text)
+        # An unreadable file and a file of the wrong interpreter count as missing.
+        text = self.render(summary(BASE_TIMES), base={"measured": "x"})
+        self.assertIn("> No base run: its walltime-summary.json has no measured rows.", text)
+        text = self.render(summary(BASE_TIMES), base=summary(BASE_TIMES, "cpython"))
+        self.assertIn("> No base run: its walltime-summary.json is of cpython, not graalpy.", text)
+        args = parser().parse_args(["--new", self.write("new.json", summary(BASE_TIMES)), "--base", "/nonexistent"])
+        self.assertIn("> No base run: cannot read", Report(args).render())
+
+    def test_missing_cpython(self):
+        text = self.render(summary(BASE_TIMES), summary(BASE_TIMES))
+        self.assertIn("> No CPython run: none found.", text)
+        self.assertIn("| Suite | Rows | PR vs base | faster | slower |\n", text)
+        self.assertNotIn("CPython |", text.split("---\n")[0])
+        text = self.render(summary(BASE_TIMES), summary(BASE_TIMES), summary(CPYTHON_TIMES))
+        self.assertIn("> No CPython run: its walltime-summary.json is of graalpy, not cpython.", text)
+
+    def test_one_side_only(self):
+        new = dict(BASE_TIMES, **{"meso/new": 1.0})
+        del new["meso/e"]
+        text = self.render(summary(new), summary(BASE_TIMES), summary(CPYTHON_TIMES, "cpython"))
+        self.assertIn("New rows, not in the base run: `meso/new[1]`", text)
+        self.assertIn("Rows of the base run that this run did not measure: `meso/e[1]`", text)
+        self.assertIn("| `meso/new[1]` | – | 1.00 s | – | – | – |", text)
+
+    def test_failed(self):
+        new = dict(BASE_TIMES)
+        del new["packages/b"]
+        text = self.render(summary(new, failed=["packages/b"]), summary(BASE_TIMES))
+        self.assertIn("**1 row failed** (`packages/b`).", text)
+        self.assertNotIn("did not measure", text)
+        self.assertIn("| packages | 1 |", text)
+
+    def test_old_base(self):
+        # No median_ns: the median of the second half of durations_s; no interpreter: GraalPy; the new run's
+        # informational rows apply.
+        text = self.render(summary(BASE_TIMES, informational=NOISY), summary(BASE_TIMES, old=True))
+        self.assertIn("No suite moved by more than 2%", text)
+        self.assertIn("Informational rows (1)", text)
+        # An old new run takes the base's list.
+        text = self.render(summary(BASE_TIMES, old=True), summary(BASE_TIMES, informational=NOISY))
+        self.assertIn("Informational rows (1)", text)
+        self.assertIn("the base run's is used", text)
+
+    def test_rss(self):
+        rss = {"meso/d": 150 * 1024, "meso/e": 105 * 1024}
+        text = self.render(summary(BASE_TIMES, rss=rss), summary(BASE_TIMES))
+        section = text.split("#### Peak RSS")[1].split("\n---\n")[0]
+        self.assertIn("| `meso/d[1]` | 100 | 150 | +50.0% | harness process |", section)
+        self.assertNotIn("meso/e", section)
+        text = self.render(summary(BASE_TIMES), summary(BASE_TIMES))
+        self.assertIn("No peak RSS changed by more than 10%.", text)
+
+    def test_size_limit(self):
+        times = {"meso/row-with-a-rather-long-name-%05d" % i: 1.0 + i / 1e4 for i in range(4000)}
+        text = self.render(summary(times), summary(times), summary(times, "cpython"))
+        self.assertLess(len(text.encode()), 65536)
+        self.assertIn("rows left out for GitHub's size limit", text)
+        self.assertTrue(text.rstrip().endswith("need a second run.</sub>"))
+
+    def test_footer(self):
+        text = self.render(summary(BASE_TIMES), summary(BASE_TIMES), summary(CPYTHON_TIMES, "cpython"), extra=[
+            "--base-sha", "0123456789abcdef", "--base-url", "https://example.invalid/1", "--base-kind", "latest",
+            "--wanted", "fedcba9876543210", "--cpython-sha", "aaaaaaaaaaaaaaaa"])
+        self.assertIn("Base: [run](https://example.invalid/1) of `develop` at `0123456789`, the latest successful"
+                      " run of `develop`: the commit to compare with, `fedcba9876`, has no successful run", text)
+        self.assertIn("CPython: a run of `bench/cpython` at `aaaaaaaaaa`.", text)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

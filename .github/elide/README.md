@@ -91,6 +91,37 @@ The standalone and the packages' wheels are built on the pool. The measurement r
 benchmark runner with the label `linux-amd64-bench`, which is shared between repositories, so only
 the measurement runs there.
 
+### Report on pull requests
+
+CodSpeed's comment on a pull request gives one mean over all rows, and the suites move in different
+directions (the package rows are several times slower than on CPython, the pure Python rows several
+times faster), so its headline says little. After `walltime`, the job `report` writes a report of its
+own with `codspeed-report`, to the run's summary page and, on a pull request, as a comment that later
+runs of the pull request update (found by the marker `<!-- elide-codspeed-report -->` on its first
+line). It has:
+
+- a verdict: which suites moved, by the geometric mean of their rows, and how many rows changed by
+  more than 5% (`THRESHOLD` in the script). A suite that moved by up to 5% is named as such, because
+  runs of identical source also show that much;
+- a table per suite: rows, the change against the base, the number of rows faster and slower by more
+  than 5%, and how many times faster or slower than CPython, for this run and for the base, over the
+  same rows;
+- the rows that changed by more than 5%, largest first, the informational rows in a section of their
+  own, every row in a collapsed section, and the peak RSS where it changed by more than 10%;
+- which base and CPython runs were used, with links.
+
+The base is the run of `develop` of the pull request's merge base (for a commit of `develop`, of its
+parent), else the latest successful run of `develop`. The CPython figures come from the latest
+successful run of `bench/cpython` (see "CPython baseline"). Both are read from their artifact
+`codspeed-walltime-<attempt>`, which is kept for 14 days: when one has expired, its columns are left
+out and the report says so. Informational rows are those of the run reported. The job runs on the pool,
+needs `actions: read` and `pull-requests: write`, and never fails the run (`continue-on-error`), so
+that the run can still be a base. Runs on CPython get no report.
+
+`python3 .github/elide/codspeed-report --self-test` runs its tests;
+`python3 .github/elide/codspeed-report --new <file> --base <file> --cpython <file>` prints the report of
+any three `walltime-summary.json`.
+
 ### Package benchmarks
 
 The suite `packages` of `codspeed-bench` measures pydantic, orjson, pandas, numpy and lxml. Its

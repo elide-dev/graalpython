@@ -21,6 +21,10 @@ name: CodSpeed benchmarks
 # Pull requests are measured only when labelled "perf:bench", and never from a fork: both the build
 # and the measurement run on self-hosted runners.
 #
+# The job report compares the run per suite and per row with a run of develop and with the latest run of
+# bench/cpython (.github/elide/codspeed-report), on the run's summary page and in a comment on the pull
+# request that later runs update.
+#
 # A manual run with "diagnose" set reports nothing to CodSpeed: instead of the walltime job, the job
 # diagnose runs the selected benchmarks once per interpreter option set of
 # .github/elide/codspeed-diagnose.txt and keeps every iteration's duration, the GC log and the peak
@@ -554,6 +558,121 @@ jobs:
             ${{ env.BENCH_OUTPUT }}/*.md
           retention-days: 14
           if-no-files-found: warn
+
+  # The report of .github/elide/codspeed-report: this run per suite and per row against a run of develop
+  # (the one of the merge base, else the latest) and against the latest run of bench/cpython, on the
+  # run's summary page and, on a pull request, in one comment that every run updates. On the pool, so
+  # that it can be re-run alone. It never fails the run: a failed run would no longer be found as a base.
+  # Runs on CPython are not reported.
+  report:
+    name: report
+    needs: [config, walltime]
+    if: >-
+      !cancelled() && needs.config.outputs.interpreter == 'graalpy' &&
+      (needs.walltime.result == 'success' || needs.walltime.result == 'failure')
+    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read # the artifacts of other runs
+      pull-requests: write # the comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      # On a pull request github.sha is the merge commit, which is in no other run.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Clean workspace
+        run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # codspeed-walltime-<attempt> of every attempt that measured; the last one is reported.
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: codspeed-walltime-*
+          path: ${{ runner.temp }}/report/new
+
+      - name: Write the report
+        run: |
+          set +e
+          REPORT=$RUNNER_TEMP/report new="" attempt=0
+          for dir in "$REPORT"/new/codspeed-walltime-*; do
+            n=${dir##*-}
+            if [ -d "$dir" ] && [ "$n" -gt "$attempt" ]; then new=$dir attempt=$n; fi
+          done
+          if [ ! -f "$new/walltime-summary.json" ]; then
+            echo "::warning::no walltime-summary.json in this run: no report"
+            exit 0
+          fi
+          args=(--new "$new/walltime-summary.json" --new-sha "$HEAD_SHA"
+                --new-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          [ -n "$PR_NUMBER" ] || args+=(--new-label new)
+          # The last codspeed-walltime-<attempt> of a run that has not expired, into $2.
+          fetch() {
+            local name
+            name=$(gh api "repos/$GH_REPO/actions/runs/$1/artifacts?per_page=100" --jq '[.artifacts[]
+              | select((.expired | not) and (.name | test("^codspeed-walltime-[0-9]+$")))]
+              | sort_by(.name | ltrimstr("codspeed-walltime-") | tonumber) | last | .name // empty') &&
+              [ -n "$name" ] && rm -rf "$2" && gh run download "$1" -n "$name" -D "$2" >/dev/null &&
+              [ -f "$2/walltime-summary.json" ]
+          }
+          # Successful runs of a branch, newest first: id, head commit, URL.
+          runs() {
+            gh api "repos/$GH_REPO/actions/workflows/elide-codspeed.yml/runs?branch=$1&status=success&per_page=30" \
+              --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | [.id, .head_sha, .html_url] | @tsv"
+          }
+          # The first of the runs on stdin (of the commit $2, if given) whose artifact is kept -> --$1 and so on.
+          pick() {
+            local id sha url
+            while IFS=$'\t' read -r id sha url; do
+              if [ -z "$2" ] || [ "$sha" = "$2" ]; then
+                if fetch "$id" "$REPORT/$id" < /dev/null; then
+                  args+=("--$1" "$REPORT/$id/walltime-summary.json" "--$1-sha" "$sha" "--$1-url" "$url")
+                  return 0
+                fi
+              fi
+            done
+            return 1
+          }
+          if ! command -v gh >/dev/null; then
+            echo "::warning::gh is not installed: no base and no CPython run, no comment"
+            args+=(--base-missing "gh is not installed on the runner" --cpython-missing "gh is not installed on the runner")
+          else
+            # The commit of develop to compare with: the merge base, or for a commit of develop its parent.
+            wanted=$(gh api "repos/$GH_REPO/compare/develop...$HEAD_SHA" --jq .merge_base_commit.sha) kind=merge-base
+            if [ "$wanted" = "$HEAD_SHA" ]; then
+              wanted=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA" --jq '.parents[0].sha') kind=parent
+            fi
+            develop=$(runs develop)
+            if [ -n "$wanted" ] && pick base "$wanted" <<< "$develop"; then
+              args+=(--base-kind "$kind")
+            elif pick base "" <<< "$develop"; then
+              args+=(--base-kind latest ${wanted:+--wanted "$wanted"})
+            else
+              args+=(--base-missing "no successful run of develop whose measurements are still kept")
+            fi
+            pick cpython "" <<< "$(runs bench/cpython)" ||
+              args+=(--cpython-missing "no successful run of bench/cpython whose measurements are still kept")
+          fi
+          if ! python3 .github/elide/codspeed-report "${args[@]}" --output "$REPORT/report.md"; then
+            echo "::warning::codspeed-report failed: no report"
+            exit 0
+          fi
+          cat "$REPORT/report.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR_NUMBER" ] && command -v gh >/dev/null; then
+            # The comment of an earlier run, found by the marker on the report's first line.
+            id=$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" --jq '.[]
+              | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- elide-codspeed-report -->")))
+              | .id' | head -n 1)
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@"$REPORT/report.md" >/dev/null
+            else
+              gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" -F body=@"$REPORT/report.md" >/dev/null
+            fi || echo "::warning::could not write the comment"
+          fi
 
   # Manual runs with "diagnose" set, see the top of the file. Same host and packages as walltime, no
   # CodSpeed action and no token for it.
