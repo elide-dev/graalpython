@@ -174,6 +174,7 @@ import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.ExecutionContext.InteropCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.IndirectCallData.InteropCallData;
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonImageBuildOptions;
 import com.oracle.graal.python.runtime.PythonOptions;
@@ -307,6 +308,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("has_id_reference"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("java_gc_counts"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("handle_stubs_collect"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("java_collect_without_gil"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1400,6 +1402,40 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 handleStubs.drain(context, kept::add);
             }
             return PFactory.createList(PythonLanguage.get(null), kept.toArray());
+        }
+    }
+
+    /**
+     * Test support for handle stubs: complete collections of the Java heap, 1 ms apart, for
+     * {@code seconds}, with the GIL released, so that another thread can run C code holding the GIL
+     * meanwhile (without the pause, the other thread could not leave a safepoint between two
+     * collections). Returns the number of collections.
+     */
+    @Builtin(name = "java_collect_without_gil", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class JavaCollectWithoutGil extends PythonUnaryBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static long collect(double seconds) {
+            GilNode gil = GilNode.getUncached();
+            long end = System.nanoTime() + (long) (seconds * 1e9);
+            long n = 0;
+            gil.release(true);
+            try {
+                do {
+                    System.gc();
+                    n++;
+                    try {
+                        Thread.sleep(1);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                } while (System.nanoTime() < end);
+            } finally {
+                gil.acquire();
+            }
+            return n;
         }
     }
 

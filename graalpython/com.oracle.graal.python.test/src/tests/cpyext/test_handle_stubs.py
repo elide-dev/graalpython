@@ -111,6 +111,8 @@ MODULE = compile_module_from_string(
     #define PY_SSIZE_T_CLEAN
     #include <Python.h>
     #include <stdatomic.h>
+    #include <stdint.h>
+    #include <time.h>
 
     static PyObject *borrowed = NULL;
     static PyTypeObject *borrowed_type = NULL;
@@ -309,6 +311,116 @@ MODULE = compile_module_from_string(
         Py_RETURN_NONE;
     }
 
+    /* The word at offset 16 of a stub (see HandleStubs.java): negative for a handle stub, exactly
+       INT64_MIN once its object died. */
+    static int64_t handle_word(PyObject *o) {
+        uint64_t bits = (uint64_t)(uintptr_t)o;
+        if ((bits >> 61) != 4) {
+            return 0;
+        }
+        return ((const int64_t *)(uintptr_t)(bits & ~((uint64_t)1 << 63)))[2];
+    }
+
+    /* Ownership moves between the two objects of each pair (each holds the other in Java) in C,
+       with the GIL held: C always owns one of them. */
+    static PyObject **pair_a = NULL;
+    static PyObject **pair_b = NULL;
+    static char *pair_holds_b = NULL;
+    static Py_ssize_t pair_n = 0;
+    static PyObject* pairs_setup(PyObject *self, PyObject *args) {
+        PyObject *la, *lb;
+        if (!PyArg_ParseTuple(args, "OO", &la, &lb)) {
+            return NULL;
+        }
+        Py_ssize_t n = PyList_Size(la);
+        pair_a = calloc(n, sizeof(PyObject *));
+        pair_b = calloc(n, sizeof(PyObject *));
+        pair_holds_b = calloc(n, 1);
+        /* all a's get their stubs before all b's: a collection reads them far apart */
+        for (Py_ssize_t i = 0; i < n; i++) {
+            pair_a[i] = PyList_GetItem(la, i);
+        }
+        for (Py_ssize_t i = 0; i < n; i++) {
+            pair_b[i] = PyList_GetItem(lb, i);
+            /* the first counted reference leaves the untracked state (out of line); later ones are inline */
+            Py_INCREF(pair_b[i]);
+            Py_DECREF(pair_b[i]);
+            Py_INCREF(pair_a[i]);
+        }
+        pair_n = n;
+        Py_RETURN_NONE;
+    }
+    /* Moves ownership a -> b -> a ... for each pair, without calling Python, until 'seconds'
+       passed; returns how often an owned object was found dead. */
+    static PyObject* pairs_swap(PyObject *self, PyObject *arg) {
+        double seconds = PyFloat_AsDouble(arg);
+        struct timespec t0, t;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        long dead = 0;
+        long sweeps = 0;
+        do {
+            for (Py_ssize_t i = 0; i < pair_n; i++) {
+                PyObject *from = pair_holds_b[i] ? pair_b[i] : pair_a[i];
+                PyObject *to = pair_holds_b[i] ? pair_a[i] : pair_b[i];
+                if (handle_word(from) == INT64_MIN || handle_word(to) == INT64_MIN) {
+                    dead++;
+                    continue;
+                }
+                Py_INCREF(to);
+                Py_DECREF(from);
+                pair_holds_b[i] = !pair_holds_b[i];
+            }
+            sweeps++;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+        } while (dead == 0 && (t.tv_sec - t0.tv_sec) + (t.tv_nsec - t0.tv_nsec) * 1e-9 < seconds);
+        return Py_BuildValue("ll", dead, sweeps);
+    }
+    static PyObject* pairs_release(PyObject *self, PyObject *unused) {
+        for (Py_ssize_t i = 0; i < pair_n; i++) {
+            Py_DECREF(pair_holds_b[i] ? pair_b[i] : pair_a[i]);
+        }
+        free(pair_a);
+        free(pair_b);
+        free(pair_holds_b);
+        pair_n = 0;
+        Py_RETURN_NONE;
+    }
+
+    /* Count changes through each way C has: inline, exported, Py_SET_REFCNT. */
+    static PyObject* refcnt_parity(PyObject *self, PyObject *o) {
+        Py_ssize_t r0 = Py_REFCNT(o);
+        Py_ssize_t d[6];
+        Py_INCREF(o);
+        d[0] = Py_REFCNT(o) - r0;
+        _Py_IncRef(o);
+        d[1] = Py_REFCNT(o) - r0;
+        _Py_DecRef(o);
+        d[2] = Py_REFCNT(o) - r0;
+        Py_DECREF(o);
+        d[3] = Py_REFCNT(o) - r0;
+        Py_SET_REFCNT(o, r0 + 1);
+        d[4] = Py_REFCNT(o) - r0;
+        Py_SET_REFCNT(o, r0);
+        d[5] = Py_REFCNT(o) - r0;
+        return Py_BuildValue("nnnnnn", d[0], d[1], d[2], d[3], d[4], d[5]);
+    }
+    /* One counted reference taken by 'how' (0 inline, 1 exported, 2 Py_SET_REFCNT) and kept in 'held'. */
+    static PyObject* hold_by(PyObject *self, PyObject *args) {
+        PyObject *o;
+        int how;
+        if (!PyArg_ParseTuple(args, "Oi", &o, &how)) {
+            return NULL;
+        }
+        if (how == 0) {
+            Py_INCREF(o);
+        } else if (how == 1) {
+            _Py_IncRef(o);
+        } else {
+            Py_SET_REFCNT(o, Py_REFCNT(o) + 1);
+        }
+        Py_XSETREF(held, o);
+        Py_RETURN_NONE;
+    }
     static PyMethodDef methods[] = {
         {"borrow_first", borrow_first, METH_O, NULL},
         {"check_borrowed", check_borrowed, METH_O, NULL},
@@ -329,6 +441,11 @@ MODULE = compile_module_from_string(
         {"hold_without_gil", hold_without_gil, METH_O, NULL},
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
+        {"pairs_setup", pairs_setup, METH_VARARGS, NULL},
+        {"pairs_swap", pairs_swap, METH_O, NULL},
+        {"pairs_release", pairs_release, METH_NOARGS, NULL},
+        {"refcnt_parity", refcnt_parity, METH_O, NULL},
+        {"hold_by", hold_by, METH_VARARGS, NULL},
         {NULL, NULL, 0, NULL}
     };
     static struct PyModuleDef moduledef = {PyModuleDef_HEAD_INIT, "test_handle_stubs", NULL, -1, methods};
@@ -439,6 +556,98 @@ class TestHandleStubs(unittest.TestCase):
         self.assertIsNotNone(r(), "an object owned by C was collected")
         self.assertEqual(MODULE.held_repr(), "Item('weak then owned')")
         MODULE.release()
+
+    def test_object_reachable_from_c_through_native_objects(self):
+        # Java holds n1 only; n1 -> n2 -> instance, all C references. The cycle collector may decide
+        # that the instance's count comes from n2 alone. Then C takes ownership of n1 and Python
+        # drops everything: the instance, still reachable from C through n1 and n2, must live. Both
+        # orders of the C collector's list (instance tracked after or before the C objects).
+        for instance_first in (False, True):
+            with self.subTest(instance_first=instance_first):
+                def make():
+                    a = Item("chain")
+                    if instance_first:
+                        MODULE.hold(a)
+                        MODULE.release()
+                    n1 = MODULE.Holder()
+                    n2 = MODULE.Holder()
+                    n1.set(n2)
+                    n2.set(a)
+                    return n1, weakref.ref(a)
+
+                n1, r = make()
+                gc.collect()
+                MODULE.hold(n1)
+                del n1
+                _collect_both(3)
+                alive = r() is not None
+                MODULE.release()
+                self.assertTrue(alive, "an object reachable from C through C objects was collected")
+
+    def test_refcount_changes_agree(self):
+        # Inline Py_INCREF/Py_DECREF, the exported _Py_IncRef/_Py_DecRef and Py_SET_REFCNT change
+        # the count alike, on an ordinary and on a weak handle stub, and each way of taking a
+        # reference makes a weak one a root again.
+        self.assertEqual(MODULE.refcnt_parity(Item("plain")), (1, 2, 1, 0, 1, 0))
+        if not _uses_handle_stubs():
+            return
+
+        def make_weak():
+            a = Item("weak")
+            h = MODULE.Holder()
+            a.h = h
+            h.set(a)
+            gc.collect()
+            hid, _ = _handle_stub_id(a)
+            self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
+            return a, h, hid
+
+        a, h, hid = make_weak()
+        self.assertEqual(MODULE.refcnt_parity(a), (1, 2, 1, 0, 1, 0))
+        self.assertTrue(__graalpython__.is_strong_handle_table_ref(hid))
+        for how in range(3):
+            with self.subTest(how=("inline", "exported", "Py_SET_REFCNT")[how]):
+                a, h, hid = make_weak()
+                MODULE.hold_by(a, how)
+                self.assertTrue(__graalpython__.is_strong_handle_table_ref(hid), "a counted reference did not make the object a root")
+                r = weakref.ref(a)
+                del a, h
+                _collect_both(2)
+                self.assertIsNotNone(r(), "an object owned by C was collected")
+                MODULE.release()
+
+    def test_ownership_moves_in_c_while_another_thread_collects(self):
+        # C code that holds the GIL moves its counted reference back and forth between two objects
+        # (each holds the other in Java) while another thread collects the Java heap without the
+        # GIL. The collector reads the counts one after the other, so it can find each object
+        # without C's reference; it must still not collect them while C owns one.
+        # A stress test: whether a collection catches C between two moves depends on timing.
+        if not (_uses_handle_stubs() and hasattr(__graalpython__, "java_collect_without_gil")):
+            self.skipTest("handle stubs only")
+        n = 20_000
+        la = [Item(i) for i in range(n)]
+        lb = [Item(-i) for i in range(n)]
+        for i in range(n):
+            la[i].other = lb[i]
+            lb[i].other = la[i]
+        MODULE.pairs_setup(la, lb)
+        del la, lb
+        started = _gc_counts()[1]
+        t = threading.Thread(target=__graalpython__.java_collect_without_gil, args=(2.5,))
+        t.start()
+        try:
+            deadline = time.time() + 60
+            while _gc_counts()[1] == started:
+                self.assertLess(time.time(), deadline, "the collecting thread did not start")
+                time.sleep(0.001)
+            before = _gc_counts()[1]
+            dead, sweeps = MODULE.pairs_swap(1.5)
+            during = _gc_counts()[1] - before
+        finally:
+            t.join()
+            MODULE.pairs_release()
+        self.assertEqual(dead, 0, "an object owned by C was collected while C moved its reference (%d sweeps)" % sweeps)
+        self.assertGreater(during, 0, "no collection ran while C moved references")
 
     def test_owned_object_cell_not_reused(self):
         o = Item("owned")
