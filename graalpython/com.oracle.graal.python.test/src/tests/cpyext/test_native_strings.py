@@ -41,7 +41,8 @@
 # ...) as GraalPy keeps them in native memory: values, borrowed pointers (characters, UTF-8 form, items)
 # across forced collections and after the C call that took them returned, identity across exposures,
 # freeing without a Java object, PyUnicode_Resize, interning, and a thread reading characters without
-# the GIL. Counts are taken from __graalpython__.native_string_counts() where available.
+# the GIL. Counts are taken from __graalpython__.native_string_counts(), which counts only with
+# --python.CApiGCStats: test_counts runs the counted steps in a process started with it.
 
 import gc
 import sys
@@ -92,16 +93,71 @@ def _collect_both(rounds=2):
 NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON = range(13)
 
 
-def _native_counts():
-    if GRAALPYTHON and hasattr(__graalpython__, "native_string_counts"):
-        c = __graalpython__.native_string_counts()
-        if len(c) == 13 and sum(c[:5]) > 0:
-            return c
-    return None
+class _Probe:
+    pass
 
 
-def _delta(before, after, i):
-    return after[i] - before[i]
+def _uses_handle_stubs():
+    """GraalPy gives managed objects handle stubs (native image): then C creates native strings."""
+    if not GRAALPYTHON or not hasattr(__graalpython__, "get_handle_table_id"):
+        return False
+    p = _Probe()
+    MODULE.address(p)
+    # a handle stub's id is its address, above every index of the handle table
+    return __graalpython__.get_handle_table_id(p) > 0x7fffffff
+
+
+# Run by test_counts in a process with --python.CApiGCStats; prints one line of counter deltas per step.
+COUNTED_STEPS = r"""
+import gc, sys
+sys.path.insert(0, %r)
+import test_native_strings as m
+import __graalpython__
+
+def counts():
+    return __graalpython__.native_string_counts()
+
+def collect():
+    for _ in range(2):
+        before = __graalpython__.java_gc_counts()
+        for _ in range(200):
+            junk = [[i] for i in range(100_000)]
+            del junk
+            if before is None or __graalpython__.java_gc_counts()[0] > before[0]:
+                break
+        gc.collect()
+    # a peer creation drains the strings whose peers died
+    m.describe(m.make_and_hold(b"drain"))
+    m.release()
+
+def step(name, action):
+    before = counts()
+    action()
+    after = counts()
+    print(name, *[a - b for a, b in zip(after, before)])
+
+step("c_only", lambda: m.c_only(10_000))
+step("resize", m.build_with_resize)
+
+def tuple_items():
+    t = m.tuple_of_strings(1000)
+    del t
+    collect()
+step("tuple", tuple_items)
+
+kept = []
+def kept_only_by_python():
+    kept.append(m.make_and_hold("python keeps \u03b1".encode()))
+    m.release()
+    junk = [m.make_and_hold(b"x" * 10) for _ in range(1000)]
+    m.release()
+    del junk
+    collect()
+step("kept", kept_only_by_python)
+
+step("python", lambda: [m.describe("".join([c, "python made"])) for c in "abc"])
+print("total", *counts())
+"""
 
 
 MODULE = compile_module_from_string(
@@ -579,7 +635,6 @@ class TestNativeStrings(unittest.TestCase):
                 del s
 
     def test_python_created_string_seen_by_c(self):
-        before = _native_counts()
         texts = ["".join(["python ", "made"]), "".join(["caf", "\u00e9 ", "\u03b1"]), "".join(["x", "\U0001f600"])]
         for text in texts:
             kind = 1 if max(map(ord, text)) < 256 else 2 if max(map(ord, text)) < 65536 else 4
@@ -593,9 +648,6 @@ class TestNativeStrings(unittest.TestCase):
                 MODULE.churn(10_000)
                 _collect_both(1)
                 self.assertEqual(MODULE.check_borrowed(owner), text)
-        after = _native_counts()
-        if before is not None:
-            self.assertGreaterEqual(_delta(before, after, FROM_PYTHON), len(texts))
 
     def test_identity_across_exposures(self):
         s = MODULE.make_and_hold("held é".encode())
@@ -624,7 +676,6 @@ class TestNativeStrings(unittest.TestCase):
         MODULE.release()
 
     def test_kept_only_by_python_after_c_dropped_it(self):
-        before = _native_counts()
         s = MODULE.make_and_hold("python keeps α".encode())
         MODULE.release()
         junk = [MODULE.make_and_hold(b"x" * 10) for _ in range(1000)]
@@ -633,32 +684,16 @@ class TestNativeStrings(unittest.TestCase):
         _collect_both()
         self.assertEqual(s, "python keeps α")
         self.assertEqual(MODULE.describe(s), (2, 14, 0, "python keeps α".encode()))
-        after = _native_counts()
-        if before is not None:
-            # the 1000 others had peers (Python saw them) that died: freed after their peers died
-            self.assertGreaterEqual(_delta(before, after, FREED_IN_DRAIN), 1000)
-            self.assertEqual(_delta(before, after, KEPT), 0)
 
     def test_c_only_strings_freed_without_java_object(self):
-        before = _native_counts()
-        if before is None:
-            self.skipTest("native strings are not used here")
+        # the counts (no Java object created) are checked by test_counts
         self.assertEqual(MODULE.c_only(10_000), sum(len("c-only-%d" % i) + 1 + 1 for i in range(10_000)))
-        after = _native_counts()
-        self.assertGreaterEqual(_delta(before, after, UTF8), 10_000)
-        self.assertGreaterEqual(_delta(before, after, NEW), 10_000)
-        self.assertGreaterEqual(_delta(before, after, FREED_BY_C), 20_000)
-        self.assertEqual(_delta(before, after, PEERS), 0)
 
     def test_resize_during_construction(self):
-        before = _native_counts()
         s, t, e, moved = MODULE.build_with_resize()
         self.assertEqual(s, "abcdxyz")
         self.assertEqual(t, "αβ")
         self.assertEqual(e, "")
-        after = _native_counts()
-        if before is not None:
-            self.assertGreaterEqual(_delta(before, after, RESIZED), 3)
         # a string that is shared (Python holds it) is copied, the original stays
         orig = MODULE.decode_utf8(b"shared")
         r, copied = MODULE.resize_shared(orig)
@@ -678,15 +713,12 @@ class TestNativeStrings(unittest.TestCase):
 
     def test_tuple_items_dropped_unread_are_freed(self):
         # strings in a tuple's native item array that Python never reads: freed with the tuple, by C
-        before = _native_counts()
+        # (counted by test_counts)
         t = MODULE.tuple_of_strings(1000)
         self.assertEqual(len(t), 1000)
+        self.assertEqual(t[999], "item-999")
         del t
         _collect_both()
-        after = _native_counts()
-        if before is not None:
-            self.assertGreaterEqual(_delta(before, after, UTF8), 1000)
-            self.assertGreaterEqual(_delta(before, after, FREED_BY_C) + _delta(before, after, FREED_IN_DRAIN), 1000)
 
     def test_hash_computed_in_c_equals_python_hash(self):
         for text in ("", "a", "key", "caf\u00e9", "\u03b1\u03b2\u03b3 kind 2", "x\U0001f600 kind 4", "\0nul", "z" * 1000):
@@ -715,6 +747,38 @@ class TestNativeStrings(unittest.TestCase):
         r = subprocess.run(args + ["-c", script], capture_output=True, text=True, timeout=600)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertIn("done", r.stdout)
+
+    def test_counts(self):
+        # The counters run only with --python.CApiGCStats; zero counts where native strings are used
+        # are a failure, not a skip.
+        if not _uses_handle_stubs():
+            self.skipTest("no handle stubs here: C creates no native strings")
+        import os
+        import subprocess
+        args = [sys.executable, "--experimental-options", "--python.EnableDebuggingBuiltins", "--python.CApiGCStats=true",
+                "-c", COUNTED_STEPS % os.path.dirname(MODULE.__file__)]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        d = {line.split()[0]: [int(x) for x in line.split()[1:]] for line in r.stdout.splitlines() if line.strip()}
+        self.assertEqual(set(d), {"c_only", "resize", "tuple", "kept", "python", "total"}, r.stdout)
+        # C-only strings: made and freed in C, no Java object, nothing went to Java
+        c = d["c_only"]
+        self.assertGreaterEqual(c[UTF8], 10_000)
+        self.assertGreaterEqual(c[NEW], 10_000)
+        self.assertGreaterEqual(c[FREED_BY_C], 20_000)
+        self.assertEqual(c[PEERS], 0)
+        self.assertEqual(c[FALLBACK], 0)
+        self.assertGreaterEqual(d["resize"][RESIZED], 3)
+        # tuple items Python never read: freed with the tuple
+        t = d["tuple"]
+        self.assertGreaterEqual(t[UTF8], 1000)
+        self.assertGreaterEqual(t[FREED_BY_C] + t[FREED_IN_DRAIN], 1000)
+        # 1000 strings whose peers died (Python saw them): freed after the peers died, none kept
+        k = d["kept"]
+        self.assertGreaterEqual(k[PEERS], 1000)
+        self.assertGreaterEqual(k[FREED_IN_DRAIN], 1000)
+        self.assertEqual(k[KEPT], 0)
+        self.assertGreaterEqual(d["python"][FROM_PYTHON], 3)
 
     def test_thread_reads_characters_without_gil_during_collections(self):
         result = []

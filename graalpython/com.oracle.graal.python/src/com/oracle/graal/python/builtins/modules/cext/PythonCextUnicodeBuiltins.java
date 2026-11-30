@@ -895,13 +895,13 @@ public final class PythonCextUnicodeBuiltins {
 
     /**
      * Asked once by C (unicodeobject.c, "Native strings"): may C create strings in native memory
-     * without a Java object? Yes if this context has the collector's registry for handle stubs.
-     * {@code counters} are C's counters (read for --python.CApiGCStats), {@code pyUnicodeType} is
-     * the address of PyUnicode_Type.
+     * without a Java object? Yes if this context has the collector's registry for handle stubs: 1,
+     * or 2 if C should also count (--python.CApiGCStats). {@code counters} are C's counters,
+     * {@code pyUnicodeType} is the address of PyUnicode_Type.
      */
     @CApiBuiltin(ret = Int, args = {Pointer, Int, Pointer}, call = Ignored, retConversion = int.class, argConversions = {long.class, int.class, long.class})
     static int GraalPyPrivate_NativeStr_Init(long counters, int counterCount, long pyUnicodeType) {
-        return PythonContext.get(null).handleContext.handleStubs.initNativeStrings(counters, counterCount, pyUnicodeType) ? 1 : 0;
+        return PythonContext.get(null).handleContext.handleStubs.initNativeStrings(counters, counterCount, pyUnicodeType);
     }
 
     @CApiBuiltin(ret = PyObject, args = {Py_ssize_t, Int, Int}, call = Ignored, retConversion = PythonToNativeNode.class, argConversions = {long.class, int.class, int.class})

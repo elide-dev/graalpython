@@ -15842,7 +15842,8 @@ static const char * graalpy_unicode_as_utf8_and_size(PyObject *unicode, Py_ssize
 #define GRAALPY_NSTR_UNBOUND ((int64_t) (HANDLE_TAG_BIT | 1))
 #define GRAALPY_NSTR_DEAD ((int64_t) HANDLE_TAG_BIT)
 
-/* Counters, read by Java for --python.CApiGCStats (keep in sync with HandleStubs.NSTR_COUNTER_NAMES). */
+/* Counters, only with --python.CApiGCStats, read by Java (keep in sync with
+   HandleStubs.NSTR_COUNTER_NAMES). */
 enum {
     NSTR_NEW,            /* created by PyUnicode_New */
     NSTR_UTF8,           /* created by decoding UTF-8 */
@@ -15858,6 +15859,14 @@ enum {
 static int64_t graalpy_nstr_counters[NSTR_COUNTERS];
 /* 0: Java not asked yet; 1: native strings on; -1: off (previous paths) */
 static int graalpy_nstr_state;
+/* 1 if the counters above are kept (Java's answer to GraalPyPrivate_NativeStr_Init) */
+static int graalpy_nstr_counting;
+#define GRAALPY_NSTR_COUNT(counter, delta) \
+    do { \
+        if (UNLIKELY(graalpy_nstr_counting)) { \
+            graalpy_nstr_counters[counter] += (delta); \
+        } \
+    } while (0)
 
 static inline int64_t *
 graalpy_nstr_handle_word(GraalPyUnicodeObject *u)
@@ -15872,7 +15881,10 @@ graalpy_nstr_init(void)
         /* the C API is not initialized yet: ask again later */
         return 0;
     }
-    graalpy_nstr_state = GraalPyPrivate_NativeStr_Init(graalpy_nstr_counters, NSTR_COUNTERS, &PyUnicode_Type) ? 1 : -1;
+    /* 0: off, 1: on, 2: on and counting */
+    int answer = GraalPyPrivate_NativeStr_Init(graalpy_nstr_counters, NSTR_COUNTERS, &PyUnicode_Type);
+    graalpy_nstr_counting = answer == 2;
+    graalpy_nstr_state = answer > 0 ? 1 : -1;
     return graalpy_nstr_state;
 }
 
@@ -15975,7 +15987,7 @@ GraalPyPrivate_NativeStr_Dealloc(PyObject *op)
     GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) pointer_to_stub(op);
     int64_t w = *graalpy_nstr_handle_word(u);
     if (w == GRAALPY_NSTR_UNBOUND || w == GRAALPY_NSTR_DEAD) {
-        graalpy_nstr_counters[NSTR_FREED_BY_C]++;
+        GRAALPY_NSTR_COUNT(NSTR_FREED_BY_C, 1);
         graalpy_nstr_free(u);
     }
     /* Otherwise its peer lives and owns MANAGED_REFCNT of the count: C released more references
@@ -16191,7 +16203,7 @@ graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u)
     *w = '\0';
     u->utf8 = u8;
     u->utf8_length = (Py_ssize_t) len;
-    graalpy_nstr_counters[NSTR_UTF8_CACHE]++;
+    GRAALPY_NSTR_COUNT(NSTR_UTF8_CACHE, 1);
     return 0;
 }
 
@@ -16227,7 +16239,7 @@ graalpy_nstr_simple_encoding(const char *encoding)
 static PyObject *
 graalpy_nstr_new(Py_ssize_t size, int kind, int ascii)
 {
-    graalpy_nstr_counters[NSTR_NEW]++;
+    GRAALPY_NSTR_COUNT(NSTR_NEW, 1);
     return graalpy_nstr_alloc(size, kind, ascii);
 }
 
@@ -16242,12 +16254,12 @@ graalpy_nstr_decode_utf8(const char *s, Py_ssize_t size, int *handled)
     int invalid;
     PyObject *u = graalpy_nstr_from_utf8(s, size, &invalid);
     if (invalid) {
-        graalpy_nstr_counters[NSTR_FALLBACK]++;
+        GRAALPY_NSTR_COUNT(NSTR_FALLBACK, 1);
         return NULL;
     }
     *handled = 1;
     if (u != NULL) {
-        graalpy_nstr_counters[NSTR_UTF8]++;
+        GRAALPY_NSTR_COUNT(NSTR_UTF8, 1);
     }
     return u;
 }
@@ -16261,7 +16273,7 @@ graalpy_nstr_decode_ascii(const char *s, Py_ssize_t size, int *handled)
     }
     for (Py_ssize_t i = 0; i < size; i++) {
         if ((unsigned char) s[i] >= 0x80) {
-            graalpy_nstr_counters[NSTR_FALLBACK]++;
+            GRAALPY_NSTR_COUNT(NSTR_FALLBACK, 1);
             return NULL;
         }
     }
@@ -16269,7 +16281,7 @@ graalpy_nstr_decode_ascii(const char *s, Py_ssize_t size, int *handled)
     PyObject *u = graalpy_nstr_alloc(size, 1, 1);
     if (u != NULL) {
         memcpy(graalpy_nstr_data(u), s, (size_t) size);
-        graalpy_nstr_counters[NSTR_ASCII]++;
+        GRAALPY_NSTR_COUNT(NSTR_ASCII, 1);
     }
     return u;
 }
@@ -16284,12 +16296,12 @@ graalpy_nstr_from_kind_data(int kind, const void *buf, Py_ssize_t size, int *han
     int invalid;
     PyObject *u = graalpy_nstr_from_kind(kind, buf, size, &invalid);
     if (invalid) {
-        graalpy_nstr_counters[NSTR_FALLBACK]++;
+        GRAALPY_NSTR_COUNT(NSTR_FALLBACK, 1);
         return NULL;
     }
     *handled = 1;
     if (u != NULL) {
-        graalpy_nstr_counters[NSTR_KIND]++;
+        GRAALPY_NSTR_COUNT(NSTR_KIND, 1);
     }
     return u;
 }
@@ -16397,7 +16409,7 @@ PyUnicode_Resize(PyObject **p_unicode, Py_ssize_t length)
         n->data = n + 1;
         memset((char *) (n + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
         *p_unicode = (PyObject *) stub_to_pointer(n);
-        graalpy_nstr_counters[NSTR_RESIZED]++;
+        GRAALPY_NSTR_COUNT(NSTR_RESIZED, 1);
         return 0;
     }
     /* Copy (as CPython's resize_copy): same kind, the common prefix, the rest zero. */
@@ -16412,8 +16424,8 @@ PyUnicode_Resize(PyObject **p_unicode, Py_ssize_t length)
         memset((char *) PyUnicode_DATA(copy) + (size_t) common * (size_t) kind, 0, (size_t) (length - common) * (size_t) kind);
     }
     if (graalpy_nstr(copy) != NULL) {
-        graalpy_nstr_counters[NSTR_NEW]--;
-        graalpy_nstr_counters[NSTR_OTHER]++;
+        GRAALPY_NSTR_COUNT(NSTR_NEW, -1);
+        GRAALPY_NSTR_COUNT(NSTR_OTHER, 1);
     }
     Py_SETREF(*p_unicode, copy);
     return 0;
@@ -16429,7 +16441,7 @@ graalpy_nstr_char(Py_UCS4 ch)
     PyObject *u = graalpy_nstr_alloc(1, kind, 0);
     if (u != NULL) {
         PyUnicode_WRITE(kind, graalpy_nstr_data(u), 0, ch);
-        graalpy_nstr_counters[NSTR_OTHER]++;
+        GRAALPY_NSTR_COUNT(NSTR_OTHER, 1);
     }
     return u;
 }

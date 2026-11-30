@@ -181,6 +181,7 @@ public final class HandleStubs {
     private int nstrCounterCount;
     private long nstrFreeBuffer;
     private int nstrFreePending;
+    /* Counters, only with CApiGCStats enabled. */
     long nstrPeers;
     long nstrFreedInDrain;
     long nstrKept;
@@ -445,7 +446,9 @@ public final class HandleStubs {
     /** A native string whose peer died: free it now, or leave it to C's last Py_DECREF. */
     private void drainNativeString(long stub) {
         long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT;
-        drained++;
+        if (CApiGCStats.enabled) {
+            drained++;
+        }
         if (rc <= 0) {
             UNSAFE.putLong(stub + COUNT_OFFSET, 0);
             if (nstrFreeBuffer == 0) {
@@ -453,14 +456,18 @@ public final class HandleStubs {
             }
             UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
             nstrFreePending++;
-            nstrFreedInDrain++;
+            if (CApiGCStats.enabled) {
+                nstrFreedInDrain++;
+            }
             if (nstrFreePending == NSTR_FREE_BATCH) {
                 flushNativeStringFrees();
             }
         } else {
             /* C still holds references (the registry was destroyed meanwhile): C frees it */
             UNSAFE.putLong(stub + COUNT_OFFSET, rc);
-            nstrKept++;
+            if (CApiGCStats.enabled) {
+                nstrKept++;
+            }
         }
     }
 
@@ -477,26 +484,29 @@ public final class HandleStubs {
     }
 
     /**
-     * C asks once whether it may create native strings ({@code GraalPyPrivate_NativeStr_Init}).
-     * Yes if this context has a registry; then C's counters are at {@code counters}.
+     * C asks once whether it may create native strings ({@code GraalPyPrivate_NativeStr_Init}):
+     * 0 no, 1 yes, 2 yes and count (CApiGCStats). Yes if this context has a registry; C's counters
+     * are at {@code counters}.
      */
     @TruffleBoundary
-    public boolean initNativeStrings(long counters, int counterCount, long pyUnicodeType) {
+    public int initNativeStrings(long counters, int counterCount, long pyUnicodeType) {
         if (!isActive()) {
-            return false;
+            return 0;
         }
         nstrCounters = counters;
         nstrCounterCount = counterCount;
         strType = pyUnicodeType;
-        return true;
+        return CApiGCStats.enabled ? 2 : 1;
     }
 
     /**
      * The first time Java resolves a native string without a peer: creates the peer (an
      * unmaterialized str whose characters stay in the native string until Java needs them) and binds
      * the string to it. The caller holds a reference (C passed the pointer), so the count is at
-     * least 1 and the string is a root of the collector as soon as it is bound. Nothing is
-     * registered before {@code bind}, so a collection in between does not see the string.
+     * least 1. Nothing is registered before {@code bind}, so a collection in between does not see
+     * the string. As for cells, the string is bound with the count {@code MANAGED_REFCNT} and gets
+     * its real count (C's references plus {@code MANAGED_REFCNT}) last; the peer is in a local until
+     * then, and from then on the string is a root of the collector while C holds references.
      */
     @TruffleBoundary
     public PString bindNativeString(PythonContext context, long stub, long pointer) {
@@ -504,14 +514,18 @@ public final class HandleStubs {
         drainIfPending(context);
         PString peer = PFactory.createString(context.getLanguage(), null);
         peer.setNativePointer(pointer);
-        UNSAFE.putLong(stub + COUNT_OFFSET, UNSAFE.getLong(stub + COUNT_OFFSET) + MANAGED_REFCNT);
+        long nativeRefs = UNSAFE.getLong(stub + COUNT_OFFSET);
+        UNSAFE.putLong(stub + COUNT_OFFSET, MANAGED_REFCNT);
         long r = registry;
         if (r == 0 || !support().bind(r, stub, peer)) {
-            UNSAFE.putLong(stub + COUNT_OFFSET, UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT);
+            UNSAFE.putLong(stub + COUNT_OFFSET, nativeRefs);
             peer.clearNativePointer();
             throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.MemoryError);
         }
-        nstrPeers++;
+        writeCount(stub, nativeRefs + MANAGED_REFCNT);
+        if (CApiGCStats.enabled) {
+            nstrPeers++;
+        }
         return peer;
     }
 
@@ -565,7 +579,8 @@ public final class HandleStubs {
         }
         TruffleString t = ts.switchEncodingUncached(enc);
         CStructAccess.WriteTruffleStringNode.executeUncached(stub + CStructs.GraalPyUnicodeObject.size(), 0, t, 0, len * kind, enc);
-        UNSAFE.putLong(stub + COUNT_OFFSET, initialRefCount);
+        // bound with the count MANAGED_REFCNT, the real count is written last (as for cells)
+        UNSAFE.putLong(stub + COUNT_OFFSET, MANAGED_REFCNT);
         if (!support().bind(registry, stub, s)) {
             UNSAFE.putLong(stub + COUNT_OFFSET, 0);
             if (nstrFreeBuffer == 0) {
@@ -576,7 +591,12 @@ public final class HandleStubs {
             flushNativeStringFrees();
             return 0;
         }
-        nstrFromJava++;
+        if (initialRefCount != MANAGED_REFCNT) {
+            writeCount(stub, initialRefCount);
+        }
+        if (CApiGCStats.enabled) {
+            nstrFromJava++;
+        }
         return CApiTransitions.HandlePointerConverter.stubToPointer(stub);
     }
 
