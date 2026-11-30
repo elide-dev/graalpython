@@ -313,6 +313,10 @@ else:
     def assert_is_strong(_): pass
     def assert_is_weak(_): pass
 
+def is_handle_stub(htid):
+    # a handle stub (native image) has no table entry: its id is its address, above every table index
+    return htid > 0x7fffffff
+
 class TestGCRefCycles(unittest.TestCase):
     def _trigger_gc(self):
         gc.collect()
@@ -641,13 +645,23 @@ class TestGCRefCycles(unittest.TestCase):
         assert_is_alive(ID_OBJ14)
         assert_is_strong(htid_l2)
         assert_is_strong(htid_l3)
-        # 'l' and 'd0' belong to the cycles of obj2/obj3 and obj6/obj7, which are collected (see
-        # above): their ids no longer denote a live object, so nothing is asserted about them.
-        # 'l1' and 'l4' may have been made weak (obj4 => obj5 =ht-> l1, see the comment where l1 is
-        # created; J => obj14 =ht-> l4): only a native object counts a reference to each, and that
-        # object is referenced from Java only, so the replicated references keep them alive. The
-        # checks after 'del l1' and after obj14 gets a native owner below verify that they stay
-        # reachable and that l4 becomes strong again.
+        if is_handle_stub(htid_l1):
+            # 'l' and 'd0' belong to the cycles of obj2/obj3 and obj6/obj7, which are collected (see
+            # above): their ids no longer denote a live object, so nothing is asserted about them.
+            # 'l1' and 'l4' are weak (obj4 => obj5 =ht-> l1, see the comment where l1 is created;
+            # J => obj14 =ht-> l4): only a native object counts a reference to each, and that
+            # object is referenced from Java only, so the replicated references keep them alive.
+            # The checks after 'del l1' and after obj14 gets a native owner below verify that they
+            # stay reachable and that l4 becomes strong again.
+            assert_is_weak(htid_l1)
+            assert_is_weak(htid_l4)
+        else:
+            # stubs of the handle table: the C collector does not make these weak (a C increment
+            # above MANAGED_REFCNT + 1 would not make them strong again)
+            assert_is_strong(htid_l)
+            assert_is_strong(htid_l1)
+            assert_is_strong(htid_l4)
+            assert_is_strong(htid_d0)
         assert_is_freed(ID_OBJ15)
 
         rescued_obj4 = l1[0]
@@ -696,7 +710,11 @@ class TestGCRefCycles(unittest.TestCase):
         assert_is_freed(ID_OBJ5)
         assert_is_freed(ID_OBJ12)
         assert_is_freed(ID_OBJ13)
-        # l2 and l3 belong to the collected cycle: their ids no longer denote a live object
+        if not is_handle_stub(htid_l2):
+            assert_is_strong(htid_l2)
+            assert_is_strong(htid_l3)
+        # with handle stubs, l2 and l3 belong to the collected cycle: their ids no longer denote a
+        # live object
 
 
     def test_cycle_with_lists(self):
