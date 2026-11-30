@@ -318,6 +318,31 @@ _Py_IsOwnedByCurrentThread(PyObject *ob)
 }
 #endif
 
+// GraalPy change: a "handle stub" is a stub of a managed object (tag bit 63 set, bits 62 and 61
+// clear) whose word at offset 16 is negative: the Java collector reads its ob_refcnt (above 10, the
+// object is a root of the collector). Py_INCREF and Py_DECREF on it are plain memory operations,
+// except an increment while one of the flags _GRAALPY_HANDLE_SLOW_INCREF (word at offset 40) is set,
+// which goes to _GraalPy_HandleStub_IncRef. The layout is described in HandleStubs.java.
+#define _GRAALPY_HANDLE_SLOW_INCREF ((uint64_t)3)
+static inline PyObject* _GraalPy_HandleStub(PyObject *op) {
+    uint64_t bits = (uint64_t)(uintptr_t)op;
+    if ((bits >> 61) == 4) {
+        PyObject *stub = (PyObject *)(uintptr_t)(bits & ~((uint64_t)1 << 63));
+        if (((const int64_t *)stub)[2] < 0) {
+            return stub;
+        }
+    }
+    return NULL;
+}
+// called after the increment, see above
+PyAPI_FUNC(void) _GraalPy_HandleStub_IncRef(PyObject *op);
+static inline void _GraalPy_HandleStub_Inc(PyObject *op, PyObject *stub) {
+    stub->ob_refcnt++;
+    if (((const uint64_t *)stub)[5] & _GRAALPY_HANDLE_SLOW_INCREF) {
+        _GraalPy_HandleStub_IncRef(op);
+    }
+}
+
 PyAPI_FUNC(Py_ssize_t) Py_REFCNT(PyObject *ob);
 // GraalPy change: inline like Py_TYPE: a native object (no handle tag, bit 63) and a stub
 // (tag cleared) are read directly; tagged ints (bit 62) and floats (bit 61) are immortal. The exported
@@ -355,7 +380,8 @@ static inline PyTypeObject* Py_TYPE(PyObject *ob) {
     if (bits & ((uint64_t)1 << 61)) {
         return &PyFloat_Type;
     }
-    return GraalPy_TYPE(ob);
+    // GraalPy change: every other stub's ob_type is read directly (GraalPy_TYPE does the same load)
+    return ((PyObject *)(uintptr_t)(bits & ~((uint64_t)1 << 63)))->ob_type;
 }
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API+0 < 0x030b0000
 #  define Py_TYPE(ob) Py_TYPE(_PyObject_CAST(ob))
@@ -945,6 +971,12 @@ static inline Py_ALWAYS_INLINE void Py_DECREF(PyObject *op)
 
 static inline Py_ALWAYS_INLINE void Py_INCREF(PyObject *op)
 {
+    // GraalPy change: a handle stub is counted in place
+    PyObject *stub = _GraalPy_HandleStub(op);
+    if (stub != NULL) {
+        _GraalPy_HandleStub_Inc(op, stub);
+        return;
+    }
     // Explicitly check immortality against the immortal value
     if (_Py_IsImmortal(op)) {
         return;
@@ -956,6 +988,14 @@ static inline Py_ALWAYS_INLINE void Py_INCREF(PyObject *op)
 
 static inline Py_ALWAYS_INLINE void Py_DECREF(PyObject *op)
 {
+    // GraalPy change: a handle stub is counted in place; 0 only after its object died
+    PyObject *stub = _GraalPy_HandleStub(op);
+    if (stub != NULL) {
+        if (--stub->ob_refcnt == 0) {
+            _Py_Dealloc(op);
+        }
+        return;
+    }
     // Explicitly check immortality against the immortal value
     if (_Py_IsImmortal(op)) {
         return;

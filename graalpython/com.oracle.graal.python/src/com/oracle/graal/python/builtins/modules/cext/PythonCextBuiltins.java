@@ -121,6 +121,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.UpdateHandleTableReferenceNode;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.ToNativeTypeNode;
 import com.oracle.graal.python.builtins.objects.cext.common.CExtCommonNodes.TransformPExceptionToNativeCachedNode;
 import com.oracle.graal.python.builtins.objects.cext.common.CExtToJavaNode;
@@ -1090,6 +1091,18 @@ public final class PythonCextBuiltins {
         PyObjectGCDelNode.executeUncached(ptr);
     }
 
+    /**
+     * C took a counted reference to a handle stub whose flags ask for it (the C cycle collector made
+     * it weak, or it is a GC object not yet in the C collector's lists). C has already incremented.
+     */
+    @CApiBuiltin(ret = Void, args = {Pointer}, call = Ignored, acquireGil = false, canRaise = false, retConversion = void.class, argConversions = {long.class})
+    static void GraalPyPrivate_HandleStub_IncRef(long ptr) {
+        assert PythonContext.get(null).ownsGil();
+        assert HandlePointerConverter.pointsToPyHandleSpace(ptr);
+        PythonContext context = PythonContext.get(null);
+        context.handleContext.handleStubs.makeStrongFromNative(context, HandlePointerConverter.pointerToStub(ptr));
+    }
+
     @CApiBuiltin(ret = Void, args = {UNSIGNED_INT, UINTPTR_T, SIZE_T}, call = Ignored, retConversion = void.class, argConversions = {int.class, long.class, long.class})
     @TruffleBoundary
     static void GraalPyPrivate_TraceMalloc_Track(int domain, long ptrVal, long size) {
@@ -1288,8 +1301,14 @@ public final class PythonCextBuiltins {
             long op = gc + CStructs.PyGC_Head.size();
 
             if (HandlePointerConverter.pointsToPyHandleSpace(op)) {
-                int hti = readIntField(HandlePointerConverter.pointerToStub(op), CFields.GraalPyObject__handle_table_index);
-                UpdateHandleTableReferenceNode.clearStrongRefButKeepInGCListUncached(handleContext, op, hti);
+                long stub = HandlePointerConverter.pointerToStub(op);
+                if (HandleStubs.isHandleStub(stub)) {
+                    // the collector ignores the count from now on; untracked below
+                    handleContext.handleStubs.makeWeak(stub);
+                } else {
+                    int hti = readIntField(stub, CFields.GraalPyObject__handle_table_index);
+                    UpdateHandleTableReferenceNode.clearStrongRefButKeepInGCListUncached(handleContext, op, hti);
+                }
             } else {
                 // TODO(fa): investigate if that case is valid and necessary
                 throw CompilerDirectives.shouldNotReachHere();
@@ -1342,6 +1361,15 @@ public final class PythonCextBuiltins {
     static int GraalPyPrivate_DisableReferenceQueuePolling() {
         assert PythonLanguage.get(null).getEngineOption(PythonOptions.PythonGC);
         HandleContext handleContext = PythonContext.get(null).handleContext;
+        /*
+         * The C cycle collector starts: take the handle stubs whose objects died out of its lists
+         * first (no draining while it runs).
+         */
+        handleContext.handleStubs.drainIfPending(PythonContext.get(null));
+        if (CApiGCStats.isEnabled()) {
+            // one line per C collection, with the sizes of its generation lists
+            CApiGCStats.report(handleContext, "cgc");
+        }
         return PInt.intValue(CApiTransitions.disableReferenceQueuePolling(handleContext));
     }
 

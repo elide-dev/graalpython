@@ -350,8 +350,20 @@ Py_DecRef(PyObject *o)
 }
 
 void
+_GraalPy_HandleStub_IncRef(PyObject *op)
+{
+    GraalPyPrivate_HandleStub_IncRef(op);
+}
+
+void
 _Py_IncRef(PyObject *o)
 {
+    // GraalPy change: a handle stub is counted in place
+    PyObject *stub = _GraalPy_HandleStub(o);
+    if (stub != NULL) {
+        _GraalPy_HandleStub_Inc(o, stub);
+        return;
+    }
     // GraalPy change: different implementation
     const Py_ssize_t refcnt = Py_REFCNT(o);
     if (refcnt != _Py_IMMORTAL_REFCNT)
@@ -379,6 +391,14 @@ _Py_DecRef(PyObject *o)
          * Many native libraries in C++ do decrefs in global object destructors that run
          * after the VM has exitted and we have deallocated the native wrappers.
          */
+        return;
+    }
+    // GraalPy change: a handle stub is counted in place; 0 only after its object died
+    PyObject *stub = _GraalPy_HandleStub(o);
+    if (stub != NULL) {
+        if (--stub->ob_refcnt == 0) {
+            _Py_Dealloc(o);
+        }
         return;
     }
     const Py_ssize_t refcnt = Py_REFCNT(o);
@@ -3059,6 +3079,14 @@ _PyObject_AssertFailed(PyObject *obj, const char *expr, const char *msg,
 void
 _Py_Dealloc(PyObject *op)
 {
+    // GraalPy change: C dropped the last reference to a handle stub whose object died; the cell
+    // goes back to its pool (GC type or not)
+    if (_GraalPy_HandleStub(op) != NULL) {
+        if (!UNLIKELY(graalpy_finalizing)) {
+            GraalPyPrivate_ManagedObject_GC_Del(op);
+        }
+        return;
+    }
     // GraalPy change
     if (points_to_py_handle_space(op) && _PyObject_IS_GC(op)) {
         GraalPyPrivate_ManagedObject_GC_Del(op);
@@ -3192,7 +3220,12 @@ _Py_SetRefcnt(PyObject *ob, Py_ssize_t refcnt)
     } else {
         dest = ob;
     }
+    Py_ssize_t old = dest->ob_refcnt;
     dest->ob_refcnt = refcnt;
+    // GraalPy change: a handle stub that gains references leaves a weak or untracked state
+    if (refcnt > old && _GraalPy_HandleStub(ob) != NULL && (((const uint64_t *)dest)[5] & _GRAALPY_HANDLE_SLOW_INCREF)) {
+        _GraalPy_HandleStub_IncRef(ob);
+    }
 }
 
 int PyRefTracer_SetTracer(PyRefTracer tracer, void *data) {

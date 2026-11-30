@@ -1393,6 +1393,8 @@ public final class CApiContext {
                 // must be done after the singleton wrappers were cleared because they might
                 // also end up in the lookup table and may otherwise be double-freed.
                 CApiTransitions.freeNativeObjectStubs(handleContext);
+                // the collector stops reading and updating handle stubs; their cells stay allocated
+                handleContext.handleStubs.dispose();
                 CApiTransitions.freeNativeReplacementStructs(context, handleContext);
                 CApiTransitions.freeNativeStorages(handleContext);
                 freeSingletonArrays();

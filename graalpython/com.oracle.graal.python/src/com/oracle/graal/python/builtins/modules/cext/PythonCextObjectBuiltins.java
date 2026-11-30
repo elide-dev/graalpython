@@ -90,7 +90,9 @@ import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.EnsurePythonObjectNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodes.ToPythonStringNode;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CharPtrToPythonNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CharPtrToPythonStrictNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonNode;
@@ -197,7 +199,18 @@ public abstract class PythonCextObjectBuiltins {
             assert CApiTransitions.readNativeRefCount(HandlePointerConverter.pointerToStub(pointer)) == refCount;
             // refcounting on an immortal object should be a NOP
             assert refCount != PythonObject.IMMORTAL_REFCNT;
+            CApiGCStats.notifyUpcall();
             HandleContext handleContext = PythonContext.get(null).handleContext;
+            if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(pointer))) {
+                /*
+                 * The collector reads a handle stub's count; only the C cycle collector's "make
+                 * strong" (visit_strong_reachable) gets here.
+                 */
+                if (refCount > PythonObject.MANAGED_REFCNT) {
+                    handleContext.handleStubs.makeStrong(PythonContext.get(null), HandlePointerConverter.pointerToStub(pointer));
+                }
+                return;
+            }
             int hti = CStructAccess.readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
             /*
              * The handle table index may be 0. This means that the managed object was already
@@ -243,6 +256,13 @@ public abstract class PythonCextObjectBuiltins {
                 long refCount = CApiTransitions.readNativeRefCount(pointers[i]);
                 // refcounting on an immortal object should be a NOP
                 assert refCount != PythonObject.IMMORTAL_REFCNT;
+                CApiGCStats.notifyUpcall();
+                if (HandleStubs.isHandleStub(pointers[i])) {
+                    if (refCount > PythonObject.MANAGED_REFCNT) {
+                        handleContext.handleStubs.makeStrong(PythonContext.get(inliningTarget), pointers[i]);
+                    }
+                    continue;
+                }
                 int hti = CStructAccess.readIntField(pointers[i], CFields.GraalPyObject__handle_table_index);
                 /*
                  * The handle table index may be 0. This means that the managed object was already
@@ -749,6 +769,9 @@ public abstract class PythonCextObjectBuiltins {
                         @Bind Node inliningTarget) {
             assert !HandlePointerConverter.pointsToPyIntHandle(pointer);
             assert !HandlePointerConverter.pointsToPyFloatHandle(pointer);
+            if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(pointer))) {
+                return HandleStubs.isDead(HandlePointerConverter.pointerToStub(pointer)) ? 1 : 0;
+            }
             int handleTableIndex = CStructAccess.readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
             Object reference = CApiTransitions.nativeStubLookupGet(PythonContext.get(inliningTarget).handleContext, pointer, handleTableIndex);
             Object referent;

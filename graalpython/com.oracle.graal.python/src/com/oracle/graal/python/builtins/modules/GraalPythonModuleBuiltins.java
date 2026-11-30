@@ -109,6 +109,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CApiNativeStub;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonObjectReference;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryLocator;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryToolException;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
@@ -304,6 +305,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("get_handle_table_id"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("is_strong_handle_table_ref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("has_id_reference"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("java_gc_counts"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1303,7 +1305,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     abstract static class GetHandleTableID extends PythonUnaryBuiltinNode {
         @Specialization
         @TruffleBoundary
-        static int doManaged(Object object) {
+        static long doManaged(Object object) {
             if (object instanceof PythonAbstractNativeObject) {
                 return -1;
             }
@@ -1313,6 +1315,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                     return -1;
                 }
                 long untagged = HandlePointerConverter.pointerToStub(pythonObject.getNativePointer());
+                if (HandleStubs.isHandleStub(untagged)) {
+                    // a handle stub has no table entry: its address identifies it (above any table index)
+                    return untagged;
+                }
                 return CStructAccess.readIntField(untagged, CFields.GraalPyObject__handle_table_index);
             }
             return -1;
@@ -1327,6 +1333,38 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         static boolean doGeneric(int id) {
             CApiNativeStub ref = CApiTransitions.nativeStubLookupGet(PythonContext.get(null).handleContext, 0, id);
             return ref instanceof PythonAbstractObject || ref instanceof PythonObjectReference pythonObjectReference && pythonObjectReference.isStrongReference();
+        }
+
+        /** A handle stub's address (see get_handle_table_id): strong if the collector treats it as a root. */
+        @Specialization
+        @TruffleBoundary
+        static boolean doHandleStub(long stub) {
+            if (stub <= Integer.MAX_VALUE) {
+                return doGeneric((int) stub);
+            }
+            return PythonContext.get(null).handleContext.handleStubs.isRoot(stub);
+        }
+    }
+
+    /** (incremental, complete) collections of the Java heap so far, for tests that force them. */
+    @Builtin(name = "java_gc_counts", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    abstract static class JavaGCCounts extends PythonBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static Object counts() {
+            long young = 0;
+            long full = 0;
+            for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+                String name = bean.getName();
+                long c = bean.getCollectionCount();
+                if (name.contains("omplete") || name.contains("ld") || name.contains("ull")) {
+                    full += c;
+                } else {
+                    young += c;
+                }
+            }
+            return PFactory.createTuple(PythonLanguage.get(null), new Object[]{young, full});
         }
     }
 

@@ -515,7 +515,10 @@ push_native_references_to_managed(PyObject *op, GraalPyGC_Cycle *cycle)
         for (int32_t i = 0; i < cycle->n; i++) {
             if (points_to_py_handle_space(cycle->items[i])) {
                 GraalPyObject* obj = (GraalPyObject*)pointer_to_stub(cycle->items[i]);
-                if (obj->handle_table_index == 0) {
+                // a stub of the handle table with index 0, or a handle stub whose object died
+                // (its handle word is exactly bit 63)
+                int64_t hword = ((int64_t *)obj)[2];
+                if (hword == 0 || hword == INT64_MIN) {
                     dead = 1;
                     break;
                 }
