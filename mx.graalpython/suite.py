@@ -40,7 +40,7 @@ suite = {
                 "versionFrom": "regex",
                 "subdir": True,
                 "urls": [
-                    {"url": "https://github.com/oracle/graal", "kind": "git"},
+                    {"url": "https://github.com/elide-dev/graal", "kind": "git"},
                 ]
             },
             {
@@ -48,23 +48,23 @@ suite = {
                 "versionFrom": "truffle",
                 "subdir": True,
                 "urls": [
-                    {"url": "https://github.com/oracle/graal", "kind": "git"},
+                    {"url": "https://github.com/elide-dev/graal", "kind": "git"},
                 ]
             },
             {
                 "name": "tools",
-                "version": "7b17ecc8a6509e182fb970852b01a93e1fb9f5b9",
+                "version": "bc5a62db81aa520b540b5f719ab71329c387be58",
                 "subdir": True,
                 "urls": [
-                    {"url": "https://github.com/oracle/graal", "kind": "git"},
+                    {"url": "https://github.com/elide-dev/graal", "kind": "git"},
                 ],
             },
             {
                 "name": "regex",
-                "version": "7b17ecc8a6509e182fb970852b01a93e1fb9f5b9",
+                "version": "bc5a62db81aa520b540b5f719ab71329c387be58",
                 "subdir": True,
                 "urls": [
-                    {"url": "https://github.com/oracle/graal", "kind": "git"},
+                    {"url": "https://github.com/elide-dev/graal", "kind": "git"},
                 ]
             },
         ],
