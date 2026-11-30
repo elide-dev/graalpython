@@ -798,10 +798,17 @@ visit_reachable(PyObject *op, PyGC_Head *reachable)
         gc_list_append(gc, reachable);
         gc_set_refs(gc, gc_refs_reset); // GraalPy change: 1->gc_refs_reset
     }
-    else if (gc_refs == 0 ||
-        // GraalPy change: the additional condition, managed objects with MANAGED_REFCNT
-        // may be still reachanble from managed, we must not declare them unreachable
-        (gc_refs == MANAGED_REFCNT && is_managed(gc))) {
+    else if (gc_refs == MANAGED_REFCNT && is_managed(gc)) {
+        /* GraalPy change: a managed object whose every native reference comes from objects in
+         * this generation keeps MANAGED_REFCNT, also when a container traversed before it
+         * reaches it. move_unreachable then makes it a weak candidate if C still counts
+         * references to it (they are replicated to Java), and move_weak_reachable rescues it if
+         * a native root reaches it. Setting gc_refs here, as before, made the outcome depend on
+         * the list order: a referrer traversed first set MANAGED_REFCNT + 1, and a cycle
+         * instance -> native object -> instance was never collected.
+         */
+    }
+    else if (gc_refs == 0) {
         /* This is in move_unreachable's 'young' list, but
          * the traversal hasn't yet gotten to it.  All
          * we need to do is tell move_unreachable that it's
