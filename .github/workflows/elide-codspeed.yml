@@ -6,6 +6,12 @@ name: CodSpeed benchmarks
 # fresh processes (memory), which CodSpeed shows as a time, 1 ms per MiB. The run's summary page has
 # the peak RSS of every benchmark.
 #
+# CodSpeed gets one value per row: the median of the second half of its iterations, the same in every
+# round, so that its comparison of the fastest round compares medians. The rows of INFORMATIONAL in
+# .github/elide/codspeed-bench, whose speed differs between builds or processes of the same source, are
+# measured and listed on the summary page but not reported to CodSpeed. The artifact
+# codspeed-walltime-<attempt> keeps every iteration's duration.
+#
 # Wall time needs a dedicated machine, so the measurement runs on the self-hosted benchmark runner
 # linux-amd64-bench. The repository variable
 # CODSPEED_WALLTIME_RUNNER selects another label; the standalone is built for linux-amd64, so it
@@ -20,6 +26,15 @@ name: CodSpeed benchmarks
 # .github/elide/codspeed-diagnose.txt and keeps every iteration's duration, the GC log and the peak
 # RSS as an artifact, for example
 #   gh workflow run elide-codspeed.yml --ref <branch> -f diagnose=true -f variants=gc-log,default
+# "bench" selects from every suite of the walltime job, informational rows included; the job fails
+# when it selects nothing or when no option set measured a row.
+#
+# The interpreter is GraalPy, unless DEFAULT_INTERPRETER below (or the input "interpreter" of a manual
+# run) says cpython: then the GraalPy build and the wheel build are skipped, the job cpython installs
+# a pinned, optimized CPython of the version GraalPy implements and downloads the packages' wheels from PyPI, and the same
+# benchmarks run on CPython with the same names and arguments, as a baseline that CodSpeed compares
+# with GraalPy on the base branch. The never-merged pull request that sets cpython here is that
+# comparison; a CPython run is refused on the branches whose history CodSpeed keeps.
 on:
   push:
     branches: [develop, 'elide-*.x']
@@ -43,6 +58,18 @@ on:
         description: 'diagnose: iterations per benchmark and option set'
         type: string
         default: '30'
+      interpreter:
+        description: 'graalpy, or cpython for a baseline run (refused on develop and elide-*.x); empty: DEFAULT_INTERPRETER'
+        type: string
+        default: ''
+
+env:
+  # graalpy or cpython, see the top of the file.
+  DEFAULT_INTERPRETER: graalpy
+  # The CPython of interpreter cpython: a python-build-standalone build (PGO and LTO) of the version
+  # GraalPy implements, installed by this version of uv, which pins the build and checks its hash.
+  CPYTHON_BUILD: cpython-3.13.17-linux-x86_64-gnu
+  UV_VERSION: 0.13.5
 
 permissions:
   contents: read
@@ -53,14 +80,48 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A release build. The standalone of the unittest workflow has assertions enabled and is built in
-  # quick mode (-Ob), so it cannot be measured.
-  build:
-    name: build native standalone
+  # Which interpreter this run measures, as an output: jobs cannot read the workflow's env in their
+  # conditions.
+  config:
+    name: select interpreter
     if: >-
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'perf:bench') &&
        github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    timeout-minutes: 5
+    outputs:
+      interpreter: ${{ steps.select.outputs.interpreter }}
+    steps:
+      - id: select
+        env:
+          INTERPRETER: ${{ inputs.interpreter || env.DEFAULT_INTERPRETER }}
+          DIAGNOSE: ${{ inputs.diagnose }}
+        run: |
+          case "$INTERPRETER" in
+            graalpy) ;;
+            cpython)
+              # CodSpeed would take CPython's times as the history of the branch.
+              if [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_REF" = refs/heads/develop ] ||
+                 [[ "$GITHUB_REF" == refs/heads/elide-*.x ]]; then
+                echo "::error::interpreter cpython is refused on $GITHUB_REF ($GITHUB_EVENT_NAME)"
+                exit 1
+              fi
+              if [ "$DIAGNOSE" = true ]; then
+                echo "::error::diagnose measures GraalPy's options; it does not run with interpreter cpython"
+                exit 1
+              fi ;;
+            *) echo "::error::unknown interpreter: $INTERPRETER"; exit 1 ;;
+          esac
+          echo "interpreter: $INTERPRETER"
+          echo "interpreter=$INTERPRETER" >> "$GITHUB_OUTPUT"
+
+  # A release build. The standalone of the unittest workflow has assertions enabled and is built in
+  # quick mode (-Ob), so it cannot be measured.
+  build:
+    name: build native standalone
+    needs: config
+    if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 120
     steps:
@@ -108,7 +169,8 @@ jobs:
   # installs from without a network. Nothing is cached: the wheels depend on the interpreter build.
   wheels:
     name: build package wheels
-    needs: build
+    needs: [config, build]
+    if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 90
     env:
@@ -233,14 +295,74 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The C API benchmarks compile an extension when they start. Check that the standalone runs and
+  # Interpreter cpython: CPython and the packages' wheels for the benchmark host, which installs from
+  # them without a network, as for GraalPy. The wheels are PyPI's for that CPython (numpy's links
+  # OpenBLAS, unlike the one built for GraalPy).
+  cpython:
+    name: install CPython
+    needs: config
+    if: needs.config.outputs.interpreter == 'cpython'
+    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    timeout-minutes: 30
+    env:
+      REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt
+    steps:
+      - name: Clean workspace
+        run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install CPython
+        run: |
+          curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" |
+            env UV_INSTALL_DIR="$RUNNER_TEMP/uv" UV_NO_MODIFY_PATH=1 sh
+          UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/uv-python" "$RUNNER_TEMP/uv/uv" python install --no-bin "$CPYTHON_BUILD"
+          # The build is relocatable.
+          mv "$RUNNER_TEMP/uv-python/$CPYTHON_BUILD" "$RUNNER_TEMP/CPYTHON"
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/cpython.tar" CPYTHON
+
+      - name: Download the wheels
+        env:
+          PIP_INDEX_URL: https://pypi.org/simple
+        run: |
+          "$RUNNER_TEMP/CPYTHON/bin/python3" -m pip download --no-cache-dir --only-binary :all: --no-deps \
+            -d "$RUNNER_TEMP/wheelhouse" -r "$REQUIREMENTS"
+          ls -l "$RUNNER_TEMP/wheelhouse"
+          expected=$(grep -c -E '^[A-Za-z0-9_.-]+==' "$REQUIREMENTS")
+          found=$(find "$RUNNER_TEMP/wheelhouse" -name '*.whl' | wc -l)
+          if [ "$found" -ne "$expected" ]; then
+            echo "::error::$found wheels for $expected pinned packages"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-cpython
+          path: ${{ runner.temp }}/cpython.tar
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-package-wheels
+          path: ${{ runner.temp }}/wheelhouse/*.whl
+          retention-days: 1
+          if-no-files-found: error
+
+  # The C API benchmarks compile an extension when they start. Check that the interpreter runs and
   # that this works, and that the packages install and their benchmarks give the right results, before
   # the benchmark host is occupied. No timing is taken from this job.
   check:
     name: check standalone
-    needs: [build, wheels]
+    needs: [config, build, wheels, cpython]
+    # build and wheels, or cpython, are skipped.
+    if: >-
+      !cancelled() && needs.config.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 45
+    env:
+      INTERPRETER: ${{ needs.config.outputs.interpreter }}
     steps:
       - name: Clean workspace
         run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -249,7 +371,7 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -257,29 +379,56 @@ jobs:
           name: codspeed-package-wheels
           path: ${{ runner.temp }}/wheelhouse
 
+      # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
+      # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
+      # are, would be a slower baseline than the one users get.
+      - name: Unpack the interpreter
+        run: |
+          uname -a; cat /etc/os-release; nproc
+          cc --version
+          if [ "$INTERPRETER" = cpython ]; then
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cpython.tar"
+            python="$RUNNER_TEMP/CPYTHON/bin/python3"
+            "$python" - <<'EOF'
+          import re, sys, sysconfig
+          header = open("graalpython/com.oracle.graal.python.cext/include/patchlevel.h").read()
+          graalpy = re.search(r'#define PY_VERSION\s+"(\d+)\.(\d+)', header).groups()
+          args = sysconfig.get_config_var("CONFIG_ARGS") or ""
+          print(sys.version)
+          print(args)
+          print("GraalPy implements Python %s.%s" % graalpy)
+          if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int, graalpy)):
+              sys.exit("not CPython %s.%s: %s" % (graalpy + (sys.version,)))
+          missing = [a for a in ("--enable-optimizations", "--with-lto") if a not in args]
+          if missing:
+              sys.exit("CPython built without %s" % ", ".join(missing))
+          EOF
+          else
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
+            python="$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+            "$python" -c 'import sys; print(sys.version)'
+          fi
+          echo "BENCH_PYTHON=$python" >> "$GITHUB_ENV"
+
       - name: Run three C API benchmarks
         run: |
-          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
-          GRAALPY="$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
-          "$GRAALPY" -c 'import sys; print(sys.version)'
           # The last two call C API functions that the public headers do not declare.
-          python3 .github/elide/codspeed-bench --python "$GRAALPY" \
+          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \
             --bench '^micro-native/(c-instantiate-large|c-to-c|c-call-method-obj-args)$'
 
       # Four iterations each, so that an option the build does not know or a failing benchmark
       # fails here and not on the benchmark host.
       - name: Run the interpreter, start-up and memory benchmarks briefly
         run: |
-          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
+          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \
             --suite interp startup memory --max-iterations 4
 
       # Four iterations each: every iteration checks its result.
       - name: Run the package benchmarks briefly
         run: |
-          .github/elide/package-venv "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/venv" \
-            "$RUNNER_TEMP/wheelhouse"
-          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/venv/bin/python" --suite packages \
-            --max-iterations 4
+          .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
+          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/venv/bin/python" --interpreter "$INTERPRETER" \
+            --suite packages --max-iterations 4
 
       # So that an option this build does not know fails here and not on the benchmark host.
       - name: Start the interpreter with each diagnose option set
@@ -293,21 +442,25 @@ jobs:
 
   walltime:
     name: walltime
-    if: ${{ !inputs.diagnose }}
-    needs: [build, wheels, check]
+    needs: [config, build, wheels, cpython, check]
+    if: ${{ !cancelled() && !inputs.diagnose && needs.check.result == 'success' }}
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ needs.config.outputs.interpreter == 'cpython' && 240 || 120 }}
     permissions:
       contents: read
       id-token: write # CodSpeed OIDC
     env:
       BENCH_OUTPUT: ${{ github.workspace }}/codspeed-results
+      INTERPRETER: ${{ needs.config.outputs.interpreter }}
+      # CPython has no compiler to warm up, and the sizes are chosen for GraalPy's compiled code, so
+      # CPython runs fewer iterations; the first half is still not reported.
+      ITERATION_LIMIT: ${{ needs.config.outputs.interpreter == 'cpython' && '--max-iterations 4' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -315,18 +468,41 @@ jobs:
           name: codspeed-package-wheels
           path: ${{ runner.temp }}/wheelhouse
 
-      - name: Unpack the standalone
+      # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
+      # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
+      # are, would be a slower baseline than the one users get.
+      - name: Unpack the interpreter
         run: |
           uname -a; cat /etc/os-release; nproc
-          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
           cc --version
-          "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'
+          if [ "$INTERPRETER" = cpython ]; then
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cpython.tar"
+            python="$RUNNER_TEMP/CPYTHON/bin/python3"
+            "$python" - <<'EOF'
+          import re, sys, sysconfig
+          header = open("graalpython/com.oracle.graal.python.cext/include/patchlevel.h").read()
+          graalpy = re.search(r'#define PY_VERSION\s+"(\d+)\.(\d+)', header).groups()
+          args = sysconfig.get_config_var("CONFIG_ARGS") or ""
+          print(sys.version)
+          print(args)
+          print("GraalPy implements Python %s.%s" % graalpy)
+          if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int, graalpy)):
+              sys.exit("not CPython %s.%s: %s" % (graalpy + (sys.version,)))
+          missing = [a for a in ("--enable-optimizations", "--with-lto") if a not in args]
+          if missing:
+              sys.exit("CPython built without %s" % ", ".join(missing))
+          EOF
+          else
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
+            python="$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+            "$python" -c 'import sys; print(sys.version)'
+          fi
+          echo "BENCH_PYTHON=$python" >> "$GITHUB_ENV"
 
-      # From the wheels built on the pool only, without a network.
+      # From the wheels built on the pool (or PyPI's, for CPython) only, without a network.
       - name: Install the packages
         run: |
-          .github/elide/package-venv "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/venv" \
-            "$RUNNER_TEMP/wheelhouse"
+          .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
 
       - name: Measure
         # Action and runner versions already in use on this host.
@@ -340,13 +516,16 @@ jobs:
           runner-version: "5.2.1"
           run: >-
             python3 .github/elide/codspeed-bench
-            --python "${{ runner.temp }}/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+            --python "${{ env.BENCH_PYTHON }}"
+            --interpreter ${{ env.INTERPRETER }}
             --suite-python packages="${{ runner.temp }}/venv/bin/python"
             --suite micro-native meso packages interp startup memory
             --output "${{ env.BENCH_OUTPUT }}"
             --defer-failures
+            ${{ env.ITERATION_LIMIT }}
 
-      # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page.
+      # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page, with
+      # the informational rows that are not reported to CodSpeed.
       - name: Peak RSS table
         if: ${{ !cancelled() }}
         run: |
@@ -380,7 +559,9 @@ jobs:
   # CodSpeed action and no token for it.
   diagnose:
     name: diagnose
-    if: ${{ inputs.diagnose }}
+    # build and wheels are needed, cpython (an ancestor through check) is skipped: without a status function
+    # the implicit success() would skip this job too.
+    if: ${{ !cancelled() && inputs.diagnose && needs.check.result == 'success' }}
     needs: [build, wheels, check]
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
     timeout-minutes: 100

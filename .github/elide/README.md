@@ -60,8 +60,32 @@ The suites of `codspeed-bench` that the workflow runs:
 | `startup` | fresh processes: start-up, imports, a first run | the fork's `startup` |
 | `memory` | peak RSS (and wall time) of fresh processes holding data | the fork's `memory` |
 
-CodSpeed compares the fastest iteration of each row with the base branch. The workflow also writes
-the peak RSS of every benchmark to the run's summary page (`walltime-summary.md`).
+The workflow also writes the peak RSS of every benchmark to the run's summary page
+(`walltime-summary.md`).
+
+### What CodSpeed gets
+
+CodSpeed compares the fastest round of each row with the base branch. On rows where a few iterations
+happen to run without a garbage collection, the fastest round says little about the others (the
+orjson rows once had a fastest iteration of 0.52 s and a median of 2.9 s), and a change that halves
+the median could show as a regression. `codspeed-bench` therefore gives CodSpeed one value per timed
+row: the median of the second half of its iterations (the first half is warm-up), the same in every
+round, with a spread of zero, in the same way as the peak RSS rows (see "Peak RSS on CodSpeed"). With
+`--interpreter cpython` (four iterations) that is the median of the last two. Row names are
+unchanged. `walltime-summary.json` keeps every iteration's duration (`durations_s`) and the
+statistics of the second half (`min_ns`, `median_ns`, `stdev_ns` and so on); the artifact
+`codspeed-walltime-<attempt>` of every run has it.
+
+Some rows land on different speeds for identical source, decided by the build or by the individual
+process (in GraalVM's compiler queue and image build, which the fork cannot change). They cannot
+guard against regressions and only raise false alarms. `INFORMATIONAL` in `codspeed-bench` lists them,
+each with the reason; the fork does not edit upstream's table, where most rows are defined, so the
+list is in the driver, next to `SKIP`. An informational row is measured as before and kept in
+`walltime-summary.json` (under `measured`, and its name and reason under `informational`) and in a
+section of its own on the summary page, but is not reported to CodSpeed, so CodSpeed shows no
+comparison for it. `--list` marks it. Remove its line from `INFORMATIONAL` to report it again; its
+history on CodSpeed continues under the same name. The diagnose job runs informational rows like any
+other.
 
 The standalone and the packages' wheels are built on the pool. The measurement runs on the
 benchmark runner with the label `linux-amd64-bench`, which is shared between repositories, so only
@@ -217,17 +241,62 @@ over all iterations, including the compiler's memory; for `startup` on Linux it 
 harness process and the processes it started (`wait4` counts the children a process waited for);
 for `memory` it is the value of the peak RSS row.
 
-To compare with CPython on the same machine, `--no-suite-options` leaves out the options of
+To compare with CPython on the same machine, `--interpreter cpython` leaves out the options of
 `interp` (the rows then measure CPython's interpreter on the same sizes), for example
-`python3 .github/elide/codspeed-bench --python python3 --no-suite-options --label cpython --suite interp startup memory --output <dir>`.
-It is refused when reporting to CodSpeed.
+`python3 .github/elide/codspeed-bench --python python3.13 --interpreter cpython --suite interp startup memory --output <dir>`.
+See "CPython baseline" for the same on the benchmark host.
+
+### CPython baseline
+
+CodSpeed compares a row only with the same row of the base branch, so the comparison with CPython is
+a run of the same workflow on CPython, in a pull request that is never merged: on its report every
+row of `develop` (GraalPy) is set against the same row on CPython.
+
+`DEFAULT_INTERPRETER` at the top of `elide-codspeed.yml` is `graalpy`. The never-merged pull request
+"CPython baseline for CodSpeed (do not merge)", branch `bench/cpython`, sets it to `cpython` and
+carries the label `perf:bench`; it is refreshed by rebasing it onto `develop`. A manual run takes
+`-f interpreter=cpython`. The job `config` refuses `cpython` on pushes and on `develop` and
+`elide-*.x`, whose history CodSpeed keeps, and with `diagnose`.
+
+With `cpython` the workflow does not build GraalPy or the wheels. Instead the job `cpython` installs
+CPython with uv (the version pinned in the workflow, `UV_VERSION`), as the python-build-standalone
+build named by `CPYTHON_BUILD`, currently `cpython-3.13.17-linux-x86_64-gnu`: CPython 3.13, the
+version GraalPy implements, built with profile-guided optimization and LTO like the CPython of most
+users. uv pins the build and checks its hash. `check` and `walltime` fail when its version is not the
+one in GraalPy's `patchlevel.h` (after a merge from upstream that moves GraalPy to a new Python
+version, `CPYTHON_BUILD` has to follow) or when it lacks `--enable-optimizations` or `--with-lto`,
+because a slower CPython would flatter GraalPy. The same job
+downloads PyPI's wheels of the versions in `packages/requirements.txt` for that CPython, which
+`check` and `walltime` install without a network with `package-venv`, as for GraalPy. PyPI's numpy
+links OpenBLAS, while the numpy built for GraalPy uses numpy's own fallback routines, so
+`numpy-vectorized` (its linear solve) compares different libraries.
+
+`codspeed-bench --interpreter cpython` runs the same benchmarks with the same names and workload
+arguments. It differs from a GraalPy run in three things:
+
+- The interpreter options of a suite (those of `interp`) are not given; `interp` then measures
+  CPython's interpreter, which is all CPython has, on the small sizes.
+- The benchmarks of `CPYTHON_SKIP` in `codspeed-bench`, which cannot run on CPython, are not run.
+  They are listed with the reason under `skipped` in `walltime-summary.json` and on the summary page.
+  Any other benchmark that fails fails the job, as on GraalPy.
+- `walltime` runs at most four iterations per benchmark (`--max-iterations 4`): CPython has no
+  compiler to warm up, and the sizes are chosen for GraalPy's compiled code, on which CPython is many
+  times slower. The median of the second half is still what is reported.
+
+Both interpreters are checked: `codspeed-bench` refuses to run when `--interpreter` is not the
+`sys.implementation.name` of the interpreters it runs, so CPython's times cannot end up in GraalPy's
+history or the other way round. `walltime-summary.json` has `"interpreter"` and `skipped` (also for
+the rows of `SKIP` on GraalPy), and `informational` (see "What CodSpeed gets"); the other keys are
+unchanged.
 
 ### Diagnosing noisy rows
 
 A manual run of `elide-codspeed.yml` with the input `diagnose` set measures without reporting to
 CodSpeed. Instead of `walltime`, its job `diagnose` runs the benchmarks selected by the input
 `bench` on the benchmark host once per interpreter option set named in `variants`, with the number
-of iterations of `iterations`:
+of iterations of `iterations`. `bench` is matched against `suite/name` of every suite the walltime
+job measures, so it can select any row, informational rows included (`codspeed-diagnose --suite`
+narrows the suites):
 
 ```sh
 gh workflow run elide-codspeed.yml --ref <branch> -f diagnose=true -f variants=gc-log,default
@@ -239,8 +308,9 @@ artifact `codspeed-diagnose-<attempt>`: every iteration's duration and the peak 
 benchmark process (`<set>/walltime-summary.json`), the complete output of each process with the GC
 log (`<set>/<benchmark>.log`), the collections per iteration (`diagnose-summary.json`) and the tables
 (`diagnose.md`, also on the run's summary page). `check` starts the interpreter once with every set
-first, so that an option the build does not know fails on the pool. `codspeed-bench` refuses
-`--python-arg` when it would report to CodSpeed.
+first, so that an option the build does not know fails on the pool, and fails when `bench` selects
+no benchmark. The job `diagnose` fails when `bench` selects nothing or when no option set measured a
+row. `codspeed-bench` refuses `--python-arg` when it would report to CodSpeed.
 
 ## Runners
 
