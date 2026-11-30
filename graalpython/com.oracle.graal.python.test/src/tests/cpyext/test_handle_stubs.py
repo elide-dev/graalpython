@@ -387,9 +387,11 @@ class TestHandleStubs(unittest.TestCase):
         self.assertEqual(MODULE.held_repr(), "Item('owned')")
         MODULE.release()
 
-    def test_cell_of_dead_object_not_reused_while_c_counts_it(self):
-        # In each cycle the C object's reference to the instance outlives the instance's Java
-        # object; until the C object drops it, the instance's cell must not get another object.
+    def test_cell_not_reused_while_c_object_of_a_cycle_holds_it(self):
+        # Each collected cycle's C object holds a counted reference to the instance until it is
+        # cleared; until then the instance's cell must not get another object, also while new
+        # exposures reuse cells. (Whether the instance's Java object dies before or after the C
+        # object is cleared depends on the order of the reference queue and the drain.)
         cleared_before, bad_before = MODULE.holder_stats()
 
         def make():
