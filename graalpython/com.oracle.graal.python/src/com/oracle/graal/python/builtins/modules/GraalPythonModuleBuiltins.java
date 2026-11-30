@@ -310,6 +310,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("handle_stubs_collect"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("java_collect_without_gil"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("handle_stubs_collect_on_incref"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("native_string_counts"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1349,6 +1350,26 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             HandleStubs handleStubs = PythonContext.get(null).handleContext.handleStubs;
             // only an address that get_handle_table_id gave in this context; nothing to read otherwise
             return handleStubs.isActive() && handleStubs.isRoot(stub);
+        }
+    }
+
+    /**
+     * Counters of native strings (tests): created by PyUnicode_New, by UTF-8, from kind data, by
+     * ASCII, other; freed by C; constructor calls that went to Java; UTF-8 forms computed in C;
+     * resized in place; peers created; freed after their peer died; kept for C.
+     */
+    @Builtin(name = "native_string_counts", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    abstract static class NativeStringCounts extends PythonBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static Object counts() {
+            long[] c = PythonContext.get(null).handleContext.handleStubs.nativeStringStatistics();
+            Object[] r = new Object[c.length];
+            for (int i = 0; i < c.length; i++) {
+                r[i] = c[i];
+            }
+            return PFactory.createTuple(PythonLanguage.get(null), r);
         }
     }
 

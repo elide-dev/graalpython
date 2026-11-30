@@ -3093,8 +3093,13 @@ void
 _Py_Dealloc(PyObject *op)
 {
     // GraalPy change: C dropped the last reference to a handle stub whose object died; the cell
-    // goes back to its pool (GC type or not)
+    // goes back to its pool (GC type or not). A native string (the only handle stubs of type str)
+    // is freed in C.
     if (_GraalPy_HandleStub(op) != NULL) {
+        if (Py_TYPE(op) == &PyUnicode_Type) {
+            GraalPyPrivate_NativeStr_Dealloc(op);
+            return;
+        }
         if (!UNLIKELY(graalpy_finalizing)) {
             GraalPyPrivate_ManagedObject_GC_Del(op);
         }

@@ -55,9 +55,17 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructs;
+import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
+import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionInvoker;
+import com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol;
+import com.oracle.graal.python.builtins.objects.str.PString;
+import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 import sun.misc.Unsafe;
@@ -108,6 +116,17 @@ import sun.misc.Unsafe;
  * {@code MANAGED_REFCNT}, unlinks the stub from the C collector's lists, and returns the cell to
  * the pool if no native reference remains. Otherwise C's last {@code Py_DECREF} returns it through
  * {@link #release}. No extension code runs in either.
+ *
+ * <p>
+ * <b>Native strings</b> (unicodeobject.c, "Native strings") are registered in the same registry:
+ * a {@code GraalPyUnicodeObject} has its count, handle word and flags word ({@code handle_flags})
+ * at the same offsets as a cell, and its flags word is always 0 while it lives. C creates them
+ * without a Java object; the handle word is then {@link #NSTR_UNBOUND} and the string is not
+ * registered. The first time Java resolves such a pointer, {@link #bindNativeString} creates its
+ * peer (an unmaterialized {@link PString}), adds {@code MANAGED_REFCNT} to the count and binds the
+ * string to the peer. When the peer died, {@link #drain} frees the string through C (the memory
+ * comes from C's {@code PyObject_Malloc}). They are told apart from cells by their type (a cell is
+ * never a str).
  */
 public final class HandleStubs {
     private static final Unsafe UNSAFE = PythonUtils.initUnsafe();
@@ -129,6 +148,12 @@ public final class HandleStubs {
     public static final long SLOW_INCREF_FLAGS = FLAG_WEAK | FLAG_UNTRACKED;
 
     private static final long DEAD = HandleStubSupport.MARK_BIT;
+    /** Handle word of a native string that has no peer yet (see unicodeobject.c). */
+    public static final long NSTR_UNBOUND = HandleStubSupport.MARK_BIT | 1;
+    /** Native strings freed by one downcall. */
+    private static final int NSTR_FREE_BATCH = 1024;
+    /** Names of the C counters (unicodeobject.c, enum NSTR_*). */
+    static final String[] NSTR_COUNTER_NAMES = {"new", "utf8", "kind", "ascii", "other", "freedByC", "fallback", "utf8Cache", "resized"};
 
     private final HandleContext handleContext;
     private long registry;
@@ -147,6 +172,16 @@ public final class HandleStubs {
     long releasedByNative;
     long slowIncRefs;
     long gilAcquisitions;
+
+    /* Native strings: the native address of PyUnicode_Type, C's counters (0 until C asked). */
+    private long strType;
+    private long nstrCounters;
+    private int nstrCounterCount;
+    private long nstrFreeBuffer;
+    private int nstrFreePending;
+    long nstrPeers;
+    long nstrFreedInDrain;
+    long nstrKept;
 
     HandleStubs(HandleContext handleContext) {
         this.handleContext = handleContext;
@@ -216,6 +251,8 @@ public final class HandleStubs {
         assert CFields.GraalPyObject__handle_table_index.offset() == HANDLE_OFFSET;
         assert CStructs.GraalPyVarObject.size() + GC_HEAD_SIZE <= FLAGS_OFFSET + GC_HEAD_SIZE;
         assert CStructs.GraalPyFloatObject.size() <= FLAGS_OFFSET;
+        // native strings use the same registry: same count, handle and flags words
+        assert CFields.GraalPyUnicodeObject__handle_flags.offset() == FLAGS_OFFSET;
         long r = support().createRegistry(COUNT_OFFSET, HANDLE_OFFSET, FLAGS_OFFSET, FLAG_WEAK, MANAGED_REFCNT);
         if (r == 0) {
             disabled = true;
@@ -366,6 +403,11 @@ public final class HandleStubs {
             long flags = readFlags(stub);
             /* the detached stub is the embedder's again: clear the link bits */
             UNSAFE.putLong(stub + FLAGS_OFFSET, flags);
+            if (UNSAFE.getLong(stub + 8) == strType && strType != 0) {
+                drainNativeString(stub);
+                stub = next;
+                continue;
+            }
             untrack(stub, flags);
             long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT;
             if (CApiGCStats.enabled) {
@@ -388,9 +430,95 @@ public final class HandleStubs {
             }
             stub = next;
         }
+        flushNativeStringFrees();
         if (CApiGCStats.enabled) {
             CApiGCStats.report(handleContext, null);
         }
+    }
+
+    /** A native string whose peer died: free it now, or leave it to C's last Py_DECREF. */
+    private void drainNativeString(long stub) {
+        long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT;
+        drained++;
+        if (rc <= 0) {
+            UNSAFE.putLong(stub + COUNT_OFFSET, 0);
+            if (nstrFreeBuffer == 0) {
+                nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
+            }
+            UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
+            nstrFreePending++;
+            nstrFreedInDrain++;
+            if (nstrFreePending == NSTR_FREE_BATCH) {
+                flushNativeStringFrees();
+            }
+        } else {
+            /* C still holds references (the registry was destroyed meanwhile): C frees it */
+            UNSAFE.putLong(stub + COUNT_OFFSET, rc);
+            nstrKept++;
+        }
+    }
+
+    private void flushNativeStringFrees() {
+        if (nstrFreePending > 0) {
+            int n = nstrFreePending;
+            nstrFreePending = 0;
+            try {
+                ExternalFunctionInvoker.invokeBULK_DEALLOC(CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_NATIVE_STR_BULK_FREE).getAddress(), nstrFreeBuffer, n);
+            } catch (Throwable t) {
+                throw CompilerDirectives.shouldNotReachHere(t);
+            }
+        }
+    }
+
+    /**
+     * C asks once whether it may create native strings ({@code GraalPyPrivate_NativeStr_Init}).
+     * Yes if this context has a registry; then C's counters are at {@code counters}.
+     */
+    @TruffleBoundary
+    public boolean initNativeStrings(long counters, int counterCount, long pyUnicodeType) {
+        if (!isActive()) {
+            return false;
+        }
+        nstrCounters = counters;
+        nstrCounterCount = counterCount;
+        strType = pyUnicodeType;
+        return true;
+    }
+
+    /**
+     * The first time Java resolves a native string without a peer: creates the peer (an
+     * unmaterialized str whose characters stay in the native string until Java needs them) and binds
+     * the string to it. The caller holds a reference (C passed the pointer), so the count is at
+     * least 1 and the string is a root of the collector as soon as it is bound. Nothing is
+     * registered before {@code bind}, so a collection in between does not see the string.
+     */
+    @TruffleBoundary
+    public PString bindNativeString(PythonContext context, long stub, long pointer) {
+        assert UNSAFE.getLong(stub + HANDLE_OFFSET) == NSTR_UNBOUND && UNSAFE.getLong(stub + COUNT_OFFSET) > 0;
+        drainIfPending(context);
+        PString peer = PFactory.createString(context.getLanguage(), null);
+        peer.setNativePointer(pointer);
+        UNSAFE.putLong(stub + COUNT_OFFSET, UNSAFE.getLong(stub + COUNT_OFFSET) + MANAGED_REFCNT);
+        long r = registry;
+        if (r == 0 || !support().bind(r, stub, peer)) {
+            UNSAFE.putLong(stub + COUNT_OFFSET, UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT);
+            peer.clearNativePointer();
+            throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.MemoryError);
+        }
+        nstrPeers++;
+        return peer;
+    }
+
+    /** C's native string counters followed by peers, freed in drain, kept. */
+    public long[] nativeStringStatistics() {
+        long[] r = new long[NSTR_COUNTER_NAMES.length + 3];
+        for (int i = 0; i < NSTR_COUNTER_NAMES.length && i < nstrCounterCount; i++) {
+            r[i] = UNSAFE.getLong(nstrCounters + (long) i * Long.BYTES);
+        }
+        r[NSTR_COUNTER_NAMES.length] = nstrPeers;
+        r[NSTR_COUNTER_NAMES.length + 1] = nstrFreedInDrain;
+        r[NSTR_COUNTER_NAMES.length + 2] = nstrKept;
+        return r;
     }
 
     /**
@@ -401,6 +529,10 @@ public final class HandleStubs {
      */
     @TruffleBoundary
     public void release(PythonContext context, long stub) {
+        if (strType != 0 && UNSAFE.getLong(stub + 8) == strType) {
+            // a native string is freed in C (GraalPyPrivate_NativeStr_Dealloc), never pooled
+            return;
+        }
         if (registry == 0 || !isDead(stub) || UNSAFE.getLong(stub + COUNT_OFFSET) != 0) {
             return;
         }

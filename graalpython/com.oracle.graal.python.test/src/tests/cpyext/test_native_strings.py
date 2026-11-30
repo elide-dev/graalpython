@@ -1,0 +1,603 @@
+# Copyright (c) 2026, 2026, Oracle and/or its affiliates. All rights reserved.
+# DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+#
+# The Universal Permissive License (UPL), Version 1.0
+#
+# Subject to the condition set forth below, permission is hereby granted to any
+# person obtaining a copy of this software, associated documentation and/or
+# data (collectively the "Software"), free of charge and under any and all
+# copyright rights in the Software, and any and all patent rights owned or
+# freely licensable by each licensor hereunder covering either (i) the
+# unmodified Software as contributed to or provided by such licensor, or (ii)
+# the Larger Works (as defined below), to deal in both
+#
+# (a) the Software, and
+#
+# (b) any piece of software and/or hardware listed in the lrgrwrks.txt file if
+# one is included with the Software each a "Larger Work" to which the Software
+# is contributed by such licensors),
+#
+# without restriction, including without limitation the rights to copy, create
+# derivative works of, display, perform, and distribute the Software and make,
+# use, sell, offer for sale, import, export, have made, and have sold the
+# Software and the Larger Work(s), and to sublicense the foregoing rights on
+# either these or other terms.
+#
+# This license is subject to the following condition:
+#
+# The above copyright notice and either this complete permission notice or at a
+# minimum a reference to the UPL must be included in all copies or substantial
+# portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Strings that C creates (PyUnicode_New, the UTF-8/ASCII/Latin-1 decoders, PyUnicode_FromKindAndData,
+# ...) as GraalPy keeps them in native memory: values, borrowed pointers (characters, UTF-8 form, items)
+# across forced collections and after the C call that took them returned, identity across exposures,
+# freeing without a Java object, PyUnicode_Resize, interning, and a thread reading characters without
+# the GIL. Counts are taken from __graalpython__.native_string_counts() where available.
+
+import gc
+import sys
+import threading
+import time
+import unittest
+
+from . import compile_module_from_string, GRAALPYTHON
+
+if GRAALPYTHON:
+    import __graalpython__
+
+
+def _gc_counts():
+    if GRAALPYTHON and hasattr(__graalpython__, "java_gc_counts"):
+        return __graalpython__.java_gc_counts()
+    return None
+
+
+def _young_collection():
+    """Allocates until an incremental collection of the Java heap happened (GraalPy)."""
+    before = _gc_counts()
+    if before is None:
+        gc.collect()
+        return
+    for _ in range(200):
+        junk = [[i] for i in range(100_000)]
+        del junk
+        if _gc_counts()[0] > before[0]:
+            return
+    raise AssertionError("no young collection happened")
+
+
+def _full_collection():
+    before = _gc_counts()
+    gc.collect()
+    if before is not None:
+        assert _gc_counts()[1] > before[1], "no complete collection happened"
+
+
+def _collect_both(rounds=2):
+    for _ in range(rounds):
+        _young_collection()
+        _full_collection()
+
+
+# index of the counters in native_string_counts()
+NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT = range(12)
+
+
+def _native_counts():
+    if GRAALPYTHON and hasattr(__graalpython__, "native_string_counts"):
+        c = __graalpython__.native_string_counts()
+        if len(c) == 12 and sum(c[:5]) > 0:
+            return c
+    return None
+
+
+def _delta(before, after, i):
+    return after[i] - before[i]
+
+
+MODULE = compile_module_from_string(
+    r"""
+    #define PY_SSIZE_T_CLEAN
+    #include <Python.h>
+    #include <stdatomic.h>
+    #include <string.h>
+
+    /* Borrowed pointers kept across calls (no reference held by C). */
+    static PyObject *kept_item = NULL;
+    static const char *kept_utf8 = NULL;
+    static Py_ssize_t kept_utf8_len = 0;
+    static const void *kept_data = NULL;
+    static char expected_utf8[256];
+
+    /* Makes a str from UTF-8 bytes in C, stores it into 'owner' (a list: appended; a dict:
+       value of key "k"), drops C's reference and keeps borrowed pointers to the item, its UTF-8
+       form and its characters. Returns None: after this call nothing but 'owner' references it. */
+    static PyObject* make_and_borrow(PyObject *self, PyObject *args) {
+        PyObject *owner;
+        const char *bytes;
+        Py_ssize_t n;
+        if (!PyArg_ParseTuple(args, "Oy#", &owner, &bytes, &n)) {
+            return NULL;
+        }
+        if (n >= (Py_ssize_t) sizeof(expected_utf8)) {
+            PyErr_SetString(PyExc_ValueError, "too long");
+            return NULL;
+        }
+        PyObject *s = PyUnicode_FromStringAndSize(bytes, n);
+        if (s == NULL) {
+            return NULL;
+        }
+        int r = PyList_Check(owner) ? PyList_Append(owner, s) : PyDict_SetItemString(owner, "k", s);
+        Py_DECREF(s);
+        if (r < 0) {
+            return NULL;
+        }
+        kept_item = s; /* borrowed: owner keeps it */
+        kept_utf8 = PyUnicode_AsUTF8AndSize(s, &kept_utf8_len);
+        if (kept_utf8 == NULL) {
+            return NULL;
+        }
+        kept_data = PyUnicode_DATA(s);
+        memcpy(expected_utf8, bytes, n);
+        expected_utf8[n] = '\0';
+        Py_RETURN_NONE;
+    }
+
+    /* Creates and drops many strings (reuses freed native memory). */
+    static PyObject* churn(PyObject *self, PyObject *arg) {
+        long n = PyLong_AsLong(arg);
+        for (long i = 0; i < n; i++) {
+            char buf[64];
+            int len = snprintf(buf, sizeof(buf), "churn-%ld-\xc3\xa9\xc3\xa9", i);
+            PyObject *s = PyUnicode_FromStringAndSize(buf, len);
+            if (s == NULL) {
+                return NULL;
+            }
+            if (PyUnicode_AsUTF8AndSize(s, NULL) == NULL) {
+                Py_DECREF(s);
+                return NULL;
+            }
+            Py_DECREF(s);
+        }
+        Py_RETURN_NONE;
+    }
+
+    /* The borrowed pointers still show the string (the owner keeps it). */
+    static PyObject* check_borrowed(PyObject *self, PyObject *owner) {
+        PyObject *now = PyList_Check(owner) ? PyList_GetItem(owner, PyList_Size(owner) - 1) : PyDict_GetItemString(owner, "k");
+        if (now == NULL) {
+            if (!PyErr_Occurred()) {
+                PyErr_SetString(PyExc_AssertionError, "item missing");
+            }
+            return NULL;
+        }
+        if (now != kept_item) {
+            PyErr_SetString(PyExc_AssertionError, "the borrowed item pointer changed");
+            return NULL;
+        }
+        if (!PyUnicode_CheckExact(kept_item)) {
+            PyErr_SetString(PyExc_AssertionError, "the borrowed item is no longer a str");
+            return NULL;
+        }
+        if (kept_utf8_len != (Py_ssize_t) strlen(expected_utf8) || memcmp(kept_utf8, expected_utf8, kept_utf8_len) != 0 || kept_utf8[kept_utf8_len] != '\0') {
+            PyErr_SetString(PyExc_AssertionError, "the borrowed UTF-8 form changed");
+            return NULL;
+        }
+        if (PyUnicode_DATA(kept_item) != kept_data) {
+            PyErr_SetString(PyExc_AssertionError, "the character data moved");
+            return NULL;
+        }
+        Py_ssize_t n2;
+        const char *again = PyUnicode_AsUTF8AndSize(kept_item, &n2);
+        if (again != kept_utf8 || n2 != kept_utf8_len) {
+            PyErr_SetString(PyExc_AssertionError, "the UTF-8 form is not the cached one");
+            return NULL;
+        }
+        return Py_NewRef(kept_item);
+    }
+
+    static PyObject* address(PyObject *self, PyObject *o) {
+        return PyLong_FromVoidPtr(o);
+    }
+
+    /* A new str from UTF-8 bytes; C keeps an owned reference too ('held'). */
+    static PyObject *held = NULL;
+    static PyObject* make_and_hold(PyObject *self, PyObject *arg) {
+        const char *b = PyBytes_AsString(arg);
+        if (b == NULL) {
+            return NULL;
+        }
+        PyObject *s = PyUnicode_FromStringAndSize(b, PyBytes_Size(arg));
+        if (s == NULL) {
+            return NULL;
+        }
+        Py_XSETREF(held, Py_NewRef(s));
+        return s;
+    }
+    static PyObject* held_object(PyObject *self, PyObject *unused) {
+        if (held == NULL) {
+            Py_RETURN_NONE;
+        }
+        return Py_NewRef(held);
+    }
+    static PyObject* held_address(PyObject *self, PyObject *unused) {
+        return PyLong_FromVoidPtr(held);
+    }
+    static PyObject* release(PyObject *self, PyObject *unused) {
+        Py_CLEAR(held);
+        Py_RETURN_NONE;
+    }
+
+    /* Creates n strings that only C sees and releases them. */
+    static PyObject* c_only(PyObject *self, PyObject *arg) {
+        long n = PyLong_AsLong(arg);
+        long sum = 0;
+        for (long i = 0; i < n; i++) {
+            char buf[32];
+            int len = snprintf(buf, sizeof(buf), "c-only-%ld", i);
+            PyObject *s = PyUnicode_FromStringAndSize(buf, len);
+            if (s == NULL) {
+                return NULL;
+            }
+            sum += PyUnicode_GET_LENGTH(s) + PyUnicode_KIND(s);
+            PyObject *t = PyUnicode_New(3, 0x10000);
+            if (t == NULL) {
+                Py_DECREF(s);
+                return NULL;
+            }
+            PyUnicode_WRITE(PyUnicode_4BYTE_KIND, PyUnicode_DATA(t), 0, 0x10000);
+            PyUnicode_WRITE(PyUnicode_4BYTE_KIND, PyUnicode_DATA(t), 1, 'x');
+            PyUnicode_WRITE(PyUnicode_4BYTE_KIND, PyUnicode_DATA(t), 2, 0x10ffff);
+            sum += PyUnicode_READ_CHAR(t, 2) == 0x10ffff;
+            Py_DECREF(t);
+            Py_DECREF(s);
+        }
+        return PyLong_FromLong(sum);
+    }
+
+    /* Values made by the constructors that create native strings. */
+    static PyObject* constructors(PyObject *self, PyObject *unused) {
+        static const Py_UCS2 ucs2[] = {'a', 0x100, 0x3b1};
+        static const Py_UCS2 ucs2_narrow[] = {'a', 'b', 0xe9};
+        static const Py_UCS4 ucs4[] = {'a', 0x1f600};
+        PyObject *l = PyList_New(0);
+        PyObject *items[] = {
+            PyUnicode_FromStringAndSize("ascii", 5),
+            PyUnicode_FromStringAndSize("caf\xc3\xa9", 5),
+            PyUnicode_FromStringAndSize("\xce\xb1\xce\xb2", 4),
+            PyUnicode_FromStringAndSize("\xf0\x9f\x98\x80!", 5),
+            PyUnicode_FromStringAndSize("a\0b", 3),
+            PyUnicode_FromString("from string \xe2\x82\xac"),
+            PyUnicode_DecodeUTF8("decoded", 7, NULL),
+            PyUnicode_DecodeUTF8("bad \xff here", 10, "replace"),
+            PyUnicode_DecodeASCII("plain", 5, "strict"),
+            PyUnicode_DecodeLatin1("\xe9t\xe9", 3, NULL),
+            PyUnicode_Decode("x\xc3\xa9", 3, "UTF_8", NULL),
+            PyUnicode_Decode("x\xe9", 2, "latin-1", NULL),
+            PyUnicode_Decode("xy", 2, "ascii", NULL),
+            PyUnicode_FromKindAndData(PyUnicode_2BYTE_KIND, ucs2, 3),
+            PyUnicode_FromKindAndData(PyUnicode_2BYTE_KIND, ucs2_narrow, 3),
+            PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, ucs4, 2),
+            PyUnicode_FromOrdinal(0x263a),
+            PyUnicode_FromStringAndSize("", 0),
+        };
+        for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
+            if (items[i] == NULL || PyList_Append(l, items[i]) < 0) {
+                return NULL;
+            }
+            Py_DECREF(items[i]);
+        }
+        return l;
+    }
+
+    /* kind, length, is_ascii, data == UTF-8 for an ASCII string */
+    static PyObject* describe(PyObject *self, PyObject *s) {
+        Py_ssize_t n;
+        const char *u = PyUnicode_AsUTF8AndSize(s, &n);
+        if (u == NULL) {
+            return NULL;
+        }
+        return Py_BuildValue("iniy#", (int) PyUnicode_KIND(s), PyUnicode_GET_LENGTH(s), (int) PyUnicode_IS_ASCII(s), u, n);
+    }
+
+    static PyObject* decode_utf8(PyObject *self, PyObject *arg) {
+        return PyUnicode_DecodeUTF8(PyBytes_AsString(arg), PyBytes_Size(arg), NULL);
+    }
+
+    /* A 2-byte string holding a lone surrogate, made with PyUnicode_New and PyUnicode_WRITE. */
+    static PyObject* lone_surrogate(PyObject *self, PyObject *unused) {
+        PyObject *s = PyUnicode_New(2, 0xffff);
+        if (s == NULL) {
+            return NULL;
+        }
+        PyUnicode_WRITE(PyUnicode_2BYTE_KIND, PyUnicode_DATA(s), 0, 'a');
+        PyUnicode_WRITE(PyUnicode_2BYTE_KIND, PyUnicode_DATA(s), 1, 0xd800);
+        return s;
+    }
+    static PyObject* as_utf8(PyObject *self, PyObject *s) {
+        Py_ssize_t n;
+        const char *u = PyUnicode_AsUTF8AndSize(s, &n);
+        if (u == NULL) {
+            return NULL;
+        }
+        return PyBytes_FromStringAndSize(u, n);
+    }
+
+    /* PyUnicode_New, written in place, shrunk and grown with PyUnicode_Resize while under construction. */
+    static PyObject* build_with_resize(PyObject *self, PyObject *unused) {
+        PyObject *s = PyUnicode_New(10, 127);
+        if (s == NULL) {
+            return NULL;
+        }
+        memcpy(PyUnicode_DATA(s), "abcdefghij", 10);
+        void *before = s;
+        if (PyUnicode_Resize(&s, 4) < 0) {
+            return NULL;
+        }
+        if (PyUnicode_GET_LENGTH(s) != 4) {
+            PyErr_SetString(PyExc_AssertionError, "length after shrinking");
+            return NULL;
+        }
+        if (PyUnicode_Resize(&s, 7) < 0) {
+            return NULL;
+        }
+        memcpy((char *) PyUnicode_DATA(s) + 4, "xyz", 3);
+        PyObject *t = PyUnicode_New(3, 0x3b1);
+        if (t == NULL) {
+            return NULL;
+        }
+        PyUnicode_WRITE(PyUnicode_2BYTE_KIND, PyUnicode_DATA(t), 0, 0x3b1);
+        PyUnicode_WRITE(PyUnicode_2BYTE_KIND, PyUnicode_DATA(t), 1, 0x3b2);
+        PyUnicode_WRITE(PyUnicode_2BYTE_KIND, PyUnicode_DATA(t), 2, 0x3b3);
+        if (PyUnicode_Resize(&t, 2) < 0) {
+            return NULL;
+        }
+        PyObject *e = PyUnicode_New(5, 127);
+        if (e == NULL) {
+            return NULL;
+        }
+        memcpy(PyUnicode_DATA(e), "zzzzz", 5);
+        if (PyUnicode_Resize(&e, 0) < 0) {
+            return NULL;
+        }
+        return Py_BuildValue("NNNi", s, t, e, before != (void *) s);
+    }
+
+    /* Resizes a string the caller also references (not modifiable): makes a copy. */
+    static PyObject* resize_shared(PyObject *self, PyObject *s) {
+        PyObject *r = Py_NewRef(s);
+        if (PyUnicode_Resize(&r, 2) < 0) {
+            Py_DECREF(r);
+            return NULL;
+        }
+        return Py_BuildValue("Ni", r, r != s);
+    }
+
+    static PyObject* intern_new(PyObject *self, PyObject *arg) {
+        PyObject *s = PyUnicode_FromStringAndSize(PyBytes_AsString(arg), PyBytes_Size(arg));
+        if (s == NULL) {
+            return NULL;
+        }
+        PyUnicode_InternInPlace(&s);
+        return s;
+    }
+
+    /* A thread that holds the only reference and reads the characters without the GIL. */
+    static atomic_int wait_started = 0;
+    static atomic_int wait_stop = 0;
+    static PyObject* read_without_gil(PyObject *self, PyObject *arg) {
+        PyObject *s = PyUnicode_FromStringAndSize(PyBytes_AsString(arg), PyBytes_Size(arg));
+        if (s == NULL) {
+            return NULL;
+        }
+        /* give it a peer, then let Python drop the peer: only C's reference keeps it */
+        PyObject *r0 = PyObject_Repr(s);
+        Py_XDECREF(r0);
+        Py_ssize_t n;
+        const char *u = PyUnicode_AsUTF8AndSize(s, &n);
+        char copy[256];
+        if (u == NULL || n >= (Py_ssize_t) sizeof(copy)) {
+            Py_DECREF(s);
+            return NULL;
+        }
+        memcpy(copy, u, n);
+        long changed = 0;
+        Py_BEGIN_ALLOW_THREADS
+        atomic_store(&wait_started, 1);
+        while (!atomic_load(&wait_stop)) {
+            if (memcmp(u, copy, n) != 0) {
+                changed++;
+            }
+        }
+        Py_END_ALLOW_THREADS
+        PyObject *r = Py_BuildValue("Ol", s, changed);
+        Py_DECREF(s);
+        return r;
+    }
+    static PyObject* wait_is_started(PyObject *self, PyObject *unused) {
+        return PyBool_FromLong(atomic_load(&wait_started));
+    }
+    static PyObject* wait_finish(PyObject *self, PyObject *unused) {
+        atomic_store(&wait_stop, 1);
+        Py_RETURN_NONE;
+    }
+
+    static PyMethodDef methods[] = {
+        {"make_and_borrow", make_and_borrow, METH_VARARGS, NULL},
+        {"churn", churn, METH_O, NULL},
+        {"check_borrowed", check_borrowed, METH_O, NULL},
+        {"address", address, METH_O, NULL},
+        {"make_and_hold", make_and_hold, METH_O, NULL},
+        {"held_object", held_object, METH_NOARGS, NULL},
+        {"held_address", held_address, METH_NOARGS, NULL},
+        {"release", release, METH_NOARGS, NULL},
+        {"c_only", c_only, METH_O, NULL},
+        {"constructors", constructors, METH_NOARGS, NULL},
+        {"describe", describe, METH_O, NULL},
+        {"decode_utf8", decode_utf8, METH_O, NULL},
+        {"lone_surrogate", lone_surrogate, METH_NOARGS, NULL},
+        {"as_utf8", as_utf8, METH_O, NULL},
+        {"build_with_resize", build_with_resize, METH_NOARGS, NULL},
+        {"resize_shared", resize_shared, METH_O, NULL},
+        {"intern_new", intern_new, METH_O, NULL},
+        {"read_without_gil", read_without_gil, METH_O, NULL},
+        {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
+        {"wait_finish", wait_finish, METH_NOARGS, NULL},
+        {NULL, NULL, 0, NULL}
+    };
+    static struct PyModuleDef moduledef = {PyModuleDef_HEAD_INIT, "test_native_strings", NULL, -1, methods};
+    PyMODINIT_FUNC PyInit_test_native_strings(void) {
+        return PyModule_Create(&moduledef);
+    }
+    """,
+    "test_native_strings",
+)
+
+
+class TestNativeStrings(unittest.TestCase):
+
+    def test_constructors(self):
+        expected = ["ascii", "café", "αβ", "\U0001f600!", "a\0b", "from string €", "decoded",
+                    "bad � here", "plain", "été", "xé", "xé", "xy", "aĀα", "abé",
+                    "a\U0001f600", "☺", ""]
+        got = MODULE.constructors()
+        self.assertEqual(got, expected)
+        for s, e in zip(got, expected):
+            self.assertIs(type(s), str)
+            kind = 1 if max(map(ord, e), default=0) < 256 else 2 if max(map(ord, e)) < 65536 else 4
+            self.assertEqual(MODULE.describe(s), (kind, len(e), int(e.isascii()), e.encode("utf-8")), e)
+            # hash and equality agree with a string Python made
+            py = "".join(list(e))
+            self.assertEqual(hash(s), hash(py))
+            self.assertEqual({py: 1}[s], 1)
+            self.assertEqual({s: 2}[py], 2)
+
+    def test_invalid_utf8_raises_as_before(self):
+        for bad in (b"\xff", b"a\xc3", b"\xed\xa0\x80", b"\xc0\x80", b"\xf4\x90\x80\x80"):
+            with self.assertRaises(UnicodeDecodeError):
+                MODULE.decode_utf8(bad)
+
+    def test_lone_surrogate(self):
+        s = MODULE.lone_surrogate()
+        self.assertEqual(len(s), 2)
+        self.assertEqual(s, "a\ud800")
+        with self.assertRaises(UnicodeEncodeError):
+            MODULE.as_utf8(s)
+        self.assertEqual(MODULE.as_utf8("ok é"), "ok é".encode())
+
+    def test_borrowed_pointers_valid_after_the_call_returned(self):
+        # The string is owned only by a Python list or dict once make_and_borrow returned; C keeps a
+        # borrowed item pointer, the borrowed UTF-8 form and the character pointer. They must stay
+        # valid across collections and while many other strings are created and freed, for as long
+        # as the owner lives (an earlier design freed such strings when the outermost C call returned).
+        for owner_factory in (list, dict):
+            for text in ("ascii only text", "café αβγ", "smile \U0001f600"):
+                owner = owner_factory()
+                MODULE.make_and_borrow(owner, text.encode("utf-8"))
+                for _ in range(3):
+                    MODULE.churn(20_000)
+                    _collect_both(1)
+                    s = MODULE.check_borrowed(owner)
+                    self.assertEqual(s, text)
+                del s
+
+    def test_identity_across_exposures(self):
+        s = MODULE.make_and_hold("held é".encode())
+        first = MODULE.address(s)
+        self.assertEqual(MODULE.held_address(), first)
+        self.assertIs(MODULE.held_object(), s)
+        _collect_both()
+        self.assertEqual(MODULE.address(s), first)
+        self.assertIs(MODULE.held_object(), s)
+        lst = [s]
+        self.assertEqual(MODULE.address(lst[0]), first)
+        MODULE.release()
+        _collect_both()
+        # only Python holds it now
+        self.assertEqual(MODULE.address(s), first)
+        self.assertEqual(s, "held é")
+
+    def test_held_only_by_c_keeps_identity(self):
+        s = MODULE.make_and_hold(b"only c")
+        first = MODULE.address(s)
+        del s
+        _collect_both()
+        again = MODULE.held_object()
+        self.assertEqual(again, "only c")
+        self.assertEqual(MODULE.address(again), first)
+        MODULE.release()
+
+    def test_kept_only_by_python_after_c_dropped_it(self):
+        before = _native_counts()
+        s = MODULE.make_and_hold("python keeps α".encode())
+        MODULE.release()
+        junk = [MODULE.make_and_hold(b"x" * 10) for _ in range(1000)]
+        MODULE.release()
+        del junk
+        _collect_both()
+        self.assertEqual(s, "python keeps α")
+        self.assertEqual(MODULE.describe(s), (2, 14, 0, "python keeps α".encode()))
+        after = _native_counts()
+        if before is not None:
+            # the 1000 others had peers (Python saw them) that died: freed after their peers died
+            self.assertGreaterEqual(_delta(before, after, FREED_IN_DRAIN), 1000)
+            self.assertEqual(_delta(before, after, KEPT), 0)
+
+    def test_c_only_strings_freed_without_java_object(self):
+        before = _native_counts()
+        if before is None:
+            self.skipTest("native strings are not used here")
+        self.assertEqual(MODULE.c_only(10_000), sum(len("c-only-%d" % i) + 1 + 1 for i in range(10_000)))
+        after = _native_counts()
+        self.assertGreaterEqual(_delta(before, after, UTF8), 10_000)
+        self.assertGreaterEqual(_delta(before, after, NEW), 10_000)
+        self.assertGreaterEqual(_delta(before, after, FREED_BY_C), 20_000)
+        self.assertEqual(_delta(before, after, PEERS), 0)
+
+    def test_resize_during_construction(self):
+        before = _native_counts()
+        s, t, e, moved = MODULE.build_with_resize()
+        self.assertEqual(s, "abcdxyz")
+        self.assertEqual(t, "αβ")
+        self.assertEqual(e, "")
+        after = _native_counts()
+        if before is not None:
+            self.assertGreaterEqual(_delta(before, after, RESIZED), 3)
+        # a string that is shared (Python holds it) is copied, the original stays
+        orig = MODULE.decode_utf8(b"shared")
+        r, copied = MODULE.resize_shared(orig)
+        self.assertEqual(r, "sh")
+        self.assertTrue(copied)
+        self.assertEqual(orig, "shared")
+
+    def test_interning(self):
+        # PyUnicode_InternInPlace gives a str equal to the input; interning two of them in Python gives
+        # one object. (CPython also makes it identical to sys.intern of an equal string Python made;
+        # GraalPy does not, with or without native strings.)
+        a = MODULE.intern_new(b"native interned name")
+        b = MODULE.intern_new(b"native interned name")
+        self.assertEqual(a, "native interned name")
+        self.assertEqual(a, b)
+        self.assertIs(sys.intern(a), sys.intern(b))
+
+    def test_thread_reads_characters_without_gil_during_collections(self):
+        result = []
+        t = threading.Thread(target=lambda: result.append(MODULE.read_without_gil("no gil éé".encode())))
+        t.start()
+        while not MODULE.wait_is_started():
+            time.sleep(0.01)
+        for _ in range(3):
+            MODULE.churn(10_000)
+            _collect_both(1)
+        MODULE.wait_finish()
+        t.join()
+        self.assertEqual(result, [("no gil éé", 0)])

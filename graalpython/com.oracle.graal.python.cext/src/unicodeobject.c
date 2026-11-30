@@ -154,6 +154,18 @@ GraalPyPrivate_Unicode_DataPtr(PyObject *op)
     return &_PyUnicodeObject_CAST(op)->data.any;
 }
 
+/* GraalPy change: native strings, see "Native strings" at the end of this file */
+static GraalPyUnicodeObject *graalpy_nstr(PyObject *op);
+static int graalpy_nstr_enabled(void);
+static int graalpy_nstr_modifiable(GraalPyUnicodeObject *u);
+static PyObject *graalpy_nstr_new(Py_ssize_t size, int kind, int ascii);
+static PyObject *graalpy_nstr_decode_utf8(const char *s, Py_ssize_t size, int *handled);
+static PyObject *graalpy_nstr_decode_ascii(const char *s, Py_ssize_t size, int *handled);
+static PyObject *graalpy_nstr_from_kind_data(int kind, const void *buf, Py_ssize_t size, int *handled);
+static int graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u);
+static int graalpy_nstr_simple_encoding(const char *encoding);
+static PyObject *graalpy_nstr_char(Py_UCS4 ch);
+
 #define _PyUnicode_UTF8(op)                             \
     (_PyCompactUnicodeObject_CAST(op)->utf8)
 #define PyUnicode_UTF8(op)                              \
@@ -1474,6 +1486,9 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
         return NULL;
     }
 
+    if (graalpy_nstr_enabled()) {
+        return graalpy_nstr_new(size, kind, is_ascii);
+    }
     return GraalPyPrivate_Unicode_New(size, kind, is_ascii);
 }
 
@@ -1895,6 +1910,11 @@ static int
 unicode_modifiable(PyObject *unicode)
 {
     assert(_PyUnicode_CHECK(unicode));
+    // GraalPy change: a native string is modifiable only while it has no peer
+    GraalPyUnicodeObject *nstr = graalpy_nstr(unicode);
+    if (nstr != NULL) {
+        return graalpy_nstr_modifiable(nstr);
+    }
     // GraalPy change
     if (points_to_py_handle_space(unicode) && Py_REFCNT(unicode) != MANAGED_REFCNT) // GraalPy change
         return GraalPyPrivate_Unicode_IsMaterialized(unicode) == 0;
@@ -2042,6 +2062,10 @@ unicode_char(Py_UCS4 ch)
         return get_latin1_char(ch);
     }
     // GraalPy change
+    PyObject *r = graalpy_nstr_char(ch);
+    if (r != NULL || PyErr_Occurred()) {
+        return r;
+    }
     return GraalPyPrivate_Unicode_FromOrdinal(ch);
 
 #if 0 // GraalPy change
@@ -2154,7 +2178,12 @@ PyUnicode_FromStringAndSize(const char *u, Py_ssize_t size)
         return NULL;
     }
     if (u != NULL) {
-        // GraalPy change: decode through the managed Unicode implementation.
+        // GraalPy change: a native string for valid UTF-8, else decode through the managed Unicode implementation.
+        int handled;
+        PyObject *r = graalpy_nstr_decode_utf8(u, size, &handled);
+        if (handled) {
+            return r;
+        }
         return GraalPyPrivate_Unicode_FromUTF((void*) u, size, 1);
     }
     if (size > 0) {
@@ -2163,6 +2192,23 @@ PyUnicode_FromStringAndSize(const char *u, Py_ssize_t size)
         return NULL;
     }
     return unicode_get_empty();
+}
+
+// GraalPy change: a native string for valid UTF-8, else the managed implementation
+PyObject *
+PyUnicode_FromString(const char *u)
+{
+    size_t size = strlen(u);
+    if (size > PY_SSIZE_T_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "input too long");
+        return NULL;
+    }
+    int handled;
+    PyObject *r = graalpy_nstr_decode_utf8(u, (Py_ssize_t) size, &handled);
+    if (handled) {
+        return r;
+    }
+    return GraalPyPrivate_Unicode_FromString(u);
 }
 
 #if 0 // GraalPy change
@@ -2256,6 +2302,11 @@ static PyObject*
 _PyUnicode_FromUCS1(const Py_UCS1* u, Py_ssize_t size)
 {
     // GraalPy change: different implementation
+    int handled;
+    PyObject *r = graalpy_nstr_from_kind_data(PyUnicode_1BYTE_KIND, u, size, &handled);
+    if (handled) {
+        return r;
+    }
     return GraalPyPrivate_Unicode_FromUCS((int8_t *)u, size, PyUnicode_1BYTE_KIND);
 }
 
@@ -2263,6 +2314,11 @@ static PyObject*
 _PyUnicode_FromUCS2(const Py_UCS2 *u, Py_ssize_t size)
 {
     // GraalPy change: different implementation
+    int handled;
+    PyObject *r = graalpy_nstr_from_kind_data(PyUnicode_2BYTE_KIND, u, size, &handled);
+    if (handled) {
+        return r;
+    }
     const Py_ssize_t byte_size = size * PyUnicode_2BYTE_KIND;
     return GraalPyPrivate_Unicode_FromUCS((int8_t *)u, byte_size, PyUnicode_2BYTE_KIND);
 }
@@ -2271,6 +2327,11 @@ static PyObject*
 _PyUnicode_FromUCS4(const Py_UCS4 *u, Py_ssize_t size)
 {
     // GraalPy change: different implementation
+    int handled;
+    PyObject *r = graalpy_nstr_from_kind_data(PyUnicode_4BYTE_KIND, u, size, &handled);
+    if (handled) {
+        return r;
+    }
     const Py_ssize_t byte_size = size * PyUnicode_4BYTE_KIND;
     return GraalPyPrivate_Unicode_FromUCS((int8_t *)u, byte_size, PyUnicode_4BYTE_KIND);
 }
@@ -3483,6 +3544,23 @@ PyUnicode_Decode(const char *s,
     // GraalPy change: different implementation
     if (encoding == NULL) {
         return PyUnicode_DecodeUTF8Stateful(s, size, errors, NULL);
+    }
+    switch (graalpy_nstr_simple_encoding(encoding)) {
+    case 8:
+        return PyUnicode_DecodeUTF8Stateful(s, size, errors, NULL);
+    case 7: {
+        int handled;
+        PyObject *r = graalpy_nstr_decode_ascii(s, size, &handled);
+        if (handled) {
+            return r;
+        }
+        break;
+    }
+    case 1:
+        if (size > 0 && graalpy_nstr_enabled()) {
+            return PyUnicode_DecodeLatin1(s, size, errors);
+        }
+        break;
     }
     PyObject *mv = PyMemoryView_FromMemory((void*) s, size, PyBUF_READ);
     if (!mv) {
@@ -5012,6 +5090,14 @@ PyUnicode_DecodeUTF8Stateful(const char *s,
                              Py_ssize_t *consumed)
 {
     // GraalPy change: different implementation
+    int handled;
+    PyObject *r = graalpy_nstr_decode_utf8(s, size, &handled);
+    if (handled) {
+        if (r != NULL && consumed != NULL) {
+            *consumed = size;
+        }
+        return r;
+    }
 	PyObject* result = GraalPyPrivate_Unicode_DecodeUTF8Stateful(
                                                 (void*) s, size,
                                                 errors != NULL ? errors : "strict",
@@ -6858,6 +6944,11 @@ PyUnicode_DecodeASCII(const char *s,
                       const char *errors)
 {
     // GraalPy change: different implementation
+    int handled;
+    PyObject *r = graalpy_nstr_decode_ascii(s, size, &handled);
+    if (handled) {
+        return r;
+    }
 	return PyUnicode_Decode(s, size, "ascii", errors);
 }
 
@@ -15689,6 +15780,17 @@ static const char * graalpy_unicode_as_utf8_and_size(PyObject *unicode, Py_ssize
     assert (points_to_py_handle_space(unicode));
     GraalPyUnicodeObject *raw = (GraalPyUnicodeObject *) pointer_to_stub(unicode);
 
+    /* GraalPy change: a native string's UTF-8 form is computed here and cached */
+    if (raw->utf8 == NULL && graalpy_nstr(unicode) != NULL && !GraalPyUnicodeObject_IsAscii(raw)) {
+        int r = graalpy_nstr_fill_utf8(raw);
+        if (r == -1) {
+            if (psize) {
+                *psize = -1;
+            }
+            return NULL;
+        }
+        /* -2: a surrogate; Java raises the UnicodeEncodeError below */
+    }
     /* If native data is already available and is ASCII, then just use it. */
     if (GraalPyUnicodeObject_HasNativeData(raw) && GraalPyUnicodeObject_IsAscii(raw)) {
         assert (!raw->utf8);
@@ -15704,6 +15806,562 @@ static const char * graalpy_unicode_as_utf8_and_size(PyObject *unicode, Py_ssize
         return raw->utf8;
     }
     return GraalPyPrivate_Unicode_AsUTF8AndSize(unicode, psize);
+}
+
+
+/* ---------------------------------------------------------------------------------------------
+ * GraalPy change: native strings.
+ *
+ * An exact str that a C API constructor creates (PyUnicode_New, the UTF-8, ASCII and Latin-1
+ * decoders for valid input, PyUnicode_FromKindAndData, ...) is a compact GraalPyUnicodeObject in
+ * memory from PyObject_Malloc: the header, then the characters (1, 2 or 4 bytes each) and a NUL
+ * code unit. Length, kind, data, hash and the UTF-8 form are read without entering Java. No Java
+ * object exists until Java first needs one (an upcall that takes the string, a return value); then
+ * Java creates one str object for it (its "peer"), which stays its only peer.
+ *
+ * The handle word (offset 16) says which state a native string is in:
+ *   GRAALPY_NSTR_UNBOUND  no peer. ob_refcnt counts C's references as in CPython; the last
+ *                         Py_DECREF frees the string here (GraalPyPrivate_NativeStr_Dealloc).
+ *   peer address | bit 63 bound to its peer in the collector's registry of native strings
+ *                         (HandleStubs.java). ob_refcnt = MANAGED_REFCNT (the peer's reference) +
+ *                         C's references; while it is above MANAGED_REFCNT the peer is a root of
+ *                         the Java collector, so the peer, and with it the string, lives at least as
+ *                         long as C holds a reference or Java holds the peer.
+ *   bit 63 alone          the peer died (written by the collector). Java frees the string when it
+ *                         processes the registry's dead list, or C's last Py_DECREF does if C still
+ *                         held references then (only after the registry was destroyed).
+ * The word is negative in every state, so the inline Py_INCREF/Py_DECREF of handle stubs
+ * (object.h) count in place; handle_flags (offset 40) is 0 while the string lives, so their slow
+ * increment path is never taken. A string is modifiable only while it has no peer (see
+ * unicode_modifiable): the peer may copy the characters at any time after it exists.
+ *
+ * If Java has no registry for native strings (the JVM, or it could not be created), the
+ * constructors take their previous paths through Java.
+ * ------------------------------------------------------------------------------------------- */
+
+#define GRAALPY_NSTR_UNBOUND ((int64_t) (HANDLE_TAG_BIT | 1))
+#define GRAALPY_NSTR_DEAD ((int64_t) HANDLE_TAG_BIT)
+
+/* Counters, read by Java for --python.CApiGCStats (keep in sync with HandleStubs.NSTR_COUNTER_NAMES). */
+enum {
+    NSTR_NEW,            /* created by PyUnicode_New */
+    NSTR_UTF8,           /* created by decoding UTF-8 */
+    NSTR_KIND,           /* created from 1-, 2- or 4-byte data (incl. Latin-1) */
+    NSTR_ASCII,          /* created by decoding ASCII */
+    NSTR_OTHER,          /* created otherwise (chr, copies made by PyUnicode_Resize) */
+    NSTR_FREED_BY_C,     /* freed by C's last Py_DECREF */
+    NSTR_FALLBACK,       /* constructor calls that went to Java (invalid input, error handlers) */
+    NSTR_UTF8_CACHE,     /* UTF-8 forms computed in C */
+    NSTR_RESIZED,        /* resized in place by PyUnicode_Resize */
+    NSTR_COUNTERS
+};
+static int64_t graalpy_nstr_counters[NSTR_COUNTERS];
+/* 0: Java not asked yet; 1: native strings on; -1: off (previous paths) */
+static int graalpy_nstr_state;
+
+static inline int64_t *
+graalpy_nstr_handle_word(GraalPyUnicodeObject *u)
+{
+    return (int64_t *) &u->ob_base.handle_table_index;
+}
+
+static int
+graalpy_nstr_init(void)
+{
+    if (GraalPyPrivate_NativeStr_Init == NULL) {
+        /* the C API is not initialized yet: ask again later */
+        return 0;
+    }
+    graalpy_nstr_state = GraalPyPrivate_NativeStr_Init(graalpy_nstr_counters, NSTR_COUNTERS, &PyUnicode_Type) ? 1 : -1;
+    return graalpy_nstr_state;
+}
+
+static inline int
+graalpy_nstr_enabled(void)
+{
+    int s = graalpy_nstr_state;
+    if (UNLIKELY(s == 0)) {
+        s = graalpy_nstr_init();
+    }
+    return s > 0;
+}
+
+/* The native string behind 'op', or NULL if 'op' is not one. */
+static inline GraalPyUnicodeObject *
+graalpy_nstr(PyObject *op)
+{
+    uint64_t bits = (uint64_t) (uintptr_t) op;
+    if ((bits >> 61) == 4) {
+        GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) pointer_to_stub(op);
+        if (*graalpy_nstr_handle_word(u) < 0 && ((PyObject *) u)->ob_type == &PyUnicode_Type) {
+            return u;
+        }
+    }
+    return NULL;
+}
+
+/* A new native string with count 1, no peer, the NUL code unit written and the characters not
+   written. */
+static PyObject *
+graalpy_nstr_alloc(Py_ssize_t length, int kind, int ascii)
+{
+    /* a Java string holds at most INT32_MAX bytes: the limit of the managed path */
+    if (length < 0 || (size_t) length >= (size_t) INT32_MAX / (size_t) kind) {
+        return PyErr_NoMemory();
+    }
+    GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) PyObject_Malloc(sizeof(GraalPyUnicodeObject) + ((size_t) length + 1) * (size_t) kind);
+    if (u == NULL) {
+        return PyErr_NoMemory();
+    }
+    ((PyObject *) u)->ob_refcnt = 1;
+    ((PyObject *) u)->ob_type = &PyUnicode_Type;
+    *graalpy_nstr_handle_word(u) = GRAALPY_NSTR_UNBOUND;
+    u->length = length;
+    u->hash = -1;
+    u->handle_flags = 0;
+    u->state = GraalPyUnicodeObject_CreateState(kind, ascii, GRAALPY_UNICODE_INTERN_STATE_NOT_INTERNED) | GRAALPY_UNICODE_IS_COMPACT_FLAG;
+    u->utf8_length = 0;
+    u->utf8 = NULL;
+    u->data = u + 1;
+    memset((char *) (u + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
+    return (PyObject *) stub_to_pointer(u);
+}
+
+static inline void *
+graalpy_nstr_data(PyObject *op)
+{
+    return ((GraalPyUnicodeObject *) pointer_to_stub(op)) + 1;
+}
+
+static void
+graalpy_nstr_free(GraalPyUnicodeObject *u)
+{
+    if (u->utf8 != NULL && u->utf8 != u->data) {
+        PyObject_Free(u->utf8);
+    }
+    /* poison: a use after free reads type NULL and a dead handle word */
+    ((PyObject *) u)->ob_type = NULL;
+    *graalpy_nstr_handle_word(u) = GRAALPY_NSTR_DEAD;
+    PyObject_Free(u);
+}
+
+/* _Py_Dealloc of a native string: C dropped its last reference. */
+Py_LOCAL_SYMBOL void
+GraalPyPrivate_NativeStr_Dealloc(PyObject *op)
+{
+    GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) pointer_to_stub(op);
+    int64_t w = *graalpy_nstr_handle_word(u);
+    if (w == GRAALPY_NSTR_UNBOUND || w == GRAALPY_NSTR_DEAD) {
+        graalpy_nstr_counters[NSTR_FREED_BY_C]++;
+        graalpy_nstr_free(u);
+    }
+    /* Otherwise its peer lives and owns MANAGED_REFCNT of the count: C released more references
+       than it held. The string stays (as for handle stubs). */
+}
+
+/* Called from Java only: frees native strings whose peer died and that C no longer references. */
+GraalPy_CAPI_HELPER_SYMBOL Py_ssize_t
+GraalPyPrivate_NativeStr_BulkFree(intptr_t ptrArray[], int64_t len)
+{
+    for (int64_t i = 0; i < len; i++) {
+        graalpy_nstr_free((GraalPyUnicodeObject *) ptrArray[i]);
+    }
+    return 0;
+}
+
+/* Decodes strict UTF-8 into a new native string. Returns NULL with *invalid = 1 and no exception if
+   the input is not valid UTF-8 (overlong forms, encoded surrogates and code points above U+10FFFF
+   are invalid, as in CPython's strict decoder); NULL with an exception on memory errors. */
+static PyObject *
+graalpy_nstr_from_utf8(const char *s, Py_ssize_t size, int *invalid)
+{
+    const unsigned char *p = (const unsigned char *) s, *end = p + size;
+    *invalid = 0;
+    /* ASCII prefix, 8 bytes at a time */
+    while (end - p >= 8) {
+        uint64_t w;
+        memcpy(&w, p, 8);
+        if (w & 0x8080808080808080ULL) {
+            break;
+        }
+        p += 8;
+    }
+    while (p < end && *p < 0x80) {
+        p++;
+    }
+    if (p == end) {
+        PyObject *u = graalpy_nstr_alloc(size, 1, 1);
+        if (u != NULL) {
+            memcpy(graalpy_nstr_data(u), s, (size_t) size);
+        }
+        return u;
+    }
+    /* validate the rest, count code points, find the largest */
+    Py_ssize_t n = (const char *) p - s;
+    Py_UCS4 maxchar = 0x7f;
+    const unsigned char *q = p;
+    while (q < end) {
+        unsigned int c = *q;
+        Py_UCS4 cp;
+        if (c < 0x80) {
+            q++;
+            n++;
+            continue;
+        } else if (c < 0xC2) {
+            goto bad;
+        } else if (c < 0xE0) {
+            if (end - q < 2 || (q[1] & 0xC0) != 0x80) {
+                goto bad;
+            }
+            cp = ((c & 0x1F) << 6) | (q[1] & 0x3F);
+            q += 2;
+        } else if (c < 0xF0) {
+            if (end - q < 3 || (q[1] & 0xC0) != 0x80 || (q[2] & 0xC0) != 0x80) {
+                goto bad;
+            }
+            if ((c == 0xE0 && q[1] < 0xA0) /* overlong */ || (c == 0xED && q[1] >= 0xA0) /* surrogate */) {
+                goto bad;
+            }
+            cp = ((c & 0x0F) << 12) | ((q[1] & 0x3F) << 6) | (q[2] & 0x3F);
+            q += 3;
+        } else if (c < 0xF5) {
+            if (end - q < 4 || (q[1] & 0xC0) != 0x80 || (q[2] & 0xC0) != 0x80 || (q[3] & 0xC0) != 0x80) {
+                goto bad;
+            }
+            if ((c == 0xF0 && q[1] < 0x90) /* overlong */ || (c == 0xF4 && q[1] >= 0x90) /* > U+10FFFF */) {
+                goto bad;
+            }
+            cp = ((c & 0x07) << 18) | ((q[1] & 0x3F) << 12) | ((q[2] & 0x3F) << 6) | (q[3] & 0x3F);
+            q += 4;
+        } else {
+            goto bad;
+        }
+        if (cp > maxchar) {
+            maxchar = cp;
+        }
+        n++;
+    }
+    {
+        int kind = maxchar < 256 ? PyUnicode_1BYTE_KIND : maxchar < 65536 ? PyUnicode_2BYTE_KIND : PyUnicode_4BYTE_KIND;
+        PyObject *u = graalpy_nstr_alloc(n, kind, 0);
+        if (u == NULL) {
+            return NULL;
+        }
+        void *data = graalpy_nstr_data(u);
+        Py_ssize_t i = 0;
+        q = (const unsigned char *) s;
+        while (q < end) {
+            unsigned int c = *q;
+            Py_UCS4 cp;
+            if (c < 0x80) {
+                cp = c;
+                q++;
+            } else if (c < 0xE0) {
+                cp = ((c & 0x1F) << 6) | (q[1] & 0x3F);
+                q += 2;
+            } else if (c < 0xF0) {
+                cp = ((c & 0x0F) << 12) | ((q[1] & 0x3F) << 6) | (q[2] & 0x3F);
+                q += 3;
+            } else {
+                cp = ((c & 0x07) << 18) | ((q[1] & 0x3F) << 12) | ((q[2] & 0x3F) << 6) | (q[3] & 0x3F);
+                q += 4;
+            }
+            PyUnicode_WRITE(kind, data, i, cp);
+            i++;
+        }
+        return u;
+    }
+bad:
+    *invalid = 1;
+    return NULL;
+}
+
+/* A new native string from 1-, 2- or 4-byte code units, in the smallest kind (as CPython). Returns
+   NULL with *invalid = 1 and no exception if a code point is above U+10FFFF. */
+static PyObject *
+graalpy_nstr_from_kind(int kind, const void *buf, Py_ssize_t size, int *invalid)
+{
+    Py_UCS4 maxchar = 0;
+    *invalid = 0;
+    if (kind == PyUnicode_1BYTE_KIND) {
+        const Py_UCS1 *b = (const Py_UCS1 *) buf;
+        for (Py_ssize_t i = 0; i < size; i++) {
+            maxchar |= b[i];
+        }
+    } else {
+        for (Py_ssize_t i = 0; i < size; i++) {
+            Py_UCS4 c = PyUnicode_READ(kind, buf, i);
+            if (c > maxchar) {
+                maxchar = c;
+            }
+        }
+    }
+    if (maxchar > MAX_UNICODE) {
+        *invalid = 1;
+        return NULL;
+    }
+    int k = maxchar < 256 ? PyUnicode_1BYTE_KIND : maxchar < 65536 ? PyUnicode_2BYTE_KIND : PyUnicode_4BYTE_KIND;
+    PyObject *u = graalpy_nstr_alloc(size, k, maxchar < 128);
+    if (u == NULL) {
+        return NULL;
+    }
+    void *data = graalpy_nstr_data(u);
+    if (k == kind) {
+        memcpy(data, buf, (size_t) size * (size_t) kind);
+    } else {
+        for (Py_ssize_t i = 0; i < size; i++) {
+            PyUnicode_WRITE(k, data, i, PyUnicode_READ(kind, buf, i));
+        }
+    }
+    return u;
+}
+
+/* Computes the UTF-8 form of a non-ASCII native string into its cache. Returns 0 on success, -1
+   with an exception on memory errors, -2 without an exception if it contains a surrogate (the
+   caller lets Java raise the UnicodeEncodeError). */
+static int
+graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u)
+{
+    Py_ssize_t n = u->length;
+    int kind = GraalPyUnicodeObject_GetKind(u);
+    const void *data = u->data;
+    size_t len = 0;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        Py_UCS4 ch = PyUnicode_READ(kind, data, i);
+        if (ch < 0x80) {
+            len += 1;
+        } else if (ch < 0x800) {
+            len += 2;
+        } else if (ch < 0x10000) {
+            if (Py_UNICODE_IS_SURROGATE(ch)) {
+                return -2;
+            }
+            len += 3;
+        } else {
+            len += 4;
+        }
+    }
+    char *u8 = (char *) PyObject_Malloc(len + 1);
+    if (u8 == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    char *w = u8;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        Py_UCS4 ch = PyUnicode_READ(kind, data, i);
+        if (ch < 0x80) {
+            *w++ = (char) ch;
+        } else if (ch < 0x800) {
+            *w++ = (char) (0xc0 | (ch >> 6));
+            *w++ = (char) (0x80 | (ch & 0x3f));
+        } else if (ch < 0x10000) {
+            *w++ = (char) (0xe0 | (ch >> 12));
+            *w++ = (char) (0x80 | ((ch >> 6) & 0x3f));
+            *w++ = (char) (0x80 | (ch & 0x3f));
+        } else {
+            *w++ = (char) (0xf0 | (ch >> 18));
+            *w++ = (char) (0x80 | ((ch >> 12) & 0x3f));
+            *w++ = (char) (0x80 | ((ch >> 6) & 0x3f));
+            *w++ = (char) (0x80 | (ch & 0x3f));
+        }
+    }
+    *w = '\0';
+    u->utf8 = u8;
+    u->utf8_length = (Py_ssize_t) len;
+    graalpy_nstr_counters[NSTR_UTF8_CACHE]++;
+    return 0;
+}
+
+/* Is 'encoding' (as given to PyUnicode_Decode) UTF-8, ASCII or Latin-1? Returns 8, 7, 1 or 0. */
+static int
+graalpy_nstr_simple_encoding(const char *encoding)
+{
+    char lower[16];
+    size_t i = 0;
+    for (; encoding[i] != '\0'; i++) {
+        if (i + 1 >= sizeof(lower)) {
+            return 0;
+        }
+        char c = encoding[i];
+        lower[i] = (char) (c == '_' ? '-' : Py_TOLOWER(c));
+    }
+    lower[i] = '\0';
+    if (strcmp(lower, "utf-8") == 0 || strcmp(lower, "utf8") == 0) {
+        return 8;
+    }
+    if (strcmp(lower, "ascii") == 0 || strcmp(lower, "us-ascii") == 0) {
+        return 7;
+    }
+    if (strcmp(lower, "latin-1") == 0 || strcmp(lower, "latin1") == 0 || strcmp(lower, "iso-8859-1") == 0 || strcmp(lower, "iso8859-1") == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Constructors below: a native string, or NULL with no exception set if the input needs the
+   previous path through Java (native strings off, invalid input). */
+
+static PyObject *
+graalpy_nstr_new(Py_ssize_t size, int kind, int ascii)
+{
+    graalpy_nstr_counters[NSTR_NEW]++;
+    return graalpy_nstr_alloc(size, kind, ascii);
+}
+
+static PyObject *
+graalpy_nstr_decode_utf8(const char *s, Py_ssize_t size, int *handled)
+{
+    *handled = 0;
+    if (size <= 0 || !graalpy_nstr_enabled()) {
+        /* the empty string stays the one Java gives */
+        return NULL;
+    }
+    int invalid;
+    PyObject *u = graalpy_nstr_from_utf8(s, size, &invalid);
+    if (invalid) {
+        graalpy_nstr_counters[NSTR_FALLBACK]++;
+        return NULL;
+    }
+    *handled = 1;
+    if (u != NULL) {
+        graalpy_nstr_counters[NSTR_UTF8]++;
+    }
+    return u;
+}
+
+static PyObject *
+graalpy_nstr_decode_ascii(const char *s, Py_ssize_t size, int *handled)
+{
+    *handled = 0;
+    if (size <= 0 || !graalpy_nstr_enabled()) {
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < size; i++) {
+        if ((unsigned char) s[i] >= 0x80) {
+            graalpy_nstr_counters[NSTR_FALLBACK]++;
+            return NULL;
+        }
+    }
+    *handled = 1;
+    PyObject *u = graalpy_nstr_alloc(size, 1, 1);
+    if (u != NULL) {
+        memcpy(graalpy_nstr_data(u), s, (size_t) size);
+        graalpy_nstr_counters[NSTR_ASCII]++;
+    }
+    return u;
+}
+
+static PyObject *
+graalpy_nstr_from_kind_data(int kind, const void *buf, Py_ssize_t size, int *handled)
+{
+    *handled = 0;
+    if (size <= 0 || !graalpy_nstr_enabled()) {
+        return NULL;
+    }
+    int invalid;
+    PyObject *u = graalpy_nstr_from_kind(kind, buf, size, &invalid);
+    if (invalid) {
+        graalpy_nstr_counters[NSTR_FALLBACK]++;
+        return NULL;
+    }
+    *handled = 1;
+    if (u != NULL) {
+        graalpy_nstr_counters[NSTR_KIND]++;
+    }
+    return u;
+}
+
+static int
+graalpy_nstr_modifiable(GraalPyUnicodeObject *u)
+{
+    return *graalpy_nstr_handle_word(u) == GRAALPY_NSTR_UNBOUND && ((PyObject *) u)->ob_refcnt == 1 && u->hash == -1 &&
+                    GraalPyUnicodeObject_GetInterned(u) != GRAALPY_UNICODE_INTERN_STATE_INTERNED;
+}
+
+int
+PyUnicode_Resize(PyObject **p_unicode, Py_ssize_t length)
+{
+    PyObject *unicode;
+    if (p_unicode == NULL) {
+        PyErr_BadInternalCall();
+        return -1;
+    }
+    unicode = *p_unicode;
+    if (unicode == NULL || !PyUnicode_Check(unicode) || length < 0) {
+        PyErr_BadInternalCall();
+        return -1;
+    }
+    Py_ssize_t old_length = PyUnicode_GET_LENGTH(unicode);
+    if (old_length == length) {
+        return 0;
+    }
+    if (length == 0) {
+        PyObject *empty = unicode_get_empty();
+        if (empty == NULL) {
+            return -1;
+        }
+        Py_SETREF(*p_unicode, empty);
+        return 0;
+    }
+    GraalPyUnicodeObject *u = graalpy_nstr(unicode);
+    int kind = PyUnicode_KIND(unicode);
+    if (u != NULL && graalpy_nstr_modifiable(u)) {
+        /* no peer and only the caller's reference: nothing else knows the address */
+        if ((size_t) length >= (size_t) INT32_MAX / (size_t) kind) {
+            PyErr_NoMemory();
+            return -1;
+        }
+        char *old_utf8 = u->utf8;
+        GraalPyUnicodeObject *n = (GraalPyUnicodeObject *) PyObject_Realloc(u, sizeof(GraalPyUnicodeObject) + ((size_t) length + 1) * (size_t) kind);
+        if (n == NULL) {
+            PyErr_NoMemory();
+            return -1;
+        }
+        if (old_utf8 != NULL) {
+            /* a non-ASCII string's separate UTF-8 block (an ASCII string has none) */
+            PyObject_Free(old_utf8);
+        }
+        n->utf8 = NULL;
+        n->utf8_length = 0;
+        n->length = length;
+        n->data = n + 1;
+        memset((char *) (n + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
+        *p_unicode = (PyObject *) stub_to_pointer(n);
+        graalpy_nstr_counters[NSTR_RESIZED]++;
+        return 0;
+    }
+    /* Copy (as CPython's resize_copy): same kind, the common prefix, the rest zero. */
+    Py_UCS4 maxchar = kind == PyUnicode_1BYTE_KIND ? (PyUnicode_IS_ASCII(unicode) ? 0x7f : 0xff) : kind == PyUnicode_2BYTE_KIND ? 0xffff : MAX_UNICODE;
+    PyObject *copy = PyUnicode_New(length, maxchar);
+    if (copy == NULL) {
+        return -1;
+    }
+    Py_ssize_t common = old_length < length ? old_length : length;
+    memcpy(PyUnicode_DATA(copy), PyUnicode_DATA(unicode), (size_t) common * (size_t) kind);
+    if (length > common) {
+        memset((char *) PyUnicode_DATA(copy) + (size_t) common * (size_t) kind, 0, (size_t) (length - common) * (size_t) kind);
+    }
+    if (graalpy_nstr(copy) != NULL) {
+        graalpy_nstr_counters[NSTR_NEW]--;
+        graalpy_nstr_counters[NSTR_OTHER]++;
+    }
+    Py_SETREF(*p_unicode, copy);
+    return 0;
+}
+
+static PyObject *
+graalpy_nstr_char(Py_UCS4 ch)
+{
+    if (!graalpy_nstr_enabled()) {
+        return NULL;
+    }
+    int kind = ch < 65536 ? PyUnicode_2BYTE_KIND : PyUnicode_4BYTE_KIND;
+    PyObject *u = graalpy_nstr_alloc(1, kind, 0);
+    if (u != NULL) {
+        PyUnicode_WRITE(kind, graalpy_nstr_data(u), 0, ch);
+        graalpy_nstr_counters[NSTR_OTHER]++;
+    }
+    return u;
 }
 
 #ifdef __cplusplus

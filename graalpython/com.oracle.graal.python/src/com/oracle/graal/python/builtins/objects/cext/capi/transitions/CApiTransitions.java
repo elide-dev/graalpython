@@ -1332,6 +1332,10 @@ public abstract class CApiTransitions {
         long stub = HandlePointerConverter.pointerToStub(pointer);
         long word = UNSAFE.getLong(stub + HandleStubs.HANDLE_OFFSET);
         if (word < 0) {
+            if (word == HandleStubs.NSTR_UNBOUND) {
+                // a native string that C created and Java sees for the first time
+                return context.handleStubs.bindNativeString(PythonContext.get(null), stub, pointer);
+            }
             return (CApiNativeStub) context.handleStubs.get(stub);
         }
         return nativeStubLookupGet(context, pointer, (int) word);
