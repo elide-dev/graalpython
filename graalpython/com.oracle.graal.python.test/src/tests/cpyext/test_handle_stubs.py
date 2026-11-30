@@ -160,6 +160,15 @@ MODULE = compile_module_from_string(
         Py_XSETREF(held, Py_NewRef(o));
         Py_RETURN_NONE;
     }
+    /* the result of calling c (a new reference handed over by Java) becomes the owned reference */
+    static PyObject* hold_result(PyObject *self, PyObject *c) {
+        PyObject *r = PyObject_CallNoArgs(c);
+        if (r == NULL) {
+            return NULL;
+        }
+        Py_XSETREF(held, r);
+        Py_RETURN_NONE;
+    }
     static PyObject* held_repr(PyObject *self, PyObject *unused) {
         if (held == NULL) {
             Py_RETURN_NONE;
@@ -427,6 +436,7 @@ MODULE = compile_module_from_string(
         {"address", address, METH_O, NULL},
         {"take_and_give_back", take_and_give_back, METH_O, NULL},
         {"hold", hold, METH_O, NULL},
+        {"hold_result", hold_result, METH_O, NULL},
         {"held_repr", held_repr, METH_NOARGS, NULL},
         {"held_address", held_address, METH_NOARGS, NULL},
         {"release", release, METH_NOARGS, NULL},
@@ -558,31 +568,43 @@ class TestHandleStubs(unittest.TestCase):
         MODULE.release()
 
     def test_object_reachable_from_c_through_native_objects(self):
-        # Java holds n1 only; n1 -> n2 -> instance, all C references. The cycle collector may decide
-        # that the instance's count comes from n2 alone. Then C takes ownership of n1 and Python
-        # drops everything: the instance, still reachable from C through n1 and n2, must live. Both
-        # orders of the C collector's list (instance tracked after or before the C objects).
-        for instance_first in (False, True):
-            with self.subTest(instance_first=instance_first):
-                def make():
-                    a = Item("chain")
-                    if instance_first:
-                        MODULE.hold(a)
-                        MODULE.release()
-                    n1 = MODULE.Holder()
-                    n2 = MODULE.Holder()
-                    n1.set(n2)
-                    n2.set(a)
-                    return n1, weakref.ref(a)
+        # Java holds n1 only; n1 [-> n2] -> instance, all C references. The cycle collector may decide
+        # that the instance's count comes from the C objects alone. Then C takes ownership of n1,
+        # with Py_INCREF or as the result of a call (Java hands over a new reference), and Python
+        # drops everything: the instance, still reachable from C, must live. Both orders of the C
+        # collector's list (instance tracked after or before the C objects).
+        for depth in (1, 2):
+            for instance_first in (False, True):
+                for by_result in (False, True):
+                    with self.subTest(depth=depth, instance_first=instance_first, by_result=by_result):
+                        def make():
+                            a = Item("chain")
+                            if instance_first:
+                                MODULE.hold(a)
+                                MODULE.release()
+                            n1 = MODULE.Holder()
+                            if depth == 2:
+                                n2 = MODULE.Holder()
+                                n1.set(n2)
+                                n2.set(a)
+                            else:
+                                n1.set(a)
+                            return n1, weakref.ref(a)
 
-                n1, r = make()
-                gc.collect()
-                MODULE.hold(n1)
-                del n1
-                _collect_both(3)
-                alive = r() is not None
-                MODULE.release()
-                self.assertTrue(alive, "an object reachable from C through C objects was collected")
+                        n1, r = make()
+                        gc.collect()
+                        if by_result:
+                            box = [n1]
+                            del n1
+                            MODULE.hold_result(box.pop)
+                            del box
+                        else:
+                            MODULE.hold(n1)
+                            del n1
+                        _collect_both(3)
+                        alive = r() is not None
+                        MODULE.release()
+                        self.assertTrue(alive, "an object reachable from C through C objects was collected")
 
     def test_refcount_changes_agree(self):
         # Inline Py_INCREF/Py_DECREF, the exported _Py_IncRef/_Py_DecRef and Py_SET_REFCNT change
