@@ -322,7 +322,7 @@ _Py_IsOwnedByCurrentThread(PyObject *ob)
 // clear) whose word at offset 16 is negative: the Java collector reads its ob_refcnt (above 10, the
 // object is a root of the collector). Py_INCREF and Py_DECREF on it are plain memory operations,
 // except an increment while one of the flags _GRAALPY_HANDLE_SLOW_INCREF (word at offset 40) is set,
-// which goes to _GraalPy_HandleStub_IncRef. The layout is described in HandleStubs.java.
+// which goes to _Py_IncRef. The layout is described in HandleStubs.java.
 #define _GRAALPY_HANDLE_SLOW_INCREF ((uint64_t)3)
 static inline PyObject* _GraalPy_HandleStub(PyObject *op) {
     uint64_t bits = (uint64_t)(uintptr_t)op;
@@ -334,12 +334,14 @@ static inline PyObject* _GraalPy_HandleStub(PyObject *op) {
     }
     return NULL;
 }
-// called after the increment, see above
-PyAPI_FUNC(void) _GraalPy_HandleStub_IncRef(PyObject *op);
+// Only Java changes the flags, under the GIL, which the incrementing thread holds.
+PyAPI_FUNC(void) _Py_IncRef(PyObject *);
 static inline void _GraalPy_HandleStub_Inc(PyObject *op, PyObject *stub) {
-    stub->ob_refcnt++;
     if (((const uint64_t *)stub)[5] & _GRAALPY_HANDLE_SLOW_INCREF) {
-        _GraalPy_HandleStub_IncRef(op);
+        // increments and leaves the weak or untracked state
+        _Py_IncRef(op);
+    } else {
+        stub->ob_refcnt++;
     }
 }
 
@@ -380,8 +382,7 @@ static inline PyTypeObject* Py_TYPE(PyObject *ob) {
     if (bits & ((uint64_t)1 << 61)) {
         return &PyFloat_Type;
     }
-    // GraalPy change: every other stub's ob_type is read directly (GraalPy_TYPE does the same load)
-    return ((PyObject *)(uintptr_t)(bits & ~((uint64_t)1 << 63)))->ob_type;
+    return GraalPy_TYPE(ob);
 }
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API+0 < 0x030b0000
 #  define Py_TYPE(ob) Py_TYPE(_PyObject_CAST(ob))

@@ -350,18 +350,16 @@ Py_DecRef(PyObject *o)
 }
 
 void
-_GraalPy_HandleStub_IncRef(PyObject *op)
-{
-    GraalPyPrivate_HandleStub_IncRef(op);
-}
-
-void
 _Py_IncRef(PyObject *o)
 {
-    // GraalPy change: a handle stub is counted in place
+    // GraalPy change: a handle stub is counted in place; with a slow flag set (the inline
+    // Py_INCREF calls this then), Java leaves the weak or untracked state
     PyObject *stub = _GraalPy_HandleStub(o);
     if (stub != NULL) {
-        _GraalPy_HandleStub_Inc(o, stub);
+        stub->ob_refcnt++;
+        if (((const uint64_t *)stub)[5] & _GRAALPY_HANDLE_SLOW_INCREF) {
+            GraalPyPrivate_HandleStub_IncRef(o);
+        }
         return;
     }
     // GraalPy change: different implementation
@@ -3224,7 +3222,7 @@ _Py_SetRefcnt(PyObject *ob, Py_ssize_t refcnt)
     dest->ob_refcnt = refcnt;
     // GraalPy change: a handle stub that gains references leaves a weak or untracked state
     if (refcnt > old && _GraalPy_HandleStub(ob) != NULL && (((const uint64_t *)dest)[5] & _GRAALPY_HANDLE_SLOW_INCREF)) {
-        _GraalPy_HandleStub_IncRef(ob);
+        GraalPyPrivate_HandleStub_IncRef(ob);
     }
 }
 
