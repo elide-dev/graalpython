@@ -53,7 +53,7 @@ suite = {
             },
             {
                 "name": "tools",
-                "version": "4a17ba72ee17bd53c5c87775cdd8dce9fac0a6da",
+                "version": "ba9964a0445141e64ad0459b4154dabd6e827787",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
@@ -61,7 +61,7 @@ suite = {
             },
             {
                 "name": "regex",
-                "version": "4a17ba72ee17bd53c5c87775cdd8dce9fac0a6da",
+                "version": "ba9964a0445141e64ad0459b4154dabd6e827787",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
