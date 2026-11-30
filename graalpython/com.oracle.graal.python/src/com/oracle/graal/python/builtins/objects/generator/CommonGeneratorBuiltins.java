@@ -135,7 +135,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
      * {@link ResumeContinuationNode}, on the continuation root to resume.
      * <p>
      * Keying on the code first matters for compiled code: the continuation root of a generator
-     * changes on every resume ({@link PGenerator#handleResult}), so when the resume site is in a
+     * can change whenever it suspends at a different yield ({@link PGenerator#handleResult}), so when the resume site is in a
      * loop the compiler sees it as a phi and can drop the cache entries of other generators only
      * if it manages to duplicate the loop body per predecessor. The code root never changes, so
      * the guard on it folds whenever the generator object is known (e.g., allocated in the same
