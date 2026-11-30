@@ -450,17 +450,9 @@ public final class HandleStubs {
             drained++;
         }
         if (rc <= 0) {
-            UNSAFE.putLong(stub + COUNT_OFFSET, 0);
-            if (nstrFreeBuffer == 0) {
-                nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
-            }
-            UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
-            nstrFreePending++;
+            queueNativeStringFree(stub);
             if (CApiGCStats.enabled) {
                 nstrFreedInDrain++;
-            }
-            if (nstrFreePending == NSTR_FREE_BATCH) {
-                flushNativeStringFrees();
             }
         } else {
             /* C still holds references (the registry was destroyed meanwhile): C frees it */
@@ -468,6 +460,19 @@ public final class HandleStubs {
             if (CApiGCStats.enabled) {
                 nstrKept++;
             }
+        }
+    }
+
+    /** Frees a native string that nothing references with the next batch (C's free). */
+    private void queueNativeStringFree(long stub) {
+        UNSAFE.putLong(stub + COUNT_OFFSET, 0);
+        if (nstrFreeBuffer == 0) {
+            nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
+        }
+        UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
+        nstrFreePending++;
+        if (nstrFreePending == NSTR_FREE_BATCH) {
+            flushNativeStringFrees();
         }
     }
 
@@ -574,6 +579,21 @@ public final class HandleStubs {
         } catch (Throwable t) {
             throw CompilerDirectives.shouldNotReachHere(t);
         }
+        if (s.isNative()) {
+            /*
+             * The allocation can run Python code (PyObject_Malloc's collection under memory
+             * pressure polls the reference queue, which runs native tp_dealloc), and that code
+             * gave this str a native object meanwhile. Use that one, with the ownership asked for.
+             */
+            if (stub != 0) {
+                queueNativeStringFree(stub);
+                flushNativeStringFrees();
+            }
+            if (initialRefCount > MANAGED_REFCNT) {
+                CApiTransitionsFactory.UpdateStrongRefNodeGen.getUncached().execute(null, s, s.incRef());
+            }
+            return s.getNativePointer();
+        }
         if (stub == 0) {
             return 0;
         }
@@ -582,12 +602,7 @@ public final class HandleStubs {
         // bound with the count MANAGED_REFCNT, the real count is written last (as for cells)
         UNSAFE.putLong(stub + COUNT_OFFSET, MANAGED_REFCNT);
         if (!support().bind(registry, stub, s)) {
-            UNSAFE.putLong(stub + COUNT_OFFSET, 0);
-            if (nstrFreeBuffer == 0) {
-                nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
-            }
-            UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
-            nstrFreePending++;
+            queueNativeStringFree(stub);
             flushNativeStringFrees();
             return 0;
         }
