@@ -68,8 +68,12 @@ PyObject_Size(PyObject *o)
         return -1;
     }
 
-    // GraalPy change: upcall for managed objects
+    // GraalPy change: upcall for managed objects; a native string's length is in its header (the
+    // upcall would create its Java object, after which C may no longer fill it in place)
     if (points_to_py_handle_space(o)) {
+        if (GraalPyPrivate_IsNativeStr(o)) {
+            return PyUnicode_GET_LENGTH(o);
+        }
         return GraalPyPrivate_Object_Size(o);
     }
 
@@ -1815,8 +1819,11 @@ PySequence_Size(PyObject *s)
         return -1;
     }
 
-    // GraalPy change: upcall for managed
+    // GraalPy change: upcall for managed; a native string's length is in its header
     if (points_to_py_handle_space(s)) {
+        if (GraalPyPrivate_IsNativeStr(s)) {
+            return PyUnicode_GET_LENGTH(s);
+        }
         return GraalPyPrivate_Sequence_Size(s);
     }
 
