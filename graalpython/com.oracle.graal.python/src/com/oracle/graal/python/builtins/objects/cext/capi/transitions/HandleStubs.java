@@ -748,14 +748,33 @@ public final class HandleStubs {
     /**
      * C API finalization: the collector stops reading and updating this context's stubs. Cells are
      * not freed: C code (for example C++ static destructors) may still decrement counts after this.
+     * Native strings whose peer already died are freed now, or left to C's last {@code Py_DECREF},
+     * while C's allocator is still there. Native strings whose peer still lives stay allocated, as
+     * cells do: the registry cannot list them, and the peer may still read its characters.
      */
     @TruffleBoundary
     public void dispose() {
         if (registry != 0) {
             nativeOwnerAddress = 0;
-            support().destroyRegistry(registry);
+            HandleStubSupport s = support();
+            long stub = s.takeDead(registry);
+            while (stub != 0) {
+                long next = s.nextDead(registry, stub);
+                /* the detached stub is the embedder's again: clear the link bits */
+                UNSAFE.putLong(stub + FLAGS_OFFSET, readFlags(stub));
+                if (strType != 0 && UNSAFE.getLong(stub + 8) == strType) {
+                    drainNativeString(stub);
+                }
+                stub = next;
+            }
+            flushNativeStringFrees();
+            s.destroyRegistry(registry);
             registry = 0;
             deadCountAddress = 0;
+        }
+        if (nstrFreeBuffer != 0) {
+            NativeMemory.free(nstrFreeBuffer);
+            nstrFreeBuffer = 0;
         }
         disabled = true;
     }
