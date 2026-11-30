@@ -129,14 +129,48 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
         }
     }
 
+    /**
+     * Resumes a generator. The cache is keyed first on the generator's code (its
+     * {@link PGenerator#getRootNode() root node}, a final field) and only then, in
+     * {@link ResumeContinuationNode}, on the continuation root to resume.
+     * <p>
+     * Keying on the code first matters for compiled code: the continuation root of a generator
+     * can change whenever it suspends at a different yield ({@link PGenerator#handleResult}), so when the resume site is in a
+     * loop the compiler sees it as a phi and can drop the cache entries of other generators only
+     * if it manages to duplicate the loop body per predecessor. The code root never changes, so
+     * the guard on it folds whenever the generator object is known (e.g., allocated in the same
+     * compilation unit), and the continuations of other generators that share the site are not
+     * compiled in.
+     */
     @GenerateInline
     @GenerateCached(false)
     @ImportStatic(PythonOptions.class)
     abstract static class ResumeGeneratorNode extends Node {
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, PGenerator self, Object sendValue);
 
+        @Specialization(guards = "self.getRootNode() == generatorRoot", limit = "getCallSiteInlineCacheMaxDepth()")
+        static Object cachedGenerator(VirtualFrame frame, @SuppressWarnings("unused") Node inliningTarget, PGenerator self, Object sendValue,
+                        @SuppressWarnings("unused") @Cached(value = "self.getRootNode()", adopt = false) RootNode generatorRoot,
+                        @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
+            return resumeContinuationNode.execute(frame, self, sendValue);
+        }
+
+        @Specialization(replaces = "cachedGenerator")
+        @Megamorphic
+        static Object genericGenerator(VirtualFrame frame, @SuppressWarnings("unused") Node inliningTarget, PGenerator self, Object sendValue,
+                        @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
+            return resumeContinuationNode.execute(frame, self, sendValue);
+        }
+    }
+
+    @GenerateInline(false)
+    @ImportStatic(PythonOptions.class)
+    abstract static class ResumeContinuationNode extends Node {
+        abstract Object execute(VirtualFrame frame, PGenerator self, Object sendValue);
+
         @Specialization(guards = "self.getBytecodeDSLContinuationRootNode() == continuationRootNode", limit = "getCallSiteInlineCacheMaxDepth()")
-        static Object cachedBytecodeDSL(VirtualFrame frame, Node inliningTarget, PGenerator self, Object sendValue,
+        static Object cachedBytecodeDSL(VirtualFrame frame, PGenerator self, Object sendValue,
+                        @Bind Node inliningTarget,
                         @Cached("self.getBytecodeDSLContinuationRootNode()") ContinuationRootNode continuationRootNode,
                         @Cached(parameters = "self.getCurrentCallTarget()") DirectCallNode callNode,
                         @Exclusive @Cached ExecutionContext.CallContext callContext,
@@ -199,7 +233,8 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
 
         @Specialization(replaces = "cachedBytecodeDSL")
         @Megamorphic
-        static Object genericBytecodeDSL(VirtualFrame frame, Node inliningTarget, PGenerator self, Object sendValue,
+        static Object genericBytecodeDSL(VirtualFrame frame, PGenerator self, Object sendValue,
+                        @Bind Node inliningTarget,
                         @Exclusive @Cached ExecutionContext.CallContext callContext,
                         @Exclusive @Cached IndirectCallNode callNode,
                         @Exclusive @Cached InlinedBranchProfile returnProfile,
