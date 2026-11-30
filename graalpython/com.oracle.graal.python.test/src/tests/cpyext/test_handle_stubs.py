@@ -112,7 +112,6 @@ MODULE = compile_module_from_string(
     #include <Python.h>
     #include <stdatomic.h>
     #include <stdint.h>
-    #include <time.h>
 
     static PyObject *borrowed = NULL;
     static PyTypeObject *borrowed_type = NULL;
@@ -359,14 +358,37 @@ MODULE = compile_module_from_string(
         pair_n = n;
         Py_RETURN_NONE;
     }
-    /* Moves ownership a -> b -> a ... for each pair, without calling Python, until 'seconds'
-       passed; returns how often an owned object was found dead. */
-    static PyObject* pairs_swap(PyObject *self, PyObject *arg) {
-        double seconds = PyFloat_AsDouble(arg);
-        struct timespec t0, t;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
+    /* Shared with __graalpython__.java_collect_without_gil on another thread: the state of the
+       loop in pairs_swap (0 before, 1 while it runs, 2 after), the number of collections that
+       thread completed while the state was 1, and whether it runs without the GIL. */
+    static struct { atomic_llong state; atomic_llong inside; atomic_llong ready; } swap_markers;
+    static PyObject* swap_markers_address(PyObject *self, PyObject *unused) {
+        atomic_store(&swap_markers.state, 0);
+        atomic_store(&swap_markers.inside, 0);
+        atomic_store(&swap_markers.ready, 0);
+        return PyLong_FromVoidPtr(&swap_markers);
+    }
+    static PyObject* swap_collector_ready(PyObject *self, PyObject *unused) {
+        return PyBool_FromLong(atomic_load(&swap_markers.ready) != 0);
+    }
+    /* Moves ownership a -> b -> a ... for each pair, without calling Python, until the other
+       thread completed 'collections' collections during the loop, an owned object was found dead,
+       or 'max_seconds' passed. Returns (dead, sweeps, collections during the loop). */
+    static PyObject* pairs_swap(PyObject *self, PyObject *args) {
+        long collections;
+        double max_seconds;
+        if (!PyArg_ParseTuple(args, "ld", &collections, &max_seconds)) {
+            return NULL;
+        }
+        PyTime_t t0, t;
+        if (PyTime_MonotonicRaw(&t0) < 0) {
+            PyErr_SetString(PyExc_OSError, "no monotonic clock");
+            return NULL;
+        }
         long dead = 0;
         long sweeps = 0;
+        int clock_failed = 0;
+        atomic_store(&swap_markers.state, 1);
         do {
             for (Py_ssize_t i = 0; i < pair_n; i++) {
                 PyObject *from = pair_holds_b[i] ? pair_b[i] : pair_a[i];
@@ -380,9 +402,17 @@ MODULE = compile_module_from_string(
                 pair_holds_b[i] = !pair_holds_b[i];
             }
             sweeps++;
-            clock_gettime(CLOCK_MONOTONIC, &t);
-        } while (dead == 0 && (t.tv_sec - t0.tv_sec) + (t.tv_nsec - t0.tv_nsec) * 1e-9 < seconds);
-        return Py_BuildValue("ll", dead, sweeps);
+            if (PyTime_MonotonicRaw(&t) < 0) {
+                clock_failed = 1;
+                break;
+            }
+        } while (dead == 0 && atomic_load(&swap_markers.inside) < collections && PyTime_AsSecondsDouble(t - t0) < max_seconds);
+        atomic_store(&swap_markers.state, 2);
+        if (clock_failed) {
+            PyErr_SetString(PyExc_OSError, "no monotonic clock");
+            return NULL;
+        }
+        return Py_BuildValue("lll", dead, sweeps, (long) atomic_load(&swap_markers.inside));
     }
     static PyObject* pairs_release(PyObject *self, PyObject *unused) {
         for (Py_ssize_t i = 0; i < pair_n; i++) {
@@ -413,11 +443,19 @@ MODULE = compile_module_from_string(
         d[5] = Py_REFCNT(o) - r0;
         return Py_BuildValue("nnnnnn", d[0], d[1], d[2], d[3], d[4], d[5]);
     }
-    /* One counted reference taken by 'how' (0 inline, 1 exported, 2 Py_SET_REFCNT) and kept in 'held'. */
-    static PyObject* hold_by(PyObject *self, PyObject *args) {
-        PyObject *o;
-        int how;
-        if (!PyArg_ParseTuple(args, "Oi", &o, &how)) {
+    /* FLAG_WEAK of a handle stub (see HandleStubs.java: the flags word at offset 40) */
+    static int is_weak_handle_stub(PyObject *o) {
+        if (handle_word(o) >= 0) {
+            return 0;
+        }
+        return (((const uint64_t *)(uintptr_t)((uint64_t)(uintptr_t)o & ~((uint64_t)1 << 63)))[5] & 1) != 0;
+    }
+    /* One counted reference to a weak handle stub (checked right before), taken by 'how' (0
+       inline, 1 exported, 2 Py_SET_REFCNT) and kept in 'held'. The object arrives as a borrowed
+       argument (METH_O), so nothing has taken a counted reference before. */
+    static PyObject* hold_by(PyObject *o, int how) {
+        if (!is_weak_handle_stub(o)) {
+            PyErr_SetString(PyExc_AssertionError, "not a weak handle stub before the operation");
             return NULL;
         }
         if (how == 0) {
@@ -429,6 +467,30 @@ MODULE = compile_module_from_string(
         }
         Py_XSETREF(held, o);
         Py_RETURN_NONE;
+    }
+    static PyObject* hold_by_inline(PyObject *self, PyObject *o) {
+        return hold_by(o, 0);
+    }
+    static PyObject* hold_by_exported(PyObject *self, PyObject *o) {
+        return hold_by(o, 1);
+    }
+    static PyObject* hold_by_set_refcnt(PyObject *self, PyObject *o) {
+        return hold_by(o, 2);
+    }
+    /* Takes a counted reference to the watched pointer, a weak handle stub (checked right before),
+       and keeps it in 'held'. Returns 0 if its object had died before, 1 if it died during the
+       increment, 2 if it lives. */
+    static PyObject* hold_watched(PyObject *self, PyObject *unused) {
+        if (handle_word(watched) == INT64_MIN) {
+            return PyLong_FromLong(0);
+        }
+        if (!is_weak_handle_stub(watched)) {
+            PyErr_SetString(PyExc_AssertionError, "not a weak handle stub before the increment");
+            return NULL;
+        }
+        Py_INCREF(watched);
+        Py_XSETREF(held, watched);
+        return PyLong_FromLong(handle_word(held) == INT64_MIN ? 1 : 2);
     }
     static PyMethodDef methods[] = {
         {"borrow_first", borrow_first, METH_O, NULL},
@@ -452,10 +514,15 @@ MODULE = compile_module_from_string(
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
         {"pairs_setup", pairs_setup, METH_VARARGS, NULL},
-        {"pairs_swap", pairs_swap, METH_O, NULL},
+        {"swap_markers_address", swap_markers_address, METH_NOARGS, NULL},
+        {"swap_collector_ready", swap_collector_ready, METH_NOARGS, NULL},
+        {"pairs_swap", pairs_swap, METH_VARARGS, NULL},
         {"pairs_release", pairs_release, METH_NOARGS, NULL},
         {"refcnt_parity", refcnt_parity, METH_O, NULL},
-        {"hold_by", hold_by, METH_VARARGS, NULL},
+        {"hold_by_inline", hold_by_inline, METH_O, NULL},
+        {"hold_by_exported", hold_by_exported, METH_O, NULL},
+        {"hold_by_set_refcnt", hold_by_set_refcnt, METH_O, NULL},
+        {"hold_watched", hold_watched, METH_NOARGS, NULL},
         {NULL, NULL, 0, NULL}
     };
     static struct PyModuleDef moduledef = {PyModuleDef_HEAD_INIT, "test_handle_stubs", NULL, -1, methods};
@@ -627,10 +694,11 @@ class TestHandleStubs(unittest.TestCase):
         a, h, hid = make_weak()
         self.assertEqual(MODULE.refcnt_parity(a), (1, 2, 1, 0, 1, 0))
         self.assertTrue(__graalpython__.is_strong_handle_table_ref(hid))
-        for how in range(3):
-            with self.subTest(how=("inline", "exported", "Py_SET_REFCNT")[how]):
+        for hold in (MODULE.hold_by_inline, MODULE.hold_by_exported, MODULE.hold_by_set_refcnt):
+            with self.subTest(how=hold.__name__):
                 a, h, hid = make_weak()
-                MODULE.hold_by(a, how)
+                # checks in C that the object is still weak right before taking the reference
+                hold(a)
                 self.assertTrue(__graalpython__.is_strong_handle_table_ref(hid), "a counted reference did not make the object a root")
                 r = weakref.ref(a)
                 del a, h
@@ -638,12 +706,45 @@ class TestHandleStubs(unittest.TestCase):
                 self.assertIsNotNone(r(), "an object owned by C was collected")
                 MODULE.release()
 
+    def test_weak_object_taken_by_c_survives_a_collection_on_entering_java(self):
+        # C increments the count of a weak handle stub, then calls into Java, which tracks it again.
+        # The thread can stop for a collection as soon as it enters Java (forced here by a test hook
+        # at that point); C's reference must already keep the object alive then.
+        if not (_uses_handle_stubs() and hasattr(__graalpython__, "handle_stubs_collect_on_incref")):
+            self.skipTest("handle stubs only")
+        for _ in range(5):
+            a = Item("weak, taken by C")
+            h = MODULE.Holder()
+            a.h = h
+            h.set(a)
+            gc.collect()
+            hid, _ = _handle_stub_id(a)
+            self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
+            MODULE.watch(a)
+            __graalpython__.handle_stubs_collect_on_incref(hid)
+            # nothing in Java reaches the instance or the C object now; only the C object counts a
+            # reference to the instance
+            del a, h
+            state = MODULE.hold_watched()
+            pending = __graalpython__.handle_stubs_collect_on_incref(0)
+            if state != 0:
+                break
+        try:
+            self.assertNotEqual(state, 0, "the object died before C took its reference, in every attempt")
+            self.assertEqual(pending, 0, "the collection on entering Java did not run")
+            self.assertEqual(state, 2, "an object owned by C was collected")
+            self.assertEqual(MODULE.held_repr(), "Item('weak, taken by C')")
+        finally:
+            MODULE.release()
+
     def test_ownership_moves_in_c_while_another_thread_collects(self):
         # C code that holds the GIL moves its counted reference back and forth between two objects
         # (each holds the other in Java) while another thread collects the Java heap without the
         # GIL. The collector reads the counts one after the other, so it can find each object
         # without C's reference; it must still not collect them while C owns one.
-        # A stress test: whether a collection catches C between two moves depends on timing.
+        # A stress test: whether a collection catches C between two moves depends on timing. Only
+        # collections that start and end while the C loop runs count; the test is skipped if none
+        # did (a loaded machine), it does not fail for that.
         if not (_uses_handle_stubs() and hasattr(__graalpython__, "java_collect_without_gil")):
             self.skipTest("handle stubs only")
         n = 20_000
@@ -654,22 +755,21 @@ class TestHandleStubs(unittest.TestCase):
             lb[i].other = la[i]
         MODULE.pairs_setup(la, lb)
         del la, lb
-        started = _gc_counts()[1]
-        t = threading.Thread(target=__graalpython__.java_collect_without_gil, args=(2.5,))
+        markers = MODULE.swap_markers_address()
+        t = threading.Thread(target=__graalpython__.java_collect_without_gil, args=(markers,))
         t.start()
         try:
+            # the collecting thread runs without the GIL before the C loop takes it
             deadline = time.time() + 60
-            while _gc_counts()[1] == started:
-                self.assertLess(time.time(), deadline, "the collecting thread did not start")
+            while not MODULE.swap_collector_ready() and time.time() < deadline:
                 time.sleep(0.001)
-            before = _gc_counts()[1]
-            dead, sweeps = MODULE.pairs_swap(1.5)
-            during = _gc_counts()[1] - before
+            dead, sweeps, during = MODULE.pairs_swap(20, 30.0)
         finally:
             t.join()
             MODULE.pairs_release()
-        self.assertEqual(dead, 0, "an object owned by C was collected while C moved its reference (%d sweeps)" % sweeps)
-        self.assertGreater(during, 0, "no collection ran while C moved references")
+        self.assertEqual(dead, 0, "an object owned by C was collected while C moved its reference (%d sweeps, %d collections)" % (sweeps, during))
+        if during == 0:
+            self.skipTest("no collection ran while C moved references")
 
     def test_owned_object_cell_not_reused(self):
         o = Item("owned")

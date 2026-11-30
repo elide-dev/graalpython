@@ -440,7 +440,25 @@ public final class HandleStubs {
         if (CApiGCStats.enabled) {
             slowIncRefs++;
         }
+        if (collectOnIncRef != 0 && collectOnIncRef == stub) {
+            collectOnIncRef = 0;
+            /* the owner thread collects, so the collection reads the counts precisely */
+            System.gc();
+        }
         makeStrong(context, stub);
+    }
+
+    /*
+     * Test support (debugging builtin handle_stubs_collect_on_incref): the next out-of-line
+     * increment of this stub runs a complete collection on entering Java, before the flags change.
+     */
+    private long collectOnIncRef;
+
+    /** Arms the test hook above for {@code stub} (0 disarms); returns the stub still armed, or 0. */
+    public long collectOnIncRef(long stub) {
+        long pending = collectOnIncRef;
+        collectOnIncRef = stub;
+        return pending;
     }
 
     /**

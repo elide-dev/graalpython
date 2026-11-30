@@ -309,6 +309,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("java_gc_counts"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("handle_stubs_collect"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("java_collect_without_gil"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("handle_stubs_collect_on_incref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1406,36 +1407,80 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     }
 
     /**
-     * Test support for handle stubs: complete collections of the Java heap, 1 ms apart, for
-     * {@code seconds}, with the GIL released, so that another thread can run C code holding the GIL
-     * meanwhile (without the pause, the other thread could not leave a safepoint between two
-     * collections). Returns the number of collections.
+     * Test support for handle stubs: the next out-of-line increment from C of the handle stub
+     * {@code id} (as given by get_handle_table_id; 0: none) runs a complete collection of the Java
+     * heap as soon as it enters Java. Returns the id that was still armed (0 if the collection ran
+     * or nothing was armed), or -1 without handle stubs.
+     */
+    @Builtin(name = "handle_stubs_collect_on_incref", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class HandleStubsCollectOnIncRef extends PythonUnaryBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static long arm(Object idObj) {
+            long id = CastToJavaLongLossyNode.executeUncached(idObj);
+            HandleStubs handleStubs = PythonContext.get(null).handleContext.handleStubs;
+            if (!handleStubs.isActive()) {
+                return -1;
+            }
+            return handleStubs.collectOnIncRef(id);
+        }
+    }
+
+    /**
+     * Test support for handle stubs: complete collections of the Java heap, 1 ms apart, with the GIL
+     * released, while C code on another thread runs a loop holding the GIL. {@code markers} is the
+     * address of three native longs that C owns: a state (0 before the loop, 1 while it runs, any
+     * other value after it), the number of collections that started and ended while the state was
+     * 1, and a flag that this sets once it runs without the GIL; it writes the last two. Without the pause the other thread could not leave a safepoint
+     * between two collections. Waits at most 60 seconds for the loop to start. Returns the number of
+     * collections.
      */
     @Builtin(name = "java_collect_without_gil", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     abstract static class JavaCollectWithoutGil extends PythonUnaryBuiltinNode {
+        private static final sun.misc.Unsafe UNSAFE = PythonUtils.initUnsafe();
+
         @Specialization
         @TruffleBoundary
-        static long collect(double seconds) {
+        static long collect(Object markersObj) {
+            long markers = CastToJavaLongLossyNode.executeUncached(markersObj);
             GilNode gil = GilNode.getUncached();
-            long end = System.nanoTime() + (long) (seconds * 1e9);
             long n = 0;
+            long inside = 0;
             gil.release(true);
             try {
-                do {
+                UNSAFE.putLongVolatile(null, markers + 16, 1);
+                long startDeadline = System.nanoTime() + 60_000_000_000L;
+                while (UNSAFE.getLongVolatile(null, markers) == 0 && System.nanoTime() < startDeadline) {
+                    if (!pause()) {
+                        return n;
+                    }
+                }
+                while (UNSAFE.getLongVolatile(null, markers) == 1) {
                     System.gc();
                     n++;
-                    try {
-                        Thread.sleep(1);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+                    if (UNSAFE.getLongVolatile(null, markers) == 1) {
+                        UNSAFE.putLongVolatile(null, markers + 8, ++inside);
+                    }
+                    if (!pause()) {
                         break;
                     }
-                } while (System.nanoTime() < end);
+                }
             } finally {
                 gil.acquire();
             }
             return n;
+        }
+
+        private static boolean pause() {
+            try {
+                Thread.sleep(1);
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 
