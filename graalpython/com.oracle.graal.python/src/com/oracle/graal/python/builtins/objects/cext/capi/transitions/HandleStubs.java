@@ -616,10 +616,18 @@ public final class HandleStubs {
     }
 
     /**
-     * The hash of an unmaterialized str whose characters are native (a native string, or a string of
-     * the handle table made by {@code PyUnicode_New}): the same value as Java's hash of the same
-     * characters ({@code 31 * h + c} over the code points, 0 masked to -1, then -1 avoided), cached in
-     * the native {@code hash} field as C does.
+     * An unmaterialized str is the peer of a native string (handle word negative), not a string of
+     * the handle table made by {@code PyUnicode_New} (the JVM, or before native strings are on).
+     */
+    public static boolean isNativeStringPeer(PString s) {
+        assert !s.isMaterialized() && s.isNative();
+        return UNSAFE.getLong(CApiTransitions.HandlePointerConverter.pointerToStub(s.getNativePointer()) + HANDLE_OFFSET) < 0;
+    }
+
+    /**
+     * The hash of the peer of a native string whose characters Java has not copied yet: the same
+     * value as Java's hash of the same characters ({@code 31 * h + c} over the code points, 0 masked
+     * to -1, then -1 avoided), cached in the native {@code hash} field as C does.
      */
     @TruffleBoundary
     public static long nativeStringHash(PString s) {
