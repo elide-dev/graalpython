@@ -652,9 +652,12 @@ public final class HandleStubs {
         return r;
     }
 
-    /** C's native string counters followed by peers, freed in drain, kept, made for Python strings. */
+    /**
+     * C's native string counters followed by peers, freed in drain, kept, made for Python strings,
+     * materialized.
+     */
     public long[] nativeStringStatistics() {
-        long[] r = new long[NSTR_COUNTER_NAMES.length + 4];
+        long[] r = new long[NSTR_COUNTER_NAMES.length + 5];
         for (int i = 0; i < NSTR_COUNTER_NAMES.length && i < nstrCounterCount; i++) {
             r[i] = UNSAFE.getLong(nstrCounters + (long) i * Long.BYTES);
         }
@@ -662,6 +665,7 @@ public final class HandleStubs {
         r[NSTR_COUNTER_NAMES.length + 1] = nstrFreedInDrain;
         r[NSTR_COUNTER_NAMES.length + 2] = nstrKept;
         r[NSTR_COUNTER_NAMES.length + 3] = nstrFromJava;
+        r[NSTR_COUNTER_NAMES.length + 4] = CApiGCStats.nativeStringsMaterialized;
         return r;
     }
 

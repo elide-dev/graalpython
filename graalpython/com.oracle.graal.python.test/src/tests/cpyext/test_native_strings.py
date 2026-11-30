@@ -90,7 +90,7 @@ def _collect_both(rounds=2):
 
 
 # index of the counters in native_string_counts()
-NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON = range(13)
+NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON, MATERIALIZED = range(14)
 
 
 class _Probe:
@@ -142,8 +142,25 @@ step("resize", m.build_with_resize)
 def tuple_items():
     t = m.tuple_of_strings(1000)
     del t
-    collect()
-step("tuple", tuple_items)
+step("tuple_made", tuple_items)
+step("tuple_freed", collect)
+
+hashed = []
+texts = ["key-" + str(i) for i in range(100)]
+def hash_before_read():
+    hashed.extend(m.decode_utf8(t.encode()) for t in texts)
+    assert [hash(s) for s in hashed] == [hash(t) for t in texts]
+    assert [m.c_hash_of(s) for s in hashed] == [hash(t) for t in texts]
+def c_hash_first():
+    made = [m.c_hash(t.encode()) for t in texts]
+    hashed.extend(s for _, _, s in made)
+    assert [hash(s) for _, _, s in made] == [h for h, _, _ in made] == [hash(t) for t in texts]
+step("hash", hash_before_read)
+step("c_hash", c_hash_first)
+def read_text():
+    assert hashed == texts + texts
+    assert [hash(s) for s in hashed] == [hash(t) for t in texts + texts]
+step("read", read_text)
 
 kept = []
 def kept_only_by_python():
@@ -550,6 +567,100 @@ MODULE = compile_module_from_string(
         atomic_store(&wait_stop, 1);
         Py_RETURN_NONE;
     }
+    static PyObject* wait_reset(PyObject *self, PyObject *unused) {
+        atomic_store(&wait_started, 0);
+        atomic_store(&wait_stop, 0);
+        Py_RETURN_NONE;
+    }
+
+    /* PyUnicode_CHECK_INTERNED as C sees it */
+    static PyObject* check_interned(PyObject *self, PyObject *s) {
+        return PyLong_FromLong((long) PyUnicode_CHECK_INTERNED(s));
+    }
+
+    /* PyObject_Hash of an existing object */
+    static PyObject* c_hash_of(PyObject *self, PyObject *s) {
+        Py_hash_t h = PyObject_Hash(s);
+        if (h == -1) {
+            return NULL;
+        }
+        return PyLong_FromSsize_t(h);
+    }
+
+    /* PyUnicode_InternInPlace of a new reference to 'arg': returns what the caller's pointer holds
+       afterwards, or None if it was set to NULL */
+    static PyObject* intern_in_place(PyObject *self, PyObject *arg) {
+        PyObject *p = Py_NewRef(arg);
+        PyUnicode_InternInPlace(&p);
+        if (p == NULL) {
+            Py_RETURN_NONE;
+        }
+        return p;
+    }
+
+    /* Tries PyUnicode_Fill(s, 0, len, fill) on a string only C holds; returns 1 if it was done, 0
+       if the string was refused (the error is cleared). */
+    static int try_fill(PyObject *s, Py_UCS4 fill) {
+        Py_ssize_t n = PyUnicode_Fill(s, 0, PyUnicode_GET_LENGTH(s), fill);
+        if (n < 0) {
+            PyErr_Clear();
+            return 0;
+        }
+        return 1;
+    }
+
+    /* PyUnicode_New, then the length through PyObject_Size and PySequence_Size, then a fill:
+       returns (size, sequence size, filled, string) */
+    static PyObject* size_then_fill(PyObject *self, PyObject *unused) {
+        PyObject *s = PyUnicode_New(3, 127);
+        if (s == NULL) {
+            return NULL;
+        }
+        memcpy(PyUnicode_DATA(s), "abc", 3);
+        Py_ssize_t n1 = PyObject_Size(s);
+        Py_ssize_t n2 = PySequence_Size(s);
+        int filled = try_fill(s, 'z');
+        return Py_BuildValue("nniN", n1, n2, filled, s);
+    }
+
+    /* PyUnicode_New, PyObject_Hash, then a fill: returns (string, filled). If the fill was done,
+       the string reads "zzz" and Python's hash must be that of "zzz". */
+    static PyObject* hash_then_fill(PyObject *self, PyObject *unused) {
+        PyObject *s = PyUnicode_New(3, 127);
+        if (s == NULL) {
+            return NULL;
+        }
+        memcpy(PyUnicode_DATA(s), "abc", 3);
+        if (PyObject_Hash(s) == -1) {
+            Py_DECREF(s);
+            return NULL;
+        }
+        int filled = try_fill(s, 'z');
+        return Py_BuildValue("Ni", s, filled);
+    }
+
+    /* A non-ASCII string whose UTF-8 form C asked for, then a fill: returns (string, filled, the
+       UTF-8 form C reads afterwards). */
+    static PyObject* utf8_then_fill(PyObject *self, PyObject *unused) {
+        PyObject *s = PyUnicode_New(2, 0xff);
+        if (s == NULL) {
+            return NULL;
+        }
+        PyUnicode_WRITE(PyUnicode_1BYTE_KIND, PyUnicode_DATA(s), 0, 0xe9);
+        PyUnicode_WRITE(PyUnicode_1BYTE_KIND, PyUnicode_DATA(s), 1, 0xe9);
+        if (PyUnicode_AsUTF8(s) == NULL) {
+            Py_DECREF(s);
+            return NULL;
+        }
+        int filled = try_fill(s, 0xe0);
+        Py_ssize_t n;
+        const char *u = PyUnicode_AsUTF8AndSize(s, &n);
+        if (u == NULL) {
+            Py_DECREF(s);
+            return NULL;
+        }
+        return Py_BuildValue("Niy#", s, filled, u, n);
+    }
 
     static PyMethodDef methods[] = {
         {"make_and_borrow", make_and_borrow, METH_VARARGS, NULL},
@@ -576,6 +687,13 @@ MODULE = compile_module_from_string(
         {"c_hash", c_hash, METH_O, NULL},
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
+        {"wait_reset", wait_reset, METH_NOARGS, NULL},
+        {"check_interned", check_interned, METH_O, NULL},
+        {"c_hash_of", c_hash_of, METH_O, NULL},
+        {"intern_in_place", intern_in_place, METH_O, NULL},
+        {"size_then_fill", size_then_fill, METH_NOARGS, NULL},
+        {"hash_then_fill", hash_then_fill, METH_NOARGS, NULL},
+        {"utf8_then_fill", utf8_then_fill, METH_NOARGS, NULL},
         {NULL, NULL, 0, NULL}
     };
     static struct PyModuleDef moduledef = {PyModuleDef_HEAD_INIT, "test_native_strings", NULL, -1, methods};
@@ -702,14 +820,35 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(orig, "shared")
 
     def test_interning(self):
-        # PyUnicode_InternInPlace gives a str equal to the input; interning two of them in Python gives
-        # one object. (CPython also makes it identical to sys.intern of an equal string Python made;
+        # PyUnicode_InternInPlace of two equal strings C made gives one object, which C sees as
+        # interned. (CPython also makes it identical to sys.intern of an equal string Python made;
         # GraalPy does not, with or without native strings.)
         a = MODULE.intern_new(b"native interned name")
         b = MODULE.intern_new(b"native interned name")
         self.assertEqual(a, "native interned name")
-        self.assertEqual(a, b)
-        self.assertIs(sys.intern(a), sys.intern(b))
+        self.assertIs(a, b)
+        self.assertNotEqual(MODULE.check_interned(a), 0)
+
+    def test_sys_intern_seen_by_c(self):
+        # sys.intern of a string C made and Python never read: C sees it as interned afterwards (a
+        # native string; the strings of the handle table keep the state C asked for first, as before)
+        if not _uses_handle_stubs():
+            self.skipTest("no native strings here")
+        s = MODULE.decode_utf8(b"interned by python")
+        self.assertEqual(MODULE.check_interned(s), 0)
+        self.assertIs(sys.intern(s), s)
+        self.assertNotEqual(MODULE.check_interned(s), 0)
+        self.assertEqual(s, "interned by python")
+
+    def test_intern_in_place_keeps_a_subclass(self):
+        # PyUnicode_InternInPlace of a str subclass does not intern it and leaves the caller's
+        # reference in place (as CPython)
+        class S(str):
+            pass
+        x = S("subclass")
+        self.assertIs(MODULE.intern_in_place(x), x)
+        s = MODULE.decode_utf8(b"exact")
+        self.assertEqual(MODULE.intern_in_place(s), "exact")
 
     def test_tuple_items_dropped_unread_are_freed(self):
         # strings in a tuple's native item array that Python never reads: freed with the tuple, by C
@@ -721,13 +860,46 @@ class TestNativeStrings(unittest.TestCase):
         _collect_both()
 
     def test_hash_computed_in_c_equals_python_hash(self):
-        for text in ("", "a", "key", "caf\u00e9", "\u03b1\u03b2\u03b3 kind 2", "x\U0001f600 kind 4", "\0nul", "z" * 1000):
+        texts = ("", "a", "key", "caf\u00e9", "\u03b1\u03b2\u03b3 kind 2", "x\U0001f600 kind 4", "\0nul", "z" * 1000)
+        for text in texts:
+            # C hashes first (twice: cached), Python hashes before it reads the text
             h, h2, s = MODULE.c_hash(text.encode("utf-8"))
-            self.assertEqual(s, text)
             self.assertEqual(h, h2)
+            self.assertEqual(hash(s), h, text)
             self.assertEqual(h, hash(text), text)
+            self.assertEqual(s, text)
             self.assertEqual(hash(s), hash(text))
             self.assertEqual({text: 1}[s], 1)
+        for text in texts:
+            # Python hashes first, before it reads the text; then C
+            s = MODULE.decode_utf8(text.encode("utf-8"))
+            h = hash(s)
+            self.assertEqual(MODULE.c_hash_of(s), h, text)
+            self.assertEqual(h, hash(text), text)
+            self.assertEqual(s, text)
+            self.assertEqual(hash(s), h)
+            self.assertEqual(MODULE.c_hash_of(s), h)
+
+    def test_length_query_keeps_string_writable(self):
+        # PyObject_Size / PySequence_Size of a string under construction do not stop C from filling it
+        n1, n2, filled, s = MODULE.size_then_fill()
+        self.assertEqual((n1, n2), (3, 3))
+        if _uses_handle_stubs():
+            self.assertEqual(filled, 1)
+        self.assertEqual(s, "zzz" if filled else "abc")
+
+    def test_hash_then_write(self):
+        # after PyObject_Hash a checked write either is refused or Python's hash follows it
+        s, filled = MODULE.hash_then_fill()
+        expected = "zzz" if filled else "abc"
+        self.assertEqual(hash(s), hash("".join(list(expected))))
+        self.assertEqual(s, expected)
+
+    def test_write_after_utf8_form(self):
+        # the UTF-8 form C got stays the characters' UTF-8 form after a checked write
+        s, filled, u = MODULE.utf8_then_fill()
+        self.assertEqual(u, s.encode("utf-8"))
+        self.assertEqual(s, "\u00e0\u00e0" if filled else "\u00e9\u00e9")
 
     def test_memory_of_dead_strings_is_reclaimed_under_native_memory_pressure(self):
         # 100 strings of 1 MiB made in C, each seen by Python and dropped, with at most 32 MiB of native
@@ -760,7 +932,7 @@ class TestNativeStrings(unittest.TestCase):
         r = subprocess.run(args, capture_output=True, text=True, timeout=600)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         d = {line.split()[0]: [int(x) for x in line.split()[1:]] for line in r.stdout.splitlines() if line.strip()}
-        self.assertEqual(set(d), {"c_only", "resize", "tuple", "kept", "python", "total"}, r.stdout)
+        self.assertEqual(set(d), {"c_only", "resize", "tuple_made", "tuple_freed", "hash", "c_hash", "read", "kept", "python", "total"}, r.stdout)
         # C-only strings: made and freed in C, no Java object, nothing went to Java
         c = d["c_only"]
         self.assertGreaterEqual(c[UTF8], 10_000)
@@ -769,10 +941,17 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(c[PEERS], 0)
         self.assertEqual(c[FALLBACK], 0)
         self.assertGreaterEqual(d["resize"][RESIZED], 3)
-        # tuple items Python never read: freed with the tuple
-        t = d["tuple"]
-        self.assertGreaterEqual(t[UTF8], 1000)
-        self.assertGreaterEqual(t[FREED_BY_C] + t[FREED_IN_DRAIN], 1000)
+        # tuple items Python never read: no Java object for them, freed by C with the tuple
+        made, freed = d["tuple_made"], d["tuple_freed"]
+        self.assertGreaterEqual(made[UTF8], 1000)
+        self.assertEqual(made[PEERS], 0)
+        self.assertGreaterEqual(made[FREED_BY_C] + freed[FREED_BY_C], 1000)
+        # hashing in Java and in C does not copy the characters; the first text read does
+        self.assertGreaterEqual(d["hash"][PEERS], 100)
+        self.assertEqual(d["hash"][MATERIALIZED], 0)
+        self.assertGreaterEqual(d["c_hash"][PEERS], 100)
+        self.assertEqual(d["c_hash"][MATERIALIZED], 0)
+        self.assertGreaterEqual(d["read"][MATERIALIZED], 200)
         # 1000 strings whose peers died (Python saw them): freed after the peers died, none kept
         k = d["kept"]
         self.assertGreaterEqual(k[PEERS], 1000)
@@ -782,13 +961,29 @@ class TestNativeStrings(unittest.TestCase):
 
     def test_thread_reads_characters_without_gil_during_collections(self):
         result = []
-        t = threading.Thread(target=lambda: result.append(MODULE.read_without_gil("no gil éé".encode())))
+        errors = []
+
+        def worker():
+            try:
+                result.append(MODULE.read_without_gil("no gil éé".encode()))
+            except BaseException as e:
+                errors.append(e)
+
+        MODULE.wait_reset()
+        t = threading.Thread(target=worker, daemon=True)
         t.start()
-        while not MODULE.wait_is_started():
-            time.sleep(0.01)
-        for _ in range(3):
-            MODULE.churn(10_000)
-            _collect_both(1)
-        MODULE.wait_finish()
-        t.join()
+        try:
+            deadline = time.monotonic() + 60
+            while not MODULE.wait_is_started():
+                self.assertTrue(t.is_alive() or MODULE.wait_is_started(), "the worker ended before it started waiting: %r" % errors)
+                self.assertLess(time.monotonic(), deadline, "the worker did not start waiting")
+                time.sleep(0.01)
+            for _ in range(3):
+                MODULE.churn(10_000)
+                _collect_both(1)
+        finally:
+            MODULE.wait_finish()
+            t.join(60)
+        self.assertFalse(t.is_alive(), "the worker did not stop")
+        self.assertEqual(errors, [])
         self.assertEqual(result, [("no gil éé", 0)])
