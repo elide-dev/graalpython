@@ -1544,9 +1544,12 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("        // If any code requested the caught exception (i.e. used 'sys.exc_info()'), we store;");
                 lines.add("        // it to the context since we cannot propagate it through the native frames.");
                 lines.add("");
+                // module initialization keeps today's handling of the objects it hands to Java
+                String noRelease = sig.name.startsWith("MOD") || sig.name.equals("CAPIINIT") ? "true" : "false";
                 lines.add("        Object state = BoundaryCallContext.enter(frame, threadState, boundaryCallData);");
                 lines.add("        CApiTiming.enter();");
                 lines.add("        com.oracle.graal.python.builtins.objects.cext.capi.CApiEpoch.javaRan();");
+                lines.add("        com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CallRelease.enter(threadState, " + noRelease + ");");
                 lines.add("        try {");
                 lines.add("            " + returnStmt + "invoke" + sig.name + "(" +
                                 "nativeFunction.getAddress()" +
@@ -1556,6 +1559,7 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("            GilNode.uncachedAcquire();");
                 lines.add("            throw CompilerDirectives.shouldNotReachHere(exception);");
                 lines.add("        } finally {");
+                lines.add("            com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CallRelease.exit(threadState, " + noRelease + ");");
                 lines.add("            CApiTiming.exit(timing);");
                 lines.add("            if (frame != null && threadState.getCaughtException() != null) {");
                 lines.add("                PArguments.setException(frame, threadState.getCaughtException());");

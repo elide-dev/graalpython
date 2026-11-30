@@ -393,6 +393,7 @@ public final class CApiContext {
 
         this.gcTask = new BackgroundGCTask(context);
         CApiGCStats.setEnabled(context.getOption(PythonOptions.CApiGCStats));
+        CApiTransitions.CallRelease.setRelease(context.getOption(PythonOptions.CApiReleaseAtCallReturn));
         this.referenceQueueWatcherTask = new ReferenceQueueWatcherTask(context);
     }
 

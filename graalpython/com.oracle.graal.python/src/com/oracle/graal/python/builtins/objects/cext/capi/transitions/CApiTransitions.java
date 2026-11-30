@@ -71,6 +71,7 @@ import java.util.Iterator;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -113,6 +114,7 @@ import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.builtins.objects.str.StringNodes.StringMaterializeNode;
+import com.oracle.graal.python.builtins.objects.str.StringNodesFactory.StringMaterializeNodeGen;
 import com.oracle.graal.python.builtins.objects.list.ListStubMirror;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
@@ -141,6 +143,7 @@ import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.dsl.Bind;
@@ -228,6 +231,9 @@ public abstract class CApiTransitions {
         public final Set<PyCapsuleReference> pyCapsuleReferences = new HashSet<>();
 
         public final ReferenceQueue<Object> referenceQueue = new ReferenceQueue<>();
+
+        /** Threads inside a call into C, see {@link CallRelease}. */
+        final AtomicInteger threadsInC = new AtomicInteger();
 
         public final ReferenceQueueCoordinator referenceQueueCoordinator = new ReferenceQueueCoordinator();
 
@@ -320,6 +326,12 @@ public abstract class CApiTransitions {
          */
         private final boolean allocatedFromJava;
         private final boolean gc;
+
+        /**
+         * Counting only ({@code --python.CApiGCStats}): set when the outermost call into C returned
+         * while this reference was weak, i.e. {@link CallRelease} would have released the stub.
+         */
+        boolean releaseCandidate;
 
         private PythonObjectReference(HandleContext handleContext, PythonObject referent, boolean strong, long pointer, int handleTableIndex, boolean allocatedFromJava, boolean gc) {
             super(handleContext, referent);
@@ -833,8 +845,10 @@ public abstract class CApiTransitions {
      * stub was created) is freed when the last owned reference is returned to Java
      * ({@link UpdateHandleTableReferenceNode#makeDirectReferenceWeak} with {@code release}), which
      * would leave the borrowed pointer dangling although the container still holds the object. Giving
-     * the stub a (strong) {@link PythonObjectReference} keeps it allocated for as long as the object
-     * lives.
+     * the stub a {@link PythonObjectReference} keeps it allocated for as long as the object lives. The
+     * reference is strong while C owns a reference; a direct entry without one only exists for an
+     * object recorded by {@link CallRelease}, which gets the weak reference it would have had
+     * without the option (and is then not released at the return of the call).
      */
     @TruffleBoundary
     public static void retainStubForBorrowedReference(PythonObject pythonObject) {
@@ -851,7 +865,8 @@ public abstract class CApiTransitions {
             return;
         }
         boolean gc = (GetTypeFlagsNode.executeUncached(GetPythonObjectClassNode.executeUncached(pythonObject)) & TypeFlags.HAVE_GC) != 0;
-        PythonObjectReference reference = PythonObjectReference.createStub(handleContext, pythonObject, true, taggedPointer, handleTableIndex, gc);
+        boolean strong = readNativeRefCount(HandlePointerConverter.pointerToStub(taggedPointer)) > MANAGED_REFCNT;
+        PythonObjectReference reference = PythonObjectReference.createStub(handleContext, pythonObject, strong, taggedPointer, handleTableIndex, gc);
         nativeStubLookupReplaceByWeak(handleContext, handleTableIndex, reference, taggedPointer);
     }
 
@@ -2035,6 +2050,9 @@ public abstract class CApiTransitions {
                 pointer = firstToNativeNode.execute(inliningTarget, pythonObject, FirstToNativeNode.getInitialRefcnt(needsTransfer, immortal));
                 pythonObject.setNativePointer(pointer);
             } else {
+                if (CallRelease.counting) {
+                    CallRelease.crossing(pythonObject);
+                }
                 if (needsTransfer) {
                     /*
                      * This creates a new reference to the object and the ownership is transferred
@@ -2119,6 +2137,9 @@ public abstract class CApiTransitions {
                 pointer = firstToNativeNode.execute(inliningTarget, pythonObject, FirstToNativeNode.getInitialRefcnt(needsTransfer, immortal));
                 pythonObject.setNativePointer(pointer);
             } else {
+                if (CallRelease.counting) {
+                    CallRelease.crossing(pythonObject);
+                }
                 if (needsTransfer) {
                     /*
                      * This creates a new reference to the object and the ownership is transferred
@@ -2868,6 +2889,274 @@ public abstract class CApiTransitions {
     }
 
     /**
+     * Releases, when the outermost call into C on a thread returns, the native stubs of objects that
+     * C created and handed to Java during that call and on which C no longer owns a reference
+     * ({@code --python.CApiReleaseAtCallReturn}).
+     *
+     * <p>
+     * Today the stub of a managed object that C got as a new reference becomes weakly referenced
+     * when C drops its last reference, and is freed only after a Java collection found the object
+     * dead and the reference queue was drained. With the option, the transition of a non-GC object
+     * during a call into C keeps the direct (strong) handle table entry and records the object. When
+     * the outermost call returns, no C frame of this thread is left that could hold a borrowed
+     * pointer from the call; every recorded object whose reference count is still
+     * {@link PythonObject#MANAGED_REFCNT} (no owned reference in C) loses its stub, as a returned
+     * object does in {@link NativeToPythonReturnNode}. The object itself lives on in Java and gets a
+     * new stub if it goes to C again. Objects that C owns again keep their strong entry.
+     * </p>
+     *
+     * <p>
+     * Not released: GC types (the C GC treats managed objects at {@code MANAGED_REFCNT} specially),
+     * transitions outside any call into C or during module initialization, and anything while
+     * another thread is inside a call into C (it might hold a borrowed pointer); these get the weak
+     * reference as before, as do recorded objects beyond {@link #CAPACITY}. A borrowed pointer that
+     * C keeps beyond the outermost return (e.g. in a static) is no longer valid afterwards, while
+     * CPython and the default mode keep it valid as long as the object lives.
+     * </p>
+     *
+     * <p>
+     * With {@code --python.CApiGCStats} and without the release, the same points only count: the
+     * transitions are recorded as weak references, classified at the outermost return, and later
+     * crossings to C of objects that could have been released are counted.
+     * </p>
+     */
+    public static final class CallRelease {
+        /** Recorded objects per thread and outermost call; beyond that, today's weak reference. */
+        static final int CAPACITY = 1 << 18;
+
+        /** Depth tracking: release or counting. */
+        @CompilationFinal static boolean active;
+        @CompilationFinal static boolean release;
+        @CompilationFinal static boolean counting;
+
+        private CallRelease() {
+        }
+
+        static void setCounting(boolean value) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            counting = value;
+            active = release || counting;
+        }
+
+        public static void setRelease(boolean value) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            release = value;
+            active = release || counting;
+        }
+
+        /** A call into C starts. {@code noRelease}: module initialization. */
+        public static void enter(PythonThreadState threadState, boolean noRelease) {
+            if (active) {
+                if (threadState.capiCallDepth++ == 0) {
+                    threadsInC().incrementAndGet();
+                }
+                if (noRelease) {
+                    threadState.capiNoReleaseDepth++;
+                }
+            }
+        }
+
+        /** A call into C returned (normally or with an exception set). */
+        public static void exit(PythonThreadState threadState, boolean noRelease) {
+            if (active && threadState.capiCallDepth > 0) {
+                if (noRelease) {
+                    threadState.capiNoReleaseDepth--;
+                }
+                if (--threadState.capiCallDepth == 0) {
+                    boolean othersInC = threadsInC().decrementAndGet() > 0;
+                    if (threadState.capiPendingCount > 0) {
+                        outermostReturned(threadState, othersInC);
+                    }
+                }
+            }
+        }
+
+        private static AtomicInteger threadsInC() {
+            return PythonContext.get(null).handleContext.threadsInC;
+        }
+
+        @TruffleBoundary
+        private static PythonThreadState currentThreadState() {
+            PythonContext context = PythonContext.get(null);
+            return context.getThreadState(context.getLanguage());
+        }
+
+        /**
+         * The direct handle table entry of the non-GC {@code object} is about to become weak.
+         * Returns {@code true} if the object was recorded instead; the entry then stays direct.
+         */
+        @TruffleBoundary
+        static boolean defer(PythonObject object) {
+            PythonThreadState threadState = currentThreadState();
+            if (threadState.capiCallDepth == 0 || threadState.capiNoReleaseDepth > 0) {
+                return false;
+            }
+            if (threadState.capiPendingCount == CAPACITY) {
+                CApiGCStats.callReleaseOverflow += CAPACITY;
+                makeAllWeak(threadState);
+            }
+            append(threadState, object);
+            if (CApiGCStats.enabled) {
+                CApiGCStats.callReleaseFlips++;
+            }
+            return true;
+        }
+
+        private static void append(PythonThreadState threadState, Object entry) {
+            Object[] pending = threadState.capiPending;
+            int n = threadState.capiPendingCount;
+            if (pending == null || n == pending.length) {
+                pending = threadState.capiPending = pending == null ? new Object[64] : Arrays.copyOf(pending, Math.min(CAPACITY, n * 2));
+            }
+            pending[n] = entry;
+            threadState.capiPendingCount = n + 1;
+        }
+
+        /** Counting only: a direct handle table entry became the weak {@code reference}. */
+        @TruffleBoundary
+        static void recordStrongToWeak(PythonObjectReference reference) {
+            PythonThreadState threadState = currentThreadState();
+            if (threadState.capiCallDepth == 0) {
+                CApiGCStats.callReleaseFlipsAtTop++;
+            } else if (threadState.capiNoReleaseDepth > 0) {
+                CApiGCStats.callReleaseFlipsInInit++;
+            } else if (threadState.capiPendingCount == CAPACITY) {
+                CApiGCStats.callReleaseOverflow++;
+            } else {
+                append(threadState, reference);
+                CApiGCStats.callReleaseFlips++;
+            }
+        }
+
+        /** Counting only: a transition that the release would not defer (GC type or at the top). */
+        @TruffleBoundary
+        static void countNotDeferred() {
+            PythonThreadState threadState = currentThreadState();
+            if (threadState.capiCallDepth == 0) {
+                CApiGCStats.callReleaseFlipsAtTop++;
+            } else if (threadState.capiNoReleaseDepth > 0) {
+                CApiGCStats.callReleaseFlipsInInit++;
+            }
+        }
+
+        @TruffleBoundary
+        private static void outermostReturned(PythonThreadState threadState, boolean othersInC) {
+            assert PythonContext.get(null).ownsGil();
+            if (!release) {
+                classify(threadState);
+            } else if (othersInC) {
+                CApiGCStats.callReleaseOthersInC += threadState.capiPendingCount;
+                makeAllWeak(threadState);
+            } else {
+                releaseAll(threadState);
+            }
+            if (threadState.capiPending.length > 1024) {
+                threadState.capiPending = null;
+            }
+        }
+
+        /**
+         * The recorded object, if it is still the direct entry of its stub, with the stub's handle
+         * table index; otherwise -1 (a duplicate, or released or made weak since).
+         */
+        private static int directEntryIndex(HandleContext handleContext, PythonObject object) {
+            if (object.ref != null || !object.isNative()) {
+                return -1;
+            }
+            int idx = readIntField(HandlePointerConverter.pointerToStub(object.getNativePointer()), CFields.GraalPyObject__handle_table_index);
+            return idx > 0 && handleContext.nativeStubLookup[idx] == object ? idx : -1;
+        }
+
+        private static void releaseAll(PythonThreadState threadState) {
+            HandleContext handleContext = PythonContext.get(null).handleContext;
+            Object[] pending = threadState.capiPending;
+            int n = threadState.capiPendingCount;
+            threadState.capiPendingCount = 0;
+            for (int i = 0; i < n; i++) {
+                PythonObject object = (PythonObject) pending[i];
+                pending[i] = null;
+                int idx = directEntryIndex(handleContext, object);
+                if (idx < 0) {
+                    continue;
+                }
+                long taggedPointer = object.getNativePointer();
+                if (readNativeRefCount(HandlePointerConverter.pointerToStub(taggedPointer)) != MANAGED_REFCNT) {
+                    // C owns a reference again: the direct entry is the right state
+                    CApiGCStats.callReleaseReowned++;
+                    continue;
+                }
+                if (CApiGCStats.enabled) {
+                    CApiGCStats.callReleaseCandidate(object, false);
+                }
+                if (object instanceof PString string && !string.isMaterialized()) {
+                    // the stub is freed, so the string must not keep a view of its data
+                    StringMaterializeNodeGen.getUncached().execute(null, string, true);
+                }
+                writeIntField(HandlePointerConverter.pointerToStub(taggedPointer), CFields.GraalPyObject__handle_table_index, 0);
+                object.clearNativePointer();
+                Object removed = nativeStubLookupRemove(handleContext, idx);
+                assert removed == object;
+                freeNativeStub(taggedPointer, false);
+            }
+        }
+
+        /** Gives every recorded object that C does not own today's weak reference. */
+        private static void makeAllWeak(PythonThreadState threadState) {
+            HandleContext handleContext = PythonContext.get(null).handleContext;
+            Object[] pending = threadState.capiPending;
+            int n = threadState.capiPendingCount;
+            threadState.capiPendingCount = 0;
+            for (int i = 0; i < n; i++) {
+                PythonObject object = (PythonObject) pending[i];
+                pending[i] = null;
+                int idx = directEntryIndex(handleContext, object);
+                if (idx >= 0 && readNativeRefCount(HandlePointerConverter.pointerToStub(object.getNativePointer())) == MANAGED_REFCNT) {
+                    long taggedPointer = object.getNativePointer();
+                    PythonObjectReference reference = PythonObjectReference.createStub(handleContext, object, false, taggedPointer, idx, false);
+                    nativeStubLookupReplaceByWeak(handleContext, idx, reference, taggedPointer);
+                }
+            }
+        }
+
+        private static void classify(PythonThreadState threadState) {
+            HandleContext handleContext = PythonContext.get(null).handleContext;
+            Object[] pending = threadState.capiPending;
+            int n = threadState.capiPendingCount;
+            threadState.capiPendingCount = 0;
+            for (int i = 0; i < n; i++) {
+                PythonObjectReference reference = (PythonObjectReference) pending[i];
+                pending[i] = null;
+                PythonObject referent = reference.get();
+                if (referent == null || handleContext.nativeStubLookup[reference.handleTableIndex] != reference) {
+                    CApiGCStats.callReleaseDead++;
+                } else if (reference.isStrongReference()) {
+                    CApiGCStats.callReleaseReowned++;
+                } else {
+                    reference.releaseCandidate = true;
+                    CApiGCStats.callReleaseCandidate(referent, reference.gc);
+                }
+            }
+        }
+
+        /** Counting only: {@code object} with an existing stub goes to C again. */
+        static void crossing(PythonObject object) {
+            PythonObjectReference reference = object.ref;
+            if (reference != null && reference.releaseCandidate) {
+                reference.releaseCandidate = false;
+                CApiGCStats.callReleaseRecrossed(reference.gc);
+            }
+        }
+
+        /** Counting only: the weak {@code reference} becomes strong by a refcount notification. */
+        static void weakToStrong(PythonObjectReference reference) {
+            if (reference.releaseCandidate) {
+                reference.releaseCandidate = false;
+                CApiGCStats.callReleaseStale(reference.gc);
+            }
+        }
+    }
+
+    /**
      * Same as {@link UpdateHandleTableReferenceNode} but the handle table reference is directly
      * accessed via {@link PythonObject#ref}. This node should be used of you have the
      * {@link PythonObject} at hand.
@@ -3035,6 +3324,9 @@ public abstract class CApiTransitions {
                 }
                 pythonObjectReference.setStrongReference(pythonObject);
                 CApiGCStats.weakToStrong();
+                if (CallRelease.counting && CApiGCStats.drainDepth == 0) {
+                    CallRelease.weakToStrong(pythonObjectReference);
+                }
                 if (pythonObjectReference.gc) {
                     gcTrackNode.executeOp(inliningTarget, taggedPointer);
                 }
@@ -3075,6 +3367,10 @@ public abstract class CApiTransitions {
             assert gc || pythonObject.getRefCount() == MANAGED_REFCNT;
 
             CApiGCStats.strongToWeak();
+            if (CallRelease.release && !release && !gc && CallRelease.defer(pythonObject)) {
+                // released or made weak when the outermost call into C returns
+                return;
+            }
             if (release) {
                 CApiGCStats.releasedDirect();
                 if (pythonObject instanceof PString stringObject && !stringObject.isMaterialized()) {
@@ -3097,6 +3393,13 @@ public abstract class CApiTransitions {
                  */
                 PythonObjectReference pythonObjectReference = PythonObjectReference.createStub(handleContext, pythonObject, false, taggedPointer, handleTableIndex, gc);
                 nativeStubLookupReplaceByWeak(handleContext, handleTableIndex, pythonObjectReference, taggedPointer);
+                if (CallRelease.counting && !keepInGcList && CApiGCStats.drainDepth == 0) {
+                    if (!CallRelease.release) {
+                        CallRelease.recordStrongToWeak(pythonObjectReference);
+                    } else {
+                        CallRelease.countNotDeferred();
+                    }
+                }
 
                 /*
                  * As soon as the reference is made weak, we remove it from the GC list because
