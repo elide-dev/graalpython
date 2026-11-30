@@ -16294,6 +16294,53 @@ graalpy_nstr_from_kind_data(int kind, const void *buf, Py_ssize_t size, int *han
     return u;
 }
 
+/* The hash of a native string, cached in 'hash': the same value as Java's hash of the same
+   characters (TruffleString: 31 * h + c over the code points, 0 masked to -1; then GraalPy maps -1
+   to -2), so dicts and sets agree whichever side computed it. Keep in sync with
+   HandleStubs.nativeStringHash. */
+Py_LOCAL_SYMBOL Py_hash_t
+GraalPyPrivate_NativeStr_Hash(PyObject *op)
+{
+    GraalPyUnicodeObject *u = (GraalPyUnicodeObject *) pointer_to_stub(op);
+    if (u->hash != -1) {
+        return u->hash;
+    }
+    uint32_t h = 0;
+    Py_ssize_t n = u->length;
+    const void *data = u->data;
+    switch (GraalPyUnicodeObject_GetKind(u)) {
+    case PyUnicode_1BYTE_KIND:
+        for (Py_ssize_t i = 0; i < n; i++) {
+            h = 31 * h + ((const Py_UCS1 *) data)[i];
+        }
+        break;
+    case PyUnicode_2BYTE_KIND:
+        for (Py_ssize_t i = 0; i < n; i++) {
+            h = 31 * h + ((const Py_UCS2 *) data)[i];
+        }
+        break;
+    default:
+        for (Py_ssize_t i = 0; i < n; i++) {
+            h = 31 * h + ((const Py_UCS4 *) data)[i];
+        }
+        break;
+    }
+    int32_t hi = (int32_t) h;
+    Py_hash_t r = hi == 0 ? -1 : hi;
+    if (r == -1) {
+        r = -2;
+    }
+    u->hash = r;
+    return r;
+}
+
+/* Is 'op' a native string (for object.c)? */
+Py_LOCAL_SYMBOL int
+GraalPyPrivate_IsNativeStr(PyObject *op)
+{
+    return graalpy_nstr(op) != NULL;
+}
+
 static int
 graalpy_nstr_modifiable(GraalPyUnicodeObject *u)
 {

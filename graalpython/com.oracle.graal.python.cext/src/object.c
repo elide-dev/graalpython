@@ -1196,8 +1196,21 @@ PyObject_HashNotImplemented(PyObject *v)
     return -1;
 }
 
+#endif // GraalPy change
+
+// GraalPy change: a native string is hashed in C (same value as Java's); everything else in Java
 Py_hash_t
 PyObject_Hash(PyObject *v)
+{
+    if (GraalPyPrivate_IsNativeStr(v)) {
+        return GraalPyPrivate_NativeStr_Hash(v);
+    }
+    return GraalPyPrivate_Object_HashJava(v);
+}
+
+#if 0 // GraalPy change
+Py_hash_t
+PyObject_Hash_CPython(PyObject *v)
 {
     PyTypeObject *tp = Py_TYPE(v);
     if (tp->tp_hash != NULL)

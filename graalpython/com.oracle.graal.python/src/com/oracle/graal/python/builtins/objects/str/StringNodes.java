@@ -162,7 +162,11 @@ public abstract class StringNodes {
              * A native string (handle word < 0) is freed after its peer died, which a view of its
              * characters could outlive: copy them.
              */
-            boolean copy = copyNativeData || com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readLong(ptr + CFields.GraalPyObject__handle_table_index.offset()) < 0;
+            boolean nativeString = com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readLong(ptr + CFields.GraalPyObject__handle_table_index.offset()) < 0;
+            if (nativeString) {
+                com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.nativeStringMaterialized();
+            }
+            boolean copy = copyNativeData || nativeString;
             TruffleString materialized = fromNativePointerNode.execute(data, 0, byteLength, compactionLevel, copy);
             x.setMaterialized(materialized);
             return materialized;

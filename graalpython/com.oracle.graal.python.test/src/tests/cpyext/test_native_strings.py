@@ -444,6 +444,39 @@ MODULE = compile_module_from_string(
         Py_DECREF(s);
         return r;
     }
+    /* A tuple of n strings made in C (PyTuple_SET_ITEM). */
+    static PyObject* tuple_of_strings(PyObject *self, PyObject *arg) {
+        long n = PyLong_AsLong(arg);
+        PyObject *t = PyTuple_New(n);
+        if (t == NULL) {
+            return NULL;
+        }
+        for (long i = 0; i < n; i++) {
+            char buf[32];
+            int len = snprintf(buf, sizeof(buf), "item-%ld", i);
+            PyObject *s = PyUnicode_FromStringAndSize(buf, len);
+            if (s == NULL) {
+                Py_DECREF(t);
+                return NULL;
+            }
+            PyTuple_SET_ITEM(t, i, s);
+        }
+        return t;
+    }
+
+    /* hash computed by C for a string C made */
+    static PyObject* c_hash(PyObject *self, PyObject *arg) {
+        PyObject *s = PyUnicode_FromStringAndSize(PyBytes_AsString(arg), PyBytes_Size(arg));
+        if (s == NULL) {
+            return NULL;
+        }
+        Py_hash_t h = PyObject_Hash(s);
+        Py_hash_t h2 = PyObject_Hash(s);
+        PyObject *r = Py_BuildValue("nnO", h, h2, s);
+        Py_DECREF(s);
+        return r;
+    }
+
     /* An ASCII string of n characters, made in C. */
     static PyObject* big(PyObject *self, PyObject *arg) {
         Py_ssize_t n = PyLong_AsSsize_t(arg);
@@ -483,6 +516,8 @@ MODULE = compile_module_from_string(
         {"intern_new", intern_new, METH_O, NULL},
         {"read_without_gil", read_without_gil, METH_O, NULL},
         {"big", big, METH_O, NULL},
+        {"tuple_of_strings", tuple_of_strings, METH_O, NULL},
+        {"c_hash", c_hash, METH_O, NULL},
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
         {NULL, NULL, 0, NULL}
@@ -640,6 +675,27 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(a, "native interned name")
         self.assertEqual(a, b)
         self.assertIs(sys.intern(a), sys.intern(b))
+
+    def test_tuple_items_dropped_unread_are_freed(self):
+        # strings in a tuple's native item array that Python never reads: freed with the tuple, by C
+        before = _native_counts()
+        t = MODULE.tuple_of_strings(1000)
+        self.assertEqual(len(t), 1000)
+        del t
+        _collect_both()
+        after = _native_counts()
+        if before is not None:
+            self.assertGreaterEqual(_delta(before, after, UTF8), 1000)
+            self.assertGreaterEqual(_delta(before, after, FREED_BY_C) + _delta(before, after, FREED_IN_DRAIN), 1000)
+
+    def test_hash_computed_in_c_equals_python_hash(self):
+        for text in ("", "a", "key", "caf\u00e9", "\u03b1\u03b2\u03b3 kind 2", "x\U0001f600 kind 4", "\0nul", "z" * 1000):
+            h, h2, s = MODULE.c_hash(text.encode("utf-8"))
+            self.assertEqual(s, text)
+            self.assertEqual(h, h2)
+            self.assertEqual(h, hash(text), text)
+            self.assertEqual(hash(s), hash(text))
+            self.assertEqual({text: 1}[s], 1)
 
     def test_memory_of_dead_strings_is_reclaimed_under_native_memory_pressure(self):
         # 100 strings of 1 MiB made in C, each seen by Python and dropped, with at most 32 MiB of native

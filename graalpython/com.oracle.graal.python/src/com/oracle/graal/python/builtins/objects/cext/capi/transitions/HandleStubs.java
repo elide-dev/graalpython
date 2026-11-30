@@ -53,6 +53,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupport.GCListRe
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupport.PyObjectGCTrackNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
+import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructs;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
@@ -577,6 +578,35 @@ public final class HandleStubs {
         }
         nstrFromJava++;
         return CApiTransitions.HandlePointerConverter.stubToPointer(stub);
+    }
+
+    /**
+     * The hash of an unmaterialized str whose characters are native (a native string, or a string of
+     * the handle table made by {@code PyUnicode_New}): the same value as Java's hash of the same
+     * characters ({@code 31 * h + c} over the code points, 0 masked to -1, then -1 avoided), cached in
+     * the native {@code hash} field as C does.
+     */
+    @TruffleBoundary
+    public static long nativeStringHash(PString s) {
+        long stub = CApiTransitions.HandlePointerConverter.pointerToStub(s.getNativePointer());
+        long cached = UNSAFE.getLong(stub + CFields.GraalPyUnicodeObject__hash.offset());
+        if (cached != -1) {
+            return cached;
+        }
+        long data = UNSAFE.getLong(stub + CFields.GraalPyUnicodeObject__data.offset());
+        long n = UNSAFE.getLong(stub + CFields.GraalPyUnicodeObject__length.offset());
+        int kind = GraalPyUnicodeObjectUtil.getKind(stub);
+        int h = 0;
+        for (long i = 0; i < n; i++) {
+            int c = kind == 1 ? (UNSAFE.getByte(data + i) & 0xff) : kind == 2 ? (UNSAFE.getShort(data + 2 * i) & 0xffff) : UNSAFE.getInt(data + 4 * i);
+            h = 31 * h + c;
+        }
+        long r = h == 0 ? -1 : h;
+        if (r == -1) {
+            r = -2;
+        }
+        UNSAFE.putLong(stub + CFields.GraalPyUnicodeObject__hash.offset(), r);
+        return r;
     }
 
     /** C's native string counters followed by peers, freed in drain, kept, made for Python strings. */

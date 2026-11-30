@@ -569,6 +569,7 @@ public final class CApiFunction {
     @CApiBuiltin(name = "PyUnicode_InternInPlace", ret = Void, args = {PyObjectPtr}, call = CImpl)
     @CApiBuiltin(name = "PyUnicode_New", ret = PyObject, args = {Py_ssize_t, PY_UCS4}, call = CImpl)
     @CApiBuiltin(name = "PyUnicode_FromString", ret = PyObject, args = {ConstCharPtr}, call = CImpl)
+    @CApiBuiltin(name = "PyObject_Hash", ret = Py_hash_t, args = {PyObject}, call = CImpl)
     @CApiBuiltin(name = "PyUnstable_InterpreterState_GetMainModule", ret = PyObject, args = {PyInterpreterState}, call = CImpl)
     @CApiBuiltin(name = "PyVectorcall_Call", ret = PyObject, args = {PyObject, PyObject, PyObject}, call = CImpl)
     @CApiBuiltin(name = "PyVectorcall_Call", ret = PyObject, args = {PyObject, PyObject, PyObject}, call = CImpl)

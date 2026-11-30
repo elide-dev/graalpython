@@ -167,6 +167,9 @@ typedef struct gc_generation GCGeneration;
 
 /* unicodeobject.c: C dropped the last reference to a native string */
 Py_LOCAL_SYMBOL void GraalPyPrivate_NativeStr_Dealloc(PyObject *op);
+/* unicodeobject.c: native strings, hashed in C */
+Py_LOCAL_SYMBOL int GraalPyPrivate_IsNativeStr(PyObject *op);
+Py_LOCAL_SYMBOL Py_hash_t GraalPyPrivate_NativeStr_Hash(PyObject *op);
 
 #define GraalPy_CAPI_HELPER_SYMBOL Py_LOCAL_SYMBOL
 
