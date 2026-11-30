@@ -2996,8 +2996,10 @@ PyUnstable_GC_VisitObjects(gcvisitobjects_t callback, void *arg)
         for (gc = GC_NEXT(gc_list); gc != gc_list; gc = GC_NEXT(gc)) {
             PyObject *op = FROM_GC(gc);
             /* GraalPy change: a handle stub whose object died stays linked until the next drain;
-             * skip it. A live one cannot die (or be unlinked by a drain in the callback) while
-             * the reference taken here makes it a root. */
+             * skip it. A live one cannot die between the check and Py_INCREF: a Java collection
+             * that runs while this thread (which holds the GIL) runs C code treats every handle
+             * stub as a root. After Py_INCREF it is a root, so it cannot die or be unlinked by a
+             * drain in the callback either. */
             if (is_managed(op) && managed_handle_word(op) == INT64_MIN) {
                 continue;
             }

@@ -44,6 +44,7 @@ import static com.oracle.graal.python.builtins.objects.object.PythonObject.MANAG
 
 import java.util.function.LongConsumer;
 
+import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.HandleStubSupport;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.ImageSingletons;
@@ -93,6 +94,12 @@ import sun.misc.Unsafe;
  * calls {@link #makeStrong}.
  *
  * <p>
+ * Native code changes counts only with the GIL. The registry's owner word names the thread that
+ * holds the GIL ({@link #gilAcquired}, {@link #gilReleasing}); while that thread runs C code during
+ * a collection, the collector treats every stub as a root, since C could move a counted reference
+ * from a stub not yet read to one already read.
+ *
+ * <p>
  * When the object dies, the collector marks the stub dead (handle word {@code = bit 63}) and lists
  * it. {@link #drain} runs only where handle stubs are allocated and where the C cycle collector or
  * {@code gc.collect} starts, under the GIL and never during a C collection: it subtracts
@@ -124,6 +131,8 @@ public final class HandleStubs {
     private final HandleContext handleContext;
     private long registry;
     private long deadCountAddress;
+    /* the registry's owner word (see gilAcquired), 0 without a registry */
+    private long nativeOwnerAddress;
     private boolean disabled;
     private long freeList;
 
@@ -135,6 +144,7 @@ public final class HandleStubs {
     long drainedKept;
     long releasedByNative;
     long slowIncRefs;
+    long gilAcquisitions;
 
     HandleStubs(HandleContext handleContext) {
         this.handleContext = handleContext;
@@ -211,6 +221,30 @@ public final class HandleStubs {
         }
         deadCountAddress = support().deadCountAddress(r);
         registry = r;
+        nativeOwnerAddress = support().nativeOwnerAddress(r);
+        gilAcquired();
+    }
+
+    /**
+     * The current thread got the GIL: it may run C code that changes counts. Called in Java code
+     * (the owner word must not change during a collection), after each acquisition.
+     */
+    public void gilAcquired() {
+        long a = nativeOwnerAddress;
+        if (a != 0) {
+            UNSAFE.putLong(a, CurrentIsolate.getCurrentThread().rawValue());
+            if (CApiGCStats.enabled) {
+                gilAcquisitions++;
+            }
+        }
+    }
+
+    /** The current thread is about to release the GIL (if it holds it). */
+    public void gilReleasing() {
+        long a = nativeOwnerAddress;
+        if (a != 0 && UNSAFE.getLong(a) == CurrentIsolate.getCurrentThread().rawValue()) {
+            UNSAFE.putLong(a, 0);
+        }
     }
 
     /**
@@ -430,6 +464,7 @@ public final class HandleStubs {
     @TruffleBoundary
     public void dispose() {
         if (registry != 0) {
+            nativeOwnerAddress = 0;
             support().destroyRegistry(registry);
             registry = 0;
             deadCountAddress = 0;
@@ -440,7 +475,7 @@ public final class HandleStubs {
     /** The counters (only with CApiGCStats enabled), as printed by CApiGCStats. */
     String statistics() {
         return "slabs=" + slabs + " cells=" + cellsAllocated + '/' + cellsFreed + '/' + (cellsAllocated - cellsFreed) + " drained=" + drained + " kept=" + drainedKept + " releasedByC=" +
-                        releasedByNative + " slowIncRef=" + slowIncRefs;
+                        releasedByNative + " slowIncRef=" + slowIncRefs + " gilAcquired=" + gilAcquisitions;
     }
 
 }

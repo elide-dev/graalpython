@@ -2210,6 +2210,7 @@ public final class PythonContext extends Python3Core {
     public void ensureGilAfterFailure() {
         if (!ownsGil()) {
             globalInterpreterLock.lock();
+            handleContext.handleStubs.gilAcquired();
             // Another thread may have run Python code while we waited
             com.oracle.graal.python.builtins.objects.cext.capi.CApiEpoch.javaRan(this);
         }
@@ -2249,6 +2250,7 @@ public final class PythonContext extends Python3Core {
             // Using tryLock with empty timeout to ensure fairness
             boolean acquired = globalInterpreterLock.tryLock(0, TimeUnit.SECONDS);
             if (acquired) {
+                handleContext.handleStubs.gilAcquired();
                 // Another thread may have run Python code since we held the GIL
                 com.oracle.graal.python.builtins.objects.cext.capi.CApiEpoch.javaRan(this);
             }
@@ -2268,6 +2270,7 @@ public final class PythonContext extends Python3Core {
     void acquireGil() throws InterruptedException {
         assert !ownsGil() : dumpStackOnAssertionHelper("trying to acquire the GIL more than once");
         globalInterpreterLock.lockInterruptibly();
+        handleContext.handleStubs.gilAcquired();
         // Another thread may have run Python code while we waited
         com.oracle.graal.python.builtins.objects.cext.capi.CApiEpoch.javaRan(this);
     }
@@ -2294,6 +2297,7 @@ public final class PythonContext extends Python3Core {
         // reach this method
         assert globalInterpreterLock.getHoldCount() == 1 || (env.getContext().isCancelling() && globalInterpreterLock.getHoldCount() == 0) : dumpStackOnAssertionHelper(
                         "trying to release the GIL with invalid hold count " + globalInterpreterLock.getHoldCount());
+        handleContext.handleStubs.gilReleasing();
         try {
             globalInterpreterLock.unlock();
         } catch (IllegalMonitorStateException ex) {
