@@ -444,6 +444,16 @@ MODULE = compile_module_from_string(
         Py_DECREF(s);
         return r;
     }
+    /* An ASCII string of n characters, made in C. */
+    static PyObject* big(PyObject *self, PyObject *arg) {
+        Py_ssize_t n = PyLong_AsSsize_t(arg);
+        PyObject *s = PyUnicode_New(n, 127);
+        if (s != NULL) {
+            memset(PyUnicode_DATA(s), 'a', n);
+        }
+        return s;
+    }
+
     static PyObject* wait_is_started(PyObject *self, PyObject *unused) {
         return PyBool_FromLong(atomic_load(&wait_started));
     }
@@ -472,6 +482,7 @@ MODULE = compile_module_from_string(
         {"resize_shared", resize_shared, METH_O, NULL},
         {"intern_new", intern_new, METH_O, NULL},
         {"read_without_gil", read_without_gil, METH_O, NULL},
+        {"big", big, METH_O, NULL},
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
         {NULL, NULL, 0, NULL}
@@ -629,6 +640,25 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(a, "native interned name")
         self.assertEqual(a, b)
         self.assertIs(sys.intern(a), sys.intern(b))
+
+    def test_memory_of_dead_strings_is_reclaimed_under_native_memory_pressure(self):
+        # 100 strings of 1 MiB made in C, each seen by Python and dropped, with at most 32 MiB of native
+        # memory: the collections forced by the native memory limit must free the dead ones.
+        import os
+        import subprocess
+        script = (
+            "import sys; sys.path.insert(0, %r); import test_native_strings as m\n"
+            "for i in range(100):\n"
+            "    s = m.big(1 << 20)\n"
+            "    assert len(s) == 1 << 20 and s[-1] == 'a'\n"
+            "    del s\n"
+            "print('done')\n" % os.path.dirname(MODULE.__file__))
+        args = [sys.executable]
+        if GRAALPYTHON:
+            args += ["--experimental-options", "--python.InitialNativeMemory=16777216", "--python.MaxNativeMemory=33554432"]
+        r = subprocess.run(args + ["-c", script], capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("done", r.stdout)
 
     def test_thread_reads_characters_without_gil_during_collections(self):
         result = []
