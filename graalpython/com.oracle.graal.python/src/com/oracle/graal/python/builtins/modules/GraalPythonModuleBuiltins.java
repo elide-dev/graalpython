@@ -1343,7 +1343,9 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             if (stub <= Integer.MAX_VALUE) {
                 return doGeneric((int) stub);
             }
-            return PythonContext.get(null).handleContext.handleStubs.isRoot(stub);
+            HandleStubs handleStubs = PythonContext.get(null).handleContext.handleStubs;
+            // only an address that get_handle_table_id gave in this context; nothing to read otherwise
+            return handleStubs.isActive() && handleStubs.isRoot(stub);
         }
     }
 

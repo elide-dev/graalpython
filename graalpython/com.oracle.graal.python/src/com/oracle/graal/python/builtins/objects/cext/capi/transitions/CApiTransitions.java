@@ -1766,13 +1766,16 @@ public abstract class CApiTransitions {
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
             }
             long taggedPointer = HandlePointerConverter.stubToPointer(stubPointer);
-            writeObjectNode.write(stubPointer, CFields.PyObject__ob_type, type);
             if (gc) {
+                // before the type store, which may throw: freeing a GC cell undoes this
                 long gcState = pythonContext.getCApiContext().getGCState();
                 assert gcState != 0L;
                 long generations = CStructAccess.getFieldPtr(gcState, CFields.GCState__generations);
                 int count = CStructAccess.readIntField(generations, CFields.GCGeneration__count);
                 CStructAccess.writeIntField(generations, CFields.GCGeneration__count, count + 1);
+            }
+            writeObjectNode.write(stubPointer, CFields.PyObject__ob_type, type);
+            if (gc) {
                 if (strong) {
                     gcTrackNode.executeGc(inliningTarget, taggedPointer - HandleStubs.GC_HEAD_SIZE);
                 }
@@ -2683,6 +2686,9 @@ public abstract class CApiTransitions {
                     pythonObject = (PythonObject) reference;
                 } else if (reference instanceof PythonObjectReference pythonObjectReference) {
                     pythonObject = pythonObjectReference.get();
+                } else if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(pointer))) {
+                    // a handle stub whose object died (see the class comment)
+                    return null;
                 } else {
                     assert reference == null;
                     /*
