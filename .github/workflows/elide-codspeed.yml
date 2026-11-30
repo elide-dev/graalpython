@@ -603,6 +603,8 @@ jobs:
             n=${dir##*-}
             if [ -d "$dir" ] && [ "$n" -gt "$attempt" ]; then new=$dir attempt=$n; fi
           done
+          # A single matching artifact is unpacked without a folder of its own.
+          [ -n "$new" ] || new=$REPORT/new
           if [ ! -f "$new/walltime-summary.json" ]; then
             echo "::warning::no walltime-summary.json in this run: no report"
             exit 0
