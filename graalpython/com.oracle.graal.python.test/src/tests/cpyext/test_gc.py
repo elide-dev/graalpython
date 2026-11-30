@@ -645,23 +645,22 @@ class TestGCRefCycles(unittest.TestCase):
         assert_is_alive(ID_OBJ14)
         assert_is_strong(htid_l2)
         assert_is_strong(htid_l3)
-        if is_handle_stub(htid_l1):
-            # 'l' and 'd0' belong to the cycles of obj2/obj3 and obj6/obj7, which are collected (see
-            # above): their ids no longer denote a live object, so nothing is asserted about them.
+        # 'l', 'l1' and 'd0' stay strong (obj2 => obj3 =ht=> l, and likewise obj4/obj5 and
+        # obj6/obj7): the second native object is also held by the first, so the C collector treats
+        # it as a root (C could take the first and reach the list through the second without making
+        # the list strong again), and the cycles of obj2/obj3 and obj6/obj7 are not collected.
+        assert_is_strong(htid_l)
+        assert_is_strong(htid_l1)
+        assert_is_strong(htid_d0)
+        if is_handle_stub(htid_l4):
             # 'l4' is weak (J => obj14 =ht-> l4): only obj14 counts a reference to it, and obj14 is
             # referenced from Java only, so the replicated reference keeps l4 alive, and C's first
-            # reference to obj14 makes l4 strong again (checked below). 'l1' stays strong
-            # (obj4 => obj5 =ht=> l1): obj5 is also held by obj4, so C could take obj4 and reach l1
-            # through obj5 without making l1 strong again.
-            assert_is_strong(htid_l1)
+            # reference to obj14 makes l4 strong again (checked below).
             assert_is_weak(htid_l4)
         else:
-            # stubs of the handle table: the C collector does not make these weak (a C increment
-            # above MANAGED_REFCNT + 1 would not make them strong again)
-            assert_is_strong(htid_l)
-            assert_is_strong(htid_l1)
+            # stubs of the handle table: the C collector does not make it weak (a C increment
+            # above MANAGED_REFCNT + 1 would not make it strong again)
             assert_is_strong(htid_l4)
-            assert_is_strong(htid_d0)
         assert_is_freed(ID_OBJ15)
 
         rescued_obj4 = l1[0]
