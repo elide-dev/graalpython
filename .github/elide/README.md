@@ -114,7 +114,7 @@ The base is the run of `develop` of the pull request's merge base (for a commit 
 parent), else the latest successful run of `develop`. The CPython figures come from the latest
 successful run of `bench/cpython` (see "CPython baseline"). Both are read from their artifact
 `codspeed-walltime-<attempt>`, which is kept for 14 days: when one has expired, its columns are left
-out and the report says so. Informational rows are those of the run reported. The job runs on the pool,
+out and the report says so. Informational rows are those of the run reported. The job runs on a GitHub-hosted runner,
 needs `actions: read` and `pull-requests: write`, and never fails the run (`continue-on-error`), so
 that the run can still be a base. Runs on CPython get no report.
 

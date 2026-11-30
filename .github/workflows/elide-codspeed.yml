@@ -561,8 +561,9 @@ jobs:
 
   # The report of .github/elide/codspeed-report: this run per suite and per row against a run of develop
   # (the one of the merge base, else the latest) and against the latest run of bench/cpython, on the
-  # run's summary page and, on a pull request, in one comment that every run updates. On the pool, so
-  # that it can be re-run alone. It never fails the run: a failed run would no longer be found as a base.
+  # run's summary page and, on a pull request, in one comment that every run updates. On a GitHub-hosted
+  # runner, which has the gh tool the pool lacks, and so that it can be re-run alone. It never fails the
+  # run: a failed run would no longer be found as a base.
   # Runs on CPython are not reported.
   report:
     name: report
@@ -570,7 +571,7 @@ jobs:
     if: >-
       !cancelled() && needs.config.outputs.interpreter == 'graalpy' &&
       (needs.walltime.result == 'success' || needs.walltime.result == 'failure')
-    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true
     permissions:
