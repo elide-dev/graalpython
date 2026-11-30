@@ -647,6 +647,13 @@ public abstract class StringNodes {
         static PString doPString(PString string) {
             if (isBuiltinPString(string)) {
                 string.intern();
+                if (string.isNative()) {
+                    long stub = HandlePointerConverter.pointerToStub(string.getNativePointer());
+                    if (com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readLong(stub + CFields.GraalPyObject__handle_table_index.offset()) < 0) {
+                        // a native string: C reads its interned state without asking Java
+                        GraalPyUnicodeObjectUtil.setInterned(stub, GraalPyUnicodeObjectUtil.GRAALPY_UNICODE_INTERN_STATE_INTERNED);
+                    }
+                }
                 return string;
             }
             return null;
