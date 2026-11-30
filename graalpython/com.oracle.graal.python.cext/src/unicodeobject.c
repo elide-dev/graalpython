@@ -3535,6 +3535,20 @@ _Py_normalize_encoding(const char *encoding,
 }
 #endif // GraalPy change
 
+// GraalPy change: the codecs that C does not handle, in Java
+static PyObject *
+graalpy_decode_in_java(const char *s, Py_ssize_t size, const char *encoding, const char *errors)
+{
+    PyObject *mv = PyMemoryView_FromMemory((void*) s, size, PyBUF_READ);
+    if (!mv) {
+        return NULL;
+    }
+    // GraalPy change: the upcall borrows 'mv' (NativeToPythonNode); release the temporary (it leaked before)
+    PyObject *result = GraalPyPrivate_Unicode_Decode(mv, encoding, errors != NULL ? errors : "strict");
+    Py_DECREF(mv);
+    return result;
+}
+
 PyObject *
 PyUnicode_Decode(const char *s,
                  Py_ssize_t size,
@@ -3562,14 +3576,7 @@ PyUnicode_Decode(const char *s,
         }
         break;
     }
-    PyObject *mv = PyMemoryView_FromMemory((void*) s, size, PyBUF_READ);
-    if (!mv) {
-        return NULL;
-    }
-    // GraalPy change: the upcall borrows 'mv' (NativeToPythonNode); release the temporary (it leaked before)
-    PyObject *result = GraalPyPrivate_Unicode_Decode(mv, encoding, errors != NULL ? errors : "strict");
-    Py_DECREF(mv);
-    return result;
+    return graalpy_decode_in_java(s, size, encoding, errors);
 }
 
 #if 0 // GraalPy change
@@ -6949,7 +6956,7 @@ PyUnicode_DecodeASCII(const char *s,
     if (handled) {
         return r;
     }
-	return PyUnicode_Decode(s, size, "ascii", errors);
+	return graalpy_decode_in_java(s, size, "ascii", errors);
 }
 
 #if 0 // GraalPy change
@@ -14799,6 +14806,12 @@ _PyUnicode_InternStatic(PyInterpreterState *interp, PyObject **p)
     }
 
     PyObject *t = GraalPyPrivate_Unicode_LookupAndIntern(s);
+    if (t == NULL) {
+        /* not interned (a subclass, or out of memory): the caller keeps its reference, as in
+           CPython when the interned dict cannot be updated */
+        PyErr_Clear();
+        return;
+    }
 #if 0 // GraalPy change
     // This should only be called as part of runtime initialization
     assert(!Py_IsInitialized());
@@ -16181,6 +16194,11 @@ graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u)
         PyErr_NoMemory();
         return -1;
     }
+    if (u->utf8 != NULL) {
+        /* the allocation ran Python code that computed it meanwhile */
+        PyObject_Free(u8);
+        return 0;
+    }
     char *w = u8;
     for (Py_ssize_t i = 0; i < n; i++) {
         Py_UCS4 ch = PyUnicode_READ(kind, data, i);
@@ -16356,8 +16374,9 @@ GraalPyPrivate_IsNativeStr(PyObject *op)
 static int
 graalpy_nstr_modifiable(GraalPyUnicodeObject *u)
 {
+    /* a separate UTF-8 form, once computed, is held by C callers and would not follow an edit */
     return *graalpy_nstr_handle_word(u) == GRAALPY_NSTR_UNBOUND && ((PyObject *) u)->ob_refcnt == 1 && u->hash == -1 &&
-                    GraalPyUnicodeObject_GetInterned(u) != GRAALPY_UNICODE_INTERN_STATE_INTERNED;
+                    GraalPyUnicodeObject_GetInterned(u) != GRAALPY_UNICODE_INTERN_STATE_INTERNED && u->utf8 == NULL;
 }
 
 int
