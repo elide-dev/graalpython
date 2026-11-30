@@ -648,12 +648,12 @@ class TestGCRefCycles(unittest.TestCase):
         if is_handle_stub(htid_l1):
             # 'l' and 'd0' belong to the cycles of obj2/obj3 and obj6/obj7, which are collected (see
             # above): their ids no longer denote a live object, so nothing is asserted about them.
-            # 'l1' and 'l4' are weak (obj4 => obj5 =ht-> l1, see the comment where l1 is created;
-            # J => obj14 =ht-> l4): only a native object counts a reference to each, and that
-            # object is referenced from Java only, so the replicated references keep them alive.
-            # The checks after 'del l1' and after obj14 gets a native owner below verify that they
-            # stay reachable and that l4 becomes strong again.
-            assert_is_weak(htid_l1)
+            # 'l4' is weak (J => obj14 =ht-> l4): only obj14 counts a reference to it, and obj14 is
+            # referenced from Java only, so the replicated reference keeps l4 alive, and C's first
+            # reference to obj14 makes l4 strong again (checked below). 'l1' stays strong
+            # (obj4 => obj5 =ht=> l1): obj5 is also held by obj4, so C could take obj4 and reach l1
+            # through obj5 without making l1 strong again.
+            assert_is_strong(htid_l1)
             assert_is_weak(htid_l4)
         else:
             # stubs of the handle table: the C collector does not make these weak (a C increment

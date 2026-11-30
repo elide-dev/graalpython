@@ -1010,7 +1010,20 @@ move_weak_reachable(PyGC_Head *young, PyGC_Head *weak_candidates)
     while (gc != young) {
         PyGC_Head *next = GC_NEXT(gc);
         Py_ssize_t gc_refcnt = gc_get_refs(gc);
-        if (gc_refcnt > 0 && (gc_refcnt > MANAGED_REFCNT || !is_referenced_from_managed(gc))) {
+        /* GraalPy change: a native object is a root here unless its whole count is its Java
+         * wrapper's (MANAGED_REFCNT, and a wrapper exists): then neither C nor another native object
+         * holds it, and C's first reference to it goes through the ownership transfer in _Py_IncRef,
+         * which makes its managed referents strong again. Any other native object may be reached by
+         * C without such a transfer, also through other native objects (Java -> n1 -> n2 ->
+         * managed: C takes n1, then n2's referent must not be weak), so what it reaches stays
+         * strong. For a managed object, as before: a count from outside this generation. */
+        int is_root;
+        if (is_managed(gc)) {
+            is_root = gc_refcnt > MANAGED_REFCNT;
+        } else {
+            is_root = Py_REFCNT(FROM_GC(gc)) != MANAGED_REFCNT || !is_referenced_from_managed(gc);
+        }
+        if (is_root) {
             gc_clear_collecting(gc);
             gc_list_append(gc, &reachable);
         } else {
