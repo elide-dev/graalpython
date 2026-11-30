@@ -342,12 +342,7 @@ public final class CApiGCStats {
         }
         sb.append(" notify=").append(notifyUpcalls);
         sb.append(" handles=").append(handleStubsStrong).append('/').append(handleStubsWeak);
-        long[] h = handleContext.handleStubs.statistics();
-        // registry: registered, old, bound, died, roots visited, scanned, collections with scan, last scanned
-        sb.append(" | handle totals: registered=").append(h[0]).append(" old=").append(h[1]).append(" bound=").append(h[2]).append(" died=").append(h[3]);
-        sb.append(" rootsVisited=").append(h[4]).append(" scanned=").append(h[5]).append(" scans=").append(h[6]).append(" lastScan=").append(h[7]);
-        sb.append(" slabs=").append(h[9]).append(" cells=").append(h[10]).append('/').append(h[11]).append('/').append(h[12]);
-        sb.append(" drained=").append(h[13]).append(" kept=").append(h[14]).append(" releasedByC=").append(h[15]).append(" slowIncRef=").append(h[16]);
+        sb.append(" | handle totals: ").append(handleContext.handleStubs.statistics());
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         System.err.println(sb);

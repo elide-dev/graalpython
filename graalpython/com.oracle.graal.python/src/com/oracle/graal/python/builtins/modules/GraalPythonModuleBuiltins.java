@@ -306,6 +306,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("is_strong_handle_table_ref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("has_id_reference"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("java_gc_counts"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("handle_stubs_collect"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1346,25 +1347,57 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    /** (incremental, complete) collections of the Java heap so far, for tests that force them. */
+    /**
+     * (incremental, complete) collections of the Java heap so far, for tests that force them; None
+     * unless the collector is the native image's serial collector or HotSpot's G1.
+     */
     @Builtin(name = "java_gc_counts", minNumOfPositionalArgs = 0)
     @GenerateNodeFactory
     abstract static class JavaGCCounts extends PythonBuiltinNode {
         @Specialization
         @TruffleBoundary
         static Object counts() {
-            long young = 0;
-            long full = 0;
+            long young = -1;
+            long full = -1;
             for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
-                String name = bean.getName();
-                long c = bean.getCollectionCount();
-                if (name.contains("omplete") || name.contains("ld") || name.contains("ull")) {
-                    full += c;
-                } else {
-                    young += c;
+                switch (bean.getName()) {
+                    case "young generation scavenger", "G1 Young Generation" -> young = bean.getCollectionCount();
+                    case "complete scavenger", "G1 Old Generation" -> full = bean.getCollectionCount();
+                    default -> {
+                    }
                 }
             }
+            if (young < 0 || full < 0) {
+                return PNone.NONE;
+            }
             return PFactory.createTuple(PythonLanguage.get(null), new Object[]{young, full});
+        }
+    }
+
+    /**
+     * Test support for handle stubs: a complete collection of the Java heap with the GIL held, so
+     * that no reference queue is processed before it returns; then, if {@code drain} is true, the
+     * stubs of objects that died are drained. Returns the tagged pointers of the stubs that the
+     * drain kept for C's last reference (empty if {@code drain} is false), or None without handle
+     * stubs.
+     */
+    @Builtin(name = "handle_stubs_collect", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class HandleStubsCollect extends PythonUnaryBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static Object collect(boolean drain) {
+            PythonContext context = PythonContext.get(null);
+            HandleStubs handleStubs = context.handleContext.handleStubs;
+            if (!handleStubs.isActive()) {
+                return PNone.NONE;
+            }
+            System.gc();
+            java.util.ArrayList<Object> kept = new java.util.ArrayList<>();
+            if (drain) {
+                handleStubs.drain(context, kept::add);
+            }
+            return PFactory.createList(PythonLanguage.get(null), kept.toArray());
         }
     }
 

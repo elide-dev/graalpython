@@ -42,6 +42,8 @@ package com.oracle.graal.python.builtins.objects.cext.capi.transitions;
 
 import static com.oracle.graal.python.builtins.objects.object.PythonObject.MANAGED_REFCNT;
 
+import java.util.function.LongConsumer;
+
 import org.graalvm.nativeimage.HandleStubSupport;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.ImageSingletons;
@@ -125,7 +127,7 @@ public final class HandleStubs {
     private boolean disabled;
     private long freeList;
 
-    /* Counters (CApiGCStats prints them). */
+    /* Counters, only with CApiGCStats enabled (it prints them). */
     long slabs;
     long cellsAllocated;
     long cellsFreed;
@@ -133,7 +135,6 @@ public final class HandleStubs {
     long drainedKept;
     long releasedByNative;
     long slowIncRefs;
-    long bindFailures;
 
     HandleStubs(HandleContext handleContext) {
         this.handleContext = handleContext;
@@ -161,6 +162,10 @@ public final class HandleStubs {
         return UNSAFE.getLong(stub + HANDLE_OFFSET) == DEAD;
     }
 
+    static void writeCount(long stub, long count) {
+        UNSAFE.putLong(stub + COUNT_OFFSET, count);
+    }
+
     public static long readFlags(long stub) {
         return UNSAFE.getLong(stub + FLAGS_OFFSET) & HandleStubSupport.EMBEDDER_FLAGS;
     }
@@ -175,22 +180,25 @@ public final class HandleStubs {
         return support().get(r, stub);
     }
 
-    /** Lazily creates the registry; false if handle stubs cannot be used in this context. */
-    boolean isActive() {
-        if (registry != 0) {
-            return true;
-        }
-        if (disabled) {
-            return false;
-        }
-        return activate();
+    /** True if this context gives managed objects handle stubs (see {@link #activate}). */
+    public boolean isActive() {
+        return registry != 0;
     }
 
+    /**
+     * Creates the registry, at C API initialization with the GIL held, before any stub is
+     * allocated. Handle stubs stay off if the collector does not support them (the JVM) or the
+     * registry cannot be created.
+     */
     @TruffleBoundary
-    private boolean activate() {
+    public void activate(PythonContext context) {
+        assert context.ownsGil();
+        if (registry != 0 || disabled) {
+            return;
+        }
         if (!isSupported()) {
             disabled = true;
-            return false;
+            return;
         }
         assert CStructs.PyGC_Head.size() == GC_HEAD_SIZE;
         assert CFields.GraalPyObject__handle_table_index.offset() == HANDLE_OFFSET;
@@ -199,11 +207,10 @@ public final class HandleStubs {
         long r = support().createRegistry(COUNT_OFFSET, HANDLE_OFFSET, FLAGS_OFFSET, FLAG_WEAK, MANAGED_REFCNT);
         if (r == 0) {
             disabled = true;
-            return false;
+            return;
         }
-        registry = r;
         deadCountAddress = support().deadCountAddress(r);
-        return true;
+        registry = r;
     }
 
     /**
@@ -224,10 +231,11 @@ public final class HandleStubs {
         UNSAFE.putLong(stub + FLAGS_OFFSET, (gc ? FLAG_GC : 0) | (untracked ? FLAG_UNTRACKED : 0));
         if (!support().bind(registry, stub, object)) {
             pushFree(cell);
-            bindFailures++;
             return 0;
         }
-        cellsAllocated++;
+        if (CApiGCStats.enabled) {
+            cellsAllocated++;
+        }
         return stub;
     }
 
@@ -236,7 +244,9 @@ public final class HandleStubs {
         /* 64 bytes more so that every cell can start on a 64-byte boundary (one cache line). */
         long slab = NativeMemory.malloc(CELL_SIZE * CELLS_PER_SLAB + CELL_SIZE);
         long first = (slab + CELL_SIZE - 1) & ~(CELL_SIZE - 1);
-        slabs++;
+        if (CApiGCStats.enabled) {
+            slabs++;
+        }
         long head = 0;
         for (long i = CELLS_PER_SLAB - 1; i >= 0; i--) {
             long c = first + i * CELL_SIZE;
@@ -270,7 +280,9 @@ public final class HandleStubs {
         UNSAFE.putLong(stub + HANDLE_OFFSET, DEAD);
         UNSAFE.putLong(stub + FLAGS_OFFSET, 0);
         pushFree(stub - GC_HEAD_SIZE);
-        cellsFreed++;
+        if (CApiGCStats.enabled) {
+            cellsFreed++;
+        }
     }
 
     /** Unlinks a GC stub from whatever C collector list it is in. */
@@ -296,8 +308,16 @@ public final class HandleStubs {
      * Processes the stubs whose objects died. Not while the C cycle collector runs (its lists are
      * being walked) and not after the C API was finalized. Runs no extension code.
      */
-    @TruffleBoundary
     void drain(PythonContext context) {
+        drain(context, null);
+    }
+
+    /**
+     * {@link #drain}; {@code onKept}, if not null, gets the tagged pointer of every stub kept for C's
+     * last {@code Py_DECREF} (for tests).
+     */
+    @TruffleBoundary
+    public void drain(PythonContext context, LongConsumer onKept) {
         CApiTransitions.PollingState state = handleContext.referenceQueuePollingState;
         if (registry == 0 || (state != CApiTransitions.PollingState.RQ_READY && state != CApiTransitions.PollingState.RQ_POLLING)) {
             return;
@@ -312,7 +332,9 @@ public final class HandleStubs {
             UNSAFE.putLong(stub + FLAGS_OFFSET, flags);
             untrack(stub, flags);
             long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT;
-            drained++;
+            if (CApiGCStats.enabled) {
+                drained++;
+            }
             if (rc <= 0) {
                 freeCell(context, stub, flags);
             } else {
@@ -321,7 +343,12 @@ public final class HandleStubs {
                  * C's last Py_DECREF returns the cell (release).
                  */
                 UNSAFE.putLong(stub + COUNT_OFFSET, rc);
-                drainedKept++;
+                if (CApiGCStats.enabled) {
+                    drainedKept++;
+                }
+                if (onKept != null) {
+                    onKept.accept(CApiTransitions.HandlePointerConverter.stubToPointer(stub));
+                }
             }
             stub = next;
         }
@@ -333,17 +360,20 @@ public final class HandleStubs {
     /**
      * {@code _Py_Dealloc} of a handle stub: C dropped the last reference. Frees the cell if the
      * object died (and the stub was drained); for a live object this is an over-decrement by C,
-     * which is ignored since the collector still owns the object.
+     * which is ignored since the collector still owns the object. After {@link #dispose} the cell
+     * stays allocated (the C collector's state may be gone).
      */
     @TruffleBoundary
     public void release(PythonContext context, long stub) {
-        if (!isDead(stub) || UNSAFE.getLong(stub + COUNT_OFFSET) != 0) {
+        if (registry == 0 || !isDead(stub) || UNSAFE.getLong(stub + COUNT_OFFSET) != 0) {
             return;
         }
         long flags = readFlags(stub);
         /* drained already, so not tracked any more */
         assert (flags & FLAG_GC) == 0 || UNSAFE.getLong(stub - GC_HEAD_SIZE) == 0;
-        releasedByNative++;
+        if (CApiGCStats.enabled) {
+            releasedByNative++;
+        }
         freeCell(context, stub, flags);
     }
 
@@ -371,7 +401,9 @@ public final class HandleStubs {
     /** {@link #makeStrong} on behalf of C's {@code Py_INCREF} (counted). */
     @TruffleBoundary
     public void makeStrongFromNative(PythonContext context, long stub) {
-        slowIncRefs++;
+        if (CApiGCStats.enabled) {
+            slowIncRefs++;
+        }
         makeStrong(context, stub);
     }
 
@@ -405,21 +437,10 @@ public final class HandleStubs {
         disabled = true;
     }
 
-    /** [registry counters..., slabs, cells allocated, cells freed, cells in use, drained, kept, released by C, slow increfs]. */
-    long[] statistics() {
-        long[] svm = registry != 0 ? support().statistics(registry) : new long[9];
-        long[] r = new long[svm.length + 8];
-        System.arraycopy(svm, 0, r, 0, svm.length);
-        int k = svm.length;
-        r[k] = slabs;
-        r[k + 1] = cellsAllocated;
-        r[k + 2] = cellsFreed;
-        r[k + 3] = cellsAllocated - cellsFreed;
-        r[k + 4] = drained;
-        r[k + 5] = drainedKept;
-        r[k + 6] = releasedByNative;
-        r[k + 7] = slowIncRefs;
-        return r;
+    /** The counters (only with CApiGCStats enabled), as printed by CApiGCStats. */
+    String statistics() {
+        return "slabs=" + slabs + " cells=" + cellsAllocated + '/' + cellsFreed + '/' + (cellsAllocated - cellsFreed) + " drained=" + drained + " kept=" + drainedKept + " releasedByC=" +
+                        releasedByNative + " slowIncRef=" + slowIncRefs;
     }
 
 }

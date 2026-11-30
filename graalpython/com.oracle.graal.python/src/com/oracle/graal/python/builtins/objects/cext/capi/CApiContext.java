@@ -1144,6 +1144,8 @@ public final class CApiContext {
              * require the GC state.
              */
             long gcState = cApiContext.createGCState();
+            // before the first stub is allocated, with the GIL held
+            context.handleContext.handleStubs.activate(context);
             PythonThreadState currentThreadState = context.getThreadState(context.getLanguage());
             long nativeThreadState = PThreadState.getOrCreateNativeThreadState(currentThreadState);
             long attachNativeThread = cApiContext.registerClosure("attachNativeThread", ATTACH_NATIVE_THREAD_SIGNATURE,

@@ -88,6 +88,24 @@ def _collect_both(rounds=2):
         _full_collection()
 
 
+def _handle_stub_id(o):
+    """The id of o's stub for is_strong_handle_table_ref, and whether it is a handle stub (GraalPy)."""
+    MODULE.address(o)
+    hid = __graalpython__.get_handle_table_id(o)
+    # a handle stub's id is its address, above every index of the handle table
+    return hid, hid > 0x7fffffff
+
+
+def _uses_handle_stubs():
+    """GraalPy gives managed objects handle stubs (native image), not stubs of the handle table."""
+    return GRAALPYTHON and hasattr(__graalpython__, "get_handle_table_id") and _handle_stub_id(Item("probe"))[1]
+
+
+def _skip_unless_cycles_collected(test):
+    if GRAALPYTHON and not _uses_handle_stubs():
+        test.skipTest("with stubs of the handle table the C collector keeps an instance -> C object -> instance cycle alive")
+
+
 MODULE = compile_module_from_string(
     r"""
     #define PY_SSIZE_T_CLEAN
@@ -208,6 +226,47 @@ MODULE = compile_module_from_string(
     static PyObject* holder_stats(PyObject *self, PyObject *unused) {
         return Py_BuildValue("ll", holder_cleared, holder_bad);
     }
+    /* no tuple: creating one could process the reference queue */
+    static PyObject* holder_cleared_count(PyObject *self, PyObject *unused) {
+        return PyLong_FromLong(holder_cleared);
+    }
+
+    /* A pointer kept without a counted reference; the functions below read its stub without
+       resolving the object and take no arguments (converting one could allocate a stub, which
+       processes the reference queue and drains dead stubs first). */
+    static PyObject *watched = NULL;
+    static PyObject* watch(PyObject *self, PyObject *o) {
+        watched = o;
+        Py_RETURN_NONE;
+    }
+    static PyObject* is_watched(PyObject *self, PyObject *o) {
+        return PyBool_FromLong(o == watched);
+    }
+    static PyObject* watched_refcnt(PyObject *self, PyObject *unused) {
+        return PyLong_FromSsize_t(Py_REFCNT(watched));
+    }
+    static PyObject* watched_type(PyObject *self, PyObject *unused) {
+        PyTypeObject *t = Py_TYPE(watched);
+        if (t == NULL) {
+            Py_RETURN_NONE;
+        }
+        return Py_NewRef((PyObject *) t);
+    }
+    /* how often PyUnstable_GC_VisitObjects hands the watched pointer to its callback */
+    static int count_visits(PyObject *op, void *arg) {
+        if (op == watched) {
+            (*(long *) arg)++;
+        }
+        return 1;
+    }
+    static PyObject* watched_visits(PyObject *self, PyObject *unused) {
+        long n = 0;
+        PyUnstable_GC_VisitObjects(count_visits, &n);
+        return PyLong_FromLong(n);
+    }
+    static PyObject* touch(PyObject *self, PyObject *o) {
+        Py_RETURN_NONE;
+    }
 
     /* A thread that holds an owned reference while it runs C code without the GIL. */
     static atomic_int wait_started = 0;
@@ -260,6 +319,13 @@ MODULE = compile_module_from_string(
         {"held_address", held_address, METH_NOARGS, NULL},
         {"release", release, METH_NOARGS, NULL},
         {"holder_stats", holder_stats, METH_NOARGS, NULL},
+        {"holder_cleared_count", holder_cleared_count, METH_NOARGS, NULL},
+        {"watch", watch, METH_O, NULL},
+        {"is_watched", is_watched, METH_O, NULL},
+        {"watched_refcnt", watched_refcnt, METH_NOARGS, NULL},
+        {"watched_type", watched_type, METH_NOARGS, NULL},
+        {"watched_visits", watched_visits, METH_NOARGS, NULL},
+        {"touch", touch, METH_O, NULL},
         {"hold_without_gil", hold_without_gil, METH_O, NULL},
         {"wait_is_started", wait_is_started, METH_NOARGS, NULL},
         {"wait_finish", wait_finish, METH_NOARGS, NULL},
@@ -330,6 +396,7 @@ class TestHandleStubs(unittest.TestCase):
 
     def test_cycle_held_only_from_c_is_collected(self):
         # instance -> C object -> instance; the instance's only counted reference is in C
+        _skip_unless_cycles_collected(self)
         def make():
             a = Item("cycle")
             h = MODULE.Holder()
@@ -347,8 +414,9 @@ class TestHandleStubs(unittest.TestCase):
 
     def test_weak_object_owned_again_by_c(self):
         # The cycle collector decides that the instance's only counted reference comes from the C
-        # object (the instance becomes weak). Then C turns a borrowed pointer into an owned reference
-        # kept in a C static, and Python drops everything: the owned reference must keep it alive.
+        # object (with a handle stub, the instance becomes weak). Then C turns a borrowed pointer
+        # into an owned reference kept in a C static, and Python drops everything: the owned
+        # reference must keep it alive.
         a = Item("weak then owned")
         h = MODULE.Holder()
         a.h = h
@@ -356,13 +424,14 @@ class TestHandleStubs(unittest.TestCase):
         keep = [h]
         gc.collect()
         if GRAALPYTHON and hasattr(__graalpython__, "is_strong_handle_table_ref"):
-            hid = __graalpython__.get_handle_table_id(a)
-            self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
-            if hid <= 0x7fffffff:
-                # A stub of the handle table (the JVM): an increment above MANAGED_REFCNT + 1 is not
-                # notified, so the weak state stays. Only handle stubs (native image) repair it.
-                MODULE.release()
-                self.skipTest("the object has a stub of the handle table, which keeps a stale weak state")
+            hid, handle_stub = _handle_stub_id(a)
+            if handle_stub:
+                # C's next Py_INCREF makes it strong again
+                self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
+            else:
+                # A stub of the handle table must stay strong: C's increment above MANAGED_REFCNT + 1
+                # below is not notified, a weak one would be collected while C owns it.
+                self.assertTrue(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector made a stub of the handle table weak")
         r = weakref.ref(a)
         h.give_to_held()
         del a, h, keep
@@ -392,6 +461,7 @@ class TestHandleStubs(unittest.TestCase):
         # cleared; until then the instance's cell must not get another object, also while new
         # exposures reuse cells. (Whether the instance's Java object dies before or after the C
         # object is cleared depends on the order of the reference queue and the drain.)
+        _skip_unless_cycles_collected(self)
         cleared_before, bad_before = MODULE.holder_stats()
 
         def make():
@@ -412,6 +482,65 @@ class TestHandleStubs(unittest.TestCase):
         cleared, bad = MODULE.holder_stats()
         self.assertGreater(cleared - cleared_before, 0)
         self.assertEqual(bad - bad_before, 0, "a cell was reused while C still counted a reference to it")
+
+    def test_visit_objects_skips_dead_objects(self):
+        # A list that C owned once stays in the C collector's lists after C released it. When its
+        # Java object dies, PyUnstable_GC_VisitObjects must not hand the dead stub to its callback
+        # (the next drain unlinks it; none runs in between here).
+        if not (_uses_handle_stubs() and hasattr(__graalpython__, "handle_stubs_collect")):
+            self.skipTest("handle stubs only")
+
+        def make():
+            lst = [1, 2]
+            MODULE.hold(lst)
+            MODULE.release()
+            MODULE.watch(lst)
+            self.assertEqual(MODULE.watched_visits(), 1, "the list is not tracked")
+
+        make()
+        __graalpython__.handle_stubs_collect(False)
+        self.assertEqual(MODULE.watched_visits(), 0, "a dead object was visited")
+
+    def test_cell_kept_until_last_native_reference(self):
+        # The instance of an instance -> C object -> instance cycle dies while the C object, not yet
+        # deallocated, still counts a reference to it: the drain keeps the instance's cell until
+        # C's last Py_DECREF (the C object checks then that the cell still has the instance's
+        # type), which returns the cell to the pool.
+        if not (_uses_handle_stubs() and hasattr(__graalpython__, "handle_stubs_collect")):
+            self.skipTest("handle stubs only")
+
+        def make():
+            a = Item("kept")
+            h = MODULE.Holder()
+            a.h = h
+            h.set(a)
+            gc.collect()
+            hid, _ = _handle_stub_id(a)
+            self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
+            MODULE.watch(a)
+            return MODULE.address(a)
+
+        probe = Item("exposed")
+        MODULE.touch(probe)
+        cleared_before, bad_before = MODULE.holder_stats()
+        addr = make()
+        # the cycle dies; the C object's deallocation waits in the reference queue
+        kept = __graalpython__.handle_stubs_collect(True)
+        self.assertIn(addr, [k % (1 << 64) for k in kept], "the cell was not kept for C's reference")
+        # process the reference queue (passing an exposed object to C polls it): the C object is
+        # deallocated and drops the last reference
+        deadline = time.time() + 60
+        while MODULE.holder_cleared_count() == cleared_before:
+            self.assertLess(time.time(), deadline, "the C object was not deallocated")
+            MODULE.touch(probe)
+            time.sleep(0.01)
+        # nothing has allocated a stub since: the cell is still free (poisoned)
+        self.assertEqual(MODULE.watched_refcnt(), 0)
+        self.assertIsNone(MODULE.watched_type(), "the cell was not returned to the pool")
+        self.assertEqual(MODULE.holder_stats()[1] - bad_before, 0, "the cell changed while C still counted a reference to it")
+        # the cell is reused
+        items = [Item(i) for i in range(2000)]
+        self.assertTrue(any(MODULE.is_watched(i) for i in items), "the cell was not reused")
 
     def test_thread_in_c_without_gil_during_collections(self):
         lst = [Item("threaded")]

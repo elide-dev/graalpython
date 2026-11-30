@@ -1746,7 +1746,9 @@ public abstract class CApiTransitions {
 
     /**
      * Allocates a handle stub (see {@link HandleStubs}). The cell is bound to the object before
-     * anything else is acquired, so a failure leaves nothing behind. A GC type's stub is counted in
+     * anything else is acquired, so a failure leaves nothing behind. It is bound with no native
+     * reference counted and gets its initial count last: if a later step throws, nothing points to
+     * the cell and it goes back to the pool when the object dies. A GC type's stub is counted in
      * generation 0 like any GC stub; it is put into the C collector's lists now if C owns a
      * reference, otherwise when C first takes one ({@link HandleStubs#FLAG_UNTRACKED}).
      */
@@ -1758,7 +1760,7 @@ public abstract class CApiTransitions {
         boolean acquired = gil.acquire();
         try {
             handleStubs.drainIfPending(pythonContext);
-            long stubPointer = handleStubs.allocate(object, initialRefCount, gc, gc && !strong && pythonGC);
+            long stubPointer = handleStubs.allocate(object, MANAGED_REFCNT, gc, gc && !strong && pythonGC);
             if (stubPointer == 0) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
@@ -1774,6 +1776,10 @@ public abstract class CApiTransitions {
                 if (strong) {
                     gcTrackNode.executeGc(inliningTarget, taggedPointer - HandleStubs.GC_HEAD_SIZE);
                 }
+            }
+            if (initialRefCount != MANAGED_REFCNT) {
+                // from here on the collector treats the object as referenced from C
+                HandleStubs.writeCount(stubPointer, initialRefCount);
             }
             CApiGCStats.handleStubCreated(strong);
             return logResult(taggedPointer);
