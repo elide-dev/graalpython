@@ -6,6 +6,12 @@ name: CodSpeed benchmarks
 # fresh processes (memory), which CodSpeed shows as a time, 1 ms per MiB. The run's summary page has
 # the peak RSS of every benchmark.
 #
+# CodSpeed gets one value per row: the median of the second half of its iterations, the same in every
+# round, so that its comparison of the fastest round compares medians. The rows of INFORMATIONAL in
+# .github/elide/codspeed-bench, whose speed differs between builds or processes of the same source, are
+# measured and listed on the summary page but not reported to CodSpeed. The artifact
+# codspeed-walltime-<attempt> keeps every iteration's duration.
+#
 # Wall time needs a dedicated machine, so the measurement runs on the self-hosted benchmark runner
 # linux-amd64-bench. The repository variable
 # CODSPEED_WALLTIME_RUNNER selects another label; the standalone is built for linux-amd64, so it
@@ -20,6 +26,8 @@ name: CodSpeed benchmarks
 # .github/elide/codspeed-diagnose.txt and keeps every iteration's duration, the GC log and the peak
 # RSS as an artifact, for example
 #   gh workflow run elide-codspeed.yml --ref <branch> -f diagnose=true -f variants=gc-log,default
+# "bench" selects from every suite of the walltime job, informational rows included; the job fails
+# when it selects nothing or when no option set measured a row.
 #
 # The interpreter is GraalPy, unless DEFAULT_INTERPRETER below (or the input "interpreter" of a manual
 # run) says cpython: then the GraalPy build and the wheel build are skipped, the job cpython installs
@@ -516,7 +524,8 @@ jobs:
             --defer-failures
             ${{ env.ITERATION_LIMIT }}
 
-      # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page.
+      # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page, with
+      # the informational rows that are not reported to CodSpeed.
       - name: Peak RSS table
         if: ${{ !cancelled() }}
         run: |
@@ -550,7 +559,9 @@ jobs:
   # CodSpeed action and no token for it.
   diagnose:
     name: diagnose
-    if: ${{ inputs.diagnose }}
+    # build and wheels are needed, cpython (an ancestor through check) is skipped: without a status function
+    # the implicit success() would skip this job too.
+    if: ${{ !cancelled() && inputs.diagnose && needs.check.result == 'success' }}
     needs: [build, wheels, check]
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
     timeout-minutes: 100

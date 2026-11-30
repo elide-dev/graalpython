@@ -7,6 +7,10 @@
 # duration and the peak RSS of each benchmark process) and <set>/<benchmark>.log (the complete output
 # of the process, with the GC log for sets that have --vm.XX:+PrintGC). diagnose-summary.json has the
 # collections per iteration, diagnose.md the tables.
+#
+# --bench selects from the suites of --suite, by default every suite the walltime job measures, so the
+# informational rows of codspeed-bench (measured, not reported to CodSpeed) can be run here too. The
+# script fails when --bench selects nothing or when no option set measured a row.
 import argparse
 import json
 import math
@@ -27,6 +31,8 @@ GC = re.compile(r"\[([\d.]+)s\] GC\((\d+)\) Pause (Incremental|Full) GC \((.*?)\
 BARRIER = re.compile(r"exceeding native_memory_gc_barrier \((\d+)\)")
 ENLARGE = re.compile(r"enlarging native_memory_gc_barrier to (\d+)")
 SYSTEM_GC = "java.lang.System.gc()"
+# The suites of the walltime job of .github/workflows/elide-codspeed.yml.
+TIMED_SUITES = ["micro-native", "meso", "packages", "interp", "startup", "memory"]
 
 
 def read_variants(path):
@@ -50,6 +56,20 @@ def environment(options):
     if GC_LOG in options:
         env["GRAALPY_BENCH_REPORT_LIVE"] = "1"
     return env
+
+
+def selection(python, suites, bench):
+    """-> the rows codspeed-bench selects, from its --list; exits when it selects none."""
+    cmd = [sys.executable, DRIVER, "--python", python, "--suite", *suites, "--bench", bench, "--list"]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    rows = proc.stdout.splitlines() if proc.returncode == 0 else []
+    if not rows:
+        sys.exit("--bench %s selects no benchmark of the suites %s: %s" % (
+            bench, " ".join(suites), (proc.stderr.strip().splitlines() or [""])[-1]))
+    print("selected:", flush=True)
+    for row in rows:
+        print("  " + row, flush=True)
+    return rows
 
 
 def preflight(python, variants, names):
@@ -225,7 +245,8 @@ def markdown(results, names):
 def main():
     parser = argparse.ArgumentParser(description="Run benchmarks under several interpreter option sets.")
     parser.add_argument("--python", required=True, help="interpreter (a virtual environment's python)")
-    parser.add_argument("--suite", default="packages")
+    parser.add_argument("--suite", nargs="+", default=TIMED_SUITES,
+                        help="suites --bench selects from; default: those of the walltime job, %(default)s")
     parser.add_argument("--bench", required=True, help="regular expression matched against suite/name")
     parser.add_argument("--variants", default="all", help="comma-separated names from codspeed-diagnose.txt")
     parser.add_argument("--iterations", type=int, default=30)
@@ -243,6 +264,8 @@ def main():
     if unknown:
         parser.error("unknown option sets %s; known: %s" % (", ".join(unknown), ", ".join(variants)))
 
+    if not args.analyse_only:
+        selection(args.python, args.suite, args.bench)
     if args.preflight:
         failed = preflight(args.python, variants, names)
         return 1 if failed else 0
@@ -251,7 +274,10 @@ def main():
     if not args.analyse_only:
         for name in names:
             out = os.path.join(args.output, name)
-            cmd = [sys.executable, DRIVER, "--python", args.python, "--suite", args.suite, "--bench", args.bench,
+            # An earlier run into the same directory must not count as this run's measurement.
+            if os.path.exists(os.path.join(out, "walltime-summary.json")):
+                os.remove(os.path.join(out, "walltime-summary.json"))
+            cmd = [sys.executable, DRIVER, "--python", args.python, "--suite", *args.suite, "--bench", args.bench,
                    "--min-iterations", str(args.iterations), "--max-iterations", str(args.iterations),
                    "--timeout", str(args.timeout), "--label", name, "--output", out, "--log-dir", out,
                    "--defer-failures"]
@@ -272,6 +298,11 @@ def main():
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
             f.write(text)
+    # A set whose rows all failed still has its tables above; the job fails only when no set measured anything.
+    measured = [n for n in names if results[n].get("rows")]
+    if not measured:
+        print("no option set measured a benchmark", flush=True)
+        return 1
     return 0
 
 
