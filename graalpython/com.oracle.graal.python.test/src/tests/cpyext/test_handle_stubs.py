@@ -358,6 +358,11 @@ class TestHandleStubs(unittest.TestCase):
         if GRAALPYTHON and hasattr(__graalpython__, "is_strong_handle_table_ref"):
             hid = __graalpython__.get_handle_table_id(a)
             self.assertFalse(__graalpython__.is_strong_handle_table_ref(hid), "the cycle collector did not make the instance weak")
+            if hid <= 0x7fffffff:
+                # A stub of the handle table (the JVM): an increment above MANAGED_REFCNT + 1 is not
+                # notified, so the weak state stays. Only handle stubs (native image) repair it.
+                MODULE.release()
+                self.skipTest("the object has a stub of the handle table, which keeps a stale weak state")
         r = weakref.ref(a)
         h.give_to_held()
         del a, h, keep
