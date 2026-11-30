@@ -30,3 +30,8 @@ capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --exp
 lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true
 lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
 lists-getitem-old --experimental-options --python.ListGetItemMaterializes=true
+# Release of C-created stubs at the return of the outermost call into C (--python.CApiReleaseAtCallReturn,
+# off by default). release-at-return is timed like "default"; release-at-return-gc has the log of "capi-stats"
+# (its "callrel" fields count the deferred and released stubs).
+release-at-return    --experimental-options --python.CApiReleaseAtCallReturn=true
+release-at-return-gc --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.CApiReleaseAtCallReturn=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG

@@ -45,10 +45,14 @@ import java.lang.management.ManagementFactory;
 import java.util.BitSet;
 import java.util.List;
 
+import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CApiNativeStub;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonObjectReference;
+import com.oracle.graal.python.builtins.objects.floats.PFloat;
+import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
+import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -91,6 +95,21 @@ public final class CApiGCStats {
     static long listsToNative;
     static long listTraverseConversions;
     static long nativeDeallocs;
+    // CallRelease counting: transitions recorded during a call, at the top level, during module
+    // initialization, not recorded because the list was full; at the outermost return: references
+    // still weak by type (str, int, float, bytes, other without GC, with GC), strong again, dead;
+    // later crossings to C of such objects (without GC / with GC) and incref notifications for them
+    // without a crossing (a pointer C kept)
+    static long callReleaseFlips;
+    static long callReleaseFlipsAtTop;
+    static long callReleaseFlipsInInit;
+    static long callReleaseOverflow;
+    static final long[] callReleaseCandidates = new long[6];
+    static long callReleaseReowned;
+    static long callReleaseOthersInC;
+    static long callReleaseDead;
+    static final long[] callReleaseRecrossed = new long[2];
+    static final long[] callReleaseStale = new long[2];
     // totals
     static long forcedNativeMemory;
     static long nativeMemoryDrainOnly;
@@ -106,6 +125,7 @@ public final class CApiGCStats {
     public static void setEnabled(boolean value) {
         CompilerDirectives.transferToInterpreterAndInvalidate();
         enabled = value;
+        CApiTransitions.CallRelease.setCounting(value);
     }
 
     public static boolean isEnabled() {
@@ -158,6 +178,32 @@ public final class CApiGCStats {
         if (enabled) {
             releasedDirect++;
         }
+    }
+
+    static void callReleaseCandidate(Object referent, boolean gc) {
+        int kind;
+        if (gc) {
+            kind = 5;
+        } else if (referent instanceof PString) {
+            kind = 0;
+        } else if (referent instanceof PInt) {
+            kind = 1;
+        } else if (referent instanceof PFloat) {
+            kind = 2;
+        } else if (referent instanceof PBytes) {
+            kind = 3;
+        } else {
+            kind = 4;
+        }
+        callReleaseCandidates[kind]++;
+    }
+
+    static void callReleaseRecrossed(boolean gc) {
+        callReleaseRecrossed[gc ? 1 : 0]++;
+    }
+
+    static void callReleaseStale(boolean gc) {
+        callReleaseStale[gc ? 1 : 0]++;
     }
 
     /**
@@ -293,6 +339,14 @@ public final class CApiGCStats {
         sb.append(" tuples/lists=").append(tuplesToNative).append('/').append(listsToNative);
         sb.append(" traverseToNative=").append(listTraverseConversions);
         sb.append(" toNative=").append(storagesToNative).append('/').append(storagesToNativeEmpty).append('/').append(storageItems);
+        sb.append(" | callrel: flips=").append(callReleaseFlips).append('/').append(callReleaseFlipsAtTop).append('/').append(callReleaseFlipsInInit).append('/').append(callReleaseOverflow);
+        sb.append(" cand=").append(callReleaseCandidates[0]);
+        for (int i = 1; i < callReleaseCandidates.length; i++) {
+            sb.append('/').append(callReleaseCandidates[i]);
+        }
+        sb.append(" reowned=").append(callReleaseReowned).append(" dead=").append(callReleaseDead).append(" othersInC=").append(callReleaseOthersInC);
+        sb.append(" recross=").append(callReleaseRecrossed[0]).append('/').append(callReleaseRecrossed[1]);
+        sb.append(" stale=").append(callReleaseStale[0]).append('/').append(callReleaseStale[1]);
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         System.err.println(sb);
@@ -301,5 +355,9 @@ public final class CApiGCStats {
         dirtyCards.clear();
         drainedPOR = drainedNOR = drainedNSR = drainedOther = stubsFreed = nativeDeallocs = 0;
         storagesToNative = storagesToNativeEmpty = storageItems = tuplesToNative = listsToNative = listTraverseConversions = 0;
+        callReleaseFlips = callReleaseFlipsAtTop = callReleaseFlipsInInit = callReleaseOverflow = callReleaseReowned = callReleaseDead = callReleaseOthersInC = 0;
+        java.util.Arrays.fill(callReleaseCandidates, 0);
+        java.util.Arrays.fill(callReleaseRecrossed, 0);
+        java.util.Arrays.fill(callReleaseStale, 0);
     }
 }

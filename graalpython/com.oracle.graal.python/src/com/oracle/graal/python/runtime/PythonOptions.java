@@ -387,6 +387,11 @@ public final class PythonOptions {
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Print counters of the C API object tracking (handle table, strong/weak transitions, reference-queue drains, forced collections) after each Java collection, to stderr. For diagnosing GC cost.") //
     public static final OptionKey<Boolean> CApiGCStats = new OptionKey<>(false);
 
+    @Option(category = OptionCategory.EXPERT, stability = OptionStability.EXPERIMENTAL, usageSyntax = "true|false", help = "Free the native stubs of non-GC objects (str, int, float, bytes, ...) that C created and handed to Java " +
+                    "during a call into C, and on which C holds no reference of its own, when the outermost call into C on the thread returns, instead of after a Java collection. " +
+                    "A borrowed pointer that C keeps beyond that call (e.g. in a static variable) is then no longer valid, while the object lives on. Default: false.") //
+    public static final OptionKey<Boolean> CApiReleaseAtCallReturn = new OptionKey<>(false);
+
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "<time>", help = "Specifies the interval (ms) for the background GC task to monitor the resident set size (RSS)") //
     public static final OptionKey<Integer> BackgroundGCTaskInterval = new OptionKey<>(1000);
 

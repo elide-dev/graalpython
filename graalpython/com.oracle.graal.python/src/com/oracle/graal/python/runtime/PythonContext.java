@@ -430,6 +430,16 @@ public final class PythonContext extends Python3Core {
         public int recursionDepth;
 
         /*
+         * Calls into C on this thread that have not returned yet, the ones among them that run module
+         * initialization, and the objects recorded for the return of the outermost one. See
+         * CApiTransitions.CallRelease.
+         */
+        public int capiCallDepth;
+        public int capiNoReleaseDepth;
+        public Object[] capiPending;
+        public int capiPendingCount;
+
+        /*
          * The constructor needs to have this particular signature such that we can use it for
          * ContextThreadLocal.
          */
