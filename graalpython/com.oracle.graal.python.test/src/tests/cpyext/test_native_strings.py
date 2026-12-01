@@ -517,11 +517,15 @@ MODULE = compile_module_from_string(
         Py_DECREF(s);
         return r;
     }
-    /* Fills a list with strings made in C, stored straight into its native item array. */
+    /* Replaces the Nones of a list with strings made in C, stored straight into its native item
+       array. */
     static PyObject* fill_list_in_c(PyObject *self, PyObject *l) {
         PyObject **items = PySequence_Fast_ITEMS(l);
         Py_ssize_t n = PyList_GET_SIZE(l);
         for (Py_ssize_t i = 0; i < n; i++) {
+            if (items[i] != Py_None) {
+                continue;
+            }
             char buf[32];
             int len = snprintf(buf, sizeof(buf), "slot-%ld", (long) i);
             PyObject *s = PyUnicode_FromStringAndSize(buf, len);
@@ -1003,8 +1007,9 @@ class TestNativeStrings(unittest.TestCase):
             "held = m.make_and_hold(b'held by C') if n else None\n"
             "dead = [m.decode_utf8(b'dead %%d' %% i) for i in range(n)]\n"
             "assert len(set(dead)) == n\n"
-            # n strings that only the slots of a list's native item array hold (never read)
-            "lst = [None] * n\n"
+            # n strings that only the slots of a list's native item array hold (never read), next to
+            # items of other kinds
+            "lst = [None] * n + [7, 2.5, 'from python', object()]\n"
             "m.fill_list_in_c(lst)\n"
             "del dead\n"
             # the peers in 'dead' die, and nothing drains them before finalization
