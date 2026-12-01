@@ -174,6 +174,17 @@ jobs:
         with:
           path: main
 
+      # test_repack_bundled_wheels reads the vanilla pip wheel from the commit
+      # pinned in scripts/repack-bundled-wheels.py, which the shallow checkout
+      # does not have. Upstream master always has it, the fork's history may not.
+      - name: Fetch the commit the bundled wheels are repacked from
+        working-directory: main
+        run: |
+          commit="$(sed -n 's/^SOURCE_COMMIT = "\([0-9a-f]*\)"$/\1/p' scripts/repack-bundled-wheels.py)"
+          test -n "$commit"
+          git fetch --no-tags --depth=1 origin "$commit" \
+            || git fetch --no-tags --depth=1 https://github.com/oracle/graalpython.git "$commit"
+
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'  # upstream: 3.12.8, which has no build for the runners' Ubuntu
