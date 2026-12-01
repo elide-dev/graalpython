@@ -1097,6 +1097,11 @@ public abstract class CApiTransitions {
 
             nativeStubLookupRemove(handleContext, i);
             if (ref instanceof PythonObjectReference pythonObjectReference) {
+                PythonObject referent = pythonObjectReference.get();
+                if (referent != null && referent.getNativePointer() == pythonObjectReference.pointer) {
+                    // a live object (weak entry) must not keep the address of the freed stub
+                    referent.clearNativePointer();
+                }
                 freeNativeStub(pythonObjectReference);
             } else if (ref instanceof PythonObject pythonObject) {
                 long pointer = pythonObject.getNativePointer();
