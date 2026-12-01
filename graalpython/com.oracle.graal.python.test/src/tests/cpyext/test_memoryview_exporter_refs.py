@@ -47,7 +47,7 @@ import time
 import unittest
 from pathlib import Path
 
-from . import CPyExtType
+from . import CPyExtType, GRAALPYTHON
 
 DATA = bytes(range(1, 17))
 
@@ -194,19 +194,17 @@ class ExporterRefsMixin:
         self.assertEqual(self.delta()[:2], (getbuffer_calls, getbuffer_calls if self.with_release else 0))
 
     def test_release(self):
-        for _ in range(5):
+        for i in range(5):
             m = memoryview(self.x)
             self.assertEqual(m[0], 1)
             m.release()
-        del m
-        self.assert_balanced(5)
+            self.assert_balanced(i + 1)  # m is still alive: release() itself balanced it
 
     def test_context_manager(self):
-        for _ in range(5):
+        for i in range(5):
             with memoryview(self.x) as m:
                 self.assertEqual(bytes(m), DATA)
-        del m
-        self.assert_balanced(5)
+            self.assert_balanced(i + 1)  # m is still alive: the exit itself balanced it
 
     def test_collected_without_release(self):
         for _ in range(5):
@@ -239,18 +237,32 @@ class ExporterRefsMixin:
         self.assertGreaterEqual(acquired, 12)
         self.assert_balanced(acquired)
 
+    def test_cast_and_nested_share_one_export(self):
+        m = memoryview(self.x)
+        c = m.cast('B', (4, 4))
+        n = memoryview(m)
+        self.assertEqual(self.delta()[0], 1)
+        self.assertEqual(c[1, 0], 5)
+        self.assertEqual(bytes(n), DATA)
+        m.release()
+        c.release()
+        self.assertEqual(self.delta()[1], 0)  # n still holds the buffer
+        self.assertEqual(bytes(n), DATA)
+        n.release()
+        self.assert_balanced(1)
+
     def test_view_from_c(self):
-        for _ in range(5):
+        for i in range(5):
             m = self.x.view_from_c(self.x)
             self.assertEqual(bytes(m), DATA)
             m.release()
-        del m
-        self.assert_balanced(5)
+            self.assert_balanced(i + 1)
 
+    @unittest.skipIf(not GRAALPYTHON, "GraalPy limits a view to a Java int length; CPython accepts it")
     def test_construction_failure(self):
         self.x.set_huge()
         for _ in range(3):
-            with self.assertRaises(Exception):
+            with self.assertRaises(OverflowError):
                 memoryview(self.x)
         self.assert_balanced(3)
 
@@ -317,12 +329,45 @@ Consumer = CPyExtType(
         PyBuffer_Release(&view);
         return result;
     }
+
+    /* Two exports of one array at once, released in acquisition order. */
+    static PyObject *overlap(PyObject *self, PyObject *obj) {
+        Py_buffer first, second;
+        if (PyObject_GetBuffer(obj, &first, PyBUF_FULL_RO) < 0) {
+            return NULL;
+        }
+        if (PyObject_GetBuffer(obj, &second, PyBUF_FULL_RO) < 0) {
+            PyBuffer_Release(&first);
+            return NULL;
+        }
+        PyBuffer_Release(&first);
+        int ok = second.shape[0] == 12 && second.strides[0] == sizeof(double) && strcmp(second.format, "d") == 0;
+        /* The second export still pins the array. */
+        PyObject *appended = PyObject_CallMethod(obj, "append", "d", 1.0);
+        if (appended != NULL) {
+            Py_DECREF(appended);
+            ok = 0;
+        } else if (PyErr_ExceptionMatches(PyExc_BufferError)) {
+            PyErr_Clear();
+        } else {
+            PyBuffer_Release(&second);
+            return NULL;
+        }
+        PyBuffer_Release(&second);
+        return PyBool_FromLong(ok);
+    }
     """,
-    tp_methods='{"consume", consume, METH_O | METH_STATIC, ""}',
+    tp_methods='{"consume", consume, METH_O | METH_STATIC, ""}, {"overlap", overlap, METH_O | METH_STATIC, ""}',
 )
 a = array.array('d', range(12))
 for _ in range(10):
-    assert Consumer.consume(a) == 11
+    result = Consumer.consume(a)
+    if result != 11:
+        raise SystemExit("consume returned %r" % (result,))
+for _ in range(10):
+    result = Consumer.overlap(a)
+    if result is not True:
+        raise SystemExit("overlap returned %r" % (result,))
 gc.collect()
 a.append(1.0)  # no export is left behind
 print("ok")
