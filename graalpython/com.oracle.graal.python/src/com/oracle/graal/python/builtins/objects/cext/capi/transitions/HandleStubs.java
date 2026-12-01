@@ -604,7 +604,14 @@ public final class HandleStubs {
         CStructAccess.WriteTruffleStringNode.executeUncached(stub + CStructs.GraalPyUnicodeObject.size(), 0, t, 0, len * kind, enc);
         // bound with the count MANAGED_REFCNT, the real count is written last (as for cells)
         UNSAFE.putLong(stub + COUNT_OFFSET, MANAGED_REFCNT);
-        if (!support().bind(registry, stub, s)) {
+        /* only bind changes the count here (takeDead needs the GIL, which this thread holds) */
+        long registered = support().stubCount(registry);
+        if (!support().bind(registry, stub, s) || support().stubCount(registry) == registered) {
+            /*
+             * Out of memory, or the str is in the image heap: the collector keeps no entry for it,
+             * so dispose would not see it. Such a str takes the stub of the handle table, which
+             * finalization frees and detaches.
+             */
             queueNativeStringFree(stub);
             flushNativeStringFrees();
             return 0;
