@@ -773,30 +773,51 @@ public final class HandleStubs {
     @TruffleBoundary
     public void dispose() {
         if (registry != 0) {
-            nativeOwnerAddress = 0;
             HandleStubSupport s = support();
             long r = registry;
+            long[] stubs = null;
+            Object[] referents = null;
+            int n;
+            try {
+                do {
+                    /* only bind and takeDead change the count, and both need the GIL */
+                    int count = Math.toIntExact(s.stubCount(r));
+                    stubs = new long[count];
+                    referents = new Object[count];
+                    n = s.destroyRegistry(r, stubs, referents);
+                } while (n < 0);
+            } catch (Throwable t) {
+                /*
+                 * No memory for the arrays: the collector still lets go of every stub, and nothing
+                 * is freed (a peer may still read its native string, so that string stays).
+                 */
+                s.destroyRegistry(r);
+                n = 0;
+            }
+            /* the registry is gone only now */
+            nativeOwnerAddress = 0;
             registry = 0;
             deadCountAddress = 0;
-            long[] stubs;
-            Object[] referents;
-            int n;
-            do {
-                /* only bind and takeDead change the count, and both need the GIL */
-                int count = Math.toIntExact(s.stubCount(r));
-                stubs = new long[count];
-                referents = new Object[count];
-                n = s.destroyRegistry(r, stubs, referents);
-            } while (n < 0);
             long detached = 0;
+            long dead = 0;
+            long failed = 0;
             for (int i = 0; i < n; i++) {
                 long stub = stubs[i];
                 if (strType != 0 && UNSAFE.getLong(stub + 8) == strType) {
                     if (referents[i] instanceof PString peer && peer.isNative()) {
-                        /* the handle word reads dead now, so this copies the characters */
-                        StringNodes.StringMaterializeNode.executeUncached(peer);
+                        try {
+                            /* the handle word reads dead now, so this copies the characters */
+                            StringNodes.StringMaterializeNode.executeUncached(peer);
+                        } catch (Throwable t) {
+                            /* for example longer than a Java string can be: the peer keeps it */
+                            referents[i] = null;
+                            failed++;
+                            continue;
+                        }
                         peer.clearNativePointer();
                         detached++;
+                    } else if (referents[i] == null) {
+                        dead++;
                     }
                     drainNativeString(stub);
                 }
@@ -805,7 +826,7 @@ public final class HandleStubs {
             flushNativeStringFrees();
             if (CApiGCStats.enabled && strType != 0) {
                 long live = nstrCounterCount > NSTR_LIVE ? UNSAFE.getLong(nstrCounters + NSTR_LIVE * Long.BYTES) : -1;
-                System.err.println("[capi-gc] finalization: nstrDetached=" + detached + " nstrLive=" + live);
+                System.err.println("[capi-gc] finalization: nstrDetached=" + detached + " nstrDead=" + dead + " nstrNotCopied=" + failed + " nstrLive=" + live);
             }
         }
         if (nstrFreeBuffer != 0) {
