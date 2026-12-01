@@ -126,6 +126,10 @@ abstract class SequenceFromArrayNode extends Node {
                         storage = new ObjectSequenceStorage(objectElements, length);
                         break;
                     }
+                    case ComplexPtr:
+                        // literals are never built as pointer storage; the type can come from
+                        // reportUpdatedCapacity (append of a complex to a literal list)
+                        throw SLOW_PATH_EXCEPTION;
                     default:
                         CompilerDirectives.transferToInterpreterAndInvalidate();
                         throw new RuntimeException("unexpected state");

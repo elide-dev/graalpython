@@ -25,7 +25,9 @@
  */
 package com.oracle.graal.python.builtins.objects.complex;
 
+import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
+import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.object.Shape;
 
@@ -38,6 +40,12 @@ public final class PComplex extends PythonBuiltinObject {
         super(clazz, instanceShape);
         this.real = real;
         this.imag = imaginary;
+    }
+
+    /** Exact type {@code complex} (not a subclass). */
+    public boolean isExact() {
+        Object clazz = getPythonClass();
+        return clazz == PythonBuiltinClassType.PComplex || (clazz instanceof PythonBuiltinClass b && b.getType() == PythonBuiltinClassType.PComplex);
     }
 
     @Override

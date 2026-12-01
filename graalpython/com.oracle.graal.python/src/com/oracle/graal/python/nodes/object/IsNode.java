@@ -256,6 +256,35 @@ public abstract class IsNode extends Node implements BinaryOp {
         return PGuards.isBuiltinPString(left) && PGuards.isBuiltinPString(right) && left.isMaterialized() && right.isMaterialized() && left.getMaterialized() == right.getMaterialized();
     }
 
+    /**
+     * Exact complex numbers are values, like floats (see {@link #doDD}): a list of them keeps native
+     * structs, and each read makes a new Java object, so two exact complex numbers with the same bits
+     * are the same object. {@code id()} is not changed.
+     */
+    @Specialization
+    public static boolean doComplex(com.oracle.graal.python.builtins.objects.complex.PComplex left, com.oracle.graal.python.builtins.objects.complex.PComplex right) {
+        if (left == right) {
+            return true;
+        }
+        return left.isExact() && right.isExact() && Double.doubleToRawLongBits(left.getReal()) == Double.doubleToRawLongBits(right.getReal()) &&
+                        Double.doubleToRawLongBits(left.getImag()) == Double.doubleToRawLongBits(right.getImag());
+    }
+
+    /**
+     * Two in-flight value copies of a value-type native float subclass instance are the
+     * same object if they come from (or went to) the same struct incarnation (pointer and pool generation)
+     * and have the same class and bits.
+     */
+    @Specialization
+    public static boolean doNativeFloat(com.oracle.graal.python.builtins.objects.floats.PNativeFloat left, com.oracle.graal.python.builtins.objects.floats.PNativeFloat right) {
+        if (left == right) {
+            return true;
+        }
+        long p = left.getStructHint();
+        return p != 0 && p == right.getStructHint() && left.getStructGen() == right.getStructGen() && left.getPythonClass() == right.getPythonClass() &&
+                        Double.doubleToRawLongBits(left.getValue()) == Double.doubleToRawLongBits(right.getValue());
+    }
+
     // everything else
     @Fallback
     @InliningCutoff
