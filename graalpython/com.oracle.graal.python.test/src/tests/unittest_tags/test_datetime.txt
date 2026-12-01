@@ -1688,12 +1688,12 @@ test.datetimetester.ZoneInfoTest[America/Halifax]_Pure.test_gaps @ darwin-arm64,
 test.datetimetester.ZoneInfoTest[America/Halifax]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
-test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.; Elide CI: also linux-x86_64-github.
+test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
-test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.; Elide CI: also linux-x86_64-github.
+test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_system_transitions @ linux-aarch64-github,linux-x86_64-github
