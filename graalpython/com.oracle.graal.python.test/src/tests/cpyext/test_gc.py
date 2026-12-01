@@ -632,10 +632,20 @@ class TestGCRefCycles(unittest.TestCase):
         # referent.
         del obj11
 
-        assert_is_freed(ID_OBJ2)
-        assert_is_freed(ID_OBJ3)
-        assert_is_freed(ID_OBJ6)
-        assert_is_freed(ID_OBJ7)
+        if is_handle_stub(htid_l):
+            # the cycle of obj2/obj3 stays (see 'l' below)
+            assert_is_alive(ID_OBJ2)
+            assert_is_alive(ID_OBJ3)
+        else:
+            assert_is_freed(ID_OBJ2)
+            assert_is_freed(ID_OBJ3)
+        if is_handle_stub(htid_d0):
+            # the cycle of obj6/obj7 stays (see 'd0' below)
+            assert_is_alive(ID_OBJ6)
+            assert_is_alive(ID_OBJ7)
+        else:
+            assert_is_freed(ID_OBJ6)
+            assert_is_freed(ID_OBJ7)
         # because l1 is still alive
         assert_is_alive(ID_OBJ4)
         assert_is_alive(ID_OBJ5)
@@ -705,8 +715,13 @@ class TestGCRefCycles(unittest.TestCase):
         self._trigger_gc()
         ##################################################################################
 
-        assert_is_freed(ID_OBJ4)
-        assert_is_freed(ID_OBJ5)
+        if is_handle_stub(htid_l1):
+            # obj4 => obj5 =ht=> l1 => obj4 stays, like the cycles of obj2/obj3 and obj6/obj7
+            assert_is_alive(ID_OBJ4)
+            assert_is_alive(ID_OBJ5)
+        else:
+            assert_is_freed(ID_OBJ4)
+            assert_is_freed(ID_OBJ5)
         assert_is_freed(ID_OBJ12)
         assert_is_freed(ID_OBJ13)
         if not is_handle_stub(htid_l2):
