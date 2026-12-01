@@ -990,8 +990,8 @@ class TestNativeStrings(unittest.TestCase):
         lines = [line for line in r.stderr.splitlines() if "finalization: nstrDetached=" in line]
         self.assertEqual(len(lines), 1, r.stderr[-2000:])
         fields = dict(f.split("=") for f in lines[0].split()[2:])
-        # the 1000 strings in 'live' and the held one, unless their peers died at exit before this
-        self.assertLessEqual(int(fields["nstrDetached"]), 1001)
+        # the peers of the 1000 strings in 'live' and of the held one copied their characters
+        self.assertEqual(int(fields["nstrDetached"]), 1001, lines[0])
         # only the string C holds is still allocated
         self.assertEqual(int(fields["nstrLive"]), 1, lines[0])
 
