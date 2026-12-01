@@ -555,6 +555,14 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # The benchmark host keeps the temporary directory between jobs: a side must not start from what
+      # an earlier job unpacked or downloaded there.
+      - name: Remove what earlier jobs left
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf s1 s2 s3 v1 v2 v3 venv base head2 base2 wheelhouse wheelhouse-base wheelhouse-head2 \
+            wheelhouse-base2 GRAALPY_NATIVE_STANDALONE graalpy-native-standalone.tar CPYTHON cpython.tar
+
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone-head' }}
@@ -737,6 +745,14 @@ jobs:
       CANDIDATES: ${{ needs.walltime.outputs.candidates }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # The benchmark host keeps the temporary directory between jobs: a side must not start from what
+      # an earlier job unpacked or downloaded there.
+      - name: Remove what earlier jobs left
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf s1 s2 s3 v1 v2 v3 venv base head2 base2 wheelhouse wheelhouse-base wheelhouse-head2 \
+            wheelhouse-base2 GRAALPY_NATIVE_STANDALONE graalpy-native-standalone.tar CPYTHON cpython.tar
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
