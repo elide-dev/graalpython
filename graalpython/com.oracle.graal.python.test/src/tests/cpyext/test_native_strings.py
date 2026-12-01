@@ -183,6 +183,9 @@ MODULE = compile_module_from_string(
     #include <Python.h>
     #include <stdatomic.h>
     #include <string.h>
+    #include <stdlib.h>
+    #include <sys/mman.h>
+    #include <unistd.h>
 
     /* Borrowed pointers kept across calls (no reference held by C). */
     static PyObject *kept_item = NULL;
@@ -684,7 +687,44 @@ MODULE = compile_module_from_string(
         return Py_BuildValue("Niy#", s, filled, u, n);
     }
 
+    /* Calls the constructor 'which' on 8 ASCII bytes that end where an inaccessible page begins,
+       with the length 'size' (one no string can have): it must raise MemoryError without reading
+       past the 8 bytes, as CPython's decoders do (they allocate first). Reading more faults. */
+    static PyObject* past_the_end(PyObject *self, PyObject *args) {
+        const char *which;
+        Py_ssize_t size;
+        if (!PyArg_ParseTuple(args, "sn", &which, &size)) {
+            return NULL;
+        }
+        long page = sysconf(_SC_PAGESIZE);
+        char *m = mmap(NULL, 2 * (size_t) page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (m == MAP_FAILED) {
+            return PyErr_SetFromErrno(PyExc_OSError);
+        }
+        if (mprotect(m + page, (size_t) page, PROT_NONE) != 0) {
+            munmap(m, 2 * (size_t) page);
+            return PyErr_SetFromErrno(PyExc_OSError);
+        }
+        char *p = m + page - 8;
+        memcpy(p, "abcdefgh", 8);
+        PyObject *r;
+        if (strcmp(which, "fromstringandsize") == 0) {
+            r = PyUnicode_FromStringAndSize(p, size);
+        } else if (strcmp(which, "utf8") == 0) {
+            r = PyUnicode_DecodeUTF8(p, size, NULL);
+        } else if (strcmp(which, "ascii") == 0) {
+            r = PyUnicode_DecodeASCII(p, size, NULL);
+        } else if (strcmp(which, "decode_ascii") == 0) {
+            r = PyUnicode_Decode(p, size, "ascii", NULL);
+        } else {
+            r = PyUnicode_FromKindAndData(atoi(which), p, size);
+        }
+        munmap(m, 2 * (size_t) page);
+        return r;
+    }
+
     static PyMethodDef methods[] = {
+        {"past_the_end", past_the_end, METH_VARARGS, NULL},
         {"make_and_borrow", make_and_borrow, METH_VARARGS, NULL},
         {"churn", churn, METH_O, NULL},
         {"borrow_existing", borrow_existing, METH_O, NULL},
@@ -750,6 +790,20 @@ class TestNativeStrings(unittest.TestCase):
         for bad in (b"\xff", b"a\xc3", b"\xed\xa0\x80", b"\xc0\x80", b"\xf4\x90\x80\x80"):
             with self.assertRaises(UnicodeDecodeError):
                 MODULE.decode_utf8(bad)
+
+    def test_length_no_string_can_have_raises_before_reading(self):
+        # PyUnicode_FromStringAndSize(b'abc', PY_SSIZE_T_MAX) (test_capi.test_unicode) used to scan
+        # the input for its length first and run off the end of the buffer
+        constructors = ["fromstringandsize", "utf8", "ascii", "decode_ascii"]
+        if GRAALPYTHON:
+            # CPython's PyUnicode_FromKindAndData looks for the largest character first
+            constructors += ["1", "2", "4"]
+        for which in constructors:
+            for size in (sys.maxsize, 2**31):
+                with self.assertRaises(MemoryError, msg=(which, size)):
+                    MODULE.past_the_end(which, size)
+        # the bound itself does not hide valid input: a length the buffer has still works
+        self.assertEqual(MODULE.past_the_end("utf8", 8), "abcdefgh")
 
     def test_lone_surrogate(self):
         s = MODULE.lone_surrogate()
