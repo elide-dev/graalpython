@@ -61,6 +61,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionInvoker;
 import com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol;
 import com.oracle.graal.python.builtins.objects.str.PString;
+import com.oracle.graal.python.builtins.objects.str.StringNodes;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -155,7 +156,9 @@ public final class HandleStubs {
     /** Native strings freed by one downcall. */
     private static final int NSTR_FREE_BATCH = 1024;
     /** Names of the C counters (unicodeobject.c, enum NSTR_*). */
-    static final String[] NSTR_COUNTER_NAMES = {"new", "utf8", "kind", "ascii", "other", "freedByC", "fallback", "utf8Cache", "resized"};
+    static final String[] NSTR_COUNTER_NAMES = {"new", "utf8", "kind", "ascii", "other", "freedByC", "fallback", "utf8Cache", "resized", "live"};
+    /** Index of C's counter of allocated native strings. */
+    private static final int NSTR_LIVE = 9;
 
     private final HandleContext handleContext;
     private long registry;
@@ -758,31 +761,52 @@ public final class HandleStubs {
     }
 
     /**
-     * C API finalization: the collector stops reading and updating this context's stubs. Cells are
-     * not freed: C code (for example C++ static destructors) may still decrement counts after this.
-     * Native strings whose peer already died are freed now, or left to C's last {@code Py_DECREF},
-     * while C's allocator is still there. Native strings whose peer still lives stay allocated, as
-     * cells do: the registry cannot list them, and the peer may still read its characters.
+     * C API finalization: the collector stops reading and updating this context's stubs and hands
+     * all of them back in the same step, so no peer dies unseen in between. Cells are not freed: C
+     * code (for example C++ static destructors) may still decrement counts after this. Native
+     * strings are dealt with now, while C's allocator is still there: a live peer first copies the
+     * characters into Java and forgets the native string (it must not read it any more), then every
+     * native string loses the peer's {@code MANAGED_REFCNT} and is freed if C holds no reference,
+     * else C's last {@code Py_DECREF} frees it. Counts change only under the GIL, which this holds,
+     * and no extension code runs, so this is also safe while cancelling.
      */
     @TruffleBoundary
     public void dispose() {
         if (registry != 0) {
             nativeOwnerAddress = 0;
             HandleStubSupport s = support();
-            long stub = s.takeDead(registry);
-            while (stub != 0) {
-                long next = s.nextDead(registry, stub);
-                /* the detached stub is the embedder's again: clear the link bits */
-                UNSAFE.putLong(stub + FLAGS_OFFSET, readFlags(stub));
-                if (strType != 0 && UNSAFE.getLong(stub + 8) == strType) {
-                    drainNativeString(stub);
-                }
-                stub = next;
-            }
-            flushNativeStringFrees();
-            s.destroyRegistry(registry);
+            long r = registry;
             registry = 0;
             deadCountAddress = 0;
+            long[] stubs;
+            Object[] referents;
+            int n;
+            do {
+                /* only bind and takeDead change the count, and both need the GIL */
+                int count = Math.toIntExact(s.stubCount(r));
+                stubs = new long[count];
+                referents = new Object[count];
+                n = s.destroyRegistry(r, stubs, referents);
+            } while (n < 0);
+            long detached = 0;
+            for (int i = 0; i < n; i++) {
+                long stub = stubs[i];
+                if (strType != 0 && UNSAFE.getLong(stub + 8) == strType) {
+                    if (referents[i] instanceof PString peer && peer.isNative()) {
+                        /* the handle word reads dead now, so this copies the characters */
+                        StringNodes.StringMaterializeNode.executeUncached(peer);
+                        peer.clearNativePointer();
+                        detached++;
+                    }
+                    drainNativeString(stub);
+                }
+                referents[i] = null;
+            }
+            flushNativeStringFrees();
+            if (CApiGCStats.enabled && strType != 0) {
+                long live = nstrCounterCount > NSTR_LIVE ? UNSAFE.getLong(nstrCounters + NSTR_LIVE * Long.BYTES) : -1;
+                System.err.println("[capi-gc] finalization: nstrDetached=" + detached + " nstrLive=" + live);
+            }
         }
         if (nstrFreeBuffer != 0) {
             NativeMemory.free(nstrFreeBuffer);

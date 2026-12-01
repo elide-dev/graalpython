@@ -15867,6 +15867,7 @@ enum {
     NSTR_FALLBACK,       /* constructor calls that went to Java (invalid input, error handlers) */
     NSTR_UTF8_CACHE,     /* UTF-8 forms computed in C */
     NSTR_RESIZED,        /* resized in place by PyUnicode_Resize */
+    NSTR_LIVE,           /* allocated and not freed yet */
     NSTR_COUNTERS
 };
 static int64_t graalpy_nstr_counters[NSTR_COUNTERS];
@@ -15949,6 +15950,7 @@ graalpy_nstr_alloc_raw(Py_ssize_t length, int kind, int ascii, unsigned int inte
     u->utf8 = NULL;
     u->data = u + 1;
     memset((char *) (u + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
+    GRAALPY_NSTR_COUNT(NSTR_LIVE, 1);
     return u;
 }
 
@@ -15987,6 +15989,7 @@ graalpy_nstr_free(GraalPyUnicodeObject *u)
     if (u->utf8 != NULL && u->utf8 != u->data) {
         PyObject_Free(u->utf8);
     }
+    GRAALPY_NSTR_COUNT(NSTR_LIVE, -1);
     /* poison: a use after free reads type NULL and a dead handle word */
     ((PyObject *) u)->ob_type = NULL;
     *graalpy_nstr_handle_word(u) = GRAALPY_NSTR_DEAD;

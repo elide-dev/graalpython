@@ -90,7 +90,7 @@ def _collect_both(rounds=2):
 
 
 # index of the counters in native_string_counts()
-NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON, MATERIALIZED = range(14)
+NEW, UTF8, KIND, ASCII, OTHER, FREED_BY_C, FALLBACK, UTF8_CACHE, RESIZED, LIVE, PEERS, FREED_IN_DRAIN, KEPT, FROM_PYTHON, MATERIALIZED = range(15)
 
 
 class _Probe:
@@ -631,12 +631,13 @@ MODULE = compile_module_from_string(
             return NULL;
         }
         memcpy(PyUnicode_DATA(s), "abc", 3);
-        if (PyObject_Hash(s) == -1) {
+        Py_hash_t h = PyObject_Hash(s);
+        if (h == -1) {
             Py_DECREF(s);
             return NULL;
         }
         int filled = try_fill(s, 'z');
-        return Py_BuildValue("Ni", s, filled);
+        return Py_BuildValue("Nin", s, filled, (Py_ssize_t) h);
     }
 
     /* A non-ASCII string whose UTF-8 form C asked for, then a fill: returns (string, filled, the
@@ -890,7 +891,7 @@ class TestNativeStrings(unittest.TestCase):
 
     def test_hash_then_write(self):
         # after PyObject_Hash a checked write either is refused or Python's hash follows it
-        s, filled = MODULE.hash_then_fill()
+        s, filled, h = MODULE.hash_then_fill()
         expected = "zzz" if filled else "abc"
         self.assertEqual(hash(s), hash("".join(list(expected))))
         self.assertEqual(s, expected)
@@ -958,6 +959,39 @@ class TestNativeStrings(unittest.TestCase):
         self.assertGreaterEqual(k[FREED_IN_DRAIN], 1000)
         self.assertEqual(k[KEPT], 0)
         self.assertGreaterEqual(d["python"][FROM_PYTHON], 3)
+
+    def test_finalization_frees_native_strings(self):
+        # At C API finalization every native string loses its peer: live peers copy their characters,
+        # strings that only a (live or dead) peer held are freed, and a string C still holds stays
+        # for C. C's counter of allocated native strings (only with --python.CApiGCStats) is printed
+        # after that.
+        if not _uses_handle_stubs():
+            self.skipTest("no handle stubs here: C creates no native strings")
+        import os
+        import subprocess
+        script = (
+            "import sys; sys.path.insert(0, %r); import test_native_strings as m, __graalpython__\n"
+            "live = [m.decode_utf8(('live %%d \\u00e9' %% i).encode()) for i in range(1000)]\n"
+            "assert [m.as_utf8(s) for s in live[:100]] == [s.encode() for s in live[:100]]\n"
+            "held = m.make_and_hold(b'held by C')\n"
+            "dead = [m.decode_utf8(b'dead %%d' %% i) for i in range(1000)]\n"
+            "assert len(set(dead)) == 1000\n"
+            "del dead\n"
+            "__graalpython__.handle_stubs_collect(False)\n"
+            "print('peers', __graalpython__.native_string_counts()[%d])\n" % (os.path.dirname(MODULE.__file__), PEERS))
+        args = [sys.executable, "--experimental-options", "--python.EnableDebuggingBuiltins", "--python.CApiGCStats=true",
+                "-c", script]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("peers", r.stdout)
+        self.assertGreaterEqual(int(r.stdout.split()[1]), 2001, r.stdout)
+        lines = [line for line in r.stderr.splitlines() if "finalization: nstrDetached=" in line]
+        self.assertEqual(len(lines), 1, r.stderr[-2000:])
+        fields = dict(f.split("=") for f in lines[0].split()[2:])
+        # the 1000 strings in 'live' and the held one, unless their peers died at exit before this
+        self.assertLessEqual(int(fields["nstrDetached"]), 1001)
+        # only the string C holds is still allocated
+        self.assertEqual(int(fields["nstrLive"]), 1, lines[0])
 
     def test_thread_reads_characters_without_gil_during_collections(self):
         result = []
