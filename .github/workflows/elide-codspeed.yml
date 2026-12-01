@@ -21,6 +21,15 @@ name: CodSpeed benchmarks
 # Pull requests are measured only when labelled "perf:bench", and never from a fork: both the build
 # and the measurement run on self-hosted runners.
 #
+# A pull request is compared with its base in the run itself (.github/elide/README.md, "Comparing with
+# the base"): the merge commit and its first parent are each built twice. walltime measures the first
+# build of each, interleaved row by row, and .github/elide/codspeed-compare picks the rows that moved
+# by more than their spread between builds of identical source (.github/elide/codspeed-noise.txt);
+# confirm measures those rows again with the second builds and decides. The verdict is on the run's
+# summary page. CodSpeed then gets the head's rows whose spread is below CodSpeed's own threshold and
+# the changed ones. A manual run with "base" set compares the same way and reports nothing to CodSpeed;
+# "same-binary" adds a third side, the first build of the head unpacked a second time.
+#
 # A manual run with "diagnose" set reports nothing to CodSpeed: instead of the walltime job, the job
 # diagnose runs the selected benchmarks once per interpreter option set of
 # .github/elide/codspeed-diagnose.txt and keeps every iteration's duration, the GC log and the peak
@@ -62,6 +71,14 @@ on:
         description: 'graalpy, or cpython for a baseline run (refused on develop and elide-*.x); empty: DEFAULT_INTERPRETER'
         type: string
         default: ''
+      base:
+        description: 'Compare with this branch or commit (built twice, like the head); nothing is reported to CodSpeed'
+        type: string
+        default: ''
+      same-binary:
+        description: 'With base: also measure the first build of the head a second time, as a third side'
+        type: boolean
+        default: false
 
 env:
   # graalpy or cpython, see the top of the file.
@@ -92,11 +109,37 @@ jobs:
     timeout-minutes: 5
     outputs:
       interpreter: ${{ steps.select.outputs.interpreter }}
+      # true when the run compares the head with a base (a pull request, or a manual run with "base")
+      compare: ${{ steps.select.outputs.compare }}
+      # the builds: head; with compare also base, head2 and base2
+      sides: ${{ steps.select.outputs.sides }}
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # Every row of codspeed-noise.txt must be a benchmark, or its spread would silently go unused.
+      - name: Check codspeed-noise.txt
+        run: |
+          python3 - <<'EOF'
+          import subprocess, sys
+          rows = {line.split()[0] for line in open(".github/elide/codspeed-noise.txt")
+                  if line.strip() and not line.startswith("#")}
+          listed = subprocess.run([sys.executable, ".github/elide/codspeed-bench", "--python", "python3", "--list",
+                                   "--suite", "micro-native", "meso", "packages", "interp", "startup", "memory"],
+                                  capture_output=True, text=True, check=True).stdout.split()
+          known = {u.split("::", 1)[1].split("[", 1)[0] for u in listed if "::" in u}
+          suites = {"suite:" + k.split("/", 1)[0] for k in known}
+          unknown = sorted(rows - known - suites)
+          if unknown:
+              sys.exit("codspeed-noise.txt names rows that are no benchmark: " + ", ".join(unknown))
+          print("%d rows of codspeed-noise.txt, %d benchmarks without a spread: %s" % (
+              len(rows), len(known - rows), ", ".join(sorted(known - rows)) or "none"))
+          EOF
+
       - id: select
         env:
           INTERPRETER: ${{ inputs.interpreter || env.DEFAULT_INTERPRETER }}
           DIAGNOSE: ${{ inputs.diagnose }}
+          BASE: ${{ inputs.base }}
         run: |
           case "$INTERPRETER" in
             graalpy) ;;
@@ -115,24 +158,64 @@ jobs:
           esac
           echo "interpreter: $INTERPRETER"
           echo "interpreter=$INTERPRETER" >> "$GITHUB_OUTPUT"
+          compare=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$BASE" ]; }; then
+            compare=true
+          fi
+          if [ "$DIAGNOSE" = true ] || [ "$INTERPRETER" = cpython ]; then
+            if [ -n "$BASE" ]; then
+              echo "::error::base compares GraalPy builds; it does not run with diagnose or interpreter cpython"
+              exit 1
+            fi
+            compare=false
+          fi
+          echo "compare: $compare"
+          echo "compare=$compare" >> "$GITHUB_OUTPUT"
+          if [ "$compare" = true ]; then
+            echo 'sides=["head","base","head2","base2"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sides=["head"]' >> "$GITHUB_OUTPUT"
+          fi
 
   # A release build. The standalone of the unittest workflow has assertions enabled and is built in
   # quick mode (-Ob), so it cannot be measured.
+  #
+  # One build per side: head, and with compare also base and second builds of both (head2, base2),
+  # each from scratch on whichever machine of the pool picks it up.
   build:
-    name: build native standalone
+    name: build native standalone (${{ matrix.side }})
     needs: config
     if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        side: ${{ fromJSON(needs.config.outputs.sides) }}
     steps:
       # The self-hosted runners keep their workspace between jobs, and mx and the graal
       # repository are cloned next to the checkout, so start from an empty workspace.
       - name: Clean workspace
         run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 
+      # The base of a pull request is the first parent of its merge commit; of a manual run, the input "base".
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: main
+          ref: ${{ startsWith(matrix.side, 'base') && github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          fetch-depth: ${{ startsWith(matrix.side, 'base') && github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Check out the base of the pull request
+        if: startsWith(matrix.side, 'base') && github.event_name == 'pull_request'
+        working-directory: main
+        run: git checkout --detach HEAD^1
+
+      # Which source and which machine: builds of one commit differ (README.md, "Comparing with the base").
+      - name: Source and machine
+        run: |
+          git -C main log -1 --format='%H %s'
+          lscpu | grep -E '^(Model name|CPU\(s\)|Flags):' | cut -c1-400
+          cc --version | head -1
 
       - name: Get mx and labsjdk
         run: |
@@ -158,7 +241,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-${{ matrix.side }}
           path: ${{ runner.temp }}/graalpy-native-standalone.tar
           retention-days: 1
           if-no-files-found: error
@@ -167,12 +250,18 @@ jobs:
   # interpreter. Their compiled ones are built from source with the standalone just built, with
   # GraalPy's patches, and every wheel is collected into one artifact that the benchmark host
   # installs from without a network. Nothing is cached: the wheels depend on the interpreter build.
+  # One set per side, with that side's standalone; the pins are the head's for every side, as the
+  # benchmark files are.
   wheels:
-    name: build package wheels
+    name: build package wheels (${{ matrix.side }})
     needs: [config, build]
     if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        side: ${{ fromJSON(needs.config.outputs.sides) }}
     env:
       REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt
       # pydantic-core and orjson are written in Rust; orjson needs at least 1.95.
@@ -185,7 +274,7 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-${{ matrix.side }}
           path: ${{ runner.temp }}
 
       # Everything the build installs or caches stays in the job's temporary directory.
@@ -290,7 +379,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-${{ matrix.side }}
           path: ${{ runner.temp }}/wheelhouse/*.whl
           retention-days: 1
           if-no-files-found: error
@@ -344,7 +433,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse/*.whl
           retention-days: 1
           if-no-files-found: error
@@ -371,12 +460,12 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone-head' }}
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
 
       # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
@@ -440,18 +529,26 @@ jobs:
           python3 .github/elide/codspeed-diagnose --preflight --python "$RUNNER_TEMP/venv/bin/python" \
             --variants "$VARIANTS" --bench "$BENCH" --output "$RUNNER_TEMP/diagnose"
 
+  # Without compare (pushes, manual runs without "base") the head alone, reported to CodSpeed as it is
+  # measured. With compare the first builds of the head and the base, interleaved row by row, nothing
+  # reported yet: codspeed-compare picks the candidates that confirm measures again.
   walltime:
     name: walltime
     needs: [config, build, wheels, cpython, check]
     if: ${{ !cancelled() && !inputs.diagnose && needs.check.result == 'success' }}
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
-    timeout-minutes: ${{ needs.config.outputs.interpreter == 'cpython' && 240 || 120 }}
+    timeout-minutes: ${{ (needs.config.outputs.interpreter == 'cpython' || needs.config.outputs.compare == 'true') && 240 || 120 }}
     permissions:
       contents: read
       id-token: write # CodSpeed OIDC
+    outputs:
+      # regular expression of the rows confirm measures again; empty for none
+      candidates: ${{ steps.compare.outputs.candidates }}
     env:
       BENCH_OUTPUT: ${{ github.workspace }}/codspeed-results
       INTERPRETER: ${{ needs.config.outputs.interpreter }}
+      COMPARE: ${{ needs.config.outputs.compare }}
+      SAME_BINARY: ${{ needs.config.outputs.compare == 'true' && inputs.same-binary || false }}
       # CPython has no compiler to warm up, and the sizes are chosen for GraalPy's compiled code, so
       # CPython runs fewer iterations; the first half is still not reported.
       ITERATION_LIMIT: ${{ needs.config.outputs.interpreter == 'cpython' && '--max-iterations 4' || '' }}
@@ -460,13 +557,29 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone-head' }}
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.COMPARE == 'true'
+        with:
+          name: codspeed-graalpy-native-standalone-base
+          path: ${{ runner.temp }}/base
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.COMPARE == 'true'
+        with:
+          name: codspeed-package-wheels-base
+          path: ${{ runner.temp }}/wheelhouse-base
+
+      # The state of the machine, for the run's record (README.md, "Comparing with the base").
+      - name: Host state
+        run: .github/elide/host-state
 
       # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
       # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
@@ -492,6 +605,19 @@ jobs:
           if missing:
               sys.exit("CPython built without %s" % ", ".join(missing))
           EOF
+          elif [ "$COMPARE" = true ]; then
+            # Paths of one length for every side. s3 is the head's build once more (same-binary).
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
+            mkdir "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2"
+            mv "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE" "$RUNNER_TEMP/s1/"
+            tar -C "$RUNNER_TEMP/s2" -xf "$RUNNER_TEMP/base/graalpy-native-standalone.tar"
+            if [ "$SAME_BINARY" = true ]; then
+              mkdir "$RUNNER_TEMP/s3"
+              tar -C "$RUNNER_TEMP/s3" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
+            fi
+            python="$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+            for s in "$RUNNER_TEMP"/s?; do "$s/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'; done
+            sha256sum "$RUNNER_TEMP"/s?/GRAALPY_NATIVE_STANDALONE/lib/libpythonvm.so
           else
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
             python="$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
@@ -502,9 +628,18 @@ jobs:
       # From the wheels built on the pool (or PyPI's, for CPython) only, without a network.
       - name: Install the packages
         run: |
-          .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
+          if [ "$COMPARE" = true ]; then
+            .github/elide/package-venv "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/wheelhouse"
+            .github/elide/package-venv "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v2" "$RUNNER_TEMP/wheelhouse-base"
+            if [ "$SAME_BINARY" = true ]; then
+              .github/elide/package-venv "$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v3" "$RUNNER_TEMP/wheelhouse"
+            fi
+          else
+            .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
+          fi
 
       - name: Measure
+        if: env.COMPARE != 'true'
         # Action and runner versions already in use on this host.
         uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
         env:
@@ -523,6 +658,32 @@ jobs:
             --output "${{ env.BENCH_OUTPUT }}"
             --defer-failures
             ${{ env.ITERATION_LIMIT }}
+
+      # The head and the base (and with same-binary the head again), one process of each per row, in an
+      # order that turns from row to row. Nothing is reported to CodSpeed here.
+      - name: Measure the head and the base
+        if: env.COMPARE == 'true'
+        run: |
+          again=()
+          if [ "$SAME_BINARY" = true ]; then
+            again=(--side "again=$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+                   --side-suite-python "again:packages=$RUNNER_TEMP/v3/bin/python")
+          fi
+          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \
+            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \
+            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
+            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" "${again[@]}" \
+            --suite micro-native meso packages interp startup memory \
+            --output "$BENCH_OUTPUT" --defer-failures
+
+      - name: Compare with the base
+        id: compare
+        if: env.COMPARE == 'true'
+        run: |
+          python3 .github/elide/codspeed-compare --noise .github/elide/codspeed-noise.txt \
+            --stage1 "$BENCH_OUTPUT/walltime-summary.json" --output "$BENCH_OUTPUT/compare"
+          cat "$BENCH_OUTPUT/compare/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "candidates=$(cat "$BENCH_OUTPUT/compare/candidates.txt")" >> "$GITHUB_OUTPUT"
 
       # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page, with
       # the informational rows that are not reported to CodSpeed.
@@ -552,8 +713,112 @@ jobs:
           path: |
             ${{ env.BENCH_OUTPUT }}/*.json
             ${{ env.BENCH_OUTPUT }}/*.md
+            ${{ env.BENCH_OUTPUT }}/compare/
           retention-days: 14
           if-no-files-found: warn
+
+  # With compare: the candidates of walltime once more, on the second builds of the head and the base,
+  # and the verdict. A pull request then reports to CodSpeed: the rows of report-rows.txt, from the
+  # measurement of walltime.
+  confirm:
+    name: confirm
+    needs: [config, build, wheels, walltime]
+    if: >-
+      !cancelled() && needs.config.outputs.compare == 'true' && needs.walltime.result == 'success' &&
+      (needs.walltime.outputs.candidates != '' || github.event_name == 'pull_request')
+    runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
+    env:
+      STAGE1: ${{ github.workspace }}/stage1
+      BENCH_OUTPUT: ${{ github.workspace }}/confirm-results
+      CANDIDATES: ${{ needs.walltime.outputs.candidates }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: codspeed-walltime-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/stage1
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-graalpy-native-standalone-head2
+          path: ${{ runner.temp }}/head2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-package-wheels-head2
+          path: ${{ runner.temp }}/wheelhouse-head2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-graalpy-native-standalone-base2
+          path: ${{ runner.temp }}/base2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-package-wheels-base2
+          path: ${{ runner.temp }}/wheelhouse-base2
+
+      - name: Host state
+        run: .github/elide/host-state
+
+      - name: Measure the candidates again
+        if: env.CANDIDATES != ''
+        run: |
+          mkdir "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2"
+          tar -C "$RUNNER_TEMP/s1" -xf "$RUNNER_TEMP/head2/graalpy-native-standalone.tar"
+          tar -C "$RUNNER_TEMP/s2" -xf "$RUNNER_TEMP/base2/graalpy-native-standalone.tar"
+          sha256sum "$RUNNER_TEMP"/s?/GRAALPY_NATIVE_STANDALONE/lib/libpythonvm.so
+          .github/elide/package-venv "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/wheelhouse-head2"
+          .github/elide/package-venv "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v2" "$RUNNER_TEMP/wheelhouse-base2"
+          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
+            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \
+            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
+            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" \
+            --suite micro-native meso packages interp startup memory --bench "$CANDIDATES" \
+            --output "$BENCH_OUTPUT" --defer-failures
+
+      - name: Verdict
+        run: |
+          stage2=()
+          if [ -n "$CANDIDATES" ]; then stage2=(--stage2 "$BENCH_OUTPUT/walltime-summary.json"); fi
+          python3 .github/elide/codspeed-compare --noise .github/elide/codspeed-noise.txt \
+            --stage1 "$STAGE1/walltime-summary.json" "${stage2[@]}" --output "$BENCH_OUTPUT/compare"
+          cat "$BENCH_OUTPUT/compare/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-confirm-${{ github.run_attempt }}
+          path: |
+            ${{ env.BENCH_OUTPUT }}/*.json
+            ${{ env.BENCH_OUTPUT }}/compare/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The head's rows of walltime, those report-rows.txt names. Only for a pull request: a manual
+      # comparison reports nothing.
+      - name: Report to CodSpeed
+        if: github.event_name == 'pull_request'
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          run: >-
+            python3 .github/elide/codspeed-bench
+            --report-from "${{ env.STAGE1 }}/walltime-summary.json"
+            --report-rows "${{ env.BENCH_OUTPUT }}/compare/report-rows.txt"
 
   # Manual runs with "diagnose" set, see the top of the file. Same host and packages as walltime, no
   # CodSpeed action and no token for it.
@@ -575,12 +840,12 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-head
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
 
       - name: Install the packages

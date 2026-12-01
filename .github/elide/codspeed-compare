@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+# Decides which rows a pull request changed, against the spread of each row between builds of
+# identical source (codspeed-noise.txt). Used by .github/workflows/elide-codspeed.yml; runs on CPython.
+#
+# Builds of the same commit differ: the image builder lays out the compiled methods differently from
+# build to build, and some rows land on a different speed in every build (see "Comparing with the
+# base" in README.md). So the change of a row between one build of the head and one build of the base
+# is only a change when it is larger than the row's spread between builds of one source, and since a
+# row can land on a level never seen before, also only when a second, independent pair of builds of
+# the head and the base shows it again. Two stages:
+#
+# 1. --stage1: a walltime-summary.json with the head ("measured") and the base (side "base"), measured
+#    in the same run (codspeed-bench --side). Each row's change is d1 = ln(head / base); the row is a
+#    candidate when |d1| > T, its threshold:
+#        T = max(K * sqrt(2) * sigma, range, FLOOR)
+#    with sigma and range of the row from codspeed-noise.txt (sqrt(2): two builds, each with sigma).
+#    A suite is a candidate when the mean of its rows' d1 (the change of its geometric mean) is beyond
+#    SCREEN * sqrt(2) * sigma of the suite; then all its rows are measured again.
+#    Writes candidates.txt (a regular expression for codspeed-bench --bench, empty for none).
+# 2. --stage2: the same with a second build of each, run on the candidates only. A row is changed when
+#    d2 is beyond T as well, in the same direction; its change is the mean of d1 and d2. A suite is
+#    changed when d1 and d2 of its geometric mean agree in direction and their mean is beyond
+#    K * sigma of the suite (the mean of two pairs: sqrt(2) * sigma / sqrt(2)).
+#
+# Writes verdict.md (for the run's summary page), verdict.json and report-rows.txt: the rows a pull
+# request reports to CodSpeed. CodSpeed flags a row that moved by its own threshold (CODSPEED_THRESHOLD,
+# about 10 % as seen on its reports), whatever the row's spread; so a row whose T is larger is reported
+# only when it is changed here, and otherwise CodSpeed keeps the base branch's value for it.
+import argparse
+import json
+import math
+import os
+import re
+import statistics
+import sys
+
+K = 3.0
+FLOOR = 0.02
+SCREEN = 2.5
+CODSPEED_THRESHOLD = 0.10
+# A row that codspeed-noise.txt does not know (a new benchmark).
+UNKNOWN_THRESHOLD = 0.15
+
+
+def ident_of(uri):
+    return uri.split("::", 1)[1].split("[", 1)[0]
+
+
+def read_noise(path):
+    rows, suites = {}, {}
+    with open(path) as f:
+        for line in f:
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            name, sigma, largest, count = fields[0], float(fields[1]) / 100, float(fields[2]) / 100, int(fields[3])
+            if name.startswith("suite:"):
+                suites[name[len("suite:"):]] = {"sigma": sigma, "range": largest, "builds": count}
+            else:
+                rows[name] = {"sigma": sigma, "range": largest, "builds": count}
+    return rows, suites
+
+
+def threshold(noise):
+    return max(K * math.sqrt(2) * noise["sigma"], noise["range"], FLOOR) if noise else UNKNOWN_THRESHOLD
+
+
+def changes(path, base):
+    """-> ({row: ln(head / base)}, rows the head measured, rows the base failed)"""
+    with open(path) as f:
+        summary = json.load(f)
+    if base not in summary.get("sides", {}):
+        sys.exit("%s has no side %s" % (path, base))
+
+    def medians(table):
+        out = {}
+        for uri, data in table.items():
+            durations = data["durations_s"]
+            out[ident_of(uri)] = statistics.median(durations[len(durations) // 2:])
+        return out
+
+    head, other = medians(summary["measured"]), medians(summary["sides"][base]["measured"])
+    d = {row: math.log(head[row] / other[row]) for row in head if row in other}
+    return d, set(head), set(summary["sides"][base].get("failed", [])), summary.get("informational", {})
+
+
+def pct(x):
+    return "%+.1f %%" % (100 * (math.exp(x) - 1))
+
+
+def suite_change(d, suite, rows):
+    members = [r for r in rows if r.startswith(suite + "/")]
+    if not members or any(r not in d for r in members):
+        return None
+    return statistics.fmean(d[r] for r in members)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Rows a change moved beyond their spread between builds.")
+    parser.add_argument("--noise", required=True, help="codspeed-noise.txt")
+    parser.add_argument("--stage1", required=True, help="walltime-summary.json of the first pair of builds")
+    parser.add_argument("--stage2", help="walltime-summary.json of the second pair, on the candidates")
+    parser.add_argument("--base", default="base", help="label of the base side (codspeed-bench --side)")
+    parser.add_argument("--output", required=True, help="directory for the results")
+    args = parser.parse_args()
+    noise, suite_noise = read_noise(args.noise)
+    d1, rows, base_failed, informational = changes(args.stage1, args.base)
+    d2 = changes(args.stage2, args.base)[0] if args.stage2 else {}
+    rows = sorted(rows)
+    suites = sorted({r.split("/", 1)[0] for r in rows})
+
+    verdict = {"rows": {}, "suites": {}, "stage2": bool(args.stage2),
+               "constants": {"K": K, "FLOOR": FLOOR, "SCREEN": SCREEN, "CODSPEED_THRESHOLD": CODSPEED_THRESHOLD}}
+    candidates = set()
+    for row in rows:
+        t = threshold(noise.get(row))
+        entry = {"threshold": t, "sigma": noise.get(row, {}).get("sigma"), "range": noise.get(row, {}).get("range"),
+                 "d1": d1.get(row), "d2": d2.get(row)}
+        if row not in d1:
+            entry["state"] = "base failed" if row in base_failed else "not compared"
+        elif abs(d1[row]) <= t:
+            entry["state"] = "within spread"
+        else:
+            candidates.add(row)
+            if not args.stage2:
+                entry["state"] = "candidate"
+            elif row not in d2:
+                entry["state"] = "not confirmed (not measured again)"
+            elif abs(d2[row]) > t and (d1[row] > 0) == (d2[row] > 0):
+                entry["state"] = "slower" if d1[row] > 0 else "faster"
+                entry["change"] = (d1[row] + d2[row]) / 2
+            else:
+                entry["state"] = "not confirmed"
+        verdict["rows"][row] = entry
+    screened = []
+    for suite in suites:
+        sn = suite_noise.get(suite)
+        s1 = suite_change(d1, suite, rows)
+        entry = {"sigma": sn and sn["sigma"], "d1": s1, "d2": suite_change(d2, suite, rows) if d2 else None}
+        if s1 is None or not sn:
+            entry["state"] = "not compared"
+        elif abs(s1) <= SCREEN * math.sqrt(2) * sn["sigma"]:
+            entry["state"] = "within spread"
+        else:
+            screened.append(suite)
+            s2 = entry["d2"]
+            if not args.stage2:
+                entry["state"] = "candidate"
+            elif s2 is None:
+                entry["state"] = "not confirmed (not measured again)"
+            elif (s1 > 0) == (s2 > 0) and abs((s1 + s2) / 2) > K * sn["sigma"]:
+                entry["state"] = "slower" if s1 > 0 else "faster"
+                entry["change"] = (s1 + s2) / 2
+            else:
+                entry["state"] = "not confirmed"
+        verdict["suites"][suite] = entry
+
+    # Stage 2 measures the candidate rows and every row of a candidate suite.
+    again = sorted(candidates | {r for r in rows if r.split("/", 1)[0] in screened})
+    pattern = "^(%s)$" % "|".join(re.escape(r) for r in again) if again else ""
+    os.makedirs(args.output, exist_ok=True)
+    with open(os.path.join(args.output, "candidates.txt"), "w") as f:
+        f.write(pattern + "\n" if pattern else "")
+    changed = {row for row, e in verdict["rows"].items() if e["state"] in ("slower", "faster")}
+    report = [row for row in rows if row not in informational and
+              (row in changed or verdict["rows"][row]["threshold"] < CODSPEED_THRESHOLD)]
+    with open(os.path.join(args.output, "report-rows.txt"), "w") as f:
+        f.write("".join(row + "\n" for row in report))
+    with open(os.path.join(args.output, "verdict.json"), "w") as f:
+        json.dump(verdict, f, indent=1)
+
+    # The summary page.
+    # Without candidates the first pair decides.
+    final = bool(args.stage2) or not again
+    lines = ["### Comparison with the base (%s)" % ("both pairs of builds" if final else "first pair of builds"), ""]
+    lines.append("A row counts as changed only when the head and the base differ by more than the row's spread between "
+                 "builds of identical source (threshold T = max(%g x sqrt(2) x sigma, range, %g %%), from "
+                 "`codspeed-noise.txt`), in a first pair of builds and again, in the same direction, in a second pair "
+                 "built independently. Change: head against base, + is slower." % (K, 100 * FLOOR))
+    lines.append("")
+    flagged = [r for r in rows if verdict["rows"][r]["state"] not in ("within spread",)]
+    states = {}
+    for e in verdict["rows"].values():
+        states[e["state"]] = states.get(e["state"], 0) + 1
+    lines.append("Rows: " + ", ".join("%d %s" % (n, s) for s, n in sorted(states.items())) + ".")
+    lines.append("")
+    if flagged:
+        lines += ["| row | state | 1st pair | 2nd pair | change | threshold T | sigma | range seen | T in sigmas |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+        for r in flagged:
+            e = verdict["rows"][r]
+            lines.append("| `%s` | %s | %s | %s | %s | %.1f %% | %s | %s | %s |" % (
+                r, e["state"], pct(e["d1"]) if e["d1"] is not None else "-",
+                pct(e["d2"]) if e["d2"] is not None else "-", pct(e["change"]) if "change" in e else "-",
+                100 * e["threshold"], "%.1f %%" % (100 * e["sigma"]) if e["sigma"] else "-",
+                "%.1f %%" % (100 * e["range"]) if e["range"] is not None else "-",
+                "%.1f" % (abs(e["d1"]) / e["sigma"]) if e["sigma"] and e["d1"] is not None else "-"))
+        lines.append("")
+    lines += ["| suite | state | 1st pair | 2nd pair | change | sigma of the geometric mean | 95 % interval of the change |",
+              "|---|---|---:|---:|---:|---:|---|"]
+    for suite, e in verdict["suites"].items():
+        if e["d1"] is None:
+            lines.append("| %s | %s | - | - | - | - | - |" % (suite, e["state"]))
+            continue
+        both = e["d2"] is not None
+        mean = (e["d1"] + e["d2"]) / 2 if both else e["d1"]
+        half = 1.96 * (e["sigma"] if both else math.sqrt(2) * e["sigma"]) if e["sigma"] else None
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            suite, e["state"], pct(e["d1"]), pct(e["d2"]) if both else "-", pct(e["change"]) if "change" in e else "-",
+            "%.2f %%" % (100 * e["sigma"]) if e["sigma"] else "-",
+            "%s to %s" % (pct(mean - half), pct(mean + half)) if half else "-"))
+    lines.append("")
+    if not args.stage2:
+        lines.append("Measured again with a second build of each: %s." % (
+            ", ".join("`%s`" % r for r in again) if again else "nothing"))
+    if final:
+        lines.append("Reported to CodSpeed: %d rows (those whose T is below CodSpeed's own threshold of about %d %%, and "
+                     "the changed ones)." % (len(report), 100 * CODSPEED_THRESHOLD))
+    with open(os.path.join(args.output, "verdict.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

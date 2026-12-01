@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Prints the state of the machine that matters for wall time: processor, frequency policy, turbo,
+# transparent huge pages, address space randomization, other load and the CPU time a hypervisor took
+# (steal). Used by .github/workflows/elide-codspeed.yml before measuring; changes nothing.
+show() { [ -r "$2" ] && printf '%-34s %s\n' "$1" "$(tr '\n' ' ' < "$2")"; }
+lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)|CPU MHz|CPU max MHz|L3 cache|Hypervisor vendor|Virtualization type):'
+grep -m1 '^flags' /proc/cpuinfo | grep -o -w -E 'avx512f|avx2|bmi2|constant_tsc|nonstop_tsc' | tr '\n' ' '; echo
+printf '%-34s %s\n' "virtualization" "$(systemd-detect-virt 2>/dev/null || echo unknown)"
+show "governor (cpu0)" /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+show "intel_pstate no_turbo" /sys/devices/system/cpu/intel_pstate/no_turbo
+show "cpufreq boost" /sys/devices/system/cpu/cpufreq/boost
+show "transparent huge pages" /sys/kernel/mm/transparent_hugepage/enabled
+show "THP defrag" /sys/kernel/mm/transparent_hugepage/defrag
+show "randomize_va_space" /proc/sys/kernel/randomize_va_space
+show "perf_event_paranoid" /proc/sys/kernel/perf_event_paranoid
+show "load average" /proc/loadavg
+printf '%-34s %s\n' "steal since boot (s)" "$(awk '/^cpu /{print $9 / 100}' /proc/stat)"
+printf '%-34s %s\n' "uptime (s)" "$(cut -d' ' -f1 /proc/uptime)"
+free -m | head -2
+echo "busiest processes:"
+ps -eo pid,user,pcpu,rss,etime,comm --sort=-pcpu | head -6

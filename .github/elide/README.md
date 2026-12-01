@@ -91,6 +91,63 @@ The standalone and the packages' wheels are built on the pool. The measurement r
 benchmark runner with the label `linux-amd64-bench`, which is shared between repositories, so only
 the measurement runs there.
 
+### Comparing with the base
+
+Two builds of the same commit are not the same program. The image builder's results differ in
+details from build to build (two builds of one commit had 172,408 and 172,409 reachable methods, and
+one method compiled to a different size), so the methods after that point sit at other addresses:
+about three quarters of the compiled code moved, relative to cache lines too. Some rows react to that
+by 10 to 50 %, each build landing on one of a few levels, and every pull request moves the code in the
+same way. A row measured on one build of a pull request and one build of its base therefore differs
+by chance by up to its spread between builds of identical source, which for half of the rows is more
+than CodSpeed's threshold of about 10 %. The benchmark host itself drifted by less than 0.2 % over
+two days on rows without such levels.
+
+So a pull request is compared in its own run, with the spread taken into account:
+
+1. `build` builds the merge commit (`head`) and its first parent (`base`), each twice (`head2`,
+   `base2`), on whichever machines of the pool pick the jobs up; `wheels` builds the packages for each.
+2. `walltime` measures `head` and `base` in one job, one process each per row, the order of the two
+   turning from row to row (`codspeed-bench --side`). The benchmark files and the driver are the
+   head's for both. `codspeed-compare` takes each row's change, ln(head / base), and compares it with
+   the row's threshold T = max(3 x sqrt(2) x sigma, range, 2 %), where sigma and range are the row's
+   spread between builds of identical source from `codspeed-noise.txt`. Rows beyond T, and every row
+   of a suite whose geometric mean moved by more than 2.5 x sqrt(2) x sigma of the suite, are
+   candidates.
+3. `confirm` measures the candidates again with `head2` and `base2`. A row is changed only when the
+   second pair shows a change beyond T as well, in the same direction: a build that landed on a rare
+   level does so independently of the other builds. A suite is changed when both pairs agree in
+   direction and their mean is beyond 3 x sigma of the suite. The verdict, with each flagged row's
+   change, threshold, sigma and the largest difference seen between builds of one source, and each
+   suite's change with a 95 % interval, goes to the run's summary page (`verdict.md` in the artifact
+   `codspeed-confirm-<attempt>`).
+4. CodSpeed then gets, from the measurement of `walltime`, the head's rows whose T is below CodSpeed's
+   own threshold (`report-rows.txt`), so that CodSpeed's comparison of them can only flag a change
+   beyond their spread, and the rows `confirm` found changed. For the other rows CodSpeed keeps the
+   base branch's value. Pushes to `develop` and `elide-*.x` measure one build and report every row,
+   as before, so the history of every row continues.
+
+Without candidates `confirm` only reports. A pull request run occupies the benchmark host for about
+twice as long as a push run: the head and the base, about 28 minutes each, plus the candidates
+(typically a few rows, a whole suite when its mean moved).
+
+A manual run with the input `base` (a branch or commit) compares the same way and reports nothing to
+CodSpeed; with `same-binary` it also measures the head's first build a second time, as a third side,
+which shows the spread between processes of one binary:
+
+```sh
+gh workflow run elide-codspeed.yml --ref <branch> -f base=develop -f same-binary=true
+```
+
+`codspeed-noise.txt` is written by `codspeed-noise` from `walltime-summary.json` files of builds of
+identical source, grouped by source; a comparison run of a commit against itself gives two or three
+builds in one file. Refit it when the spread changes (for example after a change of GraalVM), with
+the summaries of such runs. The job `config` fails when it names a row that is no benchmark; a new
+benchmark without a line gets T = 15 % until it has one. `host-state` prints the processor, its
+frequency policy, transparent huge pages, address space randomization, other load and the time the
+hypervisor took (steal) before every measurement, and every process records its steal and the load
+average in `walltime-summary.json` (`steal_s`, `load1`).
+
 ### Package benchmarks
 
 The suite `packages` of `codspeed-bench` measures pydantic, orjson, pandas, numpy and lxml. Its

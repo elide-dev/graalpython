@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# Writes codspeed-noise.txt, the spread of every row between builds of identical source, which
+# codspeed-compare takes as the noise of a row. Used by hand, not by the workflow; runs on CPython.
+#
+# Every --group is the walltime-summary.json files of builds of one source (one commit, or commits
+# that differ only in what no benchmark runs), at least two, each its own build measured in its own
+# process. A file with "sides" (a comparison run, see codspeed-bench --side) counts once per side,
+# since every side is its own build. For example, three comparison runs of a commit against itself
+# and two pushes of another:
+#
+#   python3 .github/elide/codspeed-noise --group a/walltime-summary.json b/walltime-summary.json \
+#       c/walltime-summary.json --group d/walltime-summary.json e/walltime-summary.json > codspeed-noise.txt
+#
+# A row's value in a build is the median of its samples (the second half of its iterations), as
+# CodSpeed gets it. For each row: sigma, the pooled standard deviation of the natural logarithm of
+# that value around its group's mean (13 degrees of freedom from 20 builds in 7 groups, for example),
+# and range, the largest difference of the logarithm between two builds of one group. Both are
+# written in percent of the logarithm (0.05 = 5 %). For each suite the same of the geometric mean of
+# its rows. A side or file that misses a row (a failure) is left out of that row.
+import argparse
+import json
+import math
+import statistics
+import sys
+
+
+def ident_of(uri):
+    return uri.split("::", 1)[1].split("[", 1)[0]
+
+
+def builds(path):
+    """-> one {row: log of the median of its samples} per build in the file"""
+    with open(path) as f:
+        summary = json.load(f)
+    tables = [summary["measured"]] + [side["measured"] for side in summary.get("sides", {}).values()]
+    out = []
+    for table in tables:
+        values = {}
+        for uri, data in table.items():
+            durations = data["durations_s"]
+            values[ident_of(uri)] = math.log(statistics.median(durations[len(durations) // 2:]))
+        out.append(values)
+    return out
+
+
+def spread(groups):
+    """groups: lists of values (logarithms) -> (pooled sigma, largest range, builds, degrees of freedom)"""
+    ss = dof = 0
+    largest = 0.0
+    count = 0
+    for values in groups:
+        if len(values) < 2:
+            continue
+        mean = statistics.fmean(values)
+        ss += sum((v - mean) ** 2 for v in values)
+        dof += len(values) - 1
+        largest = max(largest, max(values) - min(values))
+        count += len(values)
+    return (math.sqrt(ss / dof) if dof else None), largest, count, dof
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Spread of every row between builds of identical source.")
+    parser.add_argument("--group", nargs="+", action="append", required=True, metavar="SUMMARY",
+                        help="walltime-summary.json files of builds of one source; repeatable")
+    args = parser.parse_args()
+    groups = [[b for path in group for b in builds(path)] for group in args.group]
+    rows = sorted({row for group in groups for build in group for row in build})
+    lines = ["# Written by codspeed-noise from %d builds in %d groups of identical source; see codspeed-compare."
+             % (sum(len(g) for g in groups), len(groups)),
+             "# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row.",
+             "#",
+             "# %-58s %8s %8s %7s" % ("row", "sigma", "range", "builds")]
+    for row in rows:
+        sigma, largest, count, dof = spread([[b[row] for b in g if row in b] for g in groups])
+        if sigma is None:
+            print("warning: %s has no two builds of one source" % row, file=sys.stderr)
+            continue
+        lines.append("%-60s %8.2f %8.2f %7d" % (row, 100 * sigma, 100 * largest, count))
+    for suite in sorted({row.split("/", 1)[0] for row in rows}):
+        members = [row for row in rows if row.startswith(suite + "/")]
+        means = [[statistics.fmean(b[r] for r in members) for b in g if all(r in b for r in members)] for g in groups]
+        sigma, largest, count, dof = spread(means)
+        if sigma is not None:
+            lines.append("%-60s %8.2f %8.2f %7d" % ("suite:" + suite, 100 * sigma, 100 * largest, count))
+    print("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
