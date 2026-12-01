@@ -327,6 +327,9 @@ graalpy_cell_of_type(PyObject *op, PyTypeObject *type)
  */
 extern Py_LOCAL_SYMBOL uint64_t *graalpy_java_epoch;
 
+/* dictobject.c: the length of an exact dict in handle space, cached in C while no Java code ran */
+Py_LOCAL_SYMBOL Py_ssize_t GraalPyPrivate_Dict_SizeCached(PyObject *op);
+
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)
 {

@@ -3422,6 +3422,10 @@ Py_ssize_t GraalPy_SIZE(PyObject *ob) {
             /* a cell of an exact bytes object holds its length (CellMirror.java) */
             res = ((GraalPyVarObject *) ptr)->ob_size;
         }
+        else if (ptr->ob_type == &PyDict_Type)
+        {
+            res = GraalPyPrivate_Dict_SizeCached(ob);
+        }
         else
         {
             res = GraalPyPrivate_Get_PyVarObject_ob_size(a);
