@@ -517,6 +517,23 @@ MODULE = compile_module_from_string(
         Py_DECREF(s);
         return r;
     }
+    /* Fills a list with strings made in C, stored straight into its native item array. */
+    static PyObject* fill_list_in_c(PyObject *self, PyObject *l) {
+        PyObject **items = PySequence_Fast_ITEMS(l);
+        Py_ssize_t n = PyList_GET_SIZE(l);
+        for (Py_ssize_t i = 0; i < n; i++) {
+            char buf[32];
+            int len = snprintf(buf, sizeof(buf), "slot-%ld", (long) i);
+            PyObject *s = PyUnicode_FromStringAndSize(buf, len);
+            if (s == NULL) {
+                return NULL;
+            }
+            PyObject *old = items[i];
+            PyList_SET_ITEM(l, i, s);
+            Py_XDECREF(old);
+        }
+        Py_RETURN_NONE;
+    }
     /* A tuple of n strings made in C (PyTuple_SET_ITEM). */
     static PyObject* tuple_of_strings(PyObject *self, PyObject *arg) {
         long n = PyLong_AsLong(arg);
@@ -670,6 +687,7 @@ MODULE = compile_module_from_string(
         {"check_borrowed", check_borrowed, METH_O, NULL},
         {"address", address, METH_O, NULL},
         {"make_and_hold", make_and_hold, METH_O, NULL},
+        {"fill_list_in_c", fill_list_in_c, METH_O, NULL},
         {"held_object", held_object, METH_NOARGS, NULL},
         {"held_address", held_address, METH_NOARGS, NULL},
         {"release", release, METH_NOARGS, NULL},
@@ -964,8 +982,8 @@ class TestNativeStrings(unittest.TestCase):
 
     def test_finalization_frees_native_strings(self):
         # At C API finalization every native string loses its peer: live peers copy their characters,
-        # strings that only a (live or dead) peer held are freed, and a string C still holds stays
-        # for C. With --python.CApiGCStats finalization prints how many peers it detached, how many
+        # strings that only a (live or dead) peer or a native array owned by Java held are freed, and
+        # a string C still holds stays for C. With --python.CApiGCStats finalization prints how many peers it detached, how many
         # dead peers' strings were still pending, and C's counter of allocated native strings. The
         # same script runs twice, with this test's strings and without them: start-up strings count
         # the same in both runs, so the differences are this test's strings alone.
@@ -985,6 +1003,9 @@ class TestNativeStrings(unittest.TestCase):
             "held = m.make_and_hold(b'held by C') if n else None\n"
             "dead = [m.decode_utf8(b'dead %%d' %% i) for i in range(n)]\n"
             "assert len(set(dead)) == n\n"
+            # n strings that only the slots of a list's native item array hold (never read)
+            "lst = [None] * n\n"
+            "m.fill_list_in_c(lst)\n"
             "del dead\n"
             # the peers in 'dead' die, and nothing drains them before finalization
             "__graalpython__.handle_stubs_collect(False)\n" % os.path.dirname(MODULE.__file__))
@@ -1006,7 +1027,8 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(diff["nstrDetached"], 1001, (without, with_strings))
         # the 1000 strings whose peers died were still pending, and finalization freed them
         self.assertEqual(diff["nstrDead"], 1000, (without, with_strings))
-        # of this test's strings only the one C holds is still allocated
+        # of this test's strings only the one C holds is still allocated: the items of 'lst' were freed
+        # with the array
         self.assertEqual(diff["nstrLive"], 1, (without, with_strings))
 
     def test_thread_reads_characters_without_gil_during_collections(self):
