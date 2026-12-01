@@ -126,6 +126,7 @@ public final class PythonCextArrayBuiltins {
         if (pyBufferPtr == NULLPTR) {
             throw PRaiseNode.raiseStatic(null, BufferError, ErrorMessages.ARRAY_BUFFER_NULL_VIEW);
         }
+        writePtrField(pyBufferPtr, CFields.Py_buffer__obj, NULLPTR);
         PArray array = expectArray(arrayPtr, "GraalPyPrivate_Array_getbuffer");
         long bufPtr = ArrayNodes.EnsureNativeStorageNode.executeUncached(array).getPtr();
         boolean requestsShape = (flags & BufferFlags.PyBUF_ND) == BufferFlags.PyBUF_ND;
@@ -147,23 +148,31 @@ public final class PythonCextArrayBuiltins {
         long shapePtr = NULLPTR;
         long stridesPtr = NULLPTR;
         long formatPtr = NULLPTR;
-        if (requestsShape || requestsStrides || format != null) {
-            internal = calloc(2L * Long.BYTES + (format != null ? formatLen + 1 : 0));
-            if (requestsShape) {
-                shapePtr = internal;
-                NativeMemory.writeLong(shapePtr, array.getLength());
+        long objPtr;
+        try {
+            if (requestsShape || requestsStrides || format != null) {
+                internal = calloc(2L * Long.BYTES + (format != null ? formatLen + 1 : 0));
+                if (requestsShape) {
+                    shapePtr = internal;
+                    NativeMemory.writeLong(shapePtr, array.getLength());
+                }
+                if (requestsStrides) {
+                    stridesPtr = internal + Long.BYTES;
+                    NativeMemory.writeLong(stridesPtr, array.getFormat().bytesize);
+                }
+                if (format != null) {
+                    formatPtr = internal + 2L * Long.BYTES;
+                    WriteTruffleStringNode.writeUncached(formatPtr, format, formatEncoding);
+                }
             }
-            if (requestsStrides) {
-                stridesPtr = internal + Long.BYTES;
-                NativeMemory.writeLong(stridesPtr, array.getFormat().bytesize);
-            }
-            if (format != null) {
-                formatPtr = internal + 2L * Long.BYTES;
-                WriteTruffleStringNode.writeUncached(formatPtr, format, formatEncoding);
-            }
+            objPtr = PythonToNativeInternalNode.executeNewRefUncached(array);
+        } catch (Throwable t) {
+            // The export fails, so the release function will not run for it.
+            free(internal);
+            throw t;
         }
         writePtrField(pyBufferPtr, CFields.Py_buffer__buf, bufPtr);
-        writePtrField(pyBufferPtr, CFields.Py_buffer__obj, PythonToNativeInternalNode.executeNewRefUncached(array));
+        writePtrField(pyBufferPtr, CFields.Py_buffer__obj, objPtr);
         writeLongField(pyBufferPtr, CFields.Py_buffer__len, array.getBytesLength());
         writeIntField(pyBufferPtr, CFields.Py_buffer__readonly, 0);
         writeIntField(pyBufferPtr, CFields.Py_buffer__ndim, 1);
