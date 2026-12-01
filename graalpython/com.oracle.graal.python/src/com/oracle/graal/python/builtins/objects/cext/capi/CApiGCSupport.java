@@ -51,6 +51,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupportFactory.GCListRemoveNodeGen;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupportFactory.PyObjectGCDelNodeGen;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructs;
@@ -111,6 +112,11 @@ public abstract class CApiGCSupport {
                 // AS_GC(op)
                 execute(inliningTarget, op - CStructs.PyGC_Head.size());
             }
+        }
+
+        /** Uncached {@link #executeGc}: the argument is the tagged {@code PyGC_Head*}. */
+        public static void executeGcUncached(long gc) {
+            CApiGCSupportFactory.PyObjectGCTrackNodeGen.getUncached().executeGc(null, gc);
         }
 
         /**
@@ -295,6 +301,12 @@ public abstract class CApiGCSupport {
             assert HandlePointerConverter.pointsToPyHandleSpace(op) : "expected tagged pointer";
 
             long opUntagged = HandlePointerConverter.pointerToStub(op);
+            if (HandleStubs.isHandleStub(opUntagged)) {
+                // C dropped the last reference to a handle stub: its cell goes back to the pool
+                PythonContext context = PythonContext.get(inliningTarget);
+                context.handleContext.handleStubs.release(context, opUntagged);
+                return;
+            }
             long gcUntagged = gcListRemoveNode.execute(inliningTarget, opUntagged);
 
             // GCState *gcstate = get_gc_state();

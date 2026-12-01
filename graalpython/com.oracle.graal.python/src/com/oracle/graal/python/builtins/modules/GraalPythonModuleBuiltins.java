@@ -109,6 +109,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CApiNativeStub;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonObjectReference;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryLocator;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryToolException;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
@@ -173,6 +174,7 @@ import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.ExecutionContext.InteropCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.IndirectCallData.InteropCallData;
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonImageBuildOptions;
 import com.oracle.graal.python.runtime.PythonOptions;
@@ -304,6 +306,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("get_handle_table_id"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("is_strong_handle_table_ref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("has_id_reference"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("java_gc_counts"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("handle_stubs_collect"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("java_collect_without_gil"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("handle_stubs_collect_on_incref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("clear_interop_type_registry"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_number_list"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("foreign_wrapper"), PNone.NO_VALUE);
@@ -1303,7 +1309,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     abstract static class GetHandleTableID extends PythonUnaryBuiltinNode {
         @Specialization
         @TruffleBoundary
-        static int doManaged(Object object) {
+        static long doManaged(Object object) {
             if (object instanceof PythonAbstractNativeObject) {
                 return -1;
             }
@@ -1313,6 +1319,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                     return -1;
                 }
                 long untagged = HandlePointerConverter.pointerToStub(pythonObject.getNativePointer());
+                if (HandleStubs.isHandleStub(untagged)) {
+                    // a handle stub has no table entry: its address identifies it (above any table index)
+                    return untagged;
+                }
                 return CStructAccess.readIntField(untagged, CFields.GraalPyObject__handle_table_index);
             }
             return -1;
@@ -1327,6 +1337,158 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         static boolean doGeneric(int id) {
             CApiNativeStub ref = CApiTransitions.nativeStubLookupGet(PythonContext.get(null).handleContext, 0, id);
             return ref instanceof PythonAbstractObject || ref instanceof PythonObjectReference pythonObjectReference && pythonObjectReference.isStrongReference();
+        }
+
+        /** A handle stub's address (see get_handle_table_id): strong if the collector treats it as a root. */
+        @Specialization
+        @TruffleBoundary
+        static boolean doHandleStub(long stub) {
+            if (stub <= Integer.MAX_VALUE) {
+                return doGeneric((int) stub);
+            }
+            HandleStubs handleStubs = PythonContext.get(null).handleContext.handleStubs;
+            // only an address that get_handle_table_id gave in this context; nothing to read otherwise
+            return handleStubs.isActive() && handleStubs.isRoot(stub);
+        }
+    }
+
+    /**
+     * (incremental, complete) collections of the Java heap so far, for tests that force them; None
+     * unless the collector is the native image's serial collector or HotSpot's G1.
+     */
+    @Builtin(name = "java_gc_counts", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    abstract static class JavaGCCounts extends PythonBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static Object counts() {
+            long young = -1;
+            long full = -1;
+            for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+                switch (bean.getName()) {
+                    case "young generation scavenger", "G1 Young Generation" -> young = bean.getCollectionCount();
+                    case "complete scavenger", "G1 Old Generation" -> full = bean.getCollectionCount();
+                    default -> {
+                    }
+                }
+            }
+            if (young < 0 || full < 0) {
+                return PNone.NONE;
+            }
+            return PFactory.createTuple(PythonLanguage.get(null), new Object[]{young, full});
+        }
+    }
+
+    /**
+     * Test support for handle stubs: a complete collection of the Java heap with the GIL held, so
+     * that no reference queue is processed before it returns; then, if {@code drain} is true, the
+     * stubs of objects that died are drained. Returns the tagged pointers of the stubs that the
+     * drain kept for C's last reference (empty if {@code drain} is false), or None without handle
+     * stubs.
+     */
+    @Builtin(name = "handle_stubs_collect", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class HandleStubsCollect extends PythonUnaryBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static Object collect(boolean drain) {
+            PythonContext context = PythonContext.get(null);
+            HandleStubs handleStubs = context.handleContext.handleStubs;
+            if (!handleStubs.isActive()) {
+                return PNone.NONE;
+            }
+            System.gc();
+            java.util.ArrayList<Object> kept = new java.util.ArrayList<>();
+            if (drain) {
+                handleStubs.drain(context, kept::add);
+            }
+            return PFactory.createList(PythonLanguage.get(null), kept.toArray());
+        }
+    }
+
+    /**
+     * Test support for handle stubs: the next out-of-line increment from C of the handle stub
+     * {@code id} (as given by get_handle_table_id; 0: none) runs a complete collection of the Java
+     * heap as soon as it enters Java. Returns the id that was still armed (0 if the collection ran
+     * or nothing was armed), or -1 without handle stubs.
+     */
+    @Builtin(name = "handle_stubs_collect_on_incref", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class HandleStubsCollectOnIncRef extends PythonUnaryBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static long arm(Object idObj) {
+            long id = CastToJavaLongLossyNode.executeUncached(idObj);
+            HandleStubs handleStubs = PythonContext.get(null).handleContext.handleStubs;
+            if (!handleStubs.isActive()) {
+                return -1;
+            }
+            return handleStubs.collectOnIncRef(id);
+        }
+    }
+
+    /**
+     * Test support for handle stubs: complete collections of the Java heap, 1 ms apart, with the GIL
+     * released, while C code on another thread runs a loop holding the GIL. {@code markers} is the
+     * address of three native longs that C owns: a state (0 before the loop, 1 while it runs, any
+     * other value after it), the number of collections that started and ended while the state was
+     * 1, and a flag that this sets once it runs without the GIL; it writes the last two. A
+     * collection counts only if the number of complete collections grew across the request (it
+     * does not when explicit collections are disabled). Without the pause the other thread could
+     * not leave a safepoint between two collections. Waits at most 60 seconds for the loop to
+     * start.
+     */
+    @Builtin(name = "java_collect_without_gil", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class JavaCollectWithoutGil extends PythonUnaryBuiltinNode {
+        private static final sun.misc.Unsafe UNSAFE = PythonUtils.initUnsafe();
+
+        @Specialization
+        @TruffleBoundary
+        static PNone collect(Object markersObj) {
+            long markers = CastToJavaLongLossyNode.executeUncached(markersObj);
+            java.lang.management.GarbageCollectorMXBean complete = null;
+            for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+                if (bean.getName().equals("complete scavenger") || bean.getName().equals("G1 Old Generation")) {
+                    complete = bean;
+                }
+            }
+            GilNode gil = GilNode.getUncached();
+            long inside = 0;
+            gil.release(true);
+            try {
+                UNSAFE.putLongVolatile(null, markers + 16, 1);
+                long startDeadline = System.nanoTime() + 60_000_000_000L;
+                while (UNSAFE.getLongVolatile(null, markers) == 0 && System.nanoTime() < startDeadline) {
+                    if (!pause()) {
+                        return PNone.NONE;
+                    }
+                }
+                while (UNSAFE.getLongVolatile(null, markers) == 1) {
+                    long before = complete != null ? complete.getCollectionCount() : -1;
+                    System.gc();
+                    boolean ran = complete != null && complete.getCollectionCount() > before;
+                    if (ran && UNSAFE.getLongVolatile(null, markers) == 1) {
+                        UNSAFE.putLongVolatile(null, markers + 8, ++inside);
+                    }
+                    if (!pause()) {
+                        break;
+                    }
+                }
+            } finally {
+                gil.acquire();
+            }
+            return PNone.NONE;
+        }
+
+        private static boolean pause() {
+            try {
+                Thread.sleep(1);
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 

@@ -349,9 +349,34 @@ Py_DecRef(PyObject *o)
     Py_XDECREF(o);
 }
 
+/* GraalPy change: C took a counted reference to a handle stub with FLAG_WEAK or FLAG_UNTRACKED set
+ * (HandleStubs.java), after the increment. FLAG_WEAK is cleared here, before Java code runs: the
+ * thread can stop at a safepoint as soon as it enters Java, and a collection then reads the count
+ * precisely and would ignore it while the flag is set, although C now owns a reference. While this
+ * thread holds the GIL and runs C code, every collection treats all handle stubs as roots and no
+ * referent dies, so the collector writes no flags word meanwhile; Java writes flags only under the
+ * GIL. Clearing the bit of a stub whose object already died leaves the collector's link bits alone.
+ * Java then clears FLAG_UNTRACKED and puts the stub into the C collector's lists. */
+static void
+_GraalPy_HandleStub_LeaveSlowState(PyObject *o, PyObject *stub)
+{
+    ((uint64_t *)stub)[5] &= ~(uint64_t)1; // HandleStubs.FLAG_WEAK
+    GraalPyPrivate_HandleStub_IncRef(o);
+}
+
 void
 _Py_IncRef(PyObject *o)
 {
+    // GraalPy change: a handle stub is counted in place; with a slow flag set (the inline
+    // Py_INCREF calls this then), it leaves the weak or untracked state
+    PyObject *stub = _GraalPy_HandleStub(o);
+    if (stub != NULL) {
+        stub->ob_refcnt++;
+        if (((const uint64_t *)stub)[5] & _GRAALPY_HANDLE_SLOW_INCREF) {
+            _GraalPy_HandleStub_LeaveSlowState(o, stub);
+        }
+        return;
+    }
     // GraalPy change: different implementation
     const Py_ssize_t refcnt = Py_REFCNT(o);
     if (refcnt != _Py_IMMORTAL_REFCNT)
@@ -379,6 +404,14 @@ _Py_DecRef(PyObject *o)
          * Many native libraries in C++ do decrefs in global object destructors that run
          * after the VM has exitted and we have deallocated the native wrappers.
          */
+        return;
+    }
+    // GraalPy change: a handle stub is counted in place; 0 only after its object died
+    PyObject *stub = _GraalPy_HandleStub(o);
+    if (stub != NULL) {
+        if (--stub->ob_refcnt == 0) {
+            _Py_Dealloc(o);
+        }
         return;
     }
     const Py_ssize_t refcnt = Py_REFCNT(o);
@@ -3059,6 +3092,14 @@ _PyObject_AssertFailed(PyObject *obj, const char *expr, const char *msg,
 void
 _Py_Dealloc(PyObject *op)
 {
+    // GraalPy change: C dropped the last reference to a handle stub whose object died; the cell
+    // goes back to its pool (GC type or not)
+    if (_GraalPy_HandleStub(op) != NULL) {
+        if (!UNLIKELY(graalpy_finalizing)) {
+            GraalPyPrivate_ManagedObject_GC_Del(op);
+        }
+        return;
+    }
     // GraalPy change
     if (points_to_py_handle_space(op) && _PyObject_IS_GC(op)) {
         GraalPyPrivate_ManagedObject_GC_Del(op);
@@ -3192,7 +3233,12 @@ _Py_SetRefcnt(PyObject *ob, Py_ssize_t refcnt)
     } else {
         dest = ob;
     }
+    Py_ssize_t old = dest->ob_refcnt;
     dest->ob_refcnt = refcnt;
+    // GraalPy change: a handle stub that gains references leaves a weak or untracked state
+    if (refcnt > old && _GraalPy_HandleStub(ob) != NULL && (((const uint64_t *)dest)[5] & _GRAALPY_HANDLE_SLOW_INCREF)) {
+        _GraalPy_HandleStub_LeaveSlowState(ob, dest);
+    }
 }
 
 int PyRefTracer_SetTracer(PyRefTracer tracer, void *data) {

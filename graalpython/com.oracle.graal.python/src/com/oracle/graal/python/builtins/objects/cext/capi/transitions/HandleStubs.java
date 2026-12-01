@@ -1,0 +1,501 @@
+/*
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * The Universal Permissive License (UPL), Version 1.0
+ *
+ * Subject to the condition set forth below, permission is hereby granted to any
+ * person obtaining a copy of this software, associated documentation and/or
+ * data (collectively the "Software"), free of charge and under any and all
+ * copyright rights in the Software, and any and all patent rights owned or
+ * freely licensable by each licensor hereunder covering either (i) the
+ * unmodified Software as contributed to or provided by such licensor, or (ii)
+ * the Larger Works (as defined below), to deal in both
+ *
+ * (a) the Software, and
+ *
+ * (b) any piece of software and/or hardware listed in the lrgrwrks.txt file if
+ * one is included with the Software each a "Larger Work" to which the Software
+ * is contributed by such licensors),
+ *
+ * without restriction, including without limitation the rights to copy, create
+ * derivative works of, display, perform, and distribute the Software and make,
+ * use, sell, offer for sale, import, export, have made, and have sold the
+ * Software and the Larger Work(s), and to sublicense the foregoing rights on
+ * either these or other terms.
+ *
+ * This license is subject to the following condition:
+ *
+ * The above copyright notice and either this complete permission notice or at a
+ * minimum a reference to the UPL must be included in all copies or substantial
+ * portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package com.oracle.graal.python.builtins.objects.cext.capi.transitions;
+
+import static com.oracle.graal.python.builtins.objects.object.PythonObject.MANAGED_REFCNT;
+
+import java.util.function.LongConsumer;
+
+import org.graalvm.nativeimage.CurrentIsolate;
+import org.graalvm.nativeimage.HandleStubSupport;
+import org.graalvm.nativeimage.ImageInfo;
+import org.graalvm.nativeimage.ImageSingletons;
+
+import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupport.GCListRemoveNode;
+import com.oracle.graal.python.builtins.objects.cext.capi.CApiGCSupport.PyObjectGCTrackNode;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
+import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
+import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
+import com.oracle.graal.python.builtins.objects.cext.structs.CStructs;
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
+import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+
+import sun.misc.Unsafe;
+
+/**
+ * Native stubs of managed objects whose reference count the Java collector reads ("handle stubs").
+ *
+ * <p>
+ * A handle stub is a 64-byte cell from a per-context pool:
+ *
+ * <pre>
+ * cell + 0   PyGC_Head (16 bytes; used if the type has Py_TPFLAGS_HAVE_GC, else zero)
+ * cell + 16  PyObject* (tagged with bit 63 like every stub)
+ *            + 0   ob_refcnt
+ *            + 8   ob_type
+ *            + 16  handle word: the Java object's address | bit 63 (written by the collector)
+ *            + 24  kind-specific fields of GraalPyVarObject / GraalPyFloatObject (16 bytes)
+ *            + 40  flags word (FLAG_*), linked into the dead list by the collector once the object died
+ * </pre>
+ *
+ * The handle word occupies today's {@code handle_table_index} field and its padding; a negative word
+ * tells C and Java that this is a handle stub, a non-negative one that it is a stub of the handle
+ * table. Only {@code GraalPyObject}, {@code GraalPyVarObject} and {@code GraalPyFloatObject} layouts
+ * without extra bytes get handle stubs, so every kind-specific field lies inside the cell at the
+ * same offset as in a {@code malloc}'d stub.
+ *
+ * <p>
+ * Ownership of the words: the collector writes only the handle word (and, after the object died,
+ * the link bits of the flags word). C and Java write {@code ob_refcnt}. Java writes the
+ * {@code FLAG_*} bits under the GIL and through {@link HandleStubSupport#setFlags}, which is atomic
+ * with respect to the collector. While {@code ob_refcnt > MANAGED_REFCNT} and {@link #FLAG_WEAK} is
+ * clear, the object is a root of the Java collector. {@code Py_INCREF} and {@code Py_DECREF} are
+ * plain memory operations unless a flag in {@link #SLOW_INCREF_FLAGS} is set; then an increment
+ * clears {@link #FLAG_WEAK} itself, in C ({@code object.c}: a collection while this thread runs C
+ * code with the GIL writes no flags word, and one after it enters Java must already see the
+ * flag clear), and calls {@link #makeStrong}.
+ *
+ * <p>
+ * Native code changes counts only with the GIL. The registry's owner word names the thread that
+ * holds the GIL ({@link #gilAcquired}, {@link #gilReleasing}); while that thread runs C code during
+ * a collection, the collector treats every stub as a root, since C could move a counted reference
+ * from a stub not yet read to one already read.
+ *
+ * <p>
+ * When the object dies, the collector marks the stub dead (handle word {@code = bit 63}) and lists
+ * it. {@link #drain} runs only where handle stubs are allocated and where the C cycle collector or
+ * {@code gc.collect} starts, under the GIL and never during a C collection: it subtracts
+ * {@code MANAGED_REFCNT}, unlinks the stub from the C collector's lists, and returns the cell to
+ * the pool if no native reference remains. Otherwise C's last {@code Py_DECREF} returns it through
+ * {@link #release}. No extension code runs in either.
+ */
+public final class HandleStubs {
+    private static final Unsafe UNSAFE = PythonUtils.initUnsafe();
+
+    static final long COUNT_OFFSET = 0;
+    public static final long HANDLE_OFFSET = 16;
+    static final long FLAGS_OFFSET = 40;
+    static final long GC_HEAD_SIZE = 16;
+    static final long CELL_SIZE = 64;
+    private static final long CELLS_PER_SLAB = 1024;
+
+    /** The C cycle collector made this object weak although C still counts references to it. */
+    public static final long FLAG_WEAK = 1;
+    /** A GC type whose stub is not in the C cycle collector's lists. */
+    public static final long FLAG_UNTRACKED = 2;
+    /** The type has {@code Py_TPFLAGS_HAVE_GC}: the cell's {@code PyGC_Head} is used. */
+    public static final long FLAG_GC = 4;
+    /** An increment from C with one of these set goes out of line. */
+    public static final long SLOW_INCREF_FLAGS = FLAG_WEAK | FLAG_UNTRACKED;
+
+    private static final long DEAD = HandleStubSupport.MARK_BIT;
+
+    private final HandleContext handleContext;
+    private long registry;
+    private long deadCountAddress;
+    /* the registry's owner word (see gilAcquired), 0 without a registry */
+    private long nativeOwnerAddress;
+    private boolean disabled;
+    private long freeList;
+
+    /* Counters, only with CApiGCStats enabled (it prints them). */
+    long slabs;
+    long cellsAllocated;
+    long cellsFreed;
+    long drained;
+    long drainedKept;
+    long releasedByNative;
+    long slowIncRefs;
+    long gilAcquisitions;
+
+    HandleStubs(HandleContext handleContext) {
+        this.handleContext = handleContext;
+    }
+
+    private static HandleStubSupport support() {
+        return ImageSingletons.lookup(HandleStubSupport.class);
+    }
+
+    /** True if handle stubs can be used at all (a native image whose collector supports them). */
+    static boolean isSupported() {
+        return ImageInfo.inImageRuntimeCode() && ImageSingletons.contains(HandleStubSupport.class);
+    }
+
+    /**
+     * Is this untagged stub pointer a handle stub? One load of the handle word. Stubs of the handle
+     * table have a small positive index there.
+     */
+    public static boolean isHandleStub(long stub) {
+        return UNSAFE.getLong(stub + HANDLE_OFFSET) < 0;
+    }
+
+    /** A handle stub whose object died (the handle word is exactly bit 63). */
+    public static boolean isDead(long stub) {
+        return UNSAFE.getLong(stub + HANDLE_OFFSET) == DEAD;
+    }
+
+    static void writeCount(long stub, long count) {
+        UNSAFE.putLong(stub + COUNT_OFFSET, count);
+    }
+
+    public static long readFlags(long stub) {
+        return UNSAFE.getLong(stub + FLAGS_OFFSET) & HandleStubSupport.EMBEDDER_FLAGS;
+    }
+
+    /** The object of a live handle stub, or null if it died. */
+    Object get(long stub) {
+        long r = registry;
+        if (r == 0) {
+            // disposed: every stub was marked dead
+            return null;
+        }
+        return support().get(r, stub);
+    }
+
+    /** True if this context gives managed objects handle stubs (see {@link #activate}). */
+    public boolean isActive() {
+        return registry != 0;
+    }
+
+    /**
+     * Creates the registry, at C API initialization with the GIL held, before any stub is
+     * allocated. Handle stubs stay off if the collector does not support them (the JVM) or the
+     * registry cannot be created.
+     */
+    @TruffleBoundary
+    public void activate(PythonContext context) {
+        assert context.ownsGil();
+        if (registry != 0 || disabled) {
+            return;
+        }
+        if (!isSupported()) {
+            disabled = true;
+            return;
+        }
+        assert CStructs.PyGC_Head.size() == GC_HEAD_SIZE;
+        assert CFields.GraalPyObject__handle_table_index.offset() == HANDLE_OFFSET;
+        assert CStructs.GraalPyVarObject.size() + GC_HEAD_SIZE <= FLAGS_OFFSET + GC_HEAD_SIZE;
+        assert CStructs.GraalPyFloatObject.size() <= FLAGS_OFFSET;
+        long r = support().createRegistry(COUNT_OFFSET, HANDLE_OFFSET, FLAGS_OFFSET, FLAG_WEAK, MANAGED_REFCNT);
+        if (r == 0) {
+            disabled = true;
+            return;
+        }
+        deadCountAddress = support().deadCountAddress(r);
+        registry = r;
+        nativeOwnerAddress = support().nativeOwnerAddress(r);
+        gilAcquired();
+    }
+
+    /**
+     * The current thread got the GIL: it may run C code that changes counts. Called in Java code
+     * (the owner word must not change during a collection), after each acquisition.
+     */
+    public void gilAcquired() {
+        long a = nativeOwnerAddress;
+        if (a != 0) {
+            UNSAFE.putLong(a, CurrentIsolate.getCurrentThread().rawValue());
+            if (CApiGCStats.enabled) {
+                gilAcquisitions++;
+            }
+        }
+    }
+
+    /** The current thread is about to release the GIL (if it holds it). */
+    public void gilReleasing() {
+        long a = nativeOwnerAddress;
+        if (a != 0 && UNSAFE.getLong(a) == CurrentIsolate.getCurrentThread().rawValue()) {
+            UNSAFE.putLong(a, 0);
+        }
+    }
+
+    /**
+     * Pops a cell and binds it to {@code object}. Returns the untagged {@code PyObject*}; the
+     * caller writes {@code ob_type} and the kind-specific fields. On failure nothing is acquired:
+     * the cell goes back to the pool and the result is 0.
+     */
+    long allocate(Object object, long initialRefCount, boolean gc, boolean untracked) {
+        assert registry != 0;
+        long cell = freeList;
+        if (cell == 0) {
+            cell = refill();
+        }
+        freeList = UNSAFE.getLong(cell);
+        UNSAFE.setMemory(cell, CELL_SIZE, (byte) 0);
+        long stub = cell + GC_HEAD_SIZE;
+        UNSAFE.putLong(stub + COUNT_OFFSET, initialRefCount);
+        UNSAFE.putLong(stub + FLAGS_OFFSET, (gc ? FLAG_GC : 0) | (untracked ? FLAG_UNTRACKED : 0));
+        if (!support().bind(registry, stub, object)) {
+            pushFree(cell);
+            return 0;
+        }
+        if (CApiGCStats.enabled) {
+            cellsAllocated++;
+        }
+        return stub;
+    }
+
+    @TruffleBoundary
+    private long refill() {
+        /* 64 bytes more so that every cell can start on a 64-byte boundary (one cache line). */
+        long slab = NativeMemory.malloc(CELL_SIZE * CELLS_PER_SLAB + CELL_SIZE);
+        long first = (slab + CELL_SIZE - 1) & ~(CELL_SIZE - 1);
+        if (CApiGCStats.enabled) {
+            slabs++;
+        }
+        long head = 0;
+        for (long i = CELLS_PER_SLAB - 1; i >= 0; i--) {
+            long c = first + i * CELL_SIZE;
+            UNSAFE.putLong(c, head);
+            head = c;
+        }
+        return head;
+    }
+
+    private void pushFree(long cell) {
+        UNSAFE.putLong(cell, freeList);
+        freeList = cell;
+    }
+
+    /**
+     * Returns a dead stub's cell to the pool. Poisons it first: a use after free reads type NULL and
+     * a dead handle word, so Java resolves it to "dead".
+     */
+    private void freeCell(PythonContext context, long stub, long flags) {
+        if ((flags & FLAG_GC) != 0) {
+            /* The allocation counted it in generation 0 (as for every GC stub); undo that. */
+            long gcState = context.getCApiContext().getGCState();
+            long generations = CStructAccess.getFieldPtr(gcState, CFields.GCState__generations);
+            int count = CStructAccess.readStructArrayIntField(generations, 0, CFields.GCGeneration__count);
+            if (count > 0) {
+                CStructAccess.writeStructArrayIntField(generations, 0, CFields.GCGeneration__count, count - 1);
+            }
+        }
+        UNSAFE.putLong(stub + COUNT_OFFSET, 0);
+        UNSAFE.putLong(stub + 8, 0);
+        UNSAFE.putLong(stub + HANDLE_OFFSET, DEAD);
+        UNSAFE.putLong(stub + FLAGS_OFFSET, 0);
+        pushFree(stub - GC_HEAD_SIZE);
+        if (CApiGCStats.enabled) {
+            cellsFreed++;
+        }
+    }
+
+    /** Unlinks a GC stub from whatever C collector list it is in. */
+    private static void untrack(long stub, long flags) {
+        if ((flags & FLAG_GC) != 0 && UNSAFE.getLong(stub - GC_HEAD_SIZE) != 0) {
+            GCListRemoveNode.executeUncached(stub);
+        }
+    }
+
+    /** True if dead stubs are waiting: one load. */
+    boolean isDrainPending() {
+        long a = deadCountAddress;
+        return a != 0 && UNSAFE.getLong(a) != 0;
+    }
+
+    public void drainIfPending(PythonContext context) {
+        if (isDrainPending()) {
+            drain(context);
+        }
+    }
+
+    /**
+     * Processes the stubs whose objects died. Not while the C cycle collector runs (its lists are
+     * being walked) and not after the C API was finalized. Runs no extension code.
+     */
+    void drain(PythonContext context) {
+        drain(context, null);
+    }
+
+    /**
+     * {@link #drain}; {@code onKept}, if not null, gets the tagged pointer of every stub kept for C's
+     * last {@code Py_DECREF} (for tests).
+     */
+    @TruffleBoundary
+    public void drain(PythonContext context, LongConsumer onKept) {
+        CApiTransitions.PollingState state = handleContext.referenceQueuePollingState;
+        if (registry == 0 || (state != CApiTransitions.PollingState.RQ_READY && state != CApiTransitions.PollingState.RQ_POLLING)) {
+            return;
+        }
+        assert context.ownsGil();
+        HandleStubSupport s = support();
+        long stub = s.takeDead(registry);
+        while (stub != 0) {
+            long next = s.nextDead(registry, stub);
+            long flags = readFlags(stub);
+            /* the detached stub is the embedder's again: clear the link bits */
+            UNSAFE.putLong(stub + FLAGS_OFFSET, flags);
+            untrack(stub, flags);
+            long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - MANAGED_REFCNT;
+            if (CApiGCStats.enabled) {
+                drained++;
+            }
+            if (rc <= 0) {
+                freeCell(context, stub, flags);
+            } else {
+                /*
+                 * C still counts references (a cycle the C collector made weak). The object is gone;
+                 * C's last Py_DECREF returns the cell (release).
+                 */
+                UNSAFE.putLong(stub + COUNT_OFFSET, rc);
+                if (CApiGCStats.enabled) {
+                    drainedKept++;
+                }
+                if (onKept != null) {
+                    onKept.accept(CApiTransitions.HandlePointerConverter.stubToPointer(stub));
+                }
+            }
+            stub = next;
+        }
+        if (CApiGCStats.enabled) {
+            CApiGCStats.report(handleContext, null);
+        }
+    }
+
+    /**
+     * {@code _Py_Dealloc} of a handle stub: C dropped the last reference. Frees the cell if the
+     * object died (and the stub was drained); for a live object this is an over-decrement by C,
+     * which is ignored since the collector still owns the object. After {@link #dispose} the cell
+     * stays allocated (the C collector's state may be gone).
+     */
+    @TruffleBoundary
+    public void release(PythonContext context, long stub) {
+        if (registry == 0 || !isDead(stub) || UNSAFE.getLong(stub + COUNT_OFFSET) != 0) {
+            return;
+        }
+        long flags = readFlags(stub);
+        /* drained already, so not tracked any more */
+        assert (flags & FLAG_GC) == 0 || UNSAFE.getLong(stub - GC_HEAD_SIZE) == 0;
+        if (CApiGCStats.enabled) {
+            releasedByNative++;
+        }
+        freeCell(context, stub, flags);
+    }
+
+    /**
+     * Native code took a counted reference while a slow flag was set, or Java hands out a new
+     * reference: clears {@link #FLAG_WEAK} (the collector treats the count as a root again) and puts
+     * a GC stub (back) into the C collector's lists. Conservative: a cycle stays uncollected until
+     * the C collector decides again.
+     */
+    @TruffleBoundary
+    public void makeStrong(PythonContext context, long stub) {
+        long flags = readFlags(stub);
+        if ((flags & SLOW_INCREF_FLAGS) == 0 || isDead(stub)) {
+            return;
+        }
+        if (!support().setFlags(registry, stub, SLOW_INCREF_FLAGS, 0)) {
+            /* died meanwhile */
+            return;
+        }
+        if ((flags & FLAG_GC) != 0 && UNSAFE.getLong(stub - GC_HEAD_SIZE) == 0) {
+            PyObjectGCTrackNode.executeGcUncached(CApiTransitions.HandlePointerConverter.stubToPointer(stub - GC_HEAD_SIZE));
+        }
+    }
+
+    /** {@link #makeStrong} on behalf of C's {@code Py_INCREF} (counted). */
+    @TruffleBoundary
+    public void makeStrongFromNative(PythonContext context, long stub) {
+        if (CApiGCStats.enabled) {
+            slowIncRefs++;
+        }
+        if (collectOnIncRef != 0 && collectOnIncRef == stub) {
+            collectOnIncRef = 0;
+            /* the owner thread collects, so the collection reads the counts precisely */
+            System.gc();
+        }
+        makeStrong(context, stub);
+    }
+
+    /*
+     * Test support (debugging builtin handle_stubs_collect_on_incref): the next out-of-line
+     * increment of this stub runs a complete collection on entering Java, before the flags change.
+     */
+    private long collectOnIncRef;
+
+    /** Arms the test hook above for {@code stub} (0 disarms); returns the stub still armed, or 0. */
+    public long collectOnIncRef(long stub) {
+        long pending = collectOnIncRef;
+        collectOnIncRef = stub;
+        return pending;
+    }
+
+    /**
+     * The C cycle collector's {@code commit_weak_candidate}: the object may be collected although C
+     * still counts references to it. The caller has already unlinked it from the C lists.
+     */
+    @TruffleBoundary
+    public void makeWeak(long stub) {
+        long flags = readFlags(stub);
+        long set = FLAG_WEAK | ((flags & FLAG_GC) != 0 ? FLAG_UNTRACKED : 0);
+        support().setFlags(registry, stub, set, set);
+    }
+
+    /** The collector treats this stub's object as a root (test introspection and assertions). */
+    public boolean isRoot(long stub) {
+        return !isDead(stub) && (readFlags(stub) & FLAG_WEAK) == 0 && UNSAFE.getLong(stub + COUNT_OFFSET) > MANAGED_REFCNT;
+    }
+
+    /**
+     * C API finalization: the collector stops reading and updating this context's stubs. Cells are
+     * not freed: C code (for example C++ static destructors) may still decrement counts after this.
+     */
+    @TruffleBoundary
+    public void dispose() {
+        if (registry != 0) {
+            nativeOwnerAddress = 0;
+            support().destroyRegistry(registry);
+            registry = 0;
+            deadCountAddress = 0;
+        }
+        disabled = true;
+    }
+
+    /** The counters (only with CApiGCStats enabled), as printed by CApiGCStats. */
+    String statistics() {
+        return "slabs=" + slabs + " cells=" + cellsAllocated + '/' + cellsFreed + '/' + (cellsAllocated - cellsFreed) + " drained=" + drained + " kept=" + drainedKept + " releasedByC=" +
+                        releasedByNative + " slowIncRef=" + slowIncRefs + " gilAcquired=" + gilAcquisitions;
+    }
+
+}

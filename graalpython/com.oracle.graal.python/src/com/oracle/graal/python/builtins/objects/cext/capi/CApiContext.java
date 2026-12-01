@@ -1144,6 +1144,8 @@ public final class CApiContext {
              * require the GC state.
              */
             long gcState = cApiContext.createGCState();
+            // before the first stub is allocated, with the GIL held
+            context.handleContext.handleStubs.activate(context);
             PythonThreadState currentThreadState = context.getThreadState(context.getLanguage());
             long nativeThreadState = PThreadState.getOrCreateNativeThreadState(currentThreadState);
             long attachNativeThread = cApiContext.registerClosure("attachNativeThread", ATTACH_NATIVE_THREAD_SIGNATURE,
@@ -1393,6 +1395,8 @@ public final class CApiContext {
                 // must be done after the singleton wrappers were cleared because they might
                 // also end up in the lookup table and may otherwise be double-freed.
                 CApiTransitions.freeNativeObjectStubs(handleContext);
+                // the collector stops reading and updating handle stubs; their cells stay allocated
+                handleContext.handleStubs.dispose();
                 CApiTransitions.freeNativeReplacementStructs(context, handleContext);
                 CApiTransitions.freeNativeStorages(handleContext);
                 freeSingletonArrays();

@@ -56,6 +56,15 @@ call_traverse(traverseproc traverse, PyObject *op, visitproc visit, void *arg)
 
 #define is_managed points_to_py_handle_space
 
+/* GraalPy change: the word at offset 16 of a managed object's stub. A stub of the handle table
+ * keeps its (non-negative) table index there; a handle stub, whose count the Java collector reads,
+ * keeps its object's address with bit 63 set, and exactly bit 63 once the object died. */
+static inline int64_t
+managed_handle_word(PyObject *op)
+{
+    return ((const int64_t *)pointer_to_stub(op))[2];
+}
+
 #if 0 // GraalPy change
 typedef struct _gc_runtime_state GCState;
 #endif // GraalPy change
@@ -514,8 +523,9 @@ push_native_references_to_managed(PyObject *op, GraalPyGC_Cycle *cycle)
         // Some managed handles can be already collected if the GC is already cleaning the cycle
         for (int32_t i = 0; i < cycle->n; i++) {
             if (points_to_py_handle_space(cycle->items[i])) {
-                GraalPyObject* obj = (GraalPyObject*)pointer_to_stub(cycle->items[i]);
-                if (obj->handle_table_index == 0) {
+                // a stub of the handle table with index 0, or a handle stub whose object died
+                int64_t hword = managed_handle_word(cycle->items[i]);
+                if (hword == 0 || hword == INT64_MIN) {
                     dead = 1;
                     break;
                 }
@@ -616,6 +626,11 @@ static int
 visit_strong_reachable(PyObject *op, void *unused)
 {
     if (!is_managed(op) || !_PyObject_IS_GC(op)) {
+        return 0;
+    }
+    // GraalPy change: a handle stub whose object died is not linked into a list again; its cell
+    // returns to the pool on C's last Py_DECREF
+    if (managed_handle_word(op) == INT64_MIN) {
         return 0;
     }
 
@@ -797,6 +812,20 @@ visit_reachable(PyObject *op, PyGC_Head *reachable)
 
         gc_list_append(gc, reachable);
         gc_set_refs(gc, gc_refs_reset); // GraalPy change: 1->gc_refs_reset
+    }
+    else if (gc_refs == MANAGED_REFCNT && is_managed(gc) && managed_handle_word(FROM_GC(gc)) < 0) {
+        /* GraalPy change: a handle stub whose every native reference comes from objects in this
+         * generation keeps MANAGED_REFCNT, also when a container traversed before it reaches it.
+         * move_unreachable then makes it a weak candidate if C still counts references to it
+         * (they are replicated to Java), and move_weak_reachable rescues it if a native root
+         * reaches it. Setting gc_refs here, as for the other stubs below, makes the outcome depend
+         * on the list order: a referrer traversed first sets MANAGED_REFCNT + 1, and a cycle
+         * instance -> native object -> instance is never collected.
+         * Only handle stubs: C's next Py_INCREF of a weak handle stub makes it strong again. A stub
+         * of the handle table is notified only on the change from MANAGED_REFCNT to
+         * MANAGED_REFCNT + 1, so a weak one that C takes a further reference to could be
+         * collected while C owns it.
+         */
     }
     else if (gc_refs == 0 ||
         // GraalPy change: the additional condition, managed objects with MANAGED_REFCNT
@@ -981,7 +1010,20 @@ move_weak_reachable(PyGC_Head *young, PyGC_Head *weak_candidates)
     while (gc != young) {
         PyGC_Head *next = GC_NEXT(gc);
         Py_ssize_t gc_refcnt = gc_get_refs(gc);
-        if (gc_refcnt > 0 && (gc_refcnt > MANAGED_REFCNT || !is_referenced_from_managed(gc))) {
+        /* GraalPy change: a native object is a root here unless its whole count is its Java
+         * wrapper's (MANAGED_REFCNT, and a wrapper exists): then neither C nor another native object
+         * holds it, and C's first reference to it goes through the ownership transfer in _Py_IncRef,
+         * which makes its managed referents strong again. Any other native object may be reached by
+         * C without such a transfer, also through other native objects (Java -> n1 -> n2 ->
+         * managed: C takes n1, then n2's referent must not be weak), so what it reaches stays
+         * strong. For a managed object, as before: a count from outside this generation. */
+        int is_root;
+        if (is_managed(gc)) {
+            is_root = gc_refcnt > MANAGED_REFCNT;
+        } else {
+            is_root = Py_REFCNT(FROM_GC(gc)) != MANAGED_REFCNT || !is_referenced_from_managed(gc);
+        }
+        if (is_root) {
             gc_clear_collecting(gc);
             gc_list_append(gc, &reachable);
         } else {
@@ -2966,6 +3008,14 @@ PyUnstable_GC_VisitObjects(gcvisitobjects_t callback, void *arg)
         gc_list = GEN_HEAD(gcstate, i);
         for (gc = GC_NEXT(gc_list); gc != gc_list; gc = GC_NEXT(gc)) {
             PyObject *op = FROM_GC(gc);
+            /* GraalPy change: a handle stub whose object died stays linked until the next drain;
+             * skip it. A live one cannot die between the check and Py_INCREF: a Java collection
+             * that runs while this thread (which holds the GIL) runs C code treats every handle
+             * stub as a root. After Py_INCREF it is a root, so it cannot die or be unlinked by a
+             * drain in the callback either. */
+            if (is_managed(op) && managed_handle_word(op) == INT64_MIN) {
+                continue;
+            }
             Py_INCREF(op);
             int res = callback(op, arg);
             Py_DECREF(op);

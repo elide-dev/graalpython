@@ -312,6 +312,15 @@ first, so that an option the build does not know fails on the pool, and fails wh
 no benchmark. The job `diagnose` fails when `bench` selects nothing or when no option set measured a
 row. `codspeed-bench` refuses `--python-arg` when it would report to CodSpeed.
 
+## Graal from Elide's fork
+
+A branch whose `mx.graalpython/suite.py` imports Graal from `https://github.com/elide-dev/graal`
+pins a commit that exists only there. The workflows start from an empty workspace, so
+`mx sforceimports` clones the fork and finds it. An existing Graal checkout next to GraalPy that
+was cloned from `oracle/graal` fetches from its own remote and does not; fetch the fork once:
+
+    git -C ../graal fetch https://github.com/elide-dev/graal graalpy/c-api-objects
+
 ## Runners
 
 All jobs run on Elide's runners, the pool with the label `linux-amd64-cipool`. Set the repository

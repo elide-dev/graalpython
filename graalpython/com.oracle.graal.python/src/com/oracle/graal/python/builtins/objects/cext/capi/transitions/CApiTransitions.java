@@ -231,6 +231,9 @@ public abstract class CApiTransitions {
 
         public final ReferenceQueueCoordinator referenceQueueCoordinator = new ReferenceQueueCoordinator();
 
+        /** Stubs whose reference count the Java collector reads (see {@link HandleStubs}). */
+        public final HandleStubs handleStubs = new HandleStubs(this);
+
         volatile PollingState referenceQueuePollingState = RQ_UNINITIALIZED;
 
         long referenceQueueWatcherDrains;
@@ -845,6 +848,10 @@ public abstract class CApiTransitions {
         if (!HandlePointerConverter.pointsToPyHandleSpace(taggedPointer)) {
             return;
         }
+        if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(taggedPointer))) {
+            // a handle stub lives as long as its object
+            return;
+        }
         HandleContext handleContext = PythonContext.get(null).handleContext;
         int handleTableIndex = readIntField(HandlePointerConverter.pointerToStub(taggedPointer), CFields.GraalPyObject__handle_table_index);
         if (handleTableIndex <= 0 || nativeStubLookupGet(handleContext, taggedPointer, handleTableIndex) != pythonObject) {
@@ -874,6 +881,10 @@ public abstract class CApiTransitions {
                 if (HandlePointerConverter.pointsToPyIntHandle(nativePointer) || HandlePointerConverter.pointsToPyFloatHandle(nativePointer)) {
                     return;
                 }
+                if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(nativePointer))) {
+                    // the cell of a handle stub is returned to its pool after the object died
+                    return;
+                }
                 // In this case, we are up to free a native object stub.
                 assert tableEntryRemoved(pythonContext.handleContext, nativePointer);
                 nativePointer = HandlePointerConverter.pointerToStub(nativePointer);
@@ -886,6 +897,9 @@ public abstract class CApiTransitions {
 
     private static boolean tableEntryRemoved(HandleContext context, long pointer) {
         assert HandlePointerConverter.pointsToPyHandleSpace(pointer);
+        if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(pointer))) {
+            return true;
+        }
         int id = readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
         return id <= 0 || nativeStubLookupGet(context, pointer, id) == null;
     }
@@ -1008,6 +1022,7 @@ public abstract class CApiTransitions {
         assert !HandlePointerConverter.pointsToPyFloatHandle(pointer);
         boolean isLoggable = LOGGER.isLoggable(Level.FINE);
         long rawPointer = HandlePointerConverter.pointerToStub(pointer);
+        assert !HandleStubs.isHandleStub(rawPointer) : "a handle stub's cell must not be freed";
         if (GraalPyUnicodeObjectUtil.isGraalPyUnicodeObject(rawPointer)) {
             if (!GraalPyUnicodeObjectUtil.isCompact(rawPointer)) {
                 if (isLoggable) {
@@ -1306,6 +1321,20 @@ public abstract class CApiTransitions {
         return entry == null ||
                         entry instanceof PythonManagedClass managedClass && managedClass.getNativePointer() == ptr ||
                         entry instanceof PythonNativeClass nativeClass && nativeClass.getPtr() == ptr;
+    }
+
+    /**
+     * Resolves a tagged stub pointer (not an int or float handle). A handle stub gives its object
+     * (one load and a call that converts the address), or null if the object died; any other stub
+     * goes through the handle table.
+     */
+    public static CApiNativeStub stubLookup(HandleContext context, long pointer) {
+        long stub = HandlePointerConverter.pointerToStub(pointer);
+        long word = UNSAFE.getLong(stub + HandleStubs.HANDLE_OFFSET);
+        if (word < 0) {
+            return (CApiNativeStub) context.handleStubs.get(stub);
+        }
+        return nativeStubLookupGet(context, pointer, (int) word);
     }
 
     public static CApiNativeStub nativeStubLookupGet(HandleContext context, long pointer, int idx) {
@@ -1615,6 +1644,15 @@ public abstract class CApiTransitions {
             pollReferenceQueueIfPending(pythonContext);
 
             /*
+             * Managed objects of the fixed-size stub layouts get a handle stub, whose count the Java
+             * collector reads. Strings (GraalPyUnicodeObject, which owns native buffers and may have
+             * extra bytes) and immortal objects keep the stubs of the handle table below.
+             */
+            if (isHandleStubCandidate(ctype, extraSize, initialRefCount) && object instanceof PythonObject && pythonContext.handleContext.handleStubs.isActive()) {
+                return allocateHandleStub(inliningTarget, pythonContext, (PythonObject) object, type, initialRefCount, gc, gil, writeObjectNode, gcTrackNode);
+            }
+
+            /*
              * Allocate a native stub object (C type: GraalPy*Object). For types that participate in
              * Python's GC, we will also allocate space for 'PyGC_Head'.
              */
@@ -1698,6 +1736,58 @@ public abstract class CApiTransitions {
                 gil.release(acquired);
             }
             return logResult(taggedPointer);
+        }
+    }
+
+    static boolean isHandleStubCandidate(CStructs ctype, long extraSize, long initialRefCount) {
+        return extraSize == 0 && initialRefCount != IMMORTAL_REFCNT &&
+                        (ctype == CStructs.GraalPyObject || ctype == CStructs.GraalPyVarObject || ctype == CStructs.GraalPyFloatObject);
+    }
+
+    /**
+     * Allocates a handle stub (see {@link HandleStubs}). The cell is bound to the object before
+     * anything else is acquired, so a failure leaves nothing behind. It is bound with no native
+     * reference counted and gets its initial count last: if a later step throws, nothing points to
+     * the cell and it goes back to the pool when the object dies. A GC type's stub is counted in
+     * generation 0 like any GC stub; it is put into the C collector's lists now if C owns a
+     * reference, otherwise when C first takes one ({@link HandleStubs#FLAG_UNTRACKED}).
+     */
+    private static long allocateHandleStub(Node inliningTarget, PythonContext pythonContext, PythonObject object, Object type, long initialRefCount, boolean gc,
+                    GilNode gil, CStructAccess.WriteObjectNewRefNode writeObjectNode, PyObjectGCTrackNode gcTrackNode) {
+        HandleStubs handleStubs = pythonContext.handleContext.handleStubs;
+        boolean strong = initialRefCount > MANAGED_REFCNT;
+        boolean pythonGC = PythonLanguage.get(inliningTarget).getEngineOption(PythonOptions.PythonGC);
+        boolean acquired = gil.acquire();
+        try {
+            handleStubs.drainIfPending(pythonContext);
+            long stubPointer = handleStubs.allocate(object, MANAGED_REFCNT, gc, gc && !strong && pythonGC);
+            if (stubPointer == 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+            }
+            long taggedPointer = HandlePointerConverter.stubToPointer(stubPointer);
+            if (gc) {
+                // before the type store, which may throw: freeing a GC cell undoes this
+                long gcState = pythonContext.getCApiContext().getGCState();
+                assert gcState != 0L;
+                long generations = CStructAccess.getFieldPtr(gcState, CFields.GCState__generations);
+                int count = CStructAccess.readIntField(generations, CFields.GCGeneration__count);
+                CStructAccess.writeIntField(generations, CFields.GCGeneration__count, count + 1);
+            }
+            writeObjectNode.write(stubPointer, CFields.PyObject__ob_type, type);
+            if (gc) {
+                if (strong) {
+                    gcTrackNode.executeGc(inliningTarget, taggedPointer - HandleStubs.GC_HEAD_SIZE);
+                }
+            }
+            if (initialRefCount != MANAGED_REFCNT) {
+                // from here on the collector treats the object as referenced from C
+                HandleStubs.writeCount(stubPointer, initialRefCount);
+            }
+            CApiGCStats.handleStubCreated(strong);
+            return logResult(taggedPointer);
+        } finally {
+            gil.release(acquired);
         }
     }
 
@@ -2175,6 +2265,13 @@ public abstract class CApiTransitions {
                 return true;
             }
 
+            long nativePointer = object.getNativePointer();
+            if (HandlePointerConverter.pointsToPyHandleSpace(nativePointer) && HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(nativePointer)) &&
+                            (HandleStubs.readFlags(HandlePointerConverter.pointerToStub(nativePointer)) & HandleStubs.SLOW_INCREF_FLAGS) != 0) {
+                // tracked again when the next counted reference is taken
+                return true;
+            }
+
             // is_gc(type(delegate)) => tracked
             boolean isGc = (GetTypeFlagsNode.executeUncached(GetClassNode.executeUncached(object)) & TypeFlags.HAVE_GC) != 0;
             return !isGc || PyObjectGCTrackNode.isGcTracked(object.getNativePointer());
@@ -2305,8 +2402,7 @@ public abstract class CApiTransitions {
                 } else if (HandlePointerConverter.pointsToPyFloatHandle(pointer)) {
                     return HandlePointerConverter.pointerToDouble(pointer);
                 }
-                int idx = readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
-                CApiNativeStub reference = nativeStubLookupGet(handleContext, pointer, idx);
+                CApiNativeStub reference = stubLookup(handleContext, pointer);
                 if (reference instanceof PythonAbstractObject) {
                     result = (PythonAbstractObject) reference;
                 } else if (reference instanceof PythonObjectReference pythonObjectReference) {
@@ -2504,8 +2600,7 @@ public abstract class CApiTransitions {
                 } else if (HandlePointerConverter.pointsToPyFloatHandle(pointer)) {
                     return HandlePointerConverter.pointerToDouble(pointer);
                 }
-                int idx = readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
-                CApiNativeStub reference = nativeStubLookupGet(handleContext, pointer, idx);
+                CApiNativeStub reference = stubLookup(handleContext, pointer);
                 if (reference instanceof PythonAbstractObject) {
                     pythonAbstractObject = (PythonAbstractObject) reference;
                 } else if (reference instanceof PythonObjectReference pythonObjectReference) {
@@ -2585,13 +2680,15 @@ public abstract class CApiTransitions {
                 } else if (HandlePointerConverter.pointsToPyFloatHandle(pointer)) {
                     return HandlePointerConverter.pointerToDouble(pointer);
                 }
-                int idx = readIntField(HandlePointerConverter.pointerToStub(pointer), CFields.GraalPyObject__handle_table_index);
                 PythonObject pythonObject;
-                CApiNativeStub reference = nativeStubLookupGet(handleContext, pointer, idx);
+                CApiNativeStub reference = stubLookup(handleContext, pointer);
                 if (reference instanceof PythonObject) {
                     pythonObject = (PythonObject) reference;
                 } else if (reference instanceof PythonObjectReference pythonObjectReference) {
                     pythonObject = pythonObjectReference.get();
+                } else if (HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(pointer))) {
+                    // a handle stub whose object died (see the class comment)
+                    return null;
                 } else {
                     assert reference == null;
                     /*
@@ -2907,6 +3004,18 @@ public abstract class CApiTransitions {
              * may now need to introduce a weak reference.
              */
             long taggedPointer = pythonObject.getNativePointer();
+            if (HandlePointerConverter.pointsToPyHandleSpace(taggedPointer) && HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(taggedPointer))) {
+                /*
+                 * A handle stub: the collector reads the count, so a weaker reference needs nothing,
+                 * and the stub stays as long as the object. A new reference for C clears a weak or
+                 * untracked state.
+                 */
+                if (setStrong && (HandleStubs.readFlags(HandlePointerConverter.pointerToStub(taggedPointer)) & HandleStubs.SLOW_INCREF_FLAGS) != 0) {
+                    hasWeakRef.enter(inliningTarget);
+                    PythonContext.get(inliningTarget).handleContext.handleStubs.makeStrong(PythonContext.get(inliningTarget), HandlePointerConverter.pointerToStub(taggedPointer));
+                }
+                return;
+            }
             PythonObjectReference pythonObjectReference;
             if ((pythonObjectReference = pythonObject.ref) != null) {
                 hasWeakRef.enter(inliningTarget);
@@ -2992,6 +3101,7 @@ public abstract class CApiTransitions {
             assert HandlePointerConverter.pointsToPyHandleSpace(taggedPointer);
             assert !HandlePointerConverter.pointsToPyIntHandle(taggedPointer);
             assert !HandlePointerConverter.pointsToPyFloatHandle(taggedPointer);
+            assert !HandleStubs.isHandleStub(HandlePointerConverter.pointerToStub(taggedPointer)) : "handle stubs have no handle table entry";
 
             CApiNativeStub ref = nativeStubLookupGet(handleContext, taggedPointer, handleTableIndex);
             if (ref instanceof PythonObjectReference pythonObjectReference) {

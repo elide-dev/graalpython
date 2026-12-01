@@ -91,6 +91,10 @@ public final class CApiGCStats {
     static long listsToNative;
     static long listTraverseConversions;
     static long nativeDeallocs;
+    static long handleStubsStrong;
+    static long handleStubsWeak;
+    /** Upcalls GraalPyPrivate_NotifyRefCount and elements of GraalPyPrivate_BulkNotifyRefCount. */
+    static long notifyUpcalls;
     // totals
     static long forcedNativeMemory;
     static long nativeMemoryDrainOnly;
@@ -131,6 +135,22 @@ public final class CApiGCStats {
             } else {
                 stubsWeak++;
             }
+        }
+    }
+
+    static void handleStubCreated(boolean strong) {
+        if (enabled) {
+            if (strong) {
+                handleStubsStrong++;
+            } else {
+                handleStubsWeak++;
+            }
+        }
+    }
+
+    public static void notifyUpcall() {
+        if (enabled) {
+            notifyUpcalls++;
         }
     }
 
@@ -221,6 +241,30 @@ public final class CApiGCStats {
         }
     }
 
+    /** Objects in the C cycle collector's generation lists, "g0/g1/g2" (walks the lists). */
+    private static String cycleCollectorListSizes() {
+        com.oracle.graal.python.runtime.PythonContext context = com.oracle.graal.python.runtime.PythonContext.get(null);
+        if (context == null || !context.ownsGil() || context.getCApiContext() == null || context.getCApiContext().getGCState() == 0) {
+            return "-";
+        }
+        long generations = com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.getFieldPtr(context.getCApiContext().getGCState(),
+                        com.oracle.graal.python.builtins.objects.cext.structs.CFields.GCState__generations);
+        long genSize = com.oracle.graal.python.builtins.objects.cext.structs.CStructs.GCGeneration.size();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 3; i++) {
+            long head = generations + i * genSize;
+            long n = 0;
+            long gc = com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readLongField(head, com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyGC_Head___gc_next);
+            while (gc != head && gc != 0 && n < 100_000_000L) {
+                n++;
+                gc = com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readLongField(CApiTransitions.HandlePointerConverter.pointerToStub(gc),
+                                com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyGC_Head___gc_next) & ~1L;
+            }
+            sb.append(i == 0 ? "" : "/").append(n);
+        }
+        return sb.toString();
+    }
+
     /**
      * Prints a line if at least one Java collection happened since the last line (or always, if
      * {@code reason} is not {@code null}).
@@ -293,6 +337,12 @@ public final class CApiGCStats {
         sb.append(" tuples/lists=").append(tuplesToNative).append('/').append(listsToNative);
         sb.append(" traverseToNative=").append(listTraverseConversions);
         sb.append(" toNative=").append(storagesToNative).append('/').append(storagesToNativeEmpty).append('/').append(storageItems);
+        if (reason != null) {
+            sb.append(" cgcLists=").append(cycleCollectorListSizes());
+        }
+        sb.append(" notify=").append(notifyUpcalls);
+        sb.append(" handles=").append(handleStubsStrong).append('/').append(handleStubsWeak);
+        sb.append(" | handle totals: ").append(handleContext.handleStubs.statistics());
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         System.err.println(sb);
@@ -300,6 +350,7 @@ public final class CApiGCStats {
         releasedDirect = tableWrites = 0;
         dirtyCards.clear();
         drainedPOR = drainedNOR = drainedNSR = drainedOther = stubsFreed = nativeDeallocs = 0;
+        handleStubsStrong = handleStubsWeak = notifyUpcalls = 0;
         storagesToNative = storagesToNativeEmpty = storageItems = tuplesToNative = listsToNative = listTraverseConversions = 0;
     }
 }
