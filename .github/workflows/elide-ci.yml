@@ -112,9 +112,10 @@ jobs:
 
       - name: Install system packages
         run: |
-          sudo apt-get -qq update
+          # Another apt process of the runner can hold the lock for a while after boot.
+          sudo apt-get -qq -o DPkg::Lock::Timeout=600 update
           for pkg in binutils bzip2 cmake curl lcov libffi-dev llvm maven zlib1g-dev; do
-            sudo apt-get -qq install -y "$pkg" || true
+            sudo apt-get -qq -o DPkg::Lock::Timeout=600 install -y "$pkg" || true
           done
 
       - name: Get mx and labsjdk
@@ -193,9 +194,10 @@ jobs:
 
       - name: Install system packages
         run: |
-          sudo apt-get -qq update
+          # Another apt process of the runner can hold the lock for a while after boot.
+          sudo apt-get -qq -o DPkg::Lock::Timeout=600 update
           for pkg in binutils bzip2 cmake curl lcov libffi-dev llvm maven zlib1g-dev; do
-            sudo apt-get -qq install -y "$pkg" || true
+            sudo apt-get -qq -o DPkg::Lock::Timeout=600 install -y "$pkg" || true
           done
 
       - name: Get mx and labsjdk
