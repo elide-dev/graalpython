@@ -15987,7 +15987,7 @@ static void
 graalpy_nstr_free(GraalPyUnicodeObject *u)
 {
     if (u->utf8 != NULL && u->utf8 != u->data) {
-        PyMem_RawFree(u->utf8);
+        free(u->utf8);
     }
     GRAALPY_NSTR_COUNT(NSTR_LIVE, -1);
     /* poison: a use after free reads type NULL and a dead handle word */
@@ -16192,9 +16192,11 @@ graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u)
             len += 4;
         }
     }
-    /* the raw allocator runs no Python code (PyObject_Malloc may collect and run deallocators,
-       which could free 'u' if the caller's reference is borrowed); graalpy_nstr_free frees it */
-    char *u8 = (char *) PyMem_RawMalloc(len + 1);
+    /* the C library's malloc: GraalPy's allocators (PyObject_Malloc, PyMem_RawMalloc) may run a
+       collection and drain the reference queue, which runs deallocators that could free 'u' if the
+       caller's reference is borrowed, or fill this cache in a nested call. malloc enters neither Java
+       nor Python code. graalpy_nstr_free frees it with free. */
+    char *u8 = (char *) malloc(len + 1);
     if (u8 == NULL) {
         PyErr_NoMemory();
         return -1;
