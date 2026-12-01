@@ -116,6 +116,14 @@ public abstract class PyObjectHashNode extends PNodeWithContext {
     static long hash(Node inliningTarget, PString object,
                     @Cached CastToTruffleStringNode cast,
                     @Shared @Cached TruffleString.HashCodeNode hashCodeNode) {
+        if (!object.isMaterialized() && com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs.isNativeStringPeer(object)) {
+            /*
+             * A native string that Java has not read yet: hash its native characters, as C does,
+             * without copying them. Other unmaterialized strings (PyUnicode_New without native
+             * strings) are materialized, so that C's checked writes reject them afterwards.
+             */
+            return com.oracle.graal.python.builtins.objects.cext.capi.transitions.HandleStubs.nativeStringHash(object);
+        }
         return hash(cast.execute(inliningTarget, object), hashCodeNode);
     }
 

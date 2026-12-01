@@ -145,11 +145,17 @@ typedef struct {
     double ob_fval;
 } GraalPyFloatObject;
 
+/* A str stub. Its handle_table_index word (with its padding, offset 16) is the handle word: a
+   stub of the handle table has its non-negative index there; a native string (see
+   unicodeobject.c, "Native strings") has a negative word. handle_flags (offset 40) is the flags
+   word of the collector's registry of native strings: 0 while the string lives, so that the
+   inline Py_INCREF of handle stubs (object.h), which reads offset 40, never takes its slow path. */
 typedef struct {
     GraalPyObject ob_base;
     Py_ssize_t length;
     Py_hash_t hash;
-    /* Bits 0-2: kind; bit 3: is_ascii; bits 4-5: interned state. */
+    uint64_t handle_flags;
+    /* Bits 0-2: kind; bit 3: is_ascii; bits 4-5: interned state; bit 6: compact. */
     uint64_t state;
     Py_ssize_t utf8_length;     /* Number of bytes in utf8, excluding the
                                  * terminating \0. */
@@ -158,6 +164,12 @@ typedef struct {
 } GraalPyUnicodeObject;
 
 typedef struct gc_generation GCGeneration;
+
+/* unicodeobject.c: C dropped the last reference to a native string */
+Py_LOCAL_SYMBOL void GraalPyPrivate_NativeStr_Dealloc(PyObject *op);
+/* unicodeobject.c: native strings, hashed in C */
+Py_LOCAL_SYMBOL int GraalPyPrivate_IsNativeStr(PyObject *op);
+Py_LOCAL_SYMBOL Py_hash_t GraalPyPrivate_NativeStr_Hash(PyObject *op);
 
 #define GraalPy_CAPI_HELPER_SYMBOL Py_LOCAL_SYMBOL
 

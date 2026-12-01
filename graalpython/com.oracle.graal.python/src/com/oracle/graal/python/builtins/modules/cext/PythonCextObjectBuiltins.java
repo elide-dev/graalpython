@@ -876,8 +876,9 @@ public abstract class PythonCextObjectBuiltins {
      * Moving this to pure C is much faster (100x) for true native tp_hash, but hashing managed
      * objects (e.g. Strings) regresses (also by ~100x).
      */
-    @CApiBuiltin(ret = Py_hash_t, args = {PyObject}, call = Direct, retConversion = long.class, argConversions = {NativeToPythonNode.class})
-    abstract static class PyObject_Hash extends CApiUnaryBuiltinNode {
+    /** PyObject_Hash (object.c) for everything but native strings, which C hashes itself. */
+    @CApiBuiltin(ret = Py_hash_t, args = {PyObject}, call = Ignored, retConversion = long.class, argConversions = {NativeToPythonNode.class})
+    abstract static class GraalPyPrivate_Object_HashJava extends CApiUnaryBuiltinNode {
         @Specialization
         static long hash(Object object,
                         @Bind Node inliningTarget,

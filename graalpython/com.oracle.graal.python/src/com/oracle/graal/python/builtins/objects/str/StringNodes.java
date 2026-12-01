@@ -158,7 +158,18 @@ public abstract class StringNodes {
             } catch (OverflowException e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
-            TruffleString materialized = fromNativePointerNode.execute(data, 0, byteLength, compactionLevel, copyNativeData);
+            /*
+             * A native string (handle word < 0) is freed after its peer died, which a view of its
+             * characters could outlive: copy them. The node needs 'copy' to be a constant in
+             * compiled code, so each branch passes its own.
+             */
+            TruffleString materialized;
+            if (com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readLong(ptr + CFields.GraalPyObject__handle_table_index.offset()) < 0) {
+                com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiGCStats.nativeStringMaterialized();
+                materialized = fromNativePointerNode.execute(data, 0, byteLength, compactionLevel, true);
+            } else {
+                materialized = fromNativePointerNode.execute(data, 0, byteLength, compactionLevel, copyNativeData);
+            }
             x.setMaterialized(materialized);
             return materialized;
         }
@@ -636,6 +647,13 @@ public abstract class StringNodes {
         static PString doPString(PString string) {
             if (isBuiltinPString(string)) {
                 string.intern();
+                if (string.isNative()) {
+                    long stub = HandlePointerConverter.pointerToStub(string.getNativePointer());
+                    if (com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readLong(stub + CFields.GraalPyObject__handle_table_index.offset()) < 0) {
+                        // a native string: C reads its interned state without asking Java
+                        GraalPyUnicodeObjectUtil.setInterned(stub, GraalPyUnicodeObjectUtil.GRAALPY_UNICODE_INTERN_STATE_INTERNED);
+                    }
+                }
                 return string;
             }
             return null;

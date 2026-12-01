@@ -1196,8 +1196,21 @@ PyObject_HashNotImplemented(PyObject *v)
     return -1;
 }
 
+#endif // GraalPy change
+
+// GraalPy change: a native string is hashed in C (same value as Java's); everything else in Java
 Py_hash_t
 PyObject_Hash(PyObject *v)
+{
+    if (GraalPyPrivate_IsNativeStr(v)) {
+        return GraalPyPrivate_NativeStr_Hash(v);
+    }
+    return GraalPyPrivate_Object_HashJava(v);
+}
+
+#if 0 // GraalPy change
+Py_hash_t
+PyObject_Hash_CPython(PyObject *v)
 {
     PyTypeObject *tp = Py_TYPE(v);
     if (tp->tp_hash != NULL)
@@ -3093,8 +3106,13 @@ void
 _Py_Dealloc(PyObject *op)
 {
     // GraalPy change: C dropped the last reference to a handle stub whose object died; the cell
-    // goes back to its pool (GC type or not)
+    // goes back to its pool (GC type or not). A native string (the only handle stubs of type str)
+    // is freed in C.
     if (_GraalPy_HandleStub(op) != NULL) {
+        if (Py_TYPE(op) == &PyUnicode_Type) {
+            GraalPyPrivate_NativeStr_Dealloc(op);
+            return;
+        }
         if (!UNLIKELY(graalpy_finalizing)) {
             GraalPyPrivate_ManagedObject_GC_Del(op);
         }

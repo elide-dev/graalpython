@@ -233,8 +233,9 @@ public final class PythonCextUnicodeBuiltins {
         }
     }
 
-    @CApiBuiltin(ret = PyObject, args = {ConstCharPtr}, call = Direct, retConversion = PythonToNativeNewRefNode.class, argConversions = {CharPtrToPythonStrictNode.class})
-    abstract static class PyUnicode_FromString extends CApiUnaryBuiltinNode {
+    /** PyUnicode_FromString (unicodeobject.c) for input that does not become a native string. */
+    @CApiBuiltin(ret = PyObject, args = {ConstCharPtr}, call = Ignored, retConversion = PythonToNativeNewRefNode.class, argConversions = {CharPtrToPythonStrictNode.class})
+    abstract static class GraalPyPrivate_Unicode_FromString extends CApiUnaryBuiltinNode {
         @Specialization
         static TruffleString fromString(TruffleString value) {
             return value;
@@ -890,6 +891,17 @@ public final class PythonCextUnicodeBuiltins {
                 throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.STRING_INDEX_OUT_OF_RANGE);
             }
         }
+    }
+
+    /**
+     * Asked once by C (unicodeobject.c, "Native strings"): may C create strings in native memory
+     * without a Java object? Yes if this context has the collector's registry for handle stubs: 1,
+     * or 2 if C should also count (--python.CApiGCStats). {@code counters} are C's counters,
+     * {@code pyUnicodeType} is the address of PyUnicode_Type.
+     */
+    @CApiBuiltin(ret = Int, args = {Pointer, Int, Pointer}, call = Ignored, retConversion = int.class, argConversions = {long.class, int.class, long.class})
+    static int GraalPyPrivate_NativeStr_Init(long counters, int counterCount, long pyUnicodeType) {
+        return PythonContext.get(null).handleContext.handleStubs.initNativeStrings(counters, counterCount, pyUnicodeType);
     }
 
     @CApiBuiltin(ret = PyObject, args = {Py_ssize_t, Int, Int}, call = Ignored, retConversion = PythonToNativeNode.class, argConversions = {long.class, int.class, int.class})

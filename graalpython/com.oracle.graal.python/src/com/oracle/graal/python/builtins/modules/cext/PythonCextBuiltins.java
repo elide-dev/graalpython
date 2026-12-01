@@ -1068,6 +1068,8 @@ public final class PythonCextBuiltins {
             java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
             CApiGCStats.forcedNativeMemory(true);
             CApiTransitions.drainReferenceQueueNow(PythonContext.get(null));
+            // native strings whose Java object died are freed by the drain of handle stubs
+            PythonContext.get(null).handleContext.handleStubs.drainIfPending(PythonContext.get(null));
             return;
         }
         LOGGER.fine("full GC due to native memory");
@@ -1083,6 +1085,7 @@ public final class PythonCextBuiltins {
             Thread.currentThread().interrupt();
         }
         CApiTransitions.pollReferenceQueueIfPending(PythonContext.get(null));
+        PythonContext.get(null).handleContext.handleStubs.drainIfPending(PythonContext.get(null));
         PythonContext.triggerAsyncActions(EncapsulatingNodeReference.getCurrent().get());
     }
 

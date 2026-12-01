@@ -148,6 +148,15 @@ public final class CApiGCStats {
         }
     }
 
+    /** Java copied the characters of a native string (materialization). */
+    static long nativeStringsMaterialized;
+
+    public static void nativeStringMaterialized() {
+        if (enabled) {
+            nativeStringsMaterialized++;
+        }
+    }
+
     public static void notifyUpcall() {
         if (enabled) {
             notifyUpcalls++;
@@ -343,6 +352,14 @@ public final class CApiGCStats {
         sb.append(" notify=").append(notifyUpcalls);
         sb.append(" handles=").append(handleStubsStrong).append('/').append(handleStubsWeak);
         sb.append(" | handle totals: ").append(handleContext.handleStubs.statistics());
+        long[] ns = handleContext.handleStubs.nativeStringStatistics();
+        sb.append(" | nstr:");
+        for (int i = 0; i < HandleStubs.NSTR_COUNTER_NAMES.length; i++) {
+            sb.append(' ').append(HandleStubs.NSTR_COUNTER_NAMES[i]).append('=').append(ns[i]);
+        }
+        int k = HandleStubs.NSTR_COUNTER_NAMES.length;
+        sb.append(" materialized=").append(nativeStringsMaterialized);
+        sb.append(" peers=").append(ns[k]).append(" freedInDrain=").append(ns[k + 1]).append(" kept=").append(ns[k + 2]).append(" fromPython=").append(ns[k + 3]);
         sb.append(" | forced: nativeMem=").append(forcedNativeMemory).append(" nativeMemDrain=").append(nativeMemoryDrainOnly);
         sb.append(" background=").append(forcedBackground).append(" python=").append(forcedPython);
         System.err.println(sb);

@@ -125,6 +125,7 @@ public enum CFields {
     GraalPyFloatObject__ob_fval(Double),
     GraalPyUnicodeObject__length(Py_ssize_t),
     GraalPyUnicodeObject__hash(Py_hash_t),
+    GraalPyUnicodeObject__handle_flags(UINT64_T),
     GraalPyUnicodeObject__state(UINT64_T),
     GraalPyUnicodeObject__utf8_length(Py_ssize_t),
     GraalPyUnicodeObject__utf8(CHAR_PTR),

@@ -1097,6 +1097,11 @@ public abstract class CApiTransitions {
 
             nativeStubLookupRemove(handleContext, i);
             if (ref instanceof PythonObjectReference pythonObjectReference) {
+                PythonObject referent = pythonObjectReference.get();
+                if (referent != null && referent.getNativePointer() == pythonObjectReference.pointer) {
+                    // a live object (weak entry) must not keep the address of the freed stub
+                    referent.clearNativePointer();
+                }
                 freeNativeStub(pythonObjectReference);
             } else if (ref instanceof PythonObject pythonObject) {
                 long pointer = pythonObject.getNativePointer();
@@ -1108,6 +1113,18 @@ public abstract class CApiTransitions {
                 freeNativeStub(pointer, isGc);
             }
             // The remaining type of objects are special singletons which are free'd separately.
+        }
+    }
+
+    /**
+     * Before {@link #freeNativeStorages}: the native arrays drop their references to native strings,
+     * which can be freed without running code (see {@link HandleStubs#releaseNativeStrings}).
+     */
+    public static void releaseNativeStringsInStorages(HandleContext handleContext) {
+        for (NativeStorageReference ref : handleContext.nativeStorageReferences) {
+            if (ref.type == StorageType.Generic && ref.size > 0) {
+                handleContext.handleStubs.releaseNativeStrings(ref.ptr, ref.size);
+            }
         }
     }
 
@@ -1332,6 +1349,10 @@ public abstract class CApiTransitions {
         long stub = HandlePointerConverter.pointerToStub(pointer);
         long word = UNSAFE.getLong(stub + HandleStubs.HANDLE_OFFSET);
         if (word < 0) {
+            if (word == HandleStubs.NSTR_UNBOUND) {
+                // a native string that C created and Java sees for the first time
+                return context.handleStubs.bindNativeString(PythonContext.get(null), stub, pointer);
+            }
             return (CApiNativeStub) context.handleStubs.get(stub);
         }
         return nativeStubLookupGet(context, pointer, (int) word);
@@ -1575,6 +1596,13 @@ public abstract class CApiTransitions {
                 ctype = CStructs.GraalPyUnicodeObject;
                 if (!((PString) pythonObject).isMaterialized()) {
                     throw CompilerDirectives.shouldNotReachHere("unmaterialized PString should already have a native unicode stub");
+                }
+                if (initialRefCount != IMMORTAL_REFCNT && PGuards.isBuiltinPString((PString) pythonObject)) {
+                    // an exact str: a native string with a copy of its characters, if possible
+                    long p = PythonContext.get(inliningTarget).handleContext.handleStubs.nativeStringForPythonString(PythonContext.get(inliningTarget), (PString) pythonObject, initialRefCount);
+                    if (p != 0) {
+                        return p;
+                    }
                 }
             } else {
                 ctype = CStructs.GraalPyObject;
