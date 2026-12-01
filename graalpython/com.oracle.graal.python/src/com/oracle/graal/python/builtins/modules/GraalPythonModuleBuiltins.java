@@ -1432,9 +1432,11 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
      * released, while C code on another thread runs a loop holding the GIL. {@code markers} is the
      * address of three native longs that C owns: a state (0 before the loop, 1 while it runs, any
      * other value after it), the number of collections that started and ended while the state was
-     * 1, and a flag that this sets once it runs without the GIL; it writes the last two. Without the pause the other thread could not leave a safepoint
-     * between two collections. Waits at most 60 seconds for the loop to start. Returns the number of
-     * collections.
+     * 1, and a flag that this sets once it runs without the GIL; it writes the last two. A
+     * collection counts only if the number of complete collections grew across the request (it
+     * does not when explicit collections are disabled). Without the pause the other thread could
+     * not leave a safepoint between two collections. Waits at most 60 seconds for the loop to
+     * start.
      */
     @Builtin(name = "java_collect_without_gil", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
@@ -1443,10 +1445,15 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
 
         @Specialization
         @TruffleBoundary
-        static long collect(Object markersObj) {
+        static PNone collect(Object markersObj) {
             long markers = CastToJavaLongLossyNode.executeUncached(markersObj);
+            java.lang.management.GarbageCollectorMXBean complete = null;
+            for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+                if (bean.getName().equals("complete scavenger") || bean.getName().equals("G1 Old Generation")) {
+                    complete = bean;
+                }
+            }
             GilNode gil = GilNode.getUncached();
-            long n = 0;
             long inside = 0;
             gil.release(true);
             try {
@@ -1454,13 +1461,14 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 long startDeadline = System.nanoTime() + 60_000_000_000L;
                 while (UNSAFE.getLongVolatile(null, markers) == 0 && System.nanoTime() < startDeadline) {
                     if (!pause()) {
-                        return n;
+                        return PNone.NONE;
                     }
                 }
                 while (UNSAFE.getLongVolatile(null, markers) == 1) {
+                    long before = complete != null ? complete.getCollectionCount() : -1;
                     System.gc();
-                    n++;
-                    if (UNSAFE.getLongVolatile(null, markers) == 1) {
+                    boolean ran = complete != null && complete.getCollectionCount() > before;
+                    if (ran && UNSAFE.getLongVolatile(null, markers) == 1) {
                         UNSAFE.putLongVolatile(null, markers + 8, ++inside);
                     }
                     if (!pause()) {
@@ -1470,7 +1478,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             } finally {
                 gil.acquire();
             }
-            return n;
+            return PNone.NONE;
         }
 
         private static boolean pause() {
