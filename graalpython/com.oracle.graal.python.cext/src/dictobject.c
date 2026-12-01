@@ -2894,6 +2894,7 @@ typedef struct {
 
 static uint64_t graalpy_dict_epoch_dummy = 1;
 static uint64_t *graalpy_dict_epoch = &graalpy_dict_epoch_dummy;
+Py_LOCAL_SYMBOL uint64_t *graalpy_java_epoch = NULL;
 static GraalPyDictMirror graalpy_dict_mirrors[GRAALPY_DICT_MIRRORS];
 static Py_ssize_t graalpy_dict_mirror_cap[GRAALPY_DICT_MIRRORS];
 /* candidate: the last pass that started at position 0 in Java */
@@ -2919,6 +2920,11 @@ Py_LOCAL_SYMBOL void
 graalpy_init_dict_mirror(void)
 {
     graalpy_dict_epoch = (uint64_t *) GraalPyPrivate_Dict_EpochPtr();
+    if (graalpy_dict_epoch != NULL) {
+        graalpy_java_epoch = graalpy_dict_epoch;
+    } else {
+        graalpy_dict_epoch = &graalpy_dict_epoch_dummy;
+    }
     const char *m = getenv("GRAALPY_DICT_MIRROR");
     if (m != NULL) {
         graalpy_dict_mirror_mode = atoi(m);

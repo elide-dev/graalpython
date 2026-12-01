@@ -319,6 +319,14 @@ graalpy_cell_of_type(PyObject *op, PyTypeObject *type)
     return NULL;
 }
 
+/*
+ * The "Java ran" epoch (CApiEpoch.java): Java bumps it on entry of every downcall, on exit of every
+ * upcall and whenever a thread acquires the GIL. Java-owned state that C caches stamped with it stays
+ * valid while it is unchanged. NULL until C API initialization asked Java for its address (dictobject.c);
+ * nothing is cached before.
+ */
+extern Py_LOCAL_SYMBOL uint64_t *graalpy_java_epoch;
+
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)
 {
