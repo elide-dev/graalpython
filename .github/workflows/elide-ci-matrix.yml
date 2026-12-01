@@ -123,6 +123,17 @@ jobs:
           path: main
           fetch-depth: ${{ matrix.fetch_depth }}
 
+      - name: Fetch the commit the bundled wheels are repacked from
+        shell: bash
+        working-directory: main
+        run: |
+          commit="$(sed -n 's/^SOURCE_COMMIT = "\([0-9a-f]*\)"$/\1/p' scripts/repack-bundled-wheels.py)"
+          test -n "$commit"
+          # A full checkout has it already, and a fetch with --depth would make it shallow.
+          git cat-file -e "$commit^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$commit" \
+            || git fetch --no-tags --depth=1 https://github.com/oracle/graalpython.git "$commit"
+
       - name: Setup Unix paths like on buildbot CI
         if: runner.os != 'Windows'
         run: |
@@ -162,7 +173,11 @@ jobs:
       - name: Install system packages on Linux
         if: ${{ runner.os == 'Linux' && matrix.system_packages }}
         run: |
-          sudo apt-get -qq update
+          for attempt in 1 2 3 4 5 6; do
+            sudo apt-get -qq update && break
+            echo "apt-get update failed (attempt $attempt), most likely the lists lock is held"
+            sleep 20
+          done
           for pkg in ${{ matrix.system_packages }}; do
               sudo apt-get -qq install "$pkg" || true
           done

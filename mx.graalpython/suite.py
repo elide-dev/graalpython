@@ -9,7 +9,7 @@ suite = {
     "name": "graalpython",
     "versionConflictResolution": "latest",
 
-    "graalpython:pythonVersion": "3.13.14",
+    "graalpython:pythonVersion": "3.13.18",
     "version_from": "sdk",
     "release_from": "sdk",
     "groupId": "org.graalvm.python",
@@ -53,7 +53,7 @@ suite = {
             },
             {
                 "name": "tools",
-                "version": "a476606c7ddf269064cc0379c03e9be26280427b",
+                "version": "89b7ae3c199dd99a9da3e6e69a6387ca1bdf9daf",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
@@ -61,7 +61,7 @@ suite = {
             },
             {
                 "name": "regex",
-                "version": "a476606c7ddf269064cc0379c03e9be26280427b",
+                "version": "89b7ae3c199dd99a9da3e6e69a6387ca1bdf9daf",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
@@ -243,6 +243,7 @@ suite = {
             "sourceDirs": ["src"],
             "javaCompliance": "21+",
             "dependencies": [
+                "regex:TREGEX",
                 "truffle:TRUFFLE_ICU4J",
             ],
             "buildDependencies": [

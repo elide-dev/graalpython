@@ -48,6 +48,32 @@ UV_PYTHON = """\
           echo "VIRTUAL_ENV=$RUNNER_TEMP/python" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/python/bin/python" --version
 """
+# test_repack_bundled_wheels reads the vanilla pip wheel from the commit pinned in
+# scripts/repack-bundled-wheels.py, which the shallow checkout does not have. Upstream master
+# always has it, the fork's history may not.
+FETCH_DEPTH = "          fetch-depth: ${{ matrix.fetch_depth }}\n"
+FETCH_WHEEL_SOURCE = """
+      - name: Fetch the commit the bundled wheels are repacked from
+        shell: bash
+        working-directory: main
+        run: |
+          commit="$(sed -n 's/^SOURCE_COMMIT = "\\([0-9a-f]*\\)"$/\\1/p' scripts/repack-bundled-wheels.py)"
+          test -n "$commit"
+          # A full checkout has it already, and a fetch with --depth would make it shallow.
+          git cat-file -e "$commit^{commit}" 2>/dev/null \\
+            || git fetch --no-tags --depth=1 origin "$commit" \\
+            || git fetch --no-tags --depth=1 https://github.com/oracle/graalpython.git "$commit"
+"""
+# Another apt process on the runner can hold the lists lock, sometimes across several jobs. The
+# packages are normally present already, so the step goes on without the update.
+APT_UPDATE = "          sudo apt-get -qq update\n"
+APT_UPDATE_RETRY = """\
+          for attempt in 1 2 3 4 5 6; do
+            sudo apt-get -qq update && break
+            echo "apt-get update failed (attempt $attempt), most likely the lists lock is held"
+            sleep 20
+          done
+"""
 # line of upstream's file -> (replacement, how often upstream's file must have it)
 EDITS = {
     "name: Generate CI Matrix from ci.jsonnet\n": (HEADER, 1),
@@ -55,6 +81,8 @@ EDITS = {
     "    runs-on: ${{ matrix.os }}\n": ("    runs-on: %s\n" % RUNNER, 6),
     "    steps: &generate_matrix\n": ("    steps: &generate_matrix\n" + CLEAN, 1),
     "    steps: &buildsteps\n": ("    steps: &buildsteps\n" + CLEAN, 1),
+    FETCH_DEPTH: (FETCH_DEPTH + FETCH_WHEEL_SOURCE, 1),
+    APT_UPDATE: (APT_UPDATE_RETRY, 1),
 }
 
 

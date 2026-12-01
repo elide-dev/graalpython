@@ -1008,10 +1008,16 @@ xmlcharrefreplace(_PyBytesWriter *writer, char *str,
 
     /* generate replacement */
     for (i = collstart; i < collend; ++i) {
-        size = sprintf(str, "&#%d;", PyUnicode_READ(kind, data, i));
-        if (size < 0) {
-            return NULL;
-        }
+        // Use snprintf() with a temporary buffer to not write the trailing
+        // NUL byte in the writer buffer.
+        Py_BUILD_ASSERT(MAX_UNICODE <= 0x10ffff);
+        // len('&#1114111;\0') is 11 bytes.
+        char buffer[11];
+        Py_UCS4 ch = PyUnicode_READ(kind, data, i);
+        size = snprintf(buffer, sizeof(buffer), "&#%d;", ch);
+        assert(4 <= size && (size_t)size <= (sizeof(buffer) - 1));
+
+        memcpy(str, buffer, size);
         str += size;
     }
     return str;
@@ -14787,7 +14793,7 @@ intern_static(PyInterpreterState *interp, PyObject *s /* stolen */)
         return Py_NewRef(r);
     }
 
-    if (_Py_hashtable_set(INTERNED_STRINGS, s, s) < -1) {
+    if (_Py_hashtable_set(INTERNED_STRINGS, s, s) < 0) {
         Py_FatalError("failed to intern static string");
     }
 
@@ -16256,6 +16262,20 @@ graalpy_nstr_simple_encoding(const char *encoding)
 /* Constructors below: a native string, or NULL with no exception set if the input needs the
    previous path through Java (native strings off, invalid input). */
 
+/* A length no string can have (the bound of graalpy_nstr_alloc_raw, which is also the managed path's):
+   MemoryError before any input is read, as CPython's PyUnicode_New raises it before its decoders read.
+   The input is only as long as the caller says, so it must not be scanned first. */
+static int
+graalpy_nstr_refuse_length(Py_ssize_t size, int kind, int *handled)
+{
+    if ((size_t) size >= (size_t) INT32_MAX / (size_t) kind) {
+        *handled = 1;
+        PyErr_NoMemory();
+        return 1;
+    }
+    return 0;
+}
+
 static PyObject *
 graalpy_nstr_new(Py_ssize_t size, int kind, int ascii)
 {
@@ -16269,6 +16289,9 @@ graalpy_nstr_decode_utf8(const char *s, Py_ssize_t size, int *handled)
     *handled = 0;
     if (size <= 0 || !graalpy_nstr_enabled()) {
         /* the empty string stays the one Java gives */
+        return NULL;
+    }
+    if (graalpy_nstr_refuse_length(size, 1, handled)) {
         return NULL;
     }
     int invalid;
@@ -16291,6 +16314,9 @@ graalpy_nstr_decode_ascii(const char *s, Py_ssize_t size, int *handled)
     if (size <= 0 || !graalpy_nstr_enabled()) {
         return NULL;
     }
+    if (graalpy_nstr_refuse_length(size, 1, handled)) {
+        return NULL;
+    }
     for (Py_ssize_t i = 0; i < size; i++) {
         if ((unsigned char) s[i] >= 0x80) {
             GRAALPY_NSTR_COUNT(NSTR_FALLBACK, 1);
@@ -16311,6 +16337,9 @@ graalpy_nstr_from_kind_data(int kind, const void *buf, Py_ssize_t size, int *han
 {
     *handled = 0;
     if (size <= 0 || !graalpy_nstr_enabled()) {
+        return NULL;
+    }
+    if (graalpy_nstr_refuse_length(size, kind, handled)) {
         return NULL;
     }
     int invalid;

@@ -65,8 +65,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Install libabigail
         run: |
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y abigail-tools
+          # See "Install system packages" below: the lists lock can be held by another process.
+          for attempt in 1 2 3 4 5 6; do
+            sudo apt-get -qq update && break
+            echo "apt-get update failed (attempt $attempt), most likely the lists lock is held"
+            sleep 20
+          done
+          command -v abidiff || sudo apt-get -qq -o DPkg::Lock::Timeout=120 install -y abigail-tools
       - name: Get mx and labsjdk
         run: |
           git config --global http.timeout 600
@@ -112,9 +117,15 @@ jobs:
 
       - name: Install system packages
         run: |
-          sudo apt-get -qq update
+          # Another apt process on the runner can hold the lists lock, sometimes for a long time.
+          # The packages are normally present already, so a failed update is not fatal.
+          for attempt in 1 2 3 4 5 6; do
+            sudo apt-get -qq update && break
+            echo "apt-get update failed (attempt $attempt), most likely the lists lock is held"
+            sleep 20
+          done
           for pkg in binutils bzip2 cmake curl lcov libffi-dev llvm maven zlib1g-dev; do
-            sudo apt-get -qq install -y "$pkg" || true
+            sudo apt-get -qq -o DPkg::Lock::Timeout=120 install -y "$pkg" || true
           done
 
       - name: Get mx and labsjdk
@@ -174,15 +185,34 @@ jobs:
         with:
           path: main
 
+      # test_repack_bundled_wheels reads the vanilla pip wheel from the commit
+      # pinned in scripts/repack-bundled-wheels.py, which the shallow checkout
+      # does not have. Upstream master always has it, the fork's history may not.
+      - name: Fetch the commit the bundled wheels are repacked from
+        working-directory: main
+        run: |
+          commit="$(sed -n 's/^SOURCE_COMMIT = "\([0-9a-f]*\)"$/\1/p' scripts/repack-bundled-wheels.py)"
+          test -n "$commit"
+          # A full checkout has it already, and a fetch with --depth would make it shallow.
+          git cat-file -e "$commit^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$commit" \
+            || git fetch --no-tags --depth=1 https://github.com/oracle/graalpython.git "$commit"
+
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'  # upstream: 3.12.8, which has no build for the runners' Ubuntu
 
       - name: Install system packages
         run: |
-          sudo apt-get -qq update
+          # Another apt process on the runner can hold the lists lock, sometimes for a long time.
+          # The packages are normally present already, so a failed update is not fatal.
+          for attempt in 1 2 3 4 5 6; do
+            sudo apt-get -qq update && break
+            echo "apt-get update failed (attempt $attempt), most likely the lists lock is held"
+            sleep 20
+          done
           for pkg in binutils bzip2 cmake curl lcov libffi-dev llvm maven zlib1g-dev; do
-            sudo apt-get -qq install -y "$pkg" || true
+            sudo apt-get -qq -o DPkg::Lock::Timeout=120 install -y "$pkg" || true
           done
 
       - name: Get mx and labsjdk
