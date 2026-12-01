@@ -294,6 +294,31 @@ static MUST_INLINE int GraalPyPrivate_ListSetItemMaterializes() {
     return Py_Truffle_Options & GRAALPY_LIST_SETITEM_MATERIALIZES;
 }
 
+/*
+ * Reads of Java-owned state that C answers itself.
+ *
+ * A cell (a handle stub of the collector's registry, see HandleStubs.java) has two kind-specific words
+ * after its handle word, the ob_size and ob_item words of GraalPyVarObject. For bytes and capsules Java
+ * keeps values there (CellMirror.java): bytes: the length and the address of the native storage (or
+ * GRAALPY_BYTES_NOT_NATIVE while the storage is managed; 0: not written, ask Java); capsule: the pointer
+ * and the name (a NULL pointer: ask Java). A stub of the handle table (non-negative handle word, the JVM)
+ * has no such words and is never read here.
+ */
+#define GRAALPY_BYTES_NOT_NATIVE 1
+
+static inline GraalPyVarObject *
+graalpy_cell_of_type(PyObject *op, PyTypeObject *type)
+{
+    /* only a real stub (top bits 0b100) has memory; tagged ints and floats are immediates */
+    if (((uint64_t)(uintptr_t) op >> 61) == 4) {
+        GraalPyVarObject *s = (GraalPyVarObject *) pointer_to_stub(op);
+        if (((PyObject *) s)->ob_type == type && ((const int64_t *) s)[2] < 0) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)
 {
