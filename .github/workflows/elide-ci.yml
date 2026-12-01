@@ -182,7 +182,9 @@ jobs:
         run: |
           commit="$(sed -n 's/^SOURCE_COMMIT = "\([0-9a-f]*\)"$/\1/p' scripts/repack-bundled-wheels.py)"
           test -n "$commit"
-          git fetch --no-tags --depth=1 origin "$commit" \
+          # A full checkout has it already, and a fetch with --depth would make it shallow.
+          git cat-file -e "$commit^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$commit" \
             || git fetch --no-tags --depth=1 https://github.com/oracle/graalpython.git "$commit"
 
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
