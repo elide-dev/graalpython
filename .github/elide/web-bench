@@ -538,9 +538,11 @@ def markdown(summary):
     cal = summary.get("calibration")
     if cal:
         lines.append("Client: web-loadgen (C) %s; against its own trivial server it reaches %.0f requests/s "
-                     "(client CPU %.0f%%); the highest rate measured below is %.0f requests/s (%.1fx headroom)%s."
+                     "(client CPU %.0f%%); the highest rate measured below is %.0f requests/s (%.1fx headroom), and "
+                     "the client used at most %.0f%% of its core in any phase%s."
                      % (s["layout"], cal["rps"], 100 * (cal["client_cpu_share"] or 0), summary["max_rps"],
                         cal["rps"] / summary["max_rps"] if summary["max_rps"] else 0,
+                        100 * summary["max_client_cpu_share"],
                         "" if summary["client_ok"] else " **below %gx: the client may limit the fastest rows**" % CLIENT_HEADROOM))
         lines.append("")
     lines += ["| row | GraalPy req/s (spread) | CPython req/s (spread) | GraalPy / CPython | p99 ms GraalPy / CPython | "
