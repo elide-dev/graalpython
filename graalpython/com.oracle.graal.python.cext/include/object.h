@@ -382,7 +382,9 @@ static inline PyTypeObject* Py_TYPE(PyObject *ob) {
     if (bits & ((uint64_t)1 << 61)) {
         return &PyFloat_Type;
     }
-    return GraalPy_TYPE(ob);
+    // GraalPy change: a stub (tag cleared) has ob_type at the usual offset, like a native object;
+    // extensions built against older headers call GraalPy_TYPE, which does the same
+    return ((PyObject *)(uintptr_t)(bits & ~((uint64_t)1 << 63)))->ob_type;
 }
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API+0 < 0x030b0000
 #  define Py_TYPE(ob) Py_TYPE(_PyObject_CAST(ob))
