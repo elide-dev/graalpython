@@ -15987,7 +15987,7 @@ static void
 graalpy_nstr_free(GraalPyUnicodeObject *u)
 {
     if (u->utf8 != NULL && u->utf8 != u->data) {
-        PyObject_Free(u->utf8);
+        PyMem_RawFree(u->utf8);
     }
     GRAALPY_NSTR_COUNT(NSTR_LIVE, -1);
     /* poison: a use after free reads type NULL and a dead handle word */
@@ -16192,15 +16192,12 @@ graalpy_nstr_fill_utf8(GraalPyUnicodeObject *u)
             len += 4;
         }
     }
-    char *u8 = (char *) PyObject_Malloc(len + 1);
+    /* the raw allocator runs no Python code (PyObject_Malloc may collect and run deallocators,
+       which could free 'u' if the caller's reference is borrowed); graalpy_nstr_free frees it */
+    char *u8 = (char *) PyMem_RawMalloc(len + 1);
     if (u8 == NULL) {
         PyErr_NoMemory();
         return -1;
-    }
-    if (u->utf8 != NULL) {
-        /* the allocation ran Python code that computed it meanwhile */
-        PyObject_Free(u8);
-        return 0;
     }
     char *w = u8;
     for (Py_ssize_t i = 0; i < n; i++) {
@@ -16415,18 +16412,12 @@ PyUnicode_Resize(PyObject **p_unicode, Py_ssize_t length)
             PyErr_NoMemory();
             return -1;
         }
-        char *old_utf8 = u->utf8;
         GraalPyUnicodeObject *n = (GraalPyUnicodeObject *) PyObject_Realloc(u, sizeof(GraalPyUnicodeObject) + ((size_t) length + 1) * (size_t) kind);
         if (n == NULL) {
             PyErr_NoMemory();
             return -1;
         }
-        if (old_utf8 != NULL) {
-            /* a non-ASCII string's separate UTF-8 block (an ASCII string has none) */
-            PyObject_Free(old_utf8);
-        }
-        n->utf8 = NULL;
-        n->utf8_length = 0;
+        /* modifiable: no UTF-8 form was computed */
         n->length = length;
         n->data = n + 1;
         memset((char *) (n + 1) + (size_t) length * (size_t) kind, 0, (size_t) kind);
