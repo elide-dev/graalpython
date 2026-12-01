@@ -890,11 +890,13 @@ class TestNativeStrings(unittest.TestCase):
         self.assertEqual(s, "zzz" if filled else "abc")
 
     def test_hash_then_write(self):
-        # after PyObject_Hash a checked write either is refused or Python's hash follows it
+        # C already has the hash of "abc": a checked write after PyObject_Hash is refused, and text and
+        # hash stay those of the original
         s, filled, h = MODULE.hash_then_fill()
-        expected = "zzz" if filled else "abc"
-        self.assertEqual(hash(s), hash("".join(list(expected))))
-        self.assertEqual(s, expected)
+        self.assertEqual(filled, 0)
+        self.assertEqual(s, "abc")
+        self.assertEqual(hash(s), h)
+        self.assertEqual(h, hash("".join(list("abc"))))
 
     def test_write_after_utf8_form(self):
         # the UTF-8 form C got stays the characters' UTF-8 form after a checked write
