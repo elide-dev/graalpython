@@ -195,7 +195,11 @@ refused. The rows are `interp/<name>[<size>]`, next to `meso/<name>[<size>]`.
 `startup` is in the harness format, but one iteration starts fresh processes of the interpreter
 (`sys.executable`, with the interpreter options of the harness process, from `sys.orig_argv`), one
 after the other, and waits for each; the workload argument is the number of processes, so that an
-iteration takes at least about 0.3 s:
+iteration takes at least about 0.3 s. The wait is not `subprocess.run`: GraalPy's `waitpid` polls
+every 20 ms, so every process would count as a whole number of 20 ms steps, and a change of a
+millisecond that crosses a step would move `stdlib-imports` by 20 ms per process (it did, by 7.7 %,
+between builds of the same commit). The process inherits the write end of a pipe; the benchmark
+blocks in a read of the pipe until the process exits and then reaps it with `WNOHANG`:
 
 | Benchmark | What each process does |
 |---|---|
