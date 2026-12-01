@@ -965,35 +965,49 @@ class TestNativeStrings(unittest.TestCase):
     def test_finalization_frees_native_strings(self):
         # At C API finalization every native string loses its peer: live peers copy their characters,
         # strings that only a (live or dead) peer held are freed, and a string C still holds stays
-        # for C. C's counter of allocated native strings (only with --python.CApiGCStats) is printed
-        # after that.
+        # for C. With --python.CApiGCStats finalization prints how many peers it detached, how many
+        # dead peers' strings were still pending, and C's counter of allocated native strings. The
+        # same script runs twice, with this test's strings and without them: start-up strings count
+        # the same in both runs, so the differences are this test's strings alone.
         if not _uses_handle_stubs():
             self.skipTest("no handle stubs here: C creates no native strings")
         import os
         import subprocess
         script = (
             "import sys; sys.path.insert(0, %r); import test_native_strings as m, __graalpython__\n"
-            "live = [m.decode_utf8(('live %%d \\u00e9' %% i).encode()) for i in range(1000)]\n"
-            "assert [m.as_utf8(s) for s in live[:100]] == [s.encode() for s in live[:100]]\n"
-            "held = m.make_and_hold(b'held by C')\n"
-            "dead = [m.decode_utf8(b'dead %%d' %% i) for i in range(1000)]\n"
-            "assert len(set(dead)) == 1000\n"
+            "n = int(sys.argv[1])\n"
+            # one native string in both runs (native strings start with the first one), dropped
+            "m.decode_utf8(b'first')\n"
+            # start-up peers that already died are freed now, in both runs
+            "__graalpython__.handle_stubs_collect(True)\n"
+            "live = [m.decode_utf8(('live %%d \\u00e9' %% i).encode()) for i in range(n)]\n"
+            "assert [m.as_utf8(s) for s in live[:n // 10]] == [s.encode() for s in live[:n // 10]]\n"
+            "held = m.make_and_hold(b'held by C') if n else None\n"
+            "dead = [m.decode_utf8(b'dead %%d' %% i) for i in range(n)]\n"
+            "assert len(set(dead)) == n\n"
             "del dead\n"
-            "__graalpython__.handle_stubs_collect(False)\n"
-            "print('peers', __graalpython__.native_string_counts()[%d])\n" % (os.path.dirname(MODULE.__file__), PEERS))
-        args = [sys.executable, "--experimental-options", "--python.EnableDebuggingBuiltins", "--python.CApiGCStats=true",
-                "-c", script]
-        r = subprocess.run(args, capture_output=True, text=True, timeout=600)
-        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-        self.assertIn("peers", r.stdout)
-        self.assertGreaterEqual(int(r.stdout.split()[1]), 2001, r.stdout)
-        lines = [line for line in r.stderr.splitlines() if "finalization: nstrDetached=" in line]
-        self.assertEqual(len(lines), 1, r.stderr[-2000:])
-        fields = dict(f.split("=") for f in lines[0].split()[2:])
+            # the peers in 'dead' die, and nothing drains them before finalization
+            "__graalpython__.handle_stubs_collect(False)\n" % os.path.dirname(MODULE.__file__))
+
+        def finalization(n):
+            args = [sys.executable, "--experimental-options", "--python.EnableDebuggingBuiltins", "--python.CApiGCStats=true",
+                    "-c", script, str(n)]
+            r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            lines = [line for line in r.stderr.splitlines() if "finalization: nstrDetached=" in line]
+            self.assertEqual(len(lines), 1, r.stderr[-2000:])
+            return {k: int(v) for k, v in (f.split("=") for f in lines[0].split()[2:])}
+
+        without = finalization(0)
+        with_strings = finalization(1000)
+        diff = {k: with_strings[k] - without[k] for k in without}
+        self.assertEqual(with_strings["nstrNotCopied"], 0, with_strings)
         # the peers of the 1000 strings in 'live' and of the held one copied their characters
-        self.assertEqual(int(fields["nstrDetached"]), 1001, lines[0])
-        # only the string C holds is still allocated
-        self.assertEqual(int(fields["nstrLive"]), 1, lines[0])
+        self.assertEqual(diff["nstrDetached"], 1001, (without, with_strings))
+        # the 1000 strings whose peers died were still pending, and finalization freed them
+        self.assertEqual(diff["nstrDead"], 1000, (without, with_strings))
+        # of this test's strings only the one C holds is still allocated
+        self.assertEqual(diff["nstrLive"], 1, (without, with_strings))
 
     def test_thread_reads_characters_without_gil_during_collections(self):
         result = []
