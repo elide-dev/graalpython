@@ -56,7 +56,6 @@ import static com.oracle.graal.python.builtins.objects.cext.structs.CStructAcces
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.calloc;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.free;
-import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.malloc;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiBuiltin;
@@ -129,6 +128,40 @@ public final class PythonCextArrayBuiltins {
         }
         PArray array = expectArray(arrayPtr, "GraalPyPrivate_Array_getbuffer");
         long bufPtr = ArrayNodes.EnsureNativeStorageNode.executeUncached(array).getPtr();
+        boolean requestsShape = (flags & BufferFlags.PyBUF_ND) == BufferFlags.PyBUF_ND;
+        boolean requestsStrides = (flags & BufferFlags.PyBUF_STRIDES) == BufferFlags.PyBUF_STRIDES;
+        TruffleString format = null;
+        int formatLen = 0;
+        // TODO wchar_t check
+        TruffleString.Encoding formatEncoding = TruffleString.Encoding.US_ASCII;
+        if ((flags & BufferFlags.PyBUF_FORMAT) == BufferFlags.PyBUF_FORMAT) {
+            format = array.getFormatString().switchEncodingUncached(formatEncoding);
+            formatLen = format.byteLength(formatEncoding);
+        }
+        /*
+         * Shape, strides and format live in one allocation owned through 'internal', which only the
+         * exporter uses. The release function frees that and never the shape, strides or format
+         * pointers of the view: consumers may replace those (e.g. _testbuffer's slices do).
+         */
+        long internal = NULLPTR;
+        long shapePtr = NULLPTR;
+        long stridesPtr = NULLPTR;
+        long formatPtr = NULLPTR;
+        if (requestsShape || requestsStrides || format != null) {
+            internal = calloc(2L * Long.BYTES + (format != null ? formatLen + 1 : 0));
+            if (requestsShape) {
+                shapePtr = internal;
+                NativeMemory.writeLong(shapePtr, array.getLength());
+            }
+            if (requestsStrides) {
+                stridesPtr = internal + Long.BYTES;
+                NativeMemory.writeLong(stridesPtr, array.getFormat().bytesize);
+            }
+            if (format != null) {
+                formatPtr = internal + 2L * Long.BYTES;
+                WriteTruffleStringNode.writeUncached(formatPtr, format, formatEncoding);
+            }
+        }
         writePtrField(pyBufferPtr, CFields.Py_buffer__buf, bufPtr);
         writePtrField(pyBufferPtr, CFields.Py_buffer__obj, PythonToNativeInternalNode.executeNewRefUncached(array));
         writeLongField(pyBufferPtr, CFields.Py_buffer__len, array.getBytesLength());
@@ -136,30 +169,10 @@ public final class PythonCextArrayBuiltins {
         writeIntField(pyBufferPtr, CFields.Py_buffer__ndim, 1);
         writeLongField(pyBufferPtr, CFields.Py_buffer__itemsize, array.getFormat().bytesize);
         writePtrField(pyBufferPtr, CFields.Py_buffer__suboffsets, NULLPTR);
-        long shapePtr = NULLPTR;
-        if ((flags & BufferFlags.PyBUF_ND) == BufferFlags.PyBUF_ND) {
-            shapePtr = malloc(Long.BYTES);
-            NativeMemory.writeLong(shapePtr, array.getLength());
-        }
         writePtrField(pyBufferPtr, CFields.Py_buffer__shape, shapePtr);
-        long stridesPtr = NULLPTR;
-        if ((flags & BufferFlags.PyBUF_STRIDES) == BufferFlags.PyBUF_STRIDES) {
-            stridesPtr = malloc(Long.BYTES);
-            NativeMemory.writeLong(stridesPtr, array.getFormat().bytesize);
-        }
         writePtrField(pyBufferPtr, CFields.Py_buffer__strides, stridesPtr);
-        long formatPtr = NULLPTR;
-        if ((flags & BufferFlags.PyBUF_FORMAT) == BufferFlags.PyBUF_FORMAT) {
-            TruffleString format = array.getFormatString();
-            // TODO wchar_t check
-            TruffleString.Encoding formatEncoding = TruffleString.Encoding.US_ASCII;
-            format = format.switchEncodingUncached(formatEncoding);
-            int formatLen = format.byteLength(formatEncoding);
-            formatPtr = calloc(formatLen + 1);
-            WriteTruffleStringNode.writeUncached(formatPtr, format, formatEncoding);
-        }
         writePtrField(pyBufferPtr, CFields.Py_buffer__format, formatPtr);
-        writePtrField(pyBufferPtr, CFields.Py_buffer__internal, NULLPTR);
+        writePtrField(pyBufferPtr, CFields.Py_buffer__internal, internal);
 
         array.getExports().incrementAndGet();
         return 0;
@@ -169,9 +182,7 @@ public final class PythonCextArrayBuiltins {
     static void GraalPyPrivate_Array_releasebuffer(long arrayPtr, long pyBufferPtr) {
         PArray array = expectArray(arrayPtr, "GraalPyPrivate_Array_releasebuffer");
         array.getExports().decrementAndGet();
-        free(CStructAccess.readPtrField(pyBufferPtr, CFields.Py_buffer__shape));
-        free(CStructAccess.readPtrField(pyBufferPtr, CFields.Py_buffer__strides));
-        free(CStructAccess.readPtrField(pyBufferPtr, CFields.Py_buffer__format));
+        free(CStructAccess.readPtrField(pyBufferPtr, CFields.Py_buffer__internal));
     }
 
     private static PArray expectArray(long arrayPtr, String where) {

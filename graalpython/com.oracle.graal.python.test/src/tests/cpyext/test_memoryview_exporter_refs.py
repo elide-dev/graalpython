@@ -38,9 +38,14 @@
 # SOFTWARE.
 
 import gc
+import os
 import struct
+import subprocess
+import sys
+import textwrap
 import time
 import unittest
+from pathlib import Path
 
 from . import CPyExtType
 
@@ -278,3 +283,63 @@ class TestExporterWithoutReleaseBuffer(ExporterRefsMixin, unittest.TestCase):
 class TestExporterWithReleaseBuffer(ExporterRefsMixin, unittest.TestCase):
     with_release = True
     exporter_type = make_exporter("TestMemoryViewExporterWithRelease", True)
+
+
+ARRAY_CONSUMER_SCRIPT = r'''
+import sys
+sys.path.insert(0, TESTS_PATH)
+import array, gc
+from tests.cpyext import CPyExtType
+Consumer = CPyExtType(
+    "TestArrayBufferConsumerOwnsFields",
+    """
+    static PyObject *consume(PyObject *self, PyObject *obj) {
+        Py_buffer view;
+        if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) < 0) {
+            return NULL;
+        }
+        Py_ssize_t *shape = PyMem_Malloc(sizeof(Py_ssize_t));
+        Py_ssize_t *strides = PyMem_Malloc(sizeof(Py_ssize_t));
+        if (shape == NULL || strides == NULL) {
+            PyMem_Free(shape);
+            PyMem_Free(strides);
+            PyBuffer_Release(&view);
+            return PyErr_NoMemory();
+        }
+        shape[0] = view.shape[0] - 1;
+        strides[0] = view.strides[0];
+        view.shape = shape;
+        view.strides = strides;
+        view.format = "d";
+        PyObject *result = PyLong_FromSsize_t(shape[0]);
+        PyMem_Free(shape);
+        PyMem_Free(strides);
+        PyBuffer_Release(&view);
+        return result;
+    }
+    """,
+    tp_methods='{"consume", consume, METH_O | METH_STATIC, ""}',
+)
+a = array.array('d', range(12))
+for _ in range(10):
+    assert Consumer.consume(a) == 11
+gc.collect()
+a.append(1.0)  # no export is left behind
+print("ok")
+'''
+
+
+class TestArrayBufferConsumerOwnsFields(unittest.TestCase):
+    def test_consumer_replaces_shape_strides_format(self):
+        # A consumer may replace shape, strides and format of the view it got (as _testbuffer's
+        # slices do) and free its own copies; releasing the buffer must not free them again.
+        # Runs in a fresh process because the failure mode is an abort in free().
+        script = "TESTS_PATH = %r\n" % str(Path(__file__).parents[2]) + ARRAY_CONSUMER_SCRIPT
+        env = os.environ.copy()
+        env["PYTHONHASHSEED"] = "0"
+        args = [sys.executable]
+        if sys.implementation.name == "graalpy":
+            args += ["--experimental-options", "--python.EnableDebuggingBuiltins"]
+        process = subprocess.run(args + ["-c", script], capture_output=True, env=env, text=True)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        self.assertEqual(process.stdout.strip(), "ok")
