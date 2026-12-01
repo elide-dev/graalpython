@@ -780,6 +780,8 @@ public final class HandleStubs {
     @TruffleBoundary
     public void dispose() {
         if (registry != 0) {
+            /* the owner word is in the registry's memory: no more writes to it */
+            nativeOwnerAddress = 0;
             HandleStubSupport s = support();
             long r = registry;
             long[] stubs = null;
@@ -802,7 +804,6 @@ public final class HandleStubs {
                 n = 0;
             }
             /* the registry is gone only now */
-            nativeOwnerAddress = 0;
             registry = 0;
             deadCountAddress = 0;
             long detached = 0;
