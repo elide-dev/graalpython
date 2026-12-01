@@ -856,7 +856,9 @@ public final class HandleStubs {
         }
         for (int i = 0; i < size; i++) {
             long p = UNSAFE.getLong(items + (long) i * Long.BYTES);
-            if (p == 0 || !CApiTransitions.HandlePointerConverter.pointsToPyHandleSpace(p)) {
+            /* only stubs: not native objects (may be freed), not tagged ints and floats */
+            if (!CApiTransitions.HandlePointerConverter.pointsToPyHandleSpace(p) || CApiTransitions.HandlePointerConverter.pointsToPyIntHandle(p) ||
+                            CApiTransitions.HandlePointerConverter.pointsToPyFloatHandle(p)) {
                 continue;
             }
             long stub = CApiTransitions.HandlePointerConverter.pointerToStub(p);
