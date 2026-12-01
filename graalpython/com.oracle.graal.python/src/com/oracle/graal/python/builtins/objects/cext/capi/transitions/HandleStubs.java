@@ -844,6 +844,37 @@ public final class HandleStubs {
         disabled = true;
     }
 
+    /**
+     * C API finalization, before the stubs of the handle table are freed: a native array that Java
+     * owns and is about to free without dropping its references drops those to native strings
+     * (freeing them runs no code). Its other items keep their references.
+     */
+    @TruffleBoundary
+    public void releaseNativeStrings(long items, int size) {
+        if (strType == 0 || registry == 0) {
+            return;
+        }
+        for (int i = 0; i < size; i++) {
+            long p = UNSAFE.getLong(items + (long) i * Long.BYTES);
+            if (p == 0 || !CApiTransitions.HandlePointerConverter.pointsToPyHandleSpace(p)) {
+                continue;
+            }
+            long stub = CApiTransitions.HandlePointerConverter.pointerToStub(p);
+            if (UNSAFE.getLong(stub + HANDLE_OFFSET) >= 0 || UNSAFE.getLong(stub + 8) != strType) {
+                continue;
+            }
+            UNSAFE.putLong(items + (long) i * Long.BYTES, 0);
+            long rc = UNSAFE.getLong(stub + COUNT_OFFSET) - 1;
+            if (rc == 0) {
+                /* no peer's count in it: neither registered nor pending */
+                queueNativeStringFree(stub);
+            } else {
+                UNSAFE.putLong(stub + COUNT_OFFSET, rc);
+            }
+        }
+        flushNativeStringFrees();
+    }
+
     /** The counters (only with CApiGCStats enabled), as printed by CApiGCStats. */
     String statistics() {
         return "slabs=" + slabs + " cells=" + cellsAllocated + '/' + cellsFreed + '/' + (cellsAllocated - cellsFreed) + " drained=" + drained + " kept=" + drainedKept + " releasedByC=" +

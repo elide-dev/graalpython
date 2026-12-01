@@ -1386,6 +1386,9 @@ public final class CApiContext {
                 if (!cancelling) {
                     CApiTransitions.deallocNativeReplacements(context, handleContext);
                 }
+                // no guest code runs from here on, and every stub is still allocated: native arrays
+                // drop their native strings
+                CApiTransitions.releaseNativeStringsInStorages(handleContext);
                 // The singletons can be freed now
                 freeSingletonNativeWrappers(handleContext);
                 // Thread-state singleton fields point to handle-table stubs. Clear those roots

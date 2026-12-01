@@ -1112,6 +1112,18 @@ public abstract class CApiTransitions {
     }
 
     /**
+     * Before {@link #freeNativeStorages}: the native arrays drop their references to native strings,
+     * which can be freed without running code (see {@link HandleStubs#releaseNativeStrings}).
+     */
+    public static void releaseNativeStringsInStorages(HandleContext handleContext) {
+        for (NativeStorageReference ref : handleContext.nativeStorageReferences) {
+            if (ref.type == StorageType.Generic && ref.size > 0) {
+                handleContext.handleStubs.releaseNativeStrings(ref.ptr, ref.size);
+            }
+        }
+    }
+
+    /**
      * Frees any native storage registered in {@link HandleContext#nativeStorageReferences}. This
      * doesn't decref the contained objects because that could run arbitrary guest code which is not
      * allowed here.
