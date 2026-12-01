@@ -472,6 +472,23 @@ MODULE = compile_module_from_string(
         Py_RETURN_NONE;
     }
 
+    /* PyUnicode_AsUTF8String / AsASCIIString / AsLatin1String, read through the bytes C API */
+    static PyObject *encode_and_read(PyObject *self, PyObject *args) {
+        PyObject *s;
+        int which;
+        if (!PyArg_ParseTuple(args, "Oi", &s, &which)) {
+            return NULL;
+        }
+        PyObject *b = which == 0 ? PyUnicode_AsUTF8String(s) : which == 1 ? PyUnicode_AsASCIIString(s) : PyUnicode_AsLatin1String(s);
+        if (b == NULL) {
+            return NULL;
+        }
+        PyObject *r = bytes_reads(NULL, b);
+        PyObject *res = r == NULL ? NULL : Py_BuildValue("ON", b, r);
+        Py_DECREF(b);
+        return res;
+    }
+
     static PyObject *type_of(PyObject *self, PyObject *o) {
         return Py_NewRef((PyObject *) Py_TYPE(o));
     }
@@ -499,6 +516,7 @@ MODULE = compile_module_from_string(
         {"contextvar_around_call", contextvar_around_call, METH_VARARGS, NULL},
         {"contextvar_set_in_c", contextvar_set_in_c, METH_VARARGS, NULL},
         {"list_set_item", list_set_item, METH_VARARGS, NULL},
+        {"encode_and_read", encode_and_read, METH_VARARGS, NULL},
         {"type_of", type_of, METH_O, NULL},
         {NULL, NULL, 0, NULL}
     };
@@ -637,6 +655,23 @@ class TestBytes(unittest.TestCase):
         self.assertEqual(out[2][:4], b"0123")
         self.assertEqual(out[2][4:], b"xy")
         self.assertEqual(len(out[2]), 6)
+
+
+class TestEncodedBytes(unittest.TestCase):
+    def test_encoders(self):
+        for text in ["", "a", "ascii text", "\u00e4\u00f6\u00fc", "\u20ac uro", "x" * 5000]:
+            for which, enc in enumerate(["utf-8", "ascii", "latin-1"]):
+                try:
+                    expected = text.encode(enc)
+                except UnicodeEncodeError:
+                    self.assertRaises(UnicodeEncodeError, m.encode_and_read, text, which)
+                    continue
+                b, r = m.encode_and_read(text, which)
+                self.assertEqual(b, expected)
+                self.assertEqual(r[:4], (len(expected),) * 4)
+                self.assertEqual(r[4], expected)
+                self.assertEqual(b + b"!", expected + b"!")
+        self.assertRaises(UnicodeEncodeError, m.encode_and_read, "\ud800", 0)
 
 
 class TestCapsule(unittest.TestCase):
