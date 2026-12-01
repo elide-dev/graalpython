@@ -312,6 +312,105 @@ first, so that an option the build does not know fails on the pool, and fails wh
 no benchmark. The job `diagnose` fails when `bench` selects nothing or when no option set measured a
 row. `codspeed-bench` refuses `--python-arg` when it would report to CodSpeed.
 
+### Web applications
+
+A manual run with the input `web` set measures how many requests per second GraalPy serves compared
+with CPython, for a FastAPI, a Flask and a Django application:
+
+```sh
+gh workflow run elide-codspeed.yml --ref <branch> -f web=true
+```
+
+The job `walltime` does not run then, so nothing is reported to CodSpeed. The job `web-prepare` runs
+on the pool. It makes the packages' wheels: GraalPy's with GraalPy's pip, which builds from source or
+takes a package's pure Python wheel, as a user's `pip install` would. CPython's come from PyPI, for
+the CPython of "CPython baseline". The job also compiles the load generator and runs the whole suite
+for a few seconds per phase on both interpreters. The job `web` then measures both interpreters on the
+benchmark host, in one job. The comparison goes to the run's summary page (`web-summary.md`); the
+artifact `codspeed-web-<attempt>` has `web-summary.json` with every process, every second of every
+phase, and the servers' logs. `web` takes about 40 minutes of the host, as long as the walltime job, so
+it is not part of the measurement of pull requests.
+
+The applications are in the fork's folder `graalpython/com.oracle.graal.python.benchmarks/python/web`,
+with the same endpoints and responses (`webdata.py` has the data):
+
+| Endpoint | Row | What it does |
+|---|---|---|
+| `GET /plain` | `plain` | `Hello, World!` as text |
+| `GET /json` | `json` | a JSON document of 50 items (about 5 kB), built from Python objects per request |
+| `POST /echo` | `post` | validates a nested JSON body and returns it with a computed field; an invalid body gets 422 |
+| `GET /template` | `template` | an HTML page from the framework's template engine, a loop over 50 items |
+| `GET /db?category=books` | `db` | five rows of an in-memory SQLite table, through the framework's data layer |
+
+| Framework | Server | Validation | Templates | Data layer |
+|---|---|---|---|---|
+| FastAPI (`fastapi_app.py`) | uvicorn, one process; uvloop and httptools when they import, else asyncio and h11 | pydantic models | Jinja2 | SQLAlchemy ORM in a sync endpoint (FastAPI's thread pool) |
+| Flask (`flask_app.py`) | waitress, one process, one worker thread | marshmallow | Jinja2 | SQLAlchemy ORM |
+| Django 5.2 LTS (`djangoapp/`) | waitress, one process, one worker thread | Django forms | Django templates | Django ORM |
+
+The WSGI server is waitress, not gunicorn, because gunicorn forks its workers and GraalPy has no
+`os.fork`. The Django project has the middleware of a new project except the ones that need sessions
+or users, and no access log is written by any server. The database is SQLite's shared-cache in-memory
+database, so that every thread of a server sees the table. The versions of all packages are pinned in
+the folder's `requirements.txt`, the same for both interpreters.
+
+`.github/elide/web-bench` is the driver. For every framework and interpreter it starts three server
+processes, alternating between the interpreters, and in each:
+
+1. It waits for the first successful response, which gives the start-up time.
+2. It checks the content of every endpoint, an invalid POST, and the database from eight connections
+   at once.
+3. It drives the mixed workload, all endpoints in equal shares, for 60 s: the warm-up of a fresh
+   process.
+4. It drives each endpoint alone for 10 s, then checks the content again.
+5. It stops the server and takes its peak RSS and CPU time from `wait4`.
+
+The load comes from `.github/elide/web-loadgen`, a load generator in C with eight keep-alive
+connections and one request in flight on each. It checks the status and body length of every response;
+any error fails the job. On the host the client runs on its own physical core and the server on the
+others: GraalPy's compiler and garbage collector threads can use them, CPython's single thread cannot.
+
+Every run first measures the client against its own trivial C server with the same pinning. The
+summary page states that rate and how far it is above the highest rate measured. It warns when the
+client has less than three times the headroom. The JSON has the client's CPU share of every phase. A
+self-test checks that a wrong body length is counted as an error.
+
+How the rows are computed:
+
+- The steady state of a phase is its second half. Requests per second is the number of responses in it
+  divided by its length; the latency percentiles are those of its responses.
+- A row's value is the median over the three processes. The spread next to it is (max - min) / median
+  of the processes. It is the spread between processes of one build only: builds of the same source can
+  differ more (see "What CodSpeed gets").
+- Time to steady state is the first second whose throughput reaches 90% of the steady median second.
+  Only the mixed rows start in a fresh process; the endpoint rows follow it and are marked "warm".
+- A phase is "not steady" when the two halves of its steady window differ by more than 5%, or when it
+  reaches the steady level only in its second half. The summary says in how many processes.
+- The warm-up table gives the throughput of the first 5 and 10 s and the curve of a fresh process in
+  5-second steps, so that warm-up is reported rather than discarded.
+
+The rows are named `web/<framework>-<row>`: `web/fastapi-json`, `web/flask-template`,
+`web/django-db`, `web/django-mixed` and so on. Each also has `s_per_1000_requests`, seconds per 1000
+requests (lower is better), the time-like value CodSpeed would need if the rows were reported there.
+
+When GraalPy's pip cannot build a package, or a framework does not import, the row stays in the table
+as failed. A missing uvloop or httptools makes uvicorn fall back to asyncio and h11, which the table of
+servers states. A server that fails with uvloop and httptools is measured again with the fallback,
+with a note. The summary also lists, for each interpreter, the compiled parts in use: MarkupSafe's
+speedups and SQLAlchemy's compiled extension are built only for CPython, by those packages' own
+choice.
+
+To run it locally (for correctness; numbers belong to the benchmark host):
+
+```sh
+cc -O2 -o /tmp/web-loadgen-bin -x c .github/elide/web-loadgen
+python3 .github/elide/web-bench --python graalpy=<venv>/bin/python --python cpython=<venv>/bin/python \
+  --loadgen /tmp/web-loadgen-bin --output /tmp/web --processes 1 --mixed-seconds 5 --endpoint-seconds 2
+```
+
+Each virtual environment needs the folder's `requirements.txt`. `--framework` selects frameworks.
+The applications' files carry no copyright header, like those of `packages`.
+
 ## Graal from Elide's fork
 
 A branch whose `mx.graalpython/suite.py` imports Graal from `https://github.com/elide-dev/graal`
@@ -344,7 +443,8 @@ forks. Such a pull request gets no tests until its branch is pushed to this repo
 Upstream's style job, which this CI does not run but upstream does, requires an Oracle copyright
 header in every `.py`, `.sh`, `.java`, `.c` and `.h` file of the repository. The exceptions are listed in an upstream file, which the fork does not
 edit. The scripts in this folder are therefore Python files without the `.py` extension; run them
-with `python3 <file>`.
+with `python3 <file>`. `web-loadgen` is the C source of the load generator of the suite "web", also without
+an extension; compile it with `cc -x c`.
 
 ## Upstream workflows that are switched off
 
