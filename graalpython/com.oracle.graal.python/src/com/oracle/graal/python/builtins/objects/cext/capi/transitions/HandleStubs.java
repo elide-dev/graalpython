@@ -470,7 +470,21 @@ public final class HandleStubs {
     private void queueNativeStringFree(long stub) {
         UNSAFE.putLong(stub + COUNT_OFFSET, 0);
         if (nstrFreeBuffer == 0) {
-            nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
+            try {
+                nstrFreeBuffer = NativeMemory.malloc(NSTR_FREE_BATCH * Long.BYTES);
+            } catch (OutOfMemoryError e) {
+                /*
+                 * No buffer (so nothing is pending): free this string alone, without allocating. Its
+                 * count word holds its own address as the one-element array.
+                 */
+                UNSAFE.putLong(stub + COUNT_OFFSET, stub);
+                try {
+                    ExternalFunctionInvoker.invokeBULK_DEALLOC(CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_NATIVE_STR_BULK_FREE).getAddress(), stub + COUNT_OFFSET, 1);
+                } catch (Throwable t) {
+                    throw CompilerDirectives.shouldNotReachHere(t);
+                }
+                return;
+            }
         }
         UNSAFE.putLong(nstrFreeBuffer + (long) nstrFreePending * Long.BYTES, stub);
         nstrFreePending++;
