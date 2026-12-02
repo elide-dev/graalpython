@@ -1,13 +1,3 @@
 # Builds of this commit for a diagnose run, one per line: a name and the image builder options added to
 # that build (none: the build as released). The first is head; every build gets head's package wheels.
-# Four builds as released, four with AOT and JIT code aligned to 64 bytes (default 32 on AMD64), and one
-# whose JIT code is mapped where the kernel puts it instead of at random addresses.
 head
-d2
-d3
-d4
-a1               -H:+UnlockExperimentalVMOptions -H:CodeAlignment=64 -H:-UnlockExperimentalVMOptions
-a2               -H:+UnlockExperimentalVMOptions -H:CodeAlignment=64 -H:-UnlockExperimentalVMOptions
-a3               -H:+UnlockExperimentalVMOptions -H:CodeAlignment=64 -H:-UnlockExperimentalVMOptions
-a4               -H:+UnlockExperimentalVMOptions -H:CodeAlignment=64 -H:-UnlockExperimentalVMOptions
-norand           -H:-RandomizeRuntimeCodeCache

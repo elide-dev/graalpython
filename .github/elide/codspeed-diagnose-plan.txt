@@ -1,10 +1,9 @@
 # Diagnose plan: name, rounds, iterations, benchmarks (regular expression), BUILD/set list (sets of
 # codspeed-diagnose.txt, builds of codspeed-diagnose-builds.txt). Each line is one call of codspeed-diagnose.
-# Where JIT code lands with and without the code cache randomization (Addr in the compilation trace).
-addr 1 3 ^meso/euler31$ head/trace,norand/trace
-# Per-process levels with the JIT code cache at kernel-chosen addresses, with and without kernel ASLR.
-levels 12 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-call-method-fastcall)$ head/plain,norand/plain,norand/aslr-off
-# Default vs 64-byte code alignment, four builds each, alternating, three processes per build, layout fixed per
-# process (setarch -R). Rows with levels in earlier runs, a few quiet pure Python rows, and rows that show slow
-# stretches of the host (startup, allocation, packages).
-builds 3 10 ^(micro-native/(c-call-method-fastcall|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|meso/(parrot-b2|threadring|chaos-sized2|richards3|knucleotide)|packages/(numpy-small-ops|lxml-xpath)|interp/(richards3|fasta3)|startup/pass|memory/(idle|objects))$ head/aslr-off,a1/aslr-off,d2/aslr-off,a2/aslr-off,d3/aslr-off,a3/aslr-off,d4/aslr-off,a4/aslr-off
+# "!warm FRACTION PASSES" writes to that fraction of the free memory, PASSES times, and releases it.
+# Early in a job, allocating rows were slower in every process: cold, then warm, then a second warm-up pass.
+cold 3 10 ^micro-native/c-instantiate-large$ head/plain
+!warm 0.9 2
+warm 6 10 ^micro-native/c-instantiate-large$ head/plain
+# Pinning (experiment 4): the rows of the wide set, with and without a fixed layout per process.
+pin 5 10 ^(micro-native/(c-call-method|c-call-method-fastcall|c-call-method-int-float|c-dict-iterating|c-upcall|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|interp/(fannkuchredux3|nbody3|richards3)|meso/(backprop_rodinia-sized2|bm-float|richards3|knucleotide|sieve-sized)|startup/pass|memory/idle|packages/(orjson-dumps|pydantic-models))$ head/plain,head/pin-cores,head/aslr-off,head/pin-aslr-off

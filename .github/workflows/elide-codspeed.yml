@@ -607,7 +607,7 @@ jobs:
           done
           if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
             sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
-              [ -n "$name" ] || continue
+              [ -n "$name" ] && [ "$name" != '!warm' ] || continue
               python3 .github/elide/codspeed-diagnose --preflight "${pythons[@]}" --variants "$variants" \
                 --bench "$bench" --output "$RUNNER_TEMP/diagnose/$name" < /dev/null
             done
@@ -1016,7 +1016,10 @@ jobs:
           i=0; : > "$RUNNER_TEMP/pythons"
           for side in $(python3 -c 'import json, os; print(" ".join(json.loads(os.environ["SIDES"])))'); do
             mkdir -p "$RUNNER_TEMP/b$i"
-            tar -C "$RUNNER_TEMP/b$i" -xf "$RUNNER_TEMP/standalones/codspeed-graalpy-native-standalone-$side/graalpy-native-standalone.tar"
+            # With a single build, download-artifact puts its files directly into the path.
+            tarball="$RUNNER_TEMP/standalones/codspeed-graalpy-native-standalone-$side/graalpy-native-standalone.tar"
+            [ -f "$tarball" ] || tarball="$RUNNER_TEMP/standalones/graalpy-native-standalone.tar"
+            tar -C "$RUNNER_TEMP/b$i" -xf "$tarball"
             lib=$(find "$RUNNER_TEMP/b$i" -name libpythonvm.so | head -1)
             echo "$side: b$i $(sha256sum "$lib" | cut -c1-16)"
             "$RUNNER_TEMP/b$i/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'
@@ -1056,6 +1059,8 @@ jobs:
           if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
             sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
               [ -n "$name" ] || continue
+              # "!warm [fraction] [passes]": write once to the free memory (.github/elide/warm-memory)
+              if [ "$name" = '!warm' ]; then free -m; .github/elide/warm-memory $rounds $iterations; free -m; continue; fi
               echo "plan $name: $rounds rounds, $iterations iterations, $bench, $variants"
               python3 .github/elide/codspeed-diagnose "${pythons[@]}" --variants "$variants" --bench "$bench" \
                 --rounds "$rounds" --iterations "$iterations" --output "$DIAGNOSE_OUTPUT/$name" < /dev/null || true
