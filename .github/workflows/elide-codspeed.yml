@@ -178,7 +178,7 @@ jobs:
         if: steps.select.outputs.compare == 'true'
         run: |
           python3 - <<'EOF'
-          import subprocess, sys
+          import hashlib, subprocess, sys
           listed = subprocess.run([sys.executable, ".github/elide/codspeed-bench", "--python", "python3", "--list",
                                    "--suite", "micro-native", "meso", "packages", "interp", "startup", "memory"],
                                   capture_output=True, text=True, check=True).stdout.splitlines()
@@ -196,6 +196,16 @@ jobs:
               if not fields:
                   continue
               name = fields[0]
+              if name.startswith("shared:"):
+                  rel = name[len("shared:"):]
+                  try:
+                      now = hashlib.sha256(open(rel, "rb").read()).hexdigest()[:12]
+                  except OSError:
+                      now = "missing"
+                  if fields[1] != now:
+                      problems.append("%s was fitted with hash %s, it is %s now (the rows of the suites that share it)"
+                                      % (rel, fields[1], now))
+                  continue
               if name.startswith("suite:"):
                   gone = [r for r in fields[4].split(",") if r not in known] if len(fields) > 4 else []
                   if gone:
@@ -968,7 +978,12 @@ jobs:
           name: ${{ needs.confirm.outputs.artifact }}
           path: ${{ github.workspace }}/confirm
 
+      # Best effort: the comment never fails the run (the verdict is on the run's summary page anyway),
+      # and a run of a head that is no longer the pull request's (a re-run of an older run) leaves the
+      # comment of the current head alone.
       - name: Comment on the pull request
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -977,9 +992,11 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os, sys, urllib.request
+          run_url = "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"],
+                                               os.environ["GITHUB_RUN_ID"])
           path = os.environ["COMMENT"]
           if not os.path.exists(path):
-              print("::warning::no verdict to post (%s missing)" % path)
+              print("::warning::no verdict to post (comment.md missing); see %s" % run_url)
               sys.exit(0)
           marker = "<!-- elide-codspeed-verdict -->"
           body = "%s\n%s\nHead %s, run attempt %s.\n" % (marker, open(path).read(), os.environ["HEAD_SHA"],
@@ -994,20 +1011,28 @@ jobs:
               with urllib.request.urlopen(request, timeout=60) as response:
                   return json.load(response)
 
-          existing, page = None, 1
-          while existing is None:
-              comments = call("GET", "%s/issues/%s/comments?per_page=100&page=%d" % (api, os.environ["PR"], page))
-              existing = next((c for c in comments if marker in (c.get("body") or "") and
-                               c["user"]["login"] == "github-actions[bot]"), None)
-              if len(comments) < 100:
-                  break
-              page += 1
-          if existing:
-              call("PATCH", "%s/issues/comments/%d" % (api, existing["id"]), {"body": body})
-              print("updated %s" % existing["html_url"])
-          else:
-              created = call("POST", "%s/issues/%s/comments" % (api, os.environ["PR"]), {"body": body})
-              print("created %s" % created["html_url"])
+          try:
+              current = call("GET", "%s/pulls/%s" % (api, os.environ["PR"]))["head"]["sha"]
+              if current != os.environ["HEAD_SHA"]:
+                  print("::warning::this run measured head %s, the pull request is at %s now: comment left alone"
+                        % (os.environ["HEAD_SHA"], current))
+                  sys.exit(0)
+              existing, page = None, 1
+              while existing is None:
+                  comments = call("GET", "%s/issues/%s/comments?per_page=100&page=%d" % (api, os.environ["PR"], page))
+                  existing = next((c for c in comments if marker in (c.get("body") or "") and
+                                   c["user"]["login"] == "github-actions[bot]"), None)
+                  if len(comments) < 100:
+                      break
+                  page += 1
+              if existing:
+                  call("PATCH", "%s/issues/comments/%d" % (api, existing["id"]), {"body": body})
+                  print("updated %s" % existing["html_url"])
+              else:
+                  created = call("POST", "%s/issues/%s/comments" % (api, os.environ["PR"]), {"body": body})
+                  print("created %s" % created["html_url"])
+          except Exception as e:
+              print("::warning::the verdict could not be posted on the pull request (%s); it is on %s" % (e, run_url))
           EOF
 
   # Manual runs with "diagnose" set, see the top of the file. Same host and packages as walltime, no

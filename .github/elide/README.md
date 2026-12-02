@@ -159,6 +159,8 @@ So a pull request is compared in its own run, with the spread taken into account
    not within their spread, the suites and a link to the run), as one comment on the pull request,
    which later runs of the pull request edit in place. It runs on the pool, and is the only job with
    `pull-requests: write`; pull requests from forks are not measured, so the default token can write.
+   It is best effort: when the comment cannot be written it warns and the run still passes, and a run
+   whose head is no longer the pull request's (a re-run of an older run) leaves the comment alone.
 
 Both measuring jobs of a comparison run their measurement inside the CodSpeed runner, as a push
 does, with nothing uploaded (`CODSPEED_SKIP_UPLOAD`): the runner sets variables such as
@@ -217,12 +219,16 @@ run (the interpreter options of its suite, its harness options and iteration cou
 line, or whose arguments or identity changed since, is uncalibrated: it gets T = 15 %. A suite's
 geometric mean is taken over its fitted rows only (a new row is judged on its own); a suite that
 lost one of them, or one of whose rows is uncalibrated, is uncalibrated and not judged, since its
-spread was fitted on other workloads. The job `config` warns about all of these. Not in the identity:
-what the rows of a suite share (`harness.py`, the C extension helper, the package pins; recorded in
-`walltime-summary.json` under `shared_inputs`), the data files and modules a benchmark reads, the
-GraalVM and compiler versions, and the host: a change of those needs a refit by hand.
-`codspeed-noise --stamp` writes the identities of the current files into the file without refitting,
-for a change that does not touch what is timed. `host-state` prints the processor, its
+spread was fitted on other workloads. The files that the rows of whole suites share are checked by
+suite (`SHARED_INPUTS` of `codspeed-bench`, their hashes in the `shared:` lines of the file and under
+`shared_inputs` in `walltime-summary.json`): `harness.py` for every suite but `memory`, the C extension
+helper (`tests/__init__.py`) for the C API suites, the package pins (`packages/requirements.txt`) for
+`packages`. When one changed since the fit, the rows of those suites are uncalibrated and the suites
+not judged; when the two pairs ran with different ones, those rows are not confirmed (measured
+differently) and the run fails. The job `config` warns about all of these. Not checked: the data files
+and modules a benchmark reads, the GraalVM and compiler versions, and the host: a change of those
+needs a refit by hand. `codspeed-noise --stamp` writes the identities and shared hashes of the current
+files into the file without refitting, for a change that does not touch what is timed. `host-state` prints the processor, its
 frequency policy, transparent huge pages, address space randomization, other load and the time the
 hypervisor took (steal) before every measurement, and every process records its steal and the load
 average in `walltime-summary.json` (`steal_s`, `load1`).

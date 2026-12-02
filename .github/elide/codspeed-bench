@@ -46,8 +46,11 @@
 # Every row has an identity (identity()): a hash of its own file and of how it is run (the
 # interpreter options of its suite, its harness options and iteration count). codspeed-noise.txt
 # keeps the identity each row was fitted with; codspeed-compare treats a row whose identity changed
-# as uncalibrated. Files that every row of a suite shares (harness.py, the C extension helper, the
-# package pins) are recorded in the summary (shared_inputs) but are not part of it.
+# as uncalibrated. Files that the rows of whole suites share (SHARED_INPUTS: harness.py, the C
+# extension helper, the package pins) are not part of it: the summary records their hashes
+# (shared_inputs) and which suites each one affects (shared_input_suites), codspeed-noise.txt the
+# hashes of the fit, and codspeed-compare treats the rows of those suites as uncalibrated when one
+# changed since the fit, and as measured differently when the two pairs had different ones.
 # Every process also records the CPU time the hypervisor took from the machine while it ran (steal,
 # from /proc/stat) and the load average when it started.
 #
@@ -94,8 +97,16 @@ TESTS_REL = "graalpython/com.oracle.graal.python.test/src/tests"
 SIDES_DIR = os.path.join(REPO, "mxbuild", "codspeed-sides")
 # Held while a run uses SIDES_DIR.
 LOCK = os.path.join(REPO, "mxbuild", "codspeed-sides.lock")
-# Inputs that every row of a suite shares, recorded in the summary but not part of a row's identity.
-SHARED_INPUTS = [BENCH_REL + "/harness.py", TESTS_REL + "/__init__.py", BENCH_REL + "/packages/requirements.txt"]
+# Inputs that the rows of whole suites share, not part of a row's identity (see the top of the file):
+# file -> the suites whose rows depend on it. Keep codspeed-compare's DEFAULT_SHARED_SUITES equal.
+SHARED_INPUTS = {
+    # every suite that runs through the harness (all but memory)
+    BENCH_REL + "/harness.py": ["micro-native", "meso", "micro", "packages", "interp", "startup"],
+    # the C extension helper of the C API benchmarks (ccompile)
+    TESTS_REL + "/__init__.py": ["micro-native", "micro"],
+    # the package pins of the virtual environment (package-venv)
+    BENCH_REL + "/packages/requirements.txt": ["packages"],
+}
 PARAMS = os.path.join(REPO, "mx.graalpython", "mx_graalpython_bench_param.py")
 
 # suite name -> (table in mx_graalpython_bench_param.py, directory under BENCH_REL)
@@ -846,6 +857,7 @@ def main():
                       # the calibration identity of every row (identity()) and what the rows share
                       "identities": {b["id"]: b["identity"] for b in selected},
                       "shared_inputs": {rel: file_hash(os.path.join(REPO, rel)) for rel in SHARED_INPUTS},
+                      "shared_input_suites": SHARED_INPUTS,
                       # the sides of every row in the order they ran, and which copy each side used
                       "order": order, "slots": {label: slots.index(label) for label in sides},
                       "environment": env, "extensions": extensions["head"]}

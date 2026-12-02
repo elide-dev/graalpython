@@ -27,8 +27,12 @@
 # Each row's line ends with its calibration identity (codspeed-bench identity(): a hash of its file and
 # of how it is run), from the summaries when they record one (they must agree), otherwise from the
 # files of this checkout: refit from the checkout whose benchmarks the builds ran. codspeed-compare
-# treats a row whose identity changed since as uncalibrated, and its suite as not judged.
-# --stamp FILE writes FILE again with the identities of this checkout and changes nothing else.
+# treats a row whose identity changed since as uncalibrated, and its suite as not judged. The lines
+# "shared:<file> <hash>" keep the hashes of the files that the rows of whole suites share
+# (codspeed-bench SHARED_INPUTS), the same way: a change makes the rows of the suites it affects
+# uncalibrated.
+# --stamp FILE writes FILE again with the identities and shared hashes of this checkout and changes
+# nothing else.
 import argparse
 import importlib.machinery
 import importlib.util
@@ -53,13 +57,28 @@ def workload_of(uri):
     return rest[len(ident_of(uri)):] or "-"
 
 
-def current_identities():
-    """-> {row: identity} of every benchmark of codspeed-bench in this checkout"""
+def bench_module():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codspeed-bench")
     loader = importlib.machinery.SourceFileLoader("codspeed_bench", path)
     spec = importlib.util.spec_from_loader("codspeed_bench", loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
+    return module
+
+
+def current_shared():
+    """-> {shared input: hash} of codspeed-bench SHARED_INPUTS in this checkout"""
+    module = bench_module()
+    return {rel: module.file_hash(os.path.join(module.REPO, rel)) for rel in module.SHARED_INPUTS}
+
+
+def shared_lines(hashes):
+    return ["%-60s %s" % ("shared:" + rel, h) for rel, h in sorted(hashes.items())]
+
+
+def current_identities():
+    """-> {row: identity} of every benchmark of codspeed-bench in this checkout"""
+    module = bench_module()
     suites = sorted(module.SUITES) + sorted(module.OWN_SUITES)
     return {b["id"]: b["identity"] for b in module.benchmarks(suites, None)}
 
@@ -76,6 +95,8 @@ def stamp(path):
     with open(path) as f:
         for line in f:
             fields = line.split("#", 1)[0].split()
+            if fields and fields[0].startswith("shared:"):
+                continue
             if not fields or fields[0].startswith("suite:"):
                 out.append(line.rstrip("\n"))
                 continue
@@ -83,14 +104,18 @@ def stamp(path):
             if row not in identities:
                 sys.exit("%s: %s is no benchmark of this checkout" % (path, fields[0]))
             out.append(with_identity(line, identities[row]))
-    print("\n".join(out))
+    print("\n".join(out + shared_lines(current_shared())))
     return 0
 
 
-def builds(path, workloads, identities=None):
-    """-> one {row: log of the median of its samples} per build in the file; fills workloads {row: workload}"""
+def builds(path, workloads, identities=None, shared=None):
+    """-> one {row: log of the median of its samples} per build in the file; fills workloads {row: workload},
+    identities {row: identity} and shared {shared input: hash} from what the summary records"""
     with open(path) as f:
         summary = json.load(f)
+    for rel, h in summary.get("shared_inputs", {}).items():
+        if shared is not None and shared.setdefault(rel, h) != h:
+            sys.exit("%s: %s has hash %s, other files %s" % (path, rel, h, shared[rel]))
     for row, identity in summary.get("identities", {}).items():
         if identities is not None and identities.setdefault(row, identity) != identity:
             sys.exit("%s: %s has identity %s, other files %s" % (path, row, identity, identities[row]))
@@ -139,8 +164,12 @@ def main():
         return stamp(args.stamp)
     if not args.group:
         parser.error("--group is required")
-    workloads, recorded = {}, {}
-    groups = [[b for path in group for b in builds(path, workloads, recorded)] for group in args.group]
+    workloads, recorded, shared = {}, {}, {}
+    groups = [[b for path in group for b in builds(path, workloads, recorded, shared)] for group in args.group]
+    for rel, h in current_shared().items():
+        if rel not in shared:
+            print("warning: %s: no hash in the summaries, taken from this checkout" % rel, file=sys.stderr)
+            shared[rel] = h
     current = current_identities()
     identities = {}
     for row in {r.split("[", 1)[0] for r in workloads}:
@@ -169,7 +198,7 @@ def main():
         if sigma is not None:
             lines.append("%-60s %8.2f %8.2f %7d  %s" % ("suite:" + suite, 100 * sigma, 100 * largest, count,
                                                         ",".join(members)))
-    print("\n".join(lines))
+    print("\n".join(lines + shared_lines(shared)))
     return 0
 
 

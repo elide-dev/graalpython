@@ -37,6 +37,12 @@
 # fitted on other workloads). Both pairs must measure every row in the same way (workload and
 # identity); a row that differs is not confirmed, and that is an error.
 #
+# Files that the rows of whole suites share (codspeed-bench SHARED_INPUTS: the harness, the C extension
+# helper, the package pins) are checked the same way, by suite: when one differs from the hash
+# codspeed-noise.txt was fitted with ("shared:" lines), every row of the suites it affects is
+# uncalibrated, and so are those suites; when the two pairs ran with different ones, those rows are
+# measured differently.
+#
 # The second pair runs the sides of every row in the reverse order of the first (codspeed-bench
 # --invert-order-of); the verdict says for how many rows that held.
 #
@@ -62,6 +68,13 @@ import sys
 
 K = 3.0
 FLOOR = 0.02
+# codspeed-bench SHARED_INPUTS, for summaries that do not record it.
+DEFAULT_SHARED_SUITES = {
+    "graalpython/com.oracle.graal.python.benchmarks/python/harness.py":
+        ["micro-native", "meso", "micro", "packages", "interp", "startup"],
+    "graalpython/com.oracle.graal.python.test/src/tests/__init__.py": ["micro-native", "micro"],
+    "graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt": ["packages"],
+}
 # A row that codspeed-noise.txt does not know (a new benchmark), or knows with other workload arguments.
 UNKNOWN_THRESHOLD = 0.15
 # The probability of reporting a change of the size of the minimum detectable effect.
@@ -79,11 +92,15 @@ def workload_of(uri):
 
 
 def read_noise(path):
-    rows, suites = {}, {}
+    """-> rows, suites, {shared input: hash it was fitted with}"""
+    rows, suites, shared = {}, {}, {}
     with open(path) as f:
         for line in f:
             fields = line.split("#", 1)[0].split()
             if not fields:
+                continue
+            if fields[0].startswith("shared:"):
+                shared[fields[0][len("shared:"):]] = fields[1]
                 continue
             name, sigma, largest, count = fields[0], float(fields[1]) / 100, float(fields[2]) / 100, int(fields[3])
             extra = fields[4] if len(fields) > 4 else None
@@ -93,7 +110,7 @@ def read_noise(path):
             else:
                 rows[name] = {"sigma": sigma, "range": largest, "builds": count, "workload": extra,
                               "identity": fields[5] if len(fields) > 5 else None}
-    return rows, suites
+    return rows, suites, shared
 
 
 def threshold(noise):
@@ -193,7 +210,9 @@ def load(path, base, name):
         order = {row: [label for _, label in sorted(found)] for row, found in order.items()}
     return {"head": head, "base": other, "roster": roster, "failed_head": failed_head, "failed_base": failed_base,
             "informational": summary.get("informational", {}), "workloads": workloads,
-            "identities": summary.get("identities"), "order": order, "problems": problems}
+            "identities": summary.get("identities"), "order": order, "problems": problems,
+            "shared_inputs": summary.get("shared_inputs") or {},
+            "shared_input_suites": summary.get("shared_input_suites") or DEFAULT_SHARED_SUITES}
 
 
 def pct(x):
@@ -214,7 +233,7 @@ def main():
     parser.add_argument("--run-url", help="link to the workflow run, for comment.md")
     parser.add_argument("--output", required=True, help="directory for the results")
     args = parser.parse_args()
-    noise, suite_noise = read_noise(args.noise)
+    noise, suite_noise, shared_noise = read_noise(args.noise)
     first = load(args.stage1, args.base, "first pair")
     second = load(args.stage2, args.base, "second pair") if args.stage2 else None
     head1, base1, roster = first["head"], first["base"], first["roster"]
@@ -229,7 +248,25 @@ def main():
         head2, base2, roster2, failed_head2, failed_base2 = {}, {}, set(), set(), set()
     d1 = {r: math.log(head1[r] / base1[r]) for r in head1 if r in base1}
     d2 = {r: math.log(head2[r] / base2[r]) for r in head2 if r in base2}
-    # Both pairs must have measured a row in the same way: the same workload and identity.
+    # Shared inputs: {suite: why its rows are uncalibrated}, {suite: why the pairs differ for its rows}.
+    shared_suites = first["shared_input_suites"]
+    stale, shared_differs = {}, {}
+    for rel, fitted in sorted(shared_noise.items()):
+        now = first["shared_inputs"].get(rel)
+        if now and now != fitted:
+            for suite in shared_suites.get(rel, []):
+                stale.setdefault(suite, []).append("%s %s, fitted with %s" % ("/".join(rel.split("/")[-2:]), now,
+                                                                              fitted))
+    if second:
+        for rel in sorted(set(first["shared_inputs"]) | set(second["shared_inputs"])):
+            h1, h2 = first["shared_inputs"].get(rel), second["shared_inputs"].get(rel)
+            if h1 and h2 and h1 != h2:
+                for suite in shared_suites.get(rel, []):
+                    shared_differs.setdefault(suite, []).append("%s %s, first pair %s" % (
+                        "/".join(rel.split("/")[-2:]), h2, h1))
+                errors.append("the pairs ran with different %s (%s, first pair %s): the rows of %s are not confirmed"
+                              % (rel, h2, h1, ", ".join(shared_suites.get(rel, [])) or "no suite"))
+    # Both pairs must have measured a row in the same way: the same workload, identity and shared inputs.
     differs = {}
     if second:
         for row in sorted(roster2):
@@ -240,8 +277,10 @@ def main():
             if id1 and id2 and id1 != id2:
                 reasons.append("identity %s, first pair %s" % (id2, id1))
             if reasons:
+                errors.append("%s was measured differently in the second pair: %s" % (row, "; ".join(reasons)))
+            reasons += shared_differs.get(row.split("/", 1)[0], [])
+            if reasons:
                 differs[row] = "; ".join(reasons)
-                errors.append("%s was measured differently in the second pair: %s" % (row, differs[row]))
         for row in list(d2):
             if (row[:-len(RSS_ROW)] if row.endswith(RSS_ROW) else row) in differs:
                 del d2[row]
@@ -265,6 +304,10 @@ def main():
         elif n["identity"] is not None and identities.get(timed) and n["identity"] != identities[timed]:
             calibration = "uncalibrated: benchmark changed since the fit (identity %s, fitted with %s)" % (
                 identities[timed], n["identity"])
+            n = None
+        elif timed.split("/", 1)[0] in stale:
+            calibration = "uncalibrated: shared input changed since the fit (%s)" % "; ".join(
+                stale[timed.split("/", 1)[0]])
             n = None
         t = threshold(n)
         entry = {"threshold": t, "sigma": n and n["sigma"], "range": n and n["range"], "calibration": calibration,
@@ -314,6 +357,9 @@ def main():
             entry["state"] = "uncalibrated: not in codspeed-noise.txt"
         elif missing:
             entry["state"] = "uncalibrated: rows of its spread missing in this run (%s)" % ", ".join(missing)
+            entry["mde"] = None
+        elif suite in stale:
+            entry["state"] = "uncalibrated: shared input changed since the fit (%s)" % "; ".join(stale[suite])
             entry["mde"] = None
         elif changed_members:
             entry["state"] = "uncalibrated: rows of its spread changed since the fit (%s)" % ", ".join(changed_members)
