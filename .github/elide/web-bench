@@ -332,11 +332,14 @@ def server_command(framework, python, port, config):
                 "--workers", "1", "--loop", config["loop"], "--http", config["http"], "--no-access-log",
                 "--log-level", "warning"]
     app = "flask_app:app" if framework == "flask" else "djangoapp.wsgi:application"
-    return [python, "-m", "waitress", "--listen=127.0.0.1:%d" % port, "--threads=%d" % config["threads"], app]
+    return ([python, "-m", "waitress", "--listen=127.0.0.1:%d" % port, "--threads=%d" % config["threads"]]
+            + config.get("extra", []) + [app])
 
 
-def server_configs(framework, env):
-    """The server settings to try, best first: the realistic default, then the fallback."""
+def server_configs(framework, env, variants):
+    """The server settings to try, best first: the realistic default, then the fallback. A framework
+    of the form <framework>@<variant> has the waitress options of that --waitress-variant added."""
+    framework, _, variant = framework.partition("@")
     if framework == "fastapi":
         mods = env["modules"]
         configs = []
@@ -344,13 +347,52 @@ def server_configs(framework, env):
             configs.append({"server": "uvicorn", "workers": 1, "loop": "uvloop", "http": "httptools"})
         configs.append({"server": "uvicorn", "workers": 1, "loop": "asyncio", "http": "h11"})
         return configs
-    return [{"server": "waitress", "processes": 1, "threads": 1}]
+    config = {"server": "waitress", "processes": 1, "threads": 1}
+    if variant:
+        config["extra"] = variants[variant]
+    return [config]
 
 
 def describe_config(config):
     if config["server"] == "uvicorn":
         return "uvicorn, 1 process, loop %s, HTTP parser %s" % (config["loop"], config["http"])
-    return "waitress, 1 process, %d worker thread" % config["threads"]
+    threads = config["threads"]
+    for a in config.get("extra", []):
+        if a.startswith("--threads="):
+            threads = int(a.split("=", 1)[1])
+    return "waitress, 1 process, %d worker thread%s%s" % (threads, "s" if threads > 1 else "", "".join(
+        " " + a for a in config.get("extra", []) if not a.startswith("--threads=")))
+
+
+def thread_cpu(pid):
+    """CPU seconds of each thread of a process (Linux): {thread id: (name, seconds)}."""
+    out = {}
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    try:
+        tids = os.listdir("/proc/%d/task" % pid)
+    except OSError:
+        return out
+    for tid in tids:
+        try:
+            with open("/proc/%d/task/%s/stat" % (pid, tid)) as f:
+                data = f.read()
+            name = data[data.index("(") + 1:data.rindex(")")]
+            fields = data[data.rindex(")") + 2:].split()
+            out[int(tid)] = (name, (int(fields[11]) + int(fields[12])) / tick)
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def thread_cpu_delta(pid, before, after, seconds):
+    """The busiest threads of a phase: their names and the share of a core each used."""
+    rows = []
+    for tid, (name, cpu) in after.items():
+        used = cpu - before.get(tid, (name, 0.0))[1]
+        if used > 0:
+            rows.append(("main" if tid == pid else "%s/%d" % (name, tid), used / seconds))
+    rows.sort(key=lambda r: -r[1])
+    return [[n, round(c, 3)] for n, c in rows[:8]]
 
 
 def wait_ready(proc, port, timeout):
@@ -408,7 +450,7 @@ def child_processes(pid):
 def run_server_process(args, framework, interpreter, python, config, layout, workdir, tag):
     client_cpus, server_cpus = layout
     port = free_port()
-    cmd = server_command(framework, python, port, config)
+    cmd = server_command(framework.partition("@")[0], python, port, config)
     env = dict(os.environ, DJANGO_SETTINGS_MODULE="djangoapp.settings", PYTHONUNBUFFERED="1")
     logpath = os.path.join(args.output, "logs", tag + ".log")
     result = {"framework": framework, "interpreter": interpreter, "config": config, "command": cmd[1:], "log": os.path.relpath(logpath, args.output)}
@@ -423,11 +465,13 @@ def run_server_process(args, framework, interpreter, python, config, layout, wor
             lengths = check_endpoints(port)
             result["body_bytes"] = lengths
             phases = {}
-            phases["mixed"] = analyse(*run_loadgen(args, port, ENDPOINTS, lengths, args.mixed_seconds, client_cpus, workdir,
-                                                   tag + "-mixed"), args.mixed_seconds, ENDPOINTS)
-            for e in ENDPOINTS:
-                phases[e] = analyse(*run_loadgen(args, port, [e], lengths, args.endpoint_seconds, client_cpus, workdir,
-                                                 tag + "-" + e), args.endpoint_seconds, [e])
+            for phase, endpoints, seconds in [("mixed", ENDPOINTS, args.mixed_seconds)] + [
+                    (e, [e], args.endpoint_seconds) for e in ENDPOINTS]:
+                before = thread_cpu(proc.pid)
+                phases[phase] = analyse(*run_loadgen(args, port, endpoints, lengths, seconds, client_cpus, workdir,
+                                                     tag + "-" + phase), seconds, endpoints)
+                # Which server threads used the CPU during the phase (Linux).
+                phases[phase]["server_threads"] = thread_cpu_delta(proc.pid, before, thread_cpu(proc.pid), seconds)
             result["phases"] = phases
             # The content once more after the load.
             check_endpoints(port)
@@ -601,6 +645,16 @@ def markdown(summary):
         broken += ["%s (%s)" % (k, v) for k, v in summary["package_status"].get(interp, {}).items()]
         lines.append("| %s | %s | %s | %s |" % (interp, env.get("full_version", "?").replace("\n", " "), parts,
                                                 ", ".join(broken) or "none"))
+    lines += ["", "### Server CPU by thread (Linux, first process, share of a core during the phase)", "",
+              "| framework | interpreter | mixed | plain |", "|---|---|---|---|"]
+    for fw in summary["frameworks"]:
+        for interp in INTERPRETERS:
+            first = next((p for p in summary["processes"] if p["framework"] == fw and p["interpreter"] == interp
+                          and "phases" in p), None)
+            if first:
+                lines.append("| %s | %s | %s | %s |" % (fw, interp, *(
+                    ", ".join("%s %.2f" % (n, c) for n, c in first["phases"][ph].get("server_threads", [])) or "-"
+                    for ph in ("mixed", "plain"))))
     if summary["failures"]:
         lines += ["", "### Failures", ""]
         for k, v in summary["failures"].items():
@@ -645,8 +699,18 @@ def main():
     ap.add_argument("--calibration-seconds", type=float, default=5)
     ap.add_argument("--startup-timeout", type=float, default=180)
     ap.add_argument("--package-status", help="file of '<interpreter> <package> <status>' lines")
+    ap.add_argument("--waitress-variant", action="append", default=[], metavar="LABEL=OPTION[,OPTION...]",
+                    help="for diagnosis: also measure Flask and Django with these waitress options, as the "
+                         "frameworks flask@LABEL and django@LABEL")
     args = ap.parse_args()
 
+    variants = {}
+    for spec in args.waitress_variant:
+        label, _, options = spec.partition("=")
+        if not label or not options:
+            ap.error("--waitress-variant takes LABEL=OPTION[,OPTION...]")
+        variants[label] = options.split(",")
+    args.framework = list(args.framework) + ["%s@%s" % (fw, v) for v in variants for fw in args.framework if fw != "fastapi"]
     pythons = {}
     for spec in args.python:
         name, _, path = spec.partition("=")
@@ -678,12 +742,12 @@ def main():
         summary["environments"][interp] = env
         log("%s: %s, fork %s, modules %s" % (interp, env["full_version"].replace("\n", " "), env["fork"], env["modules"]))
         for fw in args.framework:
-            missing = [m for m in FRAMEWORK_MODULES[fw] if env["modules"].get(m) is not True]
+            missing = [m for m in FRAMEWORK_MODULES[fw.partition("@")[0]] if env["modules"].get(m) is not True]
             if missing:
                 summary["failures"]["%s/%s" % (fw, interp)] = "cannot import %s" % ", ".join(
                     "%s (%s)" % (m, env["modules"].get(m)) for m in missing)
             else:
-                usable[fw, interp] = server_configs(fw, env)
+                usable[fw, interp] = server_configs(fw, env, variants)
 
     summary["calibration"] = calibrate(args, layout, workdir)
     log("calibration: %.0f requests/s against the trivial server" % summary["calibration"]["rps"])
