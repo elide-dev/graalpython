@@ -113,27 +113,10 @@ jobs:
       compare: ${{ steps.select.outputs.compare }}
       # the builds: head; with compare also base, head2 and base2
       sides: ${{ steps.select.outputs.sides }}
+      # the commit of a manual run's "base", resolved once for both of its builds
+      base-sha: ${{ steps.select.outputs.base-sha }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      # Every row of codspeed-noise.txt must be a benchmark, or its spread would silently go unused.
-      - name: Check codspeed-noise.txt
-        run: |
-          python3 - <<'EOF'
-          import subprocess, sys
-          rows = {line.split()[0] for line in open(".github/elide/codspeed-noise.txt")
-                  if line.strip() and not line.startswith("#")}
-          listed = subprocess.run([sys.executable, ".github/elide/codspeed-bench", "--python", "python3", "--list",
-                                   "--suite", "micro-native", "meso", "packages", "interp", "startup", "memory"],
-                                  capture_output=True, text=True, check=True).stdout.split()
-          known = {u.split("::", 1)[1].split("[", 1)[0] for u in listed if "::" in u}
-          suites = {"suite:" + k.split("/", 1)[0] for k in known}
-          unknown = sorted(rows - known - suites)
-          if unknown:
-              sys.exit("codspeed-noise.txt names rows that are no benchmark: " + ", ".join(unknown))
-          print("%d rows of codspeed-noise.txt, %d benchmarks without a spread: %s" % (
-              len(rows), len(known - rows), ", ".join(sorted(known - rows)) or "none"))
-          EOF
 
       - id: select
         env:
@@ -176,6 +159,53 @@ jobs:
           else
             echo 'sides=["head"]' >> "$GITHUB_OUTPUT"
           fi
+          # A branch or tag can move while the builds start: both builds of the base take this commit.
+          if [ "$compare" = true ] && [ -n "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+            sha=$(git rev-parse FETCH_HEAD)
+            echo "base: $BASE = $sha"
+            echo "base-sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Every row of codspeed-noise.txt should be a benchmark with the workload it was fitted with, and
+      # every row of a suite's fit should still be in the suite; codspeed-compare marks what is not as
+      # uncalibrated (README.md, "Comparing with the base"). Only comparisons use the file.
+      - name: Check codspeed-noise.txt
+        if: steps.select.outputs.compare == 'true'
+        run: |
+          python3 - <<'EOF'
+          import subprocess, sys
+          listed = subprocess.run([sys.executable, ".github/elide/codspeed-bench", "--python", "python3", "--list",
+                                   "--suite", "micro-native", "meso", "packages", "interp", "startup", "memory"],
+                                  capture_output=True, text=True, check=True).stdout.split()
+          known = {}
+          for uri in listed:
+              if "::" in uri:
+                  name = uri.split("::", 1)[1]
+                  row = name.split("[", 1)[0]
+                  known[row] = name[len(row):] or "-"
+          problems, rows = [], set()
+          for line in open(".github/elide/codspeed-noise.txt"):
+              fields = line.split("#", 1)[0].split()
+              if not fields:
+                  continue
+              name = fields[0]
+              if name.startswith("suite:"):
+                  gone = [r for r in fields[4].split(",") if r not in known] if len(fields) > 4 else []
+                  if gone:
+                      problems.append("%s was fitted with rows that are no benchmark: %s" % (name, ", ".join(gone)))
+                  continue
+              row = name.split("[", 1)[0]
+              rows.add(row)
+              if row not in known:
+                  problems.append("%s is no benchmark" % name)
+              elif len(fields) > 4 and fields[4] != known[row]:
+                  problems.append("%s was fitted with workload %s, it is %s now" % (name, fields[4], known[row]))
+          for problem in problems:
+              print("::warning::codspeed-noise.txt: %s; uncalibrated until the file is refitted" % problem)
+          print("%d rows of codspeed-noise.txt, benchmarks without a spread: %s" % (
+              len(rows), ", ".join(sorted(set(known) - rows)) or "none"))
+          EOF
 
   # A release build. The standalone of the unittest workflow has assertions enabled and is built in
   # quick mode (-Ob), so it cannot be measured.
@@ -202,7 +232,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: main
-          ref: ${{ startsWith(matrix.side, 'base') && github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          ref: ${{ startsWith(matrix.side, 'base') && github.event_name == 'workflow_dispatch' && needs.config.outputs.base-sha || '' }}
           fetch-depth: ${{ startsWith(matrix.side, 'base') && github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Check out the base of the pull request
@@ -546,6 +576,8 @@ jobs:
       candidates: ${{ steps.compare.outputs.candidates }}
       # true once the first pair is compared, also when a benchmark failed afterwards
       compared: ${{ steps.compare.outputs.compared }}
+      # the artifact with the measurements, of the attempt that measured: a re-run of confirm alone finds it
+      artifact: codspeed-walltime-${{ github.run_attempt }}
     env:
       BENCH_OUTPUT: ${{ github.workspace }}/codspeed-results
       INTERPRETER: ${{ needs.config.outputs.interpreter }}
@@ -670,21 +702,39 @@ jobs:
             ${{ env.ITERATION_LIMIT }}
 
       # The head and the base (and with same-binary the head again), one process of each per row, in an
-      # order that turns from row to row. Nothing is reported to CodSpeed here.
-      - name: Measure the head and the base
+      # order that turns from row to row. Inside the CodSpeed runner, as the measurement of a push is, so
+      # that both run with the same environment and in the same place on the machine (the runner sets
+      # PYTHONHASHSEED and other variables, and runs the command in its own systemd scope); nothing is
+      # uploaded (CODSPEED_SKIP_UPLOAD) and codspeed-bench writes no results when it compares.
+      - name: Write the command for the head and the base
         if: env.COMPARE == 'true'
         run: |
-          again=()
+          again=""
           if [ "$SAME_BINARY" = true ]; then
-            again=(--side "again=$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
-                   --side-suite-python "again:packages=$RUNNER_TEMP/v3/bin/python")
+            again="--side again=$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy --side-suite-python again:packages=$RUNNER_TEMP/v3/bin/python"
           fi
-          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \
-            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \
-            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
-            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" "${again[@]}" \
-            --suite micro-native meso packages interp startup memory \
+          cat > "$RUNNER_TEMP/measure.sh" <<EOF
+          set -e
+          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \\
+            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \\
+            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" $again \\
+            --suite micro-native meso packages interp startup memory \\
             --output "$BENCH_OUTPUT" --defer-failures
+          EOF
+          cat "$RUNNER_TEMP/measure.sh"
+
+      - name: Measure the head and the base
+        if: env.COMPARE == 'true'
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+          CODSPEED_SKIP_UPLOAD: 'true'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          allow-empty: true
+          run: bash "${{ runner.temp }}/measure.sh"
 
       - name: Compare with the base
         id: compare
@@ -705,16 +755,6 @@ jobs:
             cat "$BENCH_OUTPUT/walltime-summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # A failed benchmark does not stop the others from being reported, but it fails the job.
-      - name: Fail on failed benchmarks
-        run: |
-          python3 - "$BENCH_OUTPUT/walltime-summary.json" <<'EOF'
-          import json, sys
-          failed = json.load(open(sys.argv[1]))["failed"]
-          if failed:
-              sys.exit("failed benchmarks: " + ", ".join(failed))
-          EOF
-
       # Independent of the upload to CodSpeed.
       - name: Keep the measurements
         if: ${{ !cancelled() }}
@@ -727,6 +767,11 @@ jobs:
             ${{ env.BENCH_OUTPUT }}/compare/
           retention-days: 14
           if-no-files-found: warn
+
+      # A failed benchmark, of any side, does not stop the others from being measured and reported (a
+      # comparison reports in confirm), but it fails the job.
+      - name: Fail on failed benchmarks
+        run: .github/elide/codspeed-failures "$BENCH_OUTPUT/walltime-summary.json"
 
   # With compare: the candidates of walltime once more, on the second builds of the head and the base,
   # and the verdict, also when walltime failed on a failed benchmark after comparing (as before, the
@@ -758,9 +803,11 @@ jobs:
           rm -rf s1 s2 s3 v1 v2 v3 venv base head2 base2 wheelhouse wheelhouse-base wheelhouse-head2 \
             wheelhouse-base2 GRAALPY_NATIVE_STANDALONE graalpy-native-standalone.tar CPYTHON cpython.tar
 
+      # The measurements of the attempt of walltime that compared, which is an earlier one when only
+      # confirm is re-run.
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-walltime-${{ github.run_attempt }}
+          name: ${{ needs.walltime.outputs.artifact }}
           path: ${{ github.workspace }}/stage1
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -790,7 +837,7 @@ jobs:
       - name: Host state
         run: .github/elide/host-state
 
-      - name: Measure the candidates again
+      - name: Install the second builds
         if: env.CANDIDATES != ''
         run: |
           mkdir "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2"
@@ -799,12 +846,29 @@ jobs:
           sha256sum "$RUNNER_TEMP"/s?/GRAALPY_NATIVE_STANDALONE/lib/libpythonvm.so
           .github/elide/package-venv "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/wheelhouse-head2"
           .github/elide/package-venv "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v2" "$RUNNER_TEMP/wheelhouse-base2"
-          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
-            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \
-            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \
-            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" \
-            --suite micro-native meso packages interp startup memory --bench "$CANDIDATES" \
+          cat > "$RUNNER_TEMP/measure.sh" <<EOF
+          set -e
+          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \\
+            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" \\
+            --suite micro-native meso packages interp startup memory --bench '$CANDIDATES' \\
             --output "$BENCH_OUTPUT" --defer-failures
+          EOF
+          cat "$RUNNER_TEMP/measure.sh"
+
+      # In the CodSpeed runner, as in walltime; nothing uploaded here.
+      - name: Measure the candidates again
+        if: env.CANDIDATES != ''
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+          CODSPEED_SKIP_UPLOAD: 'true'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          allow-empty: true
+          run: bash "${{ runner.temp }}/measure.sh"
 
       - name: Verdict
         run: |
@@ -839,6 +903,14 @@ jobs:
             python3 .github/elide/codspeed-bench
             --report-from "${{ env.STAGE1 }}/walltime-summary.json"
             --report-rows "${{ env.BENCH_OUTPUT }}/compare/report-rows.txt"
+
+      # After the report: a failed benchmark of either pair, on any side, fails the run.
+      - name: Fail on failed benchmarks
+        if: ${{ !cancelled() }}
+        run: |
+          summaries=("$STAGE1/walltime-summary.json")
+          if [ -n "$CANDIDATES" ]; then summaries+=("$BENCH_OUTPUT/walltime-summary.json"); fi
+          .github/elide/codspeed-failures "${summaries[@]}"
 
   # Manual runs with "diagnose" set, see the top of the file. Same host and packages as walltime, no
   # CodSpeed action and no token for it.

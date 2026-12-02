@@ -5,7 +5,8 @@
 # Every --group is the walltime-summary.json files of builds of one source (one commit, or commits
 # that differ only in what no benchmark runs), at least two, each its own build measured in its own
 # process. A file with "sides" (a comparison run, see codspeed-bench --side) counts once per side,
-# since every side is its own build. A comparison run is a group of its own: its sides share one job,
+# since every side is its own build, except the side "again" (same-binary), which is the head's build
+# once more and is left out. A comparison run is a group of its own: its sides share one job,
 # as a pull request's head and base do. For example, two comparison runs of a commit against itself and
 # two pushes of another:
 #
@@ -16,8 +17,12 @@
 # CodSpeed gets it. For each row: sigma, the pooled standard deviation of the natural logarithm of
 # that value around its group's mean (13 degrees of freedom from 20 builds in 7 groups, for example),
 # and range, the largest difference of the logarithm between two builds of one group. Both are
-# written in percent of the logarithm (0.05 = 5 %). For each suite the same of the geometric mean of
-# its rows. A side or file that misses a row (a failure) is left out of that row.
+# written in percent of the logarithm (0.05 = 5 %), followed by the row's workload arguments (the
+# part of its CodSpeed name in brackets, "-" for none), so that codspeed-compare can tell when a row
+# was resized since. The peak RSS of a row of the suite memory is a row of its own, NAME[peak-rss],
+# from the median peak RSS of the processes. For each suite the same of the geometric mean of its
+# timed rows, followed by those rows (comma-separated): the suite's spread holds for these rows only.
+# A side or file that misses a row (a failure) is left out of that row, and of its suite.
 import argparse
 import json
 import math
@@ -25,21 +30,38 @@ import statistics
 import sys
 
 
+RSS_ROW = "[peak-rss]"
+# A same-binary side: not a build of its own.
+NOT_A_BUILD = {"again"}
+
+
 def ident_of(uri):
     return uri.split("::", 1)[1].split("[", 1)[0]
 
 
-def builds(path):
-    """-> one {row: log of the median of its samples} per build in the file"""
+def workload_of(uri):
+    rest = uri.split("::", 1)[1]
+    return rest[len(ident_of(uri)):] or "-"
+
+
+def builds(path, workloads):
+    """-> one {row: log of the median of its samples} per build in the file; fills workloads {row: workload}"""
     with open(path) as f:
         summary = json.load(f)
-    tables = [summary["measured"]] + [side["measured"] for side in summary.get("sides", {}).values()]
+    tables = [summary["measured"]] + [side["measured"] for label, side in summary.get("sides", {}).items()
+                                      if label not in NOT_A_BUILD]
     out = []
     for table in tables:
         values = {}
         for uri, data in table.items():
+            row, workload = ident_of(uri), workload_of(uri)
+            if workloads.setdefault(row, workload) != workload:
+                sys.exit("%s: %s ran with %s, other files with %s" % (path, row, workload, workloads[row]))
             durations = data["durations_s"]
-            values[ident_of(uri)] = math.log(statistics.median(durations[len(durations) // 2:]))
+            values[row] = math.log(statistics.median(durations[len(durations) // 2:]))
+            if "peak_rss_kb" in data:
+                values[row + RSS_ROW] = math.log(data["peak_rss_kb"])
+                workloads[row + RSS_ROW] = workload
         out.append(values)
     return out
 
@@ -65,25 +87,28 @@ def main():
     parser.add_argument("--group", nargs="+", action="append", required=True, metavar="SUMMARY",
                         help="walltime-summary.json files of builds of one source; repeatable")
     args = parser.parse_args()
-    groups = [[b for path in group for b in builds(path)] for group in args.group]
+    workloads = {}
+    groups = [[b for path in group for b in builds(path, workloads)] for group in args.group]
     rows = sorted({row for group in groups for build in group for row in build})
     lines = ["# Written by codspeed-noise from %d builds in %d groups of identical source; see codspeed-compare."
              % (sum(len(g) for g in groups), len(groups)),
-             "# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row.",
+             "# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row;",
+             "# workload: the row's arguments; a suite's rows: those its spread was fitted on.",
              "#",
-             "# %-58s %8s %8s %7s" % ("row", "sigma", "range", "builds")]
+             "# %-58s %8s %8s %7s  %s" % ("row", "sigma", "range", "builds", "workload or a suite's rows")]
     for row in rows:
         sigma, largest, count, dof = spread([[b[row] for b in g if row in b] for g in groups])
         if sigma is None:
             print("warning: %s has no two builds of one source" % row, file=sys.stderr)
             continue
-        lines.append("%-60s %8.2f %8.2f %7d" % (row, 100 * sigma, 100 * largest, count))
+        lines.append("%-60s %8.2f %8.2f %7d  %s" % (row, 100 * sigma, 100 * largest, count, workloads[row]))
     for suite in sorted({row.split("/", 1)[0] for row in rows}):
-        members = [row for row in rows if row.startswith(suite + "/")]
+        members = [row for row in rows if row.startswith(suite + "/") and not row.endswith(RSS_ROW)]
         means = [[statistics.fmean(b[r] for r in members) for b in g if all(r in b for r in members)] for g in groups]
         sigma, largest, count, dof = spread(means)
         if sigma is not None:
-            lines.append("%-60s %8.2f %8.2f %7d" % ("suite:" + suite, 100 * sigma, 100 * largest, count))
+            lines.append("%-60s %8.2f %8.2f %7d  %s" % ("suite:" + suite, 100 * sigma, 100 * largest, count,
+                                                        ",".join(members)))
     print("\n".join(lines))
     return 0
 

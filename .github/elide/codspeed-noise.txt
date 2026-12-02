@@ -2,98 +2,99 @@
 # walltime runs of 2026-11-30 and 2026-12-01, 8 of comparison runs of one commit on 2026-12-01); the startup
 # rows from those 8 only, one group per comparison run (the job's own state cancels in a comparison), the
 # first measured without GraalPy's 20 ms waitpid rounding. See codspeed-compare.
-# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row.
-#
-# row                                                           sigma    range  builds
-interp/bm-float                                                  1.71     7.19      28
-interp/fannkuchredux3                                            5.69    21.56      28
-interp/fasta3                                                    1.89     7.28      28
-interp/nbody3                                                    1.59     6.61      28
-interp/raytrace-simple                                           1.66     4.78      28
-interp/richards3                                                 3.94    13.82      28
-memory/dicts                                                     1.66     6.95      28
-memory/idle                                                      3.73    15.38      28
-memory/objects                                                   5.32    18.56      28
-memory/stdlib-imports                                            2.25    10.88      28
-memory/strings                                                   3.43    14.01      28
-meso/ai-nqueen                                                   1.62     6.31      28
-meso/backprop_rodinia-sized2                                     4.62    21.27      28
-meso/binarytrees3                                                5.88    20.09      28
-meso/bm-float                                                    0.34     1.38      28
-meso/chaos-sized2                                                7.54    41.56      28
-meso/euler11                                                     4.28    20.13      28
-meso/euler31                                                    16.85    87.04      28
-meso/fannkuchredux3                                              0.32     0.99      28
-meso/fasta3                                                      2.88     9.87      28
-meso/go-sized2                                                   0.81     3.09      28
-meso/image-magix-sized2                                          0.70     2.52      28
-meso/knucleotide                                                 3.45    13.85      28
-meso/lavaMD_rodinia-sized2                                       0.66     2.08      28
-meso/lud-sized2                                                  1.40     4.31      28
-meso/mandelbrot3                                                 0.90     2.93      28
-meso/meteor3                                                     0.52     1.52      28
-meso/mm-sized2                                                   0.84     2.75      28
-meso/nbody3                                                      2.18    11.14      28
-meso/pads-bipartite-sized                                        5.30    25.74      28
-meso/pads-eratosthenes                                           2.79    11.16      28
-meso/pads-integerpartitions                                      1.17     3.79      28
-meso/pads-lyndon                                                10.27    53.47      28
-meso/parrot-b2                                                   4.43    15.60      28
-meso/particlefilter_rodinia                                      5.15    16.58      28
-meso/pathfinder_rodinia-sized2                                   0.59     1.87      28
-meso/pidigits                                                    7.19    19.13      28
-meso/raytrace-simple                                             2.74    11.30      28
-meso/regexdna-sized2                                             0.95     4.31      28
-meso/richards3                                                   1.60     4.10      28
-meso/sieve-sized                                                 0.87     4.45      28
-meso/spectralnorm3                                               0.18     0.72      28
-meso/srad_rodinia-sized2                                         2.75     9.04      28
-meso/threadring                                                  3.50    14.72      28
-micro-native/c-arith-binop                                       1.40     4.54      28
-micro-native/c-arith-binop2                                     10.78    50.13      28
-micro-native/c-call-classmethod                                  1.26     4.09      28
-micro-native/c-call-method                                       1.70     8.00      28
-micro-native/c-call-method-fastcall                              5.91    36.63      28
-micro-native/c-call-method-int-float                             1.85     7.10      28
-micro-native/c-call-method-noargs                                0.70     2.73      28
-micro-native/c-call-method-o                                     3.19    12.70      28
-micro-native/c-call-method-obj-args                              0.27     1.49      28
-micro-native/c-call-method-varargs                               2.63    11.67      28
-micro-native/c-dict-iterating                                    1.69     9.83      28
-micro-native/c-instantiate-large                                 9.16    37.68      28
-micro-native/c-issubtype-monorphic                               4.63    24.57      28
-micro-native/c-issubtype-polymorphic                             1.95     9.35      28
-micro-native/c-list-iterating-obj                                3.07     7.99      28
-micro-native/c-magic-bool                                        0.05     0.16      28
-micro-native/c-magic-iter                                        2.90     9.44      28
-micro-native/c-many-shortlived-objs                              2.31    11.50      28
-micro-native/c-member-access                                     0.55     2.32      28
-micro-native/c-to-c                                              6.51    33.64      28
-micro-native/c-upcall                                            0.06     0.27      28
-micro-native/c-upcall-builtin-function                           7.27    29.04      28
-micro-native/c-upcall-slot                                       7.67    15.49      28
-packages/lxml-xpath                                              4.56    16.78      28
-packages/numpy-small-ops                                         5.11    22.13      28
-packages/numpy-vectorized                                        1.85     7.13      28
-packages/orjson-dumps                                            2.93    12.24      28
-packages/orjson-loads                                            2.74    10.78      28
-packages/orjson-roundtrip                                        3.49    12.61      28
-packages/pandas-apply                                            1.79     5.75      28
-packages/pandas-csv                                              2.72     7.89      28
-packages/pandas-groupby-merge                                    1.99    10.01      28
-packages/pandas-str                                              2.47     8.24      28
-packages/pydantic-json                                           4.54    15.25      28
-packages/pydantic-models                                         1.64     7.10      28
-startup/first-run                                                0.77     2.06       8
-
-startup/pass                                                     2.19     5.65       8
-
-startup/stdlib-imports                                           1.50     3.69       8
-
-suite:interp                                                     1.45     4.40      28
-suite:memory                                                     1.96     7.19      28
-suite:meso                                                       0.78     2.95      28
-suite:micro-native                                               1.15     5.16      28
-suite:packages                                                   1.59     6.69      28
-suite:startup                                                    0.61     1.17       8
-
+# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row;
+# workload: the row's arguments; a suite's rows: those its spread was fitted on.
+# row                                                           sigma    range  builds  workload or a suite's rows
+interp/bm-float                                                  1.71     7.19      28  [4]
+interp/fannkuchredux3                                            5.69    21.56      28  [8]
+interp/fasta3                                                    1.89     7.28      28  [50000]
+interp/nbody3                                                    1.59     6.61      28  [30000]
+interp/raytrace-simple                                           1.66     4.78      28  [50,50]
+interp/richards3                                                 3.94    13.82      28  [1]
+memory/dicts                                                     1.66     6.95      28  [1000000]
+memory/dicts[peak-rss]                                           0.20     0.78      28  [1000000]
+memory/idle                                                      3.73    15.38      28  -
+memory/idle[peak-rss]                                            0.32     1.31      28  -
+memory/objects                                                   5.32    18.56      28  [1000000]
+memory/objects[peak-rss]                                         1.75     6.06      28  [1000000]
+memory/stdlib-imports                                            2.25    10.88      28  -
+memory/stdlib-imports[peak-rss]                                  0.33     1.01      28  -
+memory/strings                                                   3.43    14.01      28  [1000000]
+memory/strings[peak-rss]                                         0.87     3.29      28  [1000000]
+meso/ai-nqueen                                                   1.62     6.31      28  [10]
+meso/backprop_rodinia-sized2                                     4.62    21.27      28  [8388608]
+meso/binarytrees3                                                5.88    20.09      28  [18]
+meso/bm-float                                                    0.34     1.38      28  [1000]
+meso/chaos-sized2                                                7.54    41.56      28  [500]
+meso/euler11                                                     4.28    20.13      28  [10000]
+meso/euler31                                                    16.85    87.04      28  [200]
+meso/fannkuchredux3                                              0.32     0.99      28  [11]
+meso/fasta3                                                      2.88     9.87      28  [25000000]
+meso/go-sized2                                                   0.81     3.09      28  [50]
+meso/image-magix-sized2                                          0.70     2.52      28  [30000]
+meso/knucleotide                                                 3.45    13.85      28  -
+meso/lavaMD_rodinia-sized2                                       0.66     2.08      28  [48]
+meso/lud-sized2                                                  1.40     4.31      28  [1536]
+meso/mandelbrot3                                                 0.90     2.93      28  [4000]
+meso/meteor3                                                     0.52     1.52      28  [2098]
+meso/mm-sized2                                                   0.84     2.75      28  [350]
+meso/nbody3                                                      2.18    11.14      28  [5000000]
+meso/pads-bipartite-sized                                        5.30    25.74      28  [100_000]
+meso/pads-eratosthenes                                           2.79    11.16      28  [100000]
+meso/pads-integerpartitions                                      1.17     3.79      28  [700]
+meso/pads-lyndon                                                10.27    53.47      28  [10000000]
+meso/parrot-b2                                                   4.43    15.60      28  [200]
+meso/particlefilter_rodinia                                      5.15    16.58      28  [2048]
+meso/pathfinder_rodinia-sized2                                   0.59     1.87      28  [50]
+meso/pidigits                                                    7.19    19.13      28  -
+meso/raytrace-simple                                             2.74    11.30      28  -
+meso/regexdna-sized2                                             0.95     4.31      28  [4]
+meso/richards3                                                   1.60     4.10      28  [200]
+meso/sieve-sized                                                 0.87     4.45      28  [500_000]
+meso/spectralnorm3                                               0.18     0.72      28  [3000]
+meso/srad_rodinia-sized2                                         2.75     9.04      28  [1000]
+meso/threadring                                                  3.50    14.72      28  [100_000_000]
+micro-native/c-arith-binop                                       1.40     4.54      28  [1000]
+micro-native/c-arith-binop2                                     10.78    50.13      28  [100]
+micro-native/c-call-classmethod                                  1.26     4.09      28  [50000000]
+micro-native/c-call-method                                       1.70     8.00      28  [5000000]
+micro-native/c-call-method-fastcall                              5.91    36.63      28  [5000000]
+micro-native/c-call-method-int-float                             1.85     7.10      28  [5000000]
+micro-native/c-call-method-noargs                                0.70     2.73      28  [5000000]
+micro-native/c-call-method-o                                     3.19    12.70      28  [5000000]
+micro-native/c-call-method-obj-args                              0.27     1.49      28  [5000000]
+micro-native/c-call-method-varargs                               2.63    11.67      28  [5000000]
+micro-native/c-dict-iterating                                    1.69     9.83      28  [50000000]
+micro-native/c-instantiate-large                                 9.16    37.68      28  [1000]
+micro-native/c-issubtype-monorphic                               4.63    24.57      28  [50000000]
+micro-native/c-issubtype-polymorphic                             1.95     9.35      28  [50000000]
+micro-native/c-list-iterating-obj                                3.07     7.99      28  [50000000]
+micro-native/c-magic-bool                                        0.05     0.16      28  [100000000]
+micro-native/c-magic-iter                                        2.90     9.44      28  [50000000]
+micro-native/c-many-shortlived-objs                              2.31    11.50      28  [100000000]
+micro-native/c-member-access                                     0.55     2.32      28  [10000]
+micro-native/c-to-c                                              6.51    33.64      28  [2147483647]
+micro-native/c-upcall                                            0.06     0.27      28  [268435456]
+micro-native/c-upcall-builtin-function                           7.27    29.04      28  [67108864]
+micro-native/c-upcall-slot                                       7.67    15.49      28  [1048576]
+packages/lxml-xpath                                              4.56    16.78      28  [2500]
+packages/numpy-small-ops                                         5.11    22.13      28  [600]
+packages/numpy-vectorized                                        1.85     7.13      28  [4000000]
+packages/orjson-dumps                                            2.93    12.24      28  [2500]
+packages/orjson-loads                                            2.74    10.78      28  [2500]
+packages/orjson-roundtrip                                        3.49    12.61      28  [2500]
+packages/pandas-apply                                            1.79     5.75      28  [20000]
+packages/pandas-csv                                              2.72     7.89      28  [50000]
+packages/pandas-groupby-merge                                    1.99    10.01      28  [150000]
+packages/pandas-str                                              2.47     8.24      28  [20000]
+packages/pydantic-json                                           4.54    15.25      28  [8000]
+packages/pydantic-models                                         1.64     7.10      28  [10000]
+startup/first-run                                                0.77     2.06       8  [3]
+startup/pass                                                     2.19     5.65       8  [10]
+startup/stdlib-imports                                           1.50     3.69       8  [3]
+suite:interp                                                     1.45     4.40      28  interp/bm-float,interp/fannkuchredux3,interp/fasta3,interp/nbody3,interp/raytrace-simple,interp/richards3
+suite:memory                                                     1.96     7.19      28  memory/dicts,memory/idle,memory/objects,memory/stdlib-imports,memory/strings
+suite:meso                                                       0.78     2.95      28  meso/ai-nqueen,meso/backprop_rodinia-sized2,meso/binarytrees3,meso/bm-float,meso/chaos-sized2,meso/euler11,meso/euler31,meso/fannkuchredux3,meso/fasta3,meso/go-sized2,meso/image-magix-sized2,meso/knucleotide,meso/lavaMD_rodinia-sized2,meso/lud-sized2,meso/mandelbrot3,meso/meteor3,meso/mm-sized2,meso/nbody3,meso/pads-bipartite-sized,meso/pads-eratosthenes,meso/pads-integerpartitions,meso/pads-lyndon,meso/parrot-b2,meso/particlefilter_rodinia,meso/pathfinder_rodinia-sized2,meso/pidigits,meso/raytrace-simple,meso/regexdna-sized2,meso/richards3,meso/sieve-sized,meso/spectralnorm3,meso/srad_rodinia-sized2,meso/threadring
+suite:micro-native                                               1.15     5.16      28  micro-native/c-arith-binop,micro-native/c-arith-binop2,micro-native/c-call-classmethod,micro-native/c-call-method,micro-native/c-call-method-fastcall,micro-native/c-call-method-int-float,micro-native/c-call-method-noargs,micro-native/c-call-method-o,micro-native/c-call-method-obj-args,micro-native/c-call-method-varargs,micro-native/c-dict-iterating,micro-native/c-instantiate-large,micro-native/c-issubtype-monorphic,micro-native/c-issubtype-polymorphic,micro-native/c-list-iterating-obj,micro-native/c-magic-bool,micro-native/c-magic-iter,micro-native/c-many-shortlived-objs,micro-native/c-member-access,micro-native/c-to-c,micro-native/c-upcall,micro-native/c-upcall-builtin-function,micro-native/c-upcall-slot
+suite:packages                                                   1.59     6.69      28  packages/lxml-xpath,packages/numpy-small-ops,packages/numpy-vectorized,packages/orjson-dumps,packages/orjson-loads,packages/orjson-roundtrip,packages/pandas-apply,packages/pandas-csv,packages/pandas-groupby-merge,packages/pandas-str,packages/pydantic-json,packages/pydantic-models
+suite:startup                                                    0.61     1.17       8  startup/first-run,startup/pass,startup/stdlib-imports

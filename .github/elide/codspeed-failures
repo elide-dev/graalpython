@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# Fails (exit 1) when a benchmark failed on any side of the given walltime-summary.json files (the head
+# and every --side of codspeed-bench). Used by .github/workflows/elide-codspeed.yml after the
+# measurements were kept and reported, so that a failure does not cost the other rows; runs on CPython.
+import json
+import os
+import sys
+
+failures = []
+for path in sys.argv[1:]:
+    if not os.path.exists(path):
+        failures.append("%s: missing" % path)
+        continue
+    with open(path) as f:
+        summary = json.load(f)
+    sides = [("head", summary)] + list(summary.get("sides", {}).items())
+    for label, side in sides:
+        if side.get("failed"):
+            failures.append("%s, side %s: %s" % (path, label, ", ".join(side["failed"])))
+for failure in failures:
+    print("::error::failed benchmarks in %s" % failure)
+sys.exit(1 if failures else 0)

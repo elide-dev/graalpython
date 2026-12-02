@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prints the state of the machine that matters for wall time: processor, frequency policy, turbo,
 # transparent huge pages, address space randomization, other load and the CPU time a hypervisor took
-# (steal). Used by .github/workflows/elide-codspeed.yml before measuring; changes nothing.
+# (steal), and where the CodSpeed runner places the benchmark. Used by .github/workflows/elide-codspeed.yml
+# before measuring; changes nothing.
 show() { [ -r "$2" ] && printf '%-34s %s\n' "$1" "$(tr '\n' ' ' < "$2")"; }
 lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)|CPU MHz|CPU max MHz|L3 cache|Hypervisor vendor|Virtualization type):'
 grep -m1 '^flags' /proc/cpuinfo | grep -o -w -E 'avx512f|avx2|bmi2|constant_tsc|nonstop_tsc' | tr '\n' ' '; echo
@@ -19,3 +20,9 @@ printf '%-34s %s\n' "uptime (s)" "$(cut -d' ' -f1 /proc/uptime)"
 free -m | head -2
 echo "busiest processes:"
 ps -eo pid,user,pcpu,rss,etime,comm --sort=-pcpu | head -6
+# Where the CodSpeed runner puts the benchmark (its isolation: machine hooks, or a systemd scope in
+# codspeed.slice), and what CPUs that slice gives it.
+echo "CodSpeed isolation hooks: $(ls /usr/local/bin/codspeed-*-bench 2>/dev/null | tr '\n' ' ' || true)"
+systemctl show codspeed.slice -p AllowedCPUs -p EffectiveCPUs -p CPUWeight -p CPUQuota 2>/dev/null || true
+systemctl cat codspeed.slice 2>/dev/null || echo "codspeed.slice: no unit file"
+echo "CPUs of this job: $(taskset -pc $$ 2>/dev/null | sed 's/.*: //')"
