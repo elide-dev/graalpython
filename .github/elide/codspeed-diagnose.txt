@@ -37,3 +37,8 @@ plain
 aslr-off         setarch x86_64 -R ::
 sync             --experimental-options --engine.BackgroundCompilation=false
 aslr-off-sync    setarch x86_64 -R :: --experimental-options --engine.BackgroundCompilation=false
+# Compilation queue (euler31's levels follow the order in which the compiler thread finishes compilations).
+nodyn            --experimental-options --engine.DynamicCompilationThresholds=false
+fifo             --experimental-options --engine.TraversingCompilationQueue=false --engine.PriorityQueue=false
+threads1         --experimental-options --engine.CompilerThreads=1
+trace            --experimental-options --engine.TraceCompilation
