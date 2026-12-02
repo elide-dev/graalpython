@@ -113,6 +113,8 @@ jobs:
       compare: ${{ steps.select.outputs.compare }}
       # the builds: head; with compare also base, head2 and base2
       sides: ${{ steps.select.outputs.sides }}
+      # the sides whose package wheels are built: every side, or with diagnose only head (the others use head's)
+      wheel-sides: ${{ steps.select.outputs.wheel-sides }}
       # the commit of a manual run's "base", resolved once for both of its builds
       base-sha: ${{ steps.select.outputs.base-sha }}
     steps:
@@ -156,8 +158,21 @@ jobs:
           echo "compare=$compare" >> "$GITHUB_OUTPUT"
           if [ "$compare" = true ]; then
             echo 'sides=["head","base","head2","base2"]' >> "$GITHUB_OUTPUT"
+            echo 'wheel-sides=["head","base","head2","base2"]' >> "$GITHUB_OUTPUT"
+          elif [ "$DIAGNOSE" = true ] && [ -f .github/elide/codspeed-diagnose-builds.txt ]; then
+            # The builds of .github/elide/codspeed-diagnose-builds.txt (head first), each of this commit.
+            sides=$(python3 -c '
+          import json
+          names = [l.split("#", 1)[0].split()[0] for l in open(".github/elide/codspeed-diagnose-builds.txt")
+                   if l.split("#", 1)[0].split()]
+          assert names and names[0] == "head" and len(set(names)) == len(names) <= 10, names
+          print(json.dumps(names))')
+            echo "sides: $sides"
+            echo "sides=$sides" >> "$GITHUB_OUTPUT"
+            echo 'wheel-sides=["head"]' >> "$GITHUB_OUTPUT"
           else
             echo 'sides=["head"]' >> "$GITHUB_OUTPUT"
+            echo 'wheel-sides=["head"]' >> "$GITHUB_OUTPUT"
           fi
           # A branch or tag can move while the builds start: both builds of the base take this commit.
           if [ "$compare" = true ] && [ -n "$BASE" ]; then
@@ -260,10 +275,36 @@ jobs:
       - name: Build
         working-directory: main
         # GITHUB_CI and BUILD_WITH_ASSERTIONS stay unset: they select the quick build mode and assertions.
+        env:
+          SIDE: ${{ matrix.side }}
+          DIAGNOSE: ${{ inputs.diagnose }}
         run: |
           mx sforceimports
           mx sversions
-          mx python-svm
+          # A diagnose build may add image builder options (.github/elide/codspeed-diagnose-builds.txt).
+          extra=()
+          if [ "$DIAGNOSE" = true ] && [ -f .github/elide/codspeed-diagnose-builds.txt ]; then
+            while read -r name args; do
+              if [ "$name" = "$SIDE" ]; then
+                for a in $args; do extra+=("--extra-image-builder-argument=$a"); done
+              fi
+            done < <(sed 's/#.*//' .github/elide/codspeed-diagnose-builds.txt)
+          fi
+          echo "extra image builder arguments of $SIDE: ${extra[*]:-none}"
+          mx "${extra[@]}" python-svm
+          lib=$(find mxbuild/linux-amd64/GRAALPY_NATIVE_STANDALONE -name libpythonvm.so | head -1)
+          ls -l "$lib"; sha256sum "$lib"
+          readelf -SW "$lib" | grep -E ' \.text '
+          # Start addresses of the AOT methods modulo 64 (code alignment), from the symbols of the debug file.
+          for f in "$lib.debug" "$lib"; do
+            if [ -f "$f" ]; then
+              nm --defined-only "$f" | python3 -c '
+          import collections, sys
+          m = collections.Counter(int(l.split()[0], 16) % 64 for l in sys.stdin if l.split()[1:2] in (["t"], ["T"]))
+          print(sys.argv[1], sum(m.values()), "code symbols, by start mod 64:", sorted(m.items()))' "$f" || true
+              break
+            fi
+          done
 
       # A tar keeps the executable bits and symbolic links that artifacts drop.
       - name: Pack the standalone
@@ -291,7 +332,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        side: ${{ fromJSON(needs.config.outputs.sides) }}
+        side: ${{ fromJSON(needs.config.outputs.wheel-sides) }}
     env:
       REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt
       # pydantic-core and orjson are written in Rust; orjson needs at least 1.95.
@@ -550,14 +591,28 @@ jobs:
             --suite packages --max-iterations 4
 
       # So that an option this build does not know fails here and not on the benchmark host.
+      # Every build of a plan is started as head here: only head's build is on this machine.
       - name: Start the interpreter with each diagnose option set
         if: ${{ inputs.diagnose }}
         env:
           VARIANTS: ${{ inputs.variants }}
           BENCH: ${{ inputs.bench }}
+          SIDES: ${{ needs.config.outputs.sides }}
         run: |
-          python3 .github/elide/codspeed-diagnose --preflight --python "$RUNNER_TEMP/venv/bin/python" \
-            --variants "$VARIANTS" --bench "$BENCH" --output "$RUNNER_TEMP/diagnose"
+          pythons=()
+          for side in $(python3 -c 'import json, os; print(" ".join(json.loads(os.environ["SIDES"])))'); do
+            pythons+=("--python=$side=$RUNNER_TEMP/venv/bin/python")
+          done
+          if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
+            sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
+              [ -n "$name" ] || continue
+              python3 .github/elide/codspeed-diagnose --preflight "${pythons[@]}" --variants "$variants" \
+                --bench "$bench" --output "$RUNNER_TEMP/diagnose/$name" < /dev/null
+            done
+          else
+            python3 .github/elide/codspeed-diagnose --preflight "${pythons[@]}" \
+              --variants "$VARIANTS" --bench "$BENCH" --output "$RUNNER_TEMP/diagnose"
+          fi
 
   # Without compare (pushes, manual runs without "base") the head alone, reported to CodSpeed as it is
   # measured. With compare the first builds of the head and the base, interleaved row by row, nothing
@@ -919,43 +974,91 @@ jobs:
     # build and wheels are needed, cpython (an ancestor through check) is skipped: without a status function
     # the implicit success() would skip this job too.
     if: ${{ !cancelled() && inputs.diagnose && needs.check.result == 'success' }}
-    needs: [build, wheels, check]
+    needs: [config, build, wheels, check]
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
-    timeout-minutes: 100
+    timeout-minutes: 175
     env:
       DIAGNOSE_OUTPUT: ${{ github.workspace }}/diagnose-results
+      SIDES: ${{ needs.config.outputs.sides }}
     steps:
       - name: Clean workspace
         run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      # The host keeps the runner's temporary directory between jobs.
+      - name: Remove what earlier jobs left
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 standalones wheelhouse pythons \
+            maps1 maps2 maps3 venv-*.log
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone-head
-          path: ${{ runner.temp }}
+          pattern: codspeed-graalpy-native-standalone-*
+          path: ${{ runner.temp }}/standalones
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
 
-      - name: Install the packages
+      - name: Host state
+        run: .github/elide/host-state
+
+      # Every build in a directory of the same length (b0, b1, ...), each with its own virtual environment
+      # (v0, v1, ...) with head's wheels: the builds are of one commit.
+      - name: Install the builds and the packages
         run: |
           uname -a; nproc; free -m
-          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
-          .github/elide/package-venv "$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/venv" \
-            "$RUNNER_TEMP/wheelhouse"
+          i=0; : > "$RUNNER_TEMP/pythons"
+          for side in $(python3 -c 'import json, os; print(" ".join(json.loads(os.environ["SIDES"])))'); do
+            mkdir -p "$RUNNER_TEMP/b$i"
+            tar -C "$RUNNER_TEMP/b$i" -xf "$RUNNER_TEMP/standalones/codspeed-graalpy-native-standalone-$side/graalpy-native-standalone.tar"
+            lib=$(find "$RUNNER_TEMP/b$i" -name libpythonvm.so | head -1)
+            echo "$side: b$i $(sha256sum "$lib" | cut -c1-16)"
+            "$RUNNER_TEMP/b$i/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'
+            .github/elide/package-venv "$RUNNER_TEMP/b$i/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v$i" \
+              "$RUNNER_TEMP/wheelhouse" > "$RUNNER_TEMP/venv-$i.log" 2>&1 || { cat "$RUNNER_TEMP/venv-$i.log"; exit 1; }
+            echo "--python=$side=$RUNNER_TEMP/v$i/bin/python" >> "$RUNNER_TEMP/pythons"
+            i=$((i + 1))
+          done
+          cat "$RUNNER_TEMP/pythons"
 
+      # Whether a process started with setarch -R gets a fixed layout here: two processes must see the same
+      # mappings. And whether performance counters can be read.
+      - name: Address space randomization per process
+        run: |
+          setarch x86_64 -R cat /proc/self/maps > "$RUNNER_TEMP/maps1"
+          setarch x86_64 -R cat /proc/self/maps > "$RUNNER_TEMP/maps2"
+          cat /proc/self/maps > "$RUNNER_TEMP/maps3"
+          if cmp -s "$RUNNER_TEMP/maps1" "$RUNNER_TEMP/maps2"; then echo "setarch -R: fixed layout"; else
+            echo "::warning::setarch -R does not fix the layout"; diff "$RUNNER_TEMP/maps1" "$RUNNER_TEMP/maps2" || true; fi
+          head -3 "$RUNNER_TEMP/maps1" "$RUNNER_TEMP/maps3"
+          for c in /sys/devices/system/cpu/cpu[0-9]*; do echo "$(basename $c): siblings $(cat $c/topology/thread_siblings_list)"; done
+          command -v perf && perf stat -e cycles,instructions,branch-misses true 2>&1 | tail -8 || echo "no perf"
+
+      # A plan line: name, rounds, iterations, benchmarks (regular expression), BUILD/set list. Without
+      # .github/elide/codspeed-diagnose-plan.txt the inputs bench, variants and iterations, one round.
       - name: Run the option sets
-        timeout-minutes: 90
+        timeout-minutes: 160
         env:
           VARIANTS: ${{ inputs.variants }}
           BENCH: ${{ inputs.bench }}
           ITERATIONS: ${{ inputs.iterations }}
         run: |
-          python3 .github/elide/codspeed-diagnose --python "$RUNNER_TEMP/venv/bin/python" \
-            --variants "$VARIANTS" --bench "$BENCH" --iterations "$ITERATIONS" --output "$DIAGNOSE_OUTPUT"
+          mapfile -t pythons < "$RUNNER_TEMP/pythons"
+          if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
+            sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
+              [ -n "$name" ] || continue
+              echo "plan $name: $rounds rounds, $iterations iterations, $bench, $variants"
+              python3 .github/elide/codspeed-diagnose "${pythons[@]}" --variants "$variants" --bench "$bench" \
+                --rounds "$rounds" --iterations "$iterations" --output "$DIAGNOSE_OUTPUT/$name" < /dev/null || true
+            done
+          else
+            python3 .github/elide/codspeed-diagnose "${pythons[@]}" \
+              --variants "$VARIANTS" --bench "$BENCH" --iterations "$ITERATIONS" --output "$DIAGNOSE_OUTPUT"
+          fi
 
       # Also after a timeout: the summary is written after every option set.
       - name: Keep the results

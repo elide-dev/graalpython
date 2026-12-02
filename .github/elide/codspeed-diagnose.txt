@@ -30,3 +30,10 @@ capi-stats       --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --exp
 lists-old        --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true
 lists-old-gc     --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.ListSetItemMaterializes=true --python.ListGetItemMaterializes=true --python.CApiGCStats=true --log.python.capi.PythonCextBuiltins.level=CONFIG
 lists-getitem-old --experimental-options --python.ListGetItemMaterializes=true
+# Placement of code and data: run with --rounds, so that every set gets several processes of each build.
+# aslr-off starts the interpreter with address space randomization off for that process only (setarch -R:
+# the personality flag ADDR_NO_RANDOMIZE, inherited by the process; the host's setting is unchanged).
+plain
+aslr-off         setarch x86_64 -R ::
+sync             --experimental-options --engine.BackgroundCompilation=false
+aslr-off-sync    setarch x86_64 -R :: --experimental-options --engine.BackgroundCompilation=false

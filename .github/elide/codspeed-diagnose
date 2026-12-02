@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -36,13 +37,32 @@ TIMED_SUITES = ["micro-native", "meso", "packages", "interp", "startup", "memory
 
 
 def read_variants(path):
-    variants = {}
+    """-> ({set: interpreter options}, {set: command prefix}). Tokens before "::" on a line are a command that
+    starts the interpreter (for example "setarch x86_64 -R ::"); the rest are interpreter options."""
+    variants, wrappers = {}, {}
     with open(path) as f:
         for line in f:
             fields = line.split("#", 1)[0].split()
             if fields:
-                variants[fields[0]] = fields[1:]
-    return variants
+                rest = fields[1:]
+                wrap = []
+                if "::" in rest:
+                    cut = rest.index("::")
+                    wrap, rest = rest[:cut], rest[cut + 1:]
+                variants[fields[0]] = rest
+                wrappers[fields[0]] = wrap
+    return variants, wrappers
+
+
+def launcher(directory, python, wrap):
+    """Writes an executable that starts python (through wrap, if any) and -> its path. Every set starts
+    through one such script, with or without a prefix, so that the sets differ only in the prefix."""
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "python")
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(shlex.quote(a) for a in wrap + [python]))
+    os.chmod(path, 0o755)
+    return path
 
 
 def interpreter_args(options):
@@ -72,11 +92,13 @@ def selection(python, suites, bench):
     return rows
 
 
-def preflight(python, variants, names):
-    """Starts the interpreter once per option set: an option this build does not know fails here."""
+def preflight(pythons, variants, wrappers, runs, scratch):
+    """Starts the interpreter once per build and option set: an option this build does not know fails here."""
     failed = []
-    for name in names:
-        cmd = [python] + interpreter_args(variants[name]) + ["-c", "import sys; print(sys.version)"]
+    for build, set_name in dict.fromkeys((r["build"], r["set"]) for r in runs):
+        name = "%s/%s" % (build, set_name)
+        python = launcher(os.path.join(scratch, "preflight", build, set_name), pythons[build], wrappers[set_name])
+        cmd = [python] + interpreter_args(variants[set_name]) + ["-c", "import sys; print(sys.version)"]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
             ok, out = proc.returncode == 0, proc.stdout + proc.stderr
@@ -152,9 +174,10 @@ def correlation(xs, ys):
     return cov / math.sqrt(sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys))
 
 
-def analyse(output, names, variants):
+def analyse(output, runs, variants):
     results = {}
-    for name in names:
+    for run in runs:
+        name, set_name = run["label"], run["set"]
         path = os.path.join(output, name, "walltime-summary.json")
         if not os.path.exists(path):
             results[name] = {"error": "no walltime-summary.json"}
@@ -169,7 +192,7 @@ def analyse(output, names, variants):
             row = {"iterations": len(durations), "durations_s": durations, "samples": five(samples),
                    "max_rss_mb": data["max_rss_kb"] / 1024}
             log = os.path.join(output, name, ident.replace("/", "__") + ".log")
-            if GC_LOG in variants[name] and os.path.exists(log):
+            if GC_LOG in variants[set_name] and os.path.exists(log):
                 gcs = parse_log(open(log, errors="replace").read())
                 row["gc"] = gcs
                 if len(gcs) == len(durations):
@@ -190,7 +213,8 @@ def analyse(output, names, variants):
                 else:
                     row["gc_error"] = "%d iteration lines in the log, %d durations" % (len(gcs), len(durations))
             rows[ident] = row
-        results[name] = {"options": variants[name], "rows": rows, "failed": summary["failed"]}
+        results[name] = {"options": variants[set_name], "build": run["build"], "set": set_name,
+                         "round": run["round"], "rows": rows, "failed": summary["failed"]}
     return results
 
 
@@ -244,11 +268,16 @@ def markdown(results, names):
 
 def main():
     parser = argparse.ArgumentParser(description="Run benchmarks under several interpreter option sets.")
-    parser.add_argument("--python", required=True, help="interpreter (a virtual environment's python)")
+    parser.add_argument("--python", required=True, action="append", metavar="[BUILD=]PATH",
+                        help="interpreter (a virtual environment's python); repeated with BUILD= for several builds, "
+                             "the first is the default build of a set named without BUILD/")
     parser.add_argument("--suite", nargs="+", default=TIMED_SUITES,
                         help="suites --bench selects from; default: those of the walltime job, %(default)s")
     parser.add_argument("--bench", required=True, help="regular expression matched against suite/name")
-    parser.add_argument("--variants", default="all", help="comma-separated names from codspeed-diagnose.txt")
+    parser.add_argument("--variants", default="all",
+                        help="comma-separated names from codspeed-diagnose.txt, each optionally BUILD/name")
+    parser.add_argument("--rounds", type=int, default=1,
+                        help="run the list of sets this many times, each round starting one set later")
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument("--timeout", type=int, default=600, help="seconds per benchmark process")
     parser.add_argument("--output", required=True)
@@ -258,38 +287,60 @@ def main():
     if os.environ.get("CODSPEED_PROFILE_FOLDER"):
         parser.error("not to be run under CodSpeed: nothing measured here may be reported")
 
-    variants = read_variants(VARIANTS)
-    names = list(variants) if args.variants == "all" else [v.strip() for v in args.variants.split(",") if v.strip()]
-    unknown = [n for n in names if n not in variants]
+    pythons = {}
+    for entry in args.python:
+        build, _, path = entry.rpartition("=") if "=" in entry else ("head", "", entry)
+        pythons[build] = path
+    default_build = next(iter(pythons))
+    variants, wrappers = read_variants(VARIANTS)
+    entries = list(variants) if args.variants == "all" else [v.strip() for v in args.variants.split(",") if v.strip()]
+    combos = []
+    for entry in entries:
+        build, _, set_name = entry.rpartition("/")
+        combos.append((build or default_build, set_name))
+    unknown = [s for _, s in combos if s not in variants] + [b for b, _ in combos if b not in pythons]
     if unknown:
-        parser.error("unknown option sets %s; known: %s" % (", ".join(unknown), ", ".join(variants)))
+        parser.error("unknown option sets or builds %s; known: %s; builds %s" % (
+            ", ".join(unknown), ", ".join(variants), ", ".join(pythons)))
+    plain = args.rounds == 1 and len(pythons) == 1
+    runs = []
+    for k in range(args.rounds):
+        for i in range(len(combos)):
+            build, set_name = combos[(i + k) % len(combos)]
+            label = set_name if plain else "%s.%s.r%02d" % (build, set_name, k + 1)
+            runs.append({"label": label, "build": build, "set": set_name, "round": k + 1})
 
+    first_python = launcher(os.path.join(args.output, ".launch", "list"), pythons[default_build], [])
     if not args.analyse_only:
-        selection(args.python, args.suite, args.bench)
+        selection(first_python, args.suite, args.bench)
     if args.preflight:
-        failed = preflight(args.python, variants, names)
+        failed = preflight(pythons, variants, wrappers, runs, os.path.join(args.output, ".launch"))
         return 1 if failed else 0
 
     os.makedirs(args.output, exist_ok=True)
+    names = [r["label"] for r in runs]
     if not args.analyse_only:
-        for name in names:
+        for index, run in enumerate(runs):
+            name, set_name = run["label"], run["set"]
             out = os.path.join(args.output, name)
             # An earlier run into the same directory must not count as this run's measurement.
             if os.path.exists(os.path.join(out, "walltime-summary.json")):
                 os.remove(os.path.join(out, "walltime-summary.json"))
-            cmd = [sys.executable, DRIVER, "--python", args.python, "--suite", *args.suite, "--bench", args.bench,
+            python = launcher(os.path.join(args.output, ".launch", run["build"], set_name),
+                              pythons[run["build"]], wrappers[set_name])
+            cmd = [sys.executable, DRIVER, "--python", python, "--suite", *args.suite, "--bench", args.bench,
                    "--min-iterations", str(args.iterations), "--max-iterations", str(args.iterations),
                    "--timeout", str(args.timeout), "--label", name, "--output", out, "--log-dir", out,
                    "--defer-failures"]
-            cmd += ["--python-arg=%s" % a for a in interpreter_args(variants[name])]
+            cmd += ["--python-arg=%s" % a for a in interpreter_args(variants[set_name])]
             print("::group::%s" % name, flush=True)
-            status = subprocess.call(cmd, env=environment(variants[name]))
+            status = subprocess.call(cmd, env=environment(variants[set_name]))
             print("::endgroup::", flush=True)
             print("%s: exit status %d" % (name, status), flush=True)
             # Written after every option set, so that a cancelled job still leaves the tables so far.
-            results = analyse(args.output, names[:names.index(name) + 1], variants)
+            results = analyse(args.output, runs[:index + 1], variants)
             json.dump(results, open(os.path.join(args.output, "diagnose-summary.json"), "w"), indent=1)
-    results = analyse(args.output, names, variants)
+    results = analyse(args.output, runs, variants)
     json.dump(results, open(os.path.join(args.output, "diagnose-summary.json"), "w"), indent=1)
     text = markdown(results, names)
     with open(os.path.join(args.output, "diagnose.md"), "w") as f:
