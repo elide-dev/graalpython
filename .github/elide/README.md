@@ -112,16 +112,23 @@ So a pull request is compared in its own run, with the spread taken into account
 1. `build` builds the merge commit (`head`) and its first parent (`base`), each twice (`head2`,
    `base2`), on whichever machines of the pool pick the jobs up; `wheels` builds the packages for each.
 2. `walltime` measures `head` and `base` in one job, one process each per row, the order of the two
-   turning from row to row (`codspeed-bench --side`). The benchmark files and the driver are the
-   head's for both. `codspeed-compare` takes each row's change, ln(head / base), and compares it with
+   turning from row to row, counted over every benchmark of the suites (`codspeed-bench --side`).
+   Both standalones are unpacked the same way into slots of one path length, the head into `s1` and
+   set up first (version check, virtual environment), the base into `s2`. The benchmark files and the
+   driver are the head's for both. `codspeed-compare` takes each row's change, ln(head / base), and compares it with
    the row's threshold T = max(3 x sqrt(2) x sigma, range, 2 %), where sigma and range are the row's
    spread between builds of identical source from `codspeed-noise.txt`. Rows beyond T, and every row
    of a suite whose geometric mean moved by more than 3 x sigma of the suite (the cutoff of the final
    decision), are candidates. The peak RSS of a row of the suite `memory` is a row of its own
    (`memory/<name>[peak-rss]`), with its own spread.
-3. `confirm` measures the candidates again with `head2` and `base2`. A row is changed only when the
+3. `confirm` measures the candidates again with `head2` and `base2`, crossed against the first pair:
+   `base2` is unpacked and set up first and takes the head's slots (`s1`, `v1`, copy 0 of the benchmark
+   files, `--slot-order`), `head2` the base's, and every row runs its two sides in the reverse of the
+   order it had in the first pair (`--invert-order-of`; the verdict counts the rows for which that
+   held). A row is changed only when the
    second pair shows a change beyond T as well, in the same direction: a build that landed on a rare
-   level does so independently of the other builds. A suite is changed when both pairs moved, in the
+   level does so independently of the other builds. Both pairs must have measured a row in the same
+   way (workload and identity, see below); a row that differs is not confirmed and fails the run. A suite is changed when both pairs moved, in the
    same direction, and their mean is beyond 3 x sigma of the suite. The verdict goes to the run's
    summary page (`verdict.md` in the artifact `codspeed-confirm-<attempt>`): each flagged row's change,
    threshold, sigma and the largest difference seen between builds of one source; each suite's change
@@ -131,21 +138,27 @@ So a pull request is compared in its own run, with the spread taken into account
    two stages report with probability 80 % if the noise is normal with the sigma of
    `codspeed-noise.txt`. A change smaller than the MDE can be there unreported: "within spread" is not
    "unchanged". A row that failed on either side is shown as failed, and a suite that misses one of its
-   rows as incomplete; a failure fails the run after the other rows were reported.
-4. CodSpeed then gets, from the measurement of `walltime`, the head's rows that stayed within their
-   spread and whose first-pair change d1 plus T is below CodSpeed's regression threshold in both
-   directions (`report-rows.txt`; with the project's 10 %: a time ratio below 1 / 1.1 or above
-   1 / 0.9, so |d1| + T < ln 1.1; CodSpeed's baseline is another build, within about T of this run's
-   base), so that CodSpeed's comparison of them should not flag a change within their spread (an
-   unconfirmed candidate with T 7.8 % and d1 +9.6 % did, before this rule), and the rows `confirm`
-   found changed, also rows that are
-   `INFORMATIONAL` in `codspeed-bench` (those have no history on CodSpeed: they appear as new). For
-   the other rows CodSpeed keeps the base branch's value. CodSpeed compares with its own baseline, the
-   base branch's stored measurement of other builds, possibly of another commit, so its check can flag
-   a row that the comparison did not confirm: the comparison on the summary page is the authoritative
-   verdict. `codspeed-compare --codspeed-threshold` must match the project's setting (and per-benchmark
-   overrides there are not known to it). Pushes to `develop` and `elide-*.x` measure one build and
-   report every row, as before, so the history of every row continues.
+   rows as incomplete; a failure fails the run after the other rows were reported. So does a row
+   that a summary was to measure and has neither as measured nor as failed, a summary without the
+   side `base`, and a candidate that the second pair did not measure (`codspeed-failures`). With
+   `--defer-failures` the driver writes its summary and exits 0 also when every row failed, so that
+   the comparison and the report still run.
+4. A pull request shows on CodSpeed only the rows the comparison confirmed as changed
+   (`report-rows.txt`), from the measurement of `walltime`, also rows that are `INFORMATIONAL` in
+   `codspeed-bench` (those have no history on CodSpeed: they appear as new). When nothing changed,
+   the report is skipped and the run succeeds; a listed row that the measurement does not have is an
+   error. CodSpeed compares what it gets with its own baseline, the base branch's stored measurement
+   of other builds: a row within its spread here could cross CodSpeed's threshold there by chance (an
+   unconfirmed candidate with T 7.8 % and d1 +9.6 % failed CodSpeed's check once), so none is sent,
+   and CodSpeed shows the base branch's value for every other row. CodSpeed's check therefore cannot
+   flag a row the comparison did not confirm. For a confirmed row its number is against another build
+   than this run's base, so the size it shows can differ from the change on the summary page, which is
+   the authoritative one. The history of every row on CodSpeed comes from the pushes to `develop` and
+   `elide-*.x`, which measure one build and report every row that is not `INFORMATIONAL`.
+5. The job `comment` posts the verdict, shortened (`comment.md`: the summary line, the rows that are
+   not within their spread, the suites and a link to the run), as one comment on the pull request,
+   which later runs of the pull request edit in place. It runs on the pool, and is the only job with
+   `pull-requests: write`; pull requests from forks are not measured, so the default token can write.
 
 Both measuring jobs of a comparison run their measurement inside the CodSpeed runner, as a push
 does, with nothing uploaded (`CODSPEED_SKIP_UPLOAD`): the runner sets variables such as
@@ -157,15 +170,29 @@ CodSpeed. `codspeed-bench` records the environment of its processes (CPU affinit
 extension into a cache next to the files, keyed by the C source only, and the interpreter writes the
 files' bytecode next to them, keyed by GraalPy's bytecode version only; shared, one side would load
 the extension compiled against the other side's headers. The summary records the hash of every
-extension each side compiled (`extensions`). Each side also has its own standalone, virtual
-environment and wheels, built with its own interpreter.
+extension each side compiled (`extensions`; of each module name the last compile: several C API
+benchmarks compile modules of the same name). Each side also has its own standalone, virtual
+environment and wheels, built with its own interpreter. The copies are one per checkout: a second run
+of the driver in the same checkout waits until the first has finished (a lock next to them).
+
+The first push to `develop` with the comparison (pull request 43) changes how some rows are measured
+under their existing names, so their history on CodSpeed is expected to step once there: the three
+`startup` rows time the new wait for their processes (without GraalPy's 20 ms `waitpid` rounding;
+pull request runs already showed a large step for `startup/pass` and a smaller one for
+`startup/first-run` against the older history); every row now runs from the copy of the benchmark
+files (other working directory and paths in `argv`, fresh bytecode caches), and the five `memory`
+rows' wall time includes starting the process in its own session. Steps of these rows at that push
+are the change of the measurement, not of the interpreter. Not every push is measured either: only one
+run per branch waits for the host, so a push that arrives while another one's run waits replaces it.
 
 What the comparison can see, with the spreads of `codspeed-noise.txt` (80 %, normal noise): the
 geometric mean of a suite moving by 3.5 % (startup, meso), 5.1 % (micro-native), 6.5 %
 (interp), 7.2 % (packages) or 8.9 % (memory); single rows from 2.1 % (the quietest, c-magic-bool and c-upcall)
 to more than 100 % (euler31); 59 of the 82 timed rows only from more than 10 %. The arithmetic of what more measurements would buy is in "Sensitivity" below.
 
-Without candidates `confirm` only reports. A pull request run occupies the benchmark host for about
+Without candidates `confirm` only decides (and reports nothing, nothing having changed). The build
+and wheel artifacts are kept for one day: re-running `confirm` alone with candidates works only within
+that day. A pull request run occupies the benchmark host for about
 twice as long as a push run: the head and the base, about 28 minutes each, plus the candidates
 (typically a few rows, a whole suite when its mean moved).
 
@@ -184,11 +211,18 @@ during that job cancels, as it does in a pull request's comparison (the start-up
 slower for the length of one job). The start-up rows rest on eight such runs so far. Refit it when the
 spread changes (for example after a change of GraalVM), with the summaries of such runs; the side
 `again` of a `same-binary` run is the head's build once more and is left out. Each row's line keeps the
-workload arguments it was fitted with, and each suite's line the rows its geometric mean was fitted
-on. A row without a line, or whose arguments changed since, is uncalibrated: it gets T = 15 % and is
-not reported to CodSpeed unless changed. A suite's geometric mean is taken over its fitted rows only
-(a new row is judged on its own); a suite that lost one of them is uncalibrated and not judged. The
-job `config` warns about both. `host-state` prints the processor, its
+workload arguments it was fitted with and its identity: a hash of the row's own file and of how it is
+run (the interpreter options of its suite, its harness options and iteration count; `codspeed-bench
+--list` shows it). Each suite's line keeps the rows its geometric mean was fitted on. A row without a
+line, or whose arguments or identity changed since, is uncalibrated: it gets T = 15 %. A suite's
+geometric mean is taken over its fitted rows only (a new row is judged on its own); a suite that
+lost one of them, or one of whose rows is uncalibrated, is uncalibrated and not judged, since its
+spread was fitted on other workloads. The job `config` warns about all of these. Not in the identity:
+what the rows of a suite share (`harness.py`, the C extension helper, the package pins; recorded in
+`walltime-summary.json` under `shared_inputs`), the data files and modules a benchmark reads, the
+GraalVM and compiler versions, and the host: a change of those needs a refit by hand.
+`codspeed-noise --stamp` writes the identities of the current files into the file without refitting,
+for a change that does not touch what is timed. `host-state` prints the processor, its
 frequency policy, transparent huge pages, address space randomization, other load and the time the
 hypervisor took (steal) before every measurement, and every process records its steal and the load
 average in `walltime-summary.json` (`steal_s`, `load1`).

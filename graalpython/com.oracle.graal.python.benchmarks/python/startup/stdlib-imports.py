@@ -37,19 +37,18 @@ def run(cmd):
         raise
     finally:
         os.close(w)
+    pid = 0
     try:
         while os.read(r, 4096):
             pass
-    except BaseException:
-        # Interrupted: the process must not outlive the benchmark.
-        proc.kill()
-        proc.wait()
-        raise
+        while not pid:
+            pid, status = os.waitpid(proc.pid, os.WNOHANG)
     finally:
         os.close(r)
-    pid = 0
-    while not pid:
-        pid, status = os.waitpid(proc.pid, os.WNOHANG)
+        if not pid:
+            # Interrupted before the process was reaped: it must not outlive the benchmark.
+            proc.kill()
+            proc.wait()
     proc.returncode = os.waitstatus_to_exitcode(status)
     if proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd)

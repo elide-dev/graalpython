@@ -22,26 +22,43 @@
 # are never reported to CodSpeed.
 #
 # --side LABEL=PATH measures another build of the interpreter in the same run, interleaved with
-# --python: for every row each build runs one process, in an order that alternates from row to row,
-# so that both see the same state of the machine. Nothing is reported to CodSpeed from such a run (it
-# reports later with --report-from); the other sides are kept in walltime-summary.json under "sides",
-# for codspeed-compare.
+# --python: for every row each build runs one process, in an order that turns by one from row to row
+# (counted over every benchmark of the selected suites, not only the --bench ones, so that a row has
+# the same order whatever else is selected), so that both see the same state of the machine. With
+# --invert-order-of SUMMARY every row runs its sides in the reverse of the order that run gave it
+# (the "order" of its walltime-summary.json): the second pair of a comparison undoes an order bias of
+# the first. Nothing is reported to CodSpeed from such a run (it reports later with --report-from);
+# the other sides are kept in walltime-summary.json under "sides", for codspeed-compare.
 #
 # Every side runs the benchmarks from its own copy of the benchmark files (SIDES_DIR/<n>, n = 0 for
-# the head, also without --side, so that the head's paths are the same in every run): the C API
+# the head, also without --side, so that the head's paths are the same in every run; --slot-order
+# gives the sides other numbers, and the copies are made in that order): the C API
 # benchmarks compile their extension into a cache next to the files (mxbuild/cpyexts, keyed by the C
 # source only), and the interpreter writes the bytecode of the files next to them (__pycache__, keyed
 # by GraalPy's bytecode version only). Shared, a side would load the extension compiled against the
-# other side's C headers, or the bytecode the other side's compiler wrote. The summary records the
-# hash of every extension a side compiled, and the environment the benchmarks ran in (CPU affinity,
-# control group, PYTHONHASHSEED), so that runs measured in and outside the CodSpeed runner can be told
-# apart.
+# other side's C headers, or the bytecode the other side's compiler wrote. SIDES_DIR is one per
+# checkout: a second run of the driver in the same checkout waits for the first (LOCK). The summary
+# records the hash of every extension a side compiled (the last compile of each module name: several
+# benchmarks compile modules of the same name), and the environment the benchmarks ran in (CPU
+# affinity, control group, PYTHONHASHSEED), so that runs measured in and outside the CodSpeed runner
+# can be told apart.
+#
+# Every row has an identity (identity()): a hash of its own file and of how it is run (the
+# interpreter options of its suite, its harness options and iteration count). codspeed-noise.txt
+# keeps the identity each row was fitted with; codspeed-compare treats a row whose identity changed
+# as uncalibrated. Files that every row of a suite shares (harness.py, the C extension helper, the
+# package pins) are recorded in the summary (shared_inputs) but are not part of it.
 # Every process also records the CPU time the hypervisor took from the machine while it ran (steal,
 # from /proc/stat) and the load average when it started.
 #
 # --report-from SUMMARY measures nothing: it writes the CodSpeed result files of the rows of an
 # earlier run's walltime-summary.json (those --report-rows names, by default all reported ones), so
-# that a run can measure first and decide afterwards what CodSpeed gets.
+# that a run can measure first and decide afterwards what CodSpeed gets. An empty --report-rows
+# writes nothing and succeeds (the workflow does not call it then); a listed row that the summary does
+# not have is an error.
+#
+# With --defer-failures a failed benchmark, or every benchmark failing, still writes the summary and
+# exits 0: codspeed-failures fails the job afterwards, after the comparison and the report.
 #
 # --interpreter cpython runs the same benchmarks, with the same names and arguments, on CPython, as a
 # baseline: the interpreter options of a suite (those of interp) are left out, and the benchmarks of
@@ -52,6 +69,7 @@
 # CodSpeed result whose "time" is the peak RSS, 1 ms per MiB (MEMORY_SUFFIX).
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import math
@@ -74,6 +92,10 @@ TESTS_REL = "graalpython/com.oracle.graal.python.test/src/tests"
 # Where every side gets its copy of BENCH_REL and of the helper; their compiled extensions go to
 # SIDES_DIR/<n>/mxbuild/cpyexts.
 SIDES_DIR = os.path.join(REPO, "mxbuild", "codspeed-sides")
+# Held while a run uses SIDES_DIR.
+LOCK = os.path.join(REPO, "mxbuild", "codspeed-sides.lock")
+# Inputs that every row of a suite shares, recorded in the summary but not part of a row's identity.
+SHARED_INPUTS = [BENCH_REL + "/harness.py", TESTS_REL + "/__init__.py", BENCH_REL + "/packages/requirements.txt"]
 PARAMS = os.path.join(REPO, "mx.graalpython", "mx_graalpython_bench_param.py")
 
 # suite name -> (table in mx_graalpython_bench_param.py, directory under BENCH_REL)
@@ -210,10 +232,28 @@ def benchmarks(suites, pattern, suite_options=True):
             # The identity CodSpeed keeps the history under. The workload size is part of it, the
             # iteration count is not.
             uri = "%s::%s%s" % (rel, ident, "[%s]" % ",".join(workload) if workload else "")
-            yield {"id": ident, "suite": suite, "uri": uri, "rel": rel, "file": os.path.join(REPO, rel),
-                   "iterations": iterations, "options": options, "workload": workload,
-                   "python_args": config.get("python_args", []) if suite_options else [],
-                   "process": config.get("process", False)}
+            bench = {"id": ident, "suite": suite, "uri": uri, "rel": rel, "file": os.path.join(REPO, rel),
+                     "iterations": iterations, "options": options, "workload": workload,
+                     "python_args": config.get("python_args", []) if suite_options else [],
+                     "process": config.get("process", False)}
+            bench["identity"] = identity(bench)
+            yield bench
+
+
+def file_hash(path):
+    """-> the first 12 hex digits of the sha256 of a file, or "missing" """
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:12]
+    except OSError:
+        return "missing"
+
+
+def identity(bench):
+    """The calibration identity of a row: its own file and how it is run, see the top of the file. The
+    workload arguments are in its name already."""
+    key = json.dumps([file_hash(bench["file"]), bench["python_args"], bench["options"], bench["iterations"]])
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
 def quantile(values, p):
@@ -304,12 +344,26 @@ def spawn(cmd, cwd, env, timeout):
 
     timer = threading.Timer(timeout, kill)
     timer.start()
+    reaped = False
     try:
         out = proc.stdout.read()
         _, status, usage = os.wait4(proc.pid, 0)
+        reaped = True
         proc.returncode = os.waitstatus_to_exitcode(status)
     finally:
         timer.cancel()
+        if not reaped:
+            # The driver itself was interrupted (a signal, an error while reading): the benchmark and
+            # what it started must not outlive it.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                os.waitpid(proc.pid, 0)
+                proc.returncode = -signal.SIGKILL
+            except ChildProcessError:
+                pass
         proc.stdout.close()
     elapsed = time.monotonic() - started
     # KiB on Linux, bytes on macOS
@@ -338,23 +392,28 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
     file = os.path.join(root, bench["rel"])
     cwd = os.path.dirname(file)
     probe = host_probe()
-    if bench["process"]:
-        # The duration is the whole life of the process, from the start of the interpreter to its exit.
-        cmd = interpreter + [file] + bench["workload"]
-        durations, rss, outputs, pid = [], [], [], None
-        for _ in range(iterations):
-            status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
+    durations, rss, outputs, pid, status = [], [], [], None, None
+    try:
+        if bench["process"]:
+            # The duration is the whole life of the process, from the start of the interpreter to its exit.
+            cmd = interpreter + [file] + bench["workload"]
+            for _ in range(iterations):
+                status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
+                outputs.append(out)
+                rss.append(rss_kb)
+                if status:
+                    break
+                durations.append(elapsed)
+        else:
+            cmd = interpreter + [os.path.join(root, BENCH_REL, "harness.py"), file, "-i", str(iterations)] + \
+                bench["options"] + bench["workload"]
+            status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
             outputs.append(out)
-            rss.append(rss_kb)
-            if status:
-                break
-            durations.append(elapsed)
-        out = "".join(outputs)
-    else:
-        cmd = interpreter + [os.path.join(root, BENCH_REL, "harness.py"), file, "-i", str(iterations)] + \
-            bench["options"] + bench["workload"]
-        status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
-        rss = [rss_kb]
+            rss = [rss_kb]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        # The interpreter could not be started: a failure of the row, recorded like the others.
+        status = "could not start: %s" % e
+    out = "".join(outputs)
     host = host_probe(probe)
     if log:
         with open(log, "w") as f:
@@ -364,7 +423,10 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
     if not bench["process"]:
         # Full precision; the per-iteration lines are rounded to a millisecond.
         match = re.search(r"^### RAW DURATIONS: \[([^\]]*)\]", out, re.M)
-        durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
+        try:
+            durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
+        except ValueError:
+            return "malformed durations: %s" % match.group(0)[:200], [], pid, out[-3000:], rss, host
     if len(durations) != iterations:
         return "%d of %d iterations reported" % (len(durations), iterations), [], pid, out[-3000:], rss, host
     if any(not math.isfinite(d) or d <= 0 for d in durations):
@@ -429,8 +491,35 @@ def ident_of(uri):
     return uri.split("::", 1)[1].split("[", 1)[0]
 
 
+def earlier_order(summary):
+    """-> {row: [side labels in the order they ran]} of a walltime-summary.json: its "order", or, in a
+    summary written before that existed, the positions of the measured rows."""
+    if "order" in summary:
+        return summary["order"]
+    positions = {}
+    tables = [("head", summary["measured"])] + [(label, side["measured"]) for label, side in summary.get("sides", {}).items()]
+    for label, table in tables:
+        for uri, data in table.items():
+            if "position" in data:
+                positions.setdefault(ident_of(uri), []).append((data["position"], label))
+    return {row: [label for _, label in sorted(found)] for row, found in positions.items()}
+
+
+def lock_sides():
+    """Waits until no other run of the driver in this checkout uses SIDES_DIR; held until this one exits."""
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    handle = open(LOCK, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another codspeed-bench uses %s: waiting for it" % SIDES_DIR, flush=True)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
 def side_trees(labels):
-    """-> {side label: root of that side's copy of the benchmark files}, see the top of the file."""
+    """-> {side label: root of that side's copy of the benchmark files}, see the top of the file. labels:
+    in the order of the copies (--slot-order); call with the lock of lock_sides held."""
     shutil.rmtree(SIDES_DIR, ignore_errors=True)
     trees = {}
     for index, label in enumerate(labels):
@@ -492,8 +581,12 @@ def report_from(summary_path, rows_path, folder):
     if rows_path:
         with open(rows_path) as f:
             wanted = {line.strip() for line in f if line.strip() and not line.startswith("#")}
+    if wanted is not None and not wanted:
+        # Nothing selected (a comparison that confirmed no change): not an error.
+        print("%s selects no row: nothing written for CodSpeed" % rows_path, flush=True)
+        return 0
     memory = {data["of"]: (uri, data) for uri, data in summary.get("memory", {}).items()}
-    written = 0
+    written, produced = 0, set()
     for number, (uri, data) in enumerate(summary["measured"].items()):
         ident = ident_of(uri)
         if wanted is None:
@@ -504,11 +597,20 @@ def report_from(summary_path, rows_path, folder):
         if uri in memory and rss:
             memory_uri, mem = memory[uri]
             second = (memory_uri, memory_stats(mem["peak_rss_kb"], data["rounds"]))
+            produced.add(ident + RSS_ROW)
+        if timed:
+            produced.add(ident)
         if not timed and not second:
             continue
         write_result(folder, {"uri": uri}, reported_stats(data) if timed else None, data.get("pid", number + 1), second)
         written += 1
     print("%d rows of %s written for CodSpeed" % (written, summary_path), flush=True)
+    missing = sorted((wanted or set()) - produced)
+    if missing:
+        # Selected rows that the summary cannot give: the selection and the measurement disagree.
+        print("::error::%s selects rows that %s does not have: %s" % (rows_path, summary_path, ", ".join(missing)),
+              flush=True)
+        return 1
     return 0 if written else 1
 
 
@@ -536,6 +638,12 @@ def main():
                              "(not head); repeatable. Never reported to CodSpeed")
     parser.add_argument("--side-suite-python", action="append", default=[], metavar="LABEL:SUITE=PATH",
                         help="--suite-python of a --side; repeatable")
+    parser.add_argument("--slot-order", metavar="LABEL,...",
+                        help="the sides (head and every --side) in the order of their copies of the benchmark "
+                             "files, SIDES_DIR/0, 1, ... (default: head, then the --side in their order)")
+    parser.add_argument("--invert-order-of", metavar="SUMMARY",
+                        help="run the sides of every row in the reverse of the order this walltime-summary.json "
+                             "gave it (the second pair of a comparison)")
     parser.add_argument("--suite", nargs="+", choices=sorted(SUITES) + sorted(OWN_SUITES), default=DEFAULT_SUITES)
     parser.add_argument("--bench", help="regular expression matched against suite/name")
     parser.add_argument("--python-arg", action="append", default=[], metavar="ARG",
@@ -603,7 +711,8 @@ def main():
         parser.error("no benchmark selected")
     if args.list:
         for bench in selected:
-            notes = bench["python_args"] + (["(skipped: %s)" % skip[bench["id"]]] if bench["id"] in skip else [])
+            notes = bench["python_args"] + ["identity=%s" % bench["identity"]] + \
+                (["(skipped: %s)" % skip[bench["id"]]] if bench["id"] in skip else [])
             if bench["id"] in INFORMATIONAL:
                 notes.append("(informational, not reported to CodSpeed: %s)" % INFORMATIONAL[bench["id"]])
             print(" ".join([bench["uri"]] + notes))
@@ -632,7 +741,35 @@ def main():
         print("CODSPEED_PROFILE_FOLDER is not set: nothing is reported to CodSpeed", flush=True)
     elif len(sides) > 1:
         print("comparison run: nothing is reported to CodSpeed here (see --report-from)", flush=True)
-    trees = side_trees(list(sides))
+    slots = list(sides)
+    if args.slot_order:
+        slots = args.slot_order.split(",")
+        if sorted(slots) != sorted(sides):
+            parser.error("--slot-order must name every side once (%s): %s" % (",".join(sides), args.slot_order))
+    # The order of the sides of every row: turning by one from row to row over every benchmark of the
+    # selected suites, or the reverse of an earlier run's.
+    labels = list(sides)
+    roster = [b["id"] for b in benchmarks(args.suite, None) if b["id"] not in skip]
+    order = {}
+    earlier = None
+    if args.invert_order_of:
+        with open(args.invert_order_of) as f:
+            earlier = earlier_order(json.load(f))
+    for bench in selected:
+        if bench["id"] in skip:
+            continue
+        position = roster.index(bench["id"])
+        turned = labels[position % len(labels):] + labels[:position % len(labels)]
+        if earlier is not None:
+            before = [label for label in earlier.get(bench["id"], []) if label in sides]
+            if len(before) < 2:
+                print("::warning::%s: %s has no order of two sides of this run for %s; turning by row" % (
+                    args.invert_order_of, bench["id"], bench["id"]), flush=True)
+            else:
+                turned = list(reversed(before)) + [label for label in turned if label not in before]
+        order[bench["id"]] = turned
+    lock = lock_sides()
+    trees = side_trees(slots)
     env = environment()
     print("environment: %s" % json.dumps(env), flush=True)
     if len(sides) > 1:
@@ -643,18 +780,13 @@ def main():
     other = {label: {"measured": {}, "failed": []} for label in sides if label != "head"}
     print("%-48s %-6s %10s %10s %7s  %s" % ("benchmark", "side", "median s", "stdev s", "rounds", "status"),
           flush=True)
-    labels = list(sides)
-    position = 0
     for bench in selected:
         if bench["id"] in skip:
             skipped[bench["id"]] = skip[bench["id"]]
             print("%-48s %-6s %10s %10s %7s  skipped: %s" % (bench["id"], "", "-", "-", "-", skip[bench["id"]]),
                   flush=True)
             continue
-        # The order of the sides turns by one from row to row.
-        order = labels[position % len(labels):] + labels[:position % len(labels)]
-        position += 1
-        for index, label in enumerate(order):
+        for index, label in enumerate(order[bench["id"]]):
             started = time.monotonic()
             log = None
             if args.log_dir:
@@ -711,6 +843,11 @@ def main():
                       # every row this run was to measure, for codspeed-compare: a failed row is not left out
                       "selected": [b["id"] for b in selected if b["id"] not in skip],
                       "workloads": {b["id"]: b["uri"].split("::", 1)[1][len(b["id"]):] for b in selected},
+                      # the calibration identity of every row (identity()) and what the rows share
+                      "identities": {b["id"]: b["identity"] for b in selected},
+                      "shared_inputs": {rel: file_hash(os.path.join(REPO, rel)) for rel in SHARED_INPUTS},
+                      # the sides of every row in the order they ran, and which copy each side used
+                      "order": order, "slots": {label: slots.index(label) for label in sides},
                       "environment": env, "extensions": extensions["head"]}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
@@ -726,10 +863,12 @@ def main():
     for label, data in other.items():
         if data["failed"]:
             print("side %s: %d failed: %s" % (label, len(data["failed"]), ", ".join(data["failed"])))
-    if not measured:
-        return 1
+    lock.close()
     failures = failed or any(data["failed"] for data in other.values())
-    return 1 if failures and not args.defer_failures else 0
+    if args.defer_failures:
+        # Also when nothing was measured: the summary holds the failures, codspeed-failures fails the job.
+        return 0
+    return 1 if failures or not measured else 0
 
 
 if __name__ == "__main__":

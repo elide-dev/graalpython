@@ -23,9 +23,18 @@
 # from the median peak RSS of the processes. For each suite the same of the geometric mean of its
 # timed rows, followed by those rows (comma-separated): the suite's spread holds for these rows only.
 # A side or file that misses a row (a failure) is left out of that row, and of its suite.
+#
+# Each row's line ends with its calibration identity (codspeed-bench identity(): a hash of its file and
+# of how it is run), from the summaries when they record one (they must agree), otherwise from the
+# files of this checkout: refit from the checkout whose benchmarks the builds ran. codspeed-compare
+# treats a row whose identity changed since as uncalibrated, and its suite as not judged.
+# --stamp FILE writes FILE again with the identities of this checkout and changes nothing else.
 import argparse
+import importlib.machinery
+import importlib.util
 import json
 import math
+import os
 import statistics
 import sys
 
@@ -44,10 +53,47 @@ def workload_of(uri):
     return rest[len(ident_of(uri)):] or "-"
 
 
-def builds(path, workloads):
+def current_identities():
+    """-> {row: identity} of every benchmark of codspeed-bench in this checkout"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codspeed-bench")
+    loader = importlib.machinery.SourceFileLoader("codspeed_bench", path)
+    spec = importlib.util.spec_from_loader("codspeed_bench", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    suites = sorted(module.SUITES) + sorted(module.OWN_SUITES)
+    return {b["id"]: b["identity"] for b in module.benchmarks(suites, None)}
+
+
+def with_identity(name, identity):
+    """the line of a row of codspeed-noise.txt with identity as its sixth field"""
+    fields = name.split()
+    return "%-60s %8s %8s %7s  %s %s" % (fields[0], fields[1], fields[2], fields[3], fields[4], identity)
+
+
+def stamp(path):
+    identities = current_identities()
+    out = []
+    with open(path) as f:
+        for line in f:
+            fields = line.split("#", 1)[0].split()
+            if not fields or fields[0].startswith("suite:"):
+                out.append(line.rstrip("\n"))
+                continue
+            row = fields[0].split("[", 1)[0]
+            if row not in identities:
+                sys.exit("%s: %s is no benchmark of this checkout" % (path, fields[0]))
+            out.append(with_identity(line, identities[row]))
+    print("\n".join(out))
+    return 0
+
+
+def builds(path, workloads, identities=None):
     """-> one {row: log of the median of its samples} per build in the file; fills workloads {row: workload}"""
     with open(path) as f:
         summary = json.load(f)
+    for row, identity in summary.get("identities", {}).items():
+        if identities is not None and identities.setdefault(row, identity) != identity:
+            sys.exit("%s: %s has identity %s, other files %s" % (path, row, identity, identities[row]))
     tables = [summary["measured"]] + [side["measured"] for label, side in summary.get("sides", {}).items()
                                       if label not in NOT_A_BUILD]
     out = []
@@ -84,24 +130,38 @@ def spread(groups):
 
 def main():
     parser = argparse.ArgumentParser(description="Spread of every row between builds of identical source.")
-    parser.add_argument("--group", nargs="+", action="append", required=True, metavar="SUMMARY",
+    parser.add_argument("--group", nargs="+", action="append", metavar="SUMMARY",
                         help="walltime-summary.json files of builds of one source; repeatable")
+    parser.add_argument("--stamp", metavar="FILE",
+                        help="print FILE (a codspeed-noise.txt) with the identities of this checkout")
     args = parser.parse_args()
-    workloads = {}
-    groups = [[b for path in group for b in builds(path, workloads)] for group in args.group]
+    if args.stamp:
+        return stamp(args.stamp)
+    if not args.group:
+        parser.error("--group is required")
+    workloads, recorded = {}, {}
+    groups = [[b for path in group for b in builds(path, workloads, recorded)] for group in args.group]
+    current = current_identities()
+    identities = {}
+    for row in {r.split("[", 1)[0] for r in workloads}:
+        if row not in recorded:
+            print("warning: %s: no identity in the summaries, taken from this checkout" % row, file=sys.stderr)
+        identities[row] = recorded.get(row) or current.get(row, "unknown")
     rows = sorted({row for group in groups for build in group for row in build})
     lines = ["# Written by codspeed-noise from %d builds in %d groups of identical source; see codspeed-compare."
              % (sum(len(g) for g in groups), len(groups)),
              "# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row;",
-             "# workload: the row's arguments; a suite's rows: those its spread was fitted on.",
+             "# workload: the row's arguments, then its identity (codspeed-bench); a suite's rows: those its spread was",
+             "# fitted on.",
              "#",
-             "# %-58s %8s %8s %7s  %s" % ("row", "sigma", "range", "builds", "workload or a suite's rows")]
+             "# %-58s %8s %8s %7s  %s" % ("row", "sigma", "range", "builds", "workload and identity, or a suite's rows")]
     for row in rows:
         sigma, largest, count, dof = spread([[b[row] for b in g if row in b] for g in groups])
         if sigma is None:
             print("warning: %s has no two builds of one source" % row, file=sys.stderr)
             continue
-        lines.append("%-60s %8.2f %8.2f %7d  %s" % (row, 100 * sigma, 100 * largest, count, workloads[row]))
+        lines.append("%-60s %8.2f %8.2f %7d  %s %s" % (row, 100 * sigma, 100 * largest, count, workloads[row],
+                                                       identities[row.split("[", 1)[0]]))
     for suite in sorted({row.split("/", 1)[0] for row in rows}):
         members = [row for row in rows if row.startswith(suite + "/") and not row.endswith(RSS_ROW)]
         means = [[statistics.fmean(b[r] for r in members) for b in g if all(r in b for r in members)] for g in groups]
