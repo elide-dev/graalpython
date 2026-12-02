@@ -167,7 +167,15 @@ does, with nothing uploaded (`CODSPEED_SKIP_UPLOAD`): the runner sets variables 
 `PYTHONHASHSEED=0` and runs the command in its own systemd scope (`codspeed.slice`) on this host, so a
 pull request's rows are measured in the same environment as the history they are compared with on
 CodSpeed. `codspeed-bench` records the environment of its processes (CPU affinity, control group,
-`PYTHONHASHSEED`) in `walltime-summary.json`. Every side runs the benchmark files from its own copy
+`PYTHONHASHSEED`, fixed layout) in `walltime-summary.json`. Every process it starts runs without address
+space randomization (the personality flag `ADDR_NO_RANDOMIZE`, what `setarch -R` sets; the host's setting
+is unchanged): where the kernel maps the image, libraries, heap and stack decided per process which of two
+levels c-upcall-slot landed on (0.0015 or 0.0018 s) and whether c-upcall-builtin-function reached 0.098 s
+(otherwise 0.118 s or slower). With a fixed layout c-upcall-slot was 0.0018 s in all 54 processes of 18
+builds of one commit, and c-upcall-builtin-function never 0.098 s; no other row measured changed. The
+program is the same, only its addresses are fixed, as a seed would be; the JIT's code cache keeps its own
+randomization, and c-upcall-builtin-function still varies with the compiler thread's timing (0.118 or
+0.130 s). The two rows' history on CodSpeed steps to the slower level once. Every side runs the benchmark files from its own copy
 (`mxbuild/codspeed-sides/<n>`, the head at 0 also in a push): the C API benchmarks compile their
 extension into a cache next to the files, keyed by the C source only, and the interpreter writes the
 files' bytecode next to them, keyed by GraalPy's bytecode version only; shared, one side would load
