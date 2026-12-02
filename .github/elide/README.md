@@ -96,12 +96,16 @@ the measurement runs there.
 Two builds of the same commit are not the same program. The image builder's results differ in
 details from build to build (two builds of one commit had 172,408 and 172,409 reachable methods, and
 one method compiled to a different size), so the methods after that point sit at other addresses:
-about three quarters of the compiled code moved, relative to cache lines too. Some rows react to that
-by 10 to 50 %, each build landing on one of a few levels, and every pull request moves the code in the
-same way. A row measured on one build of a pull request and one build of its base therefore differs
-by chance by up to its spread between builds of identical source, which for half of the rows is more
-than CodSpeed's threshold of about 10 %. The benchmark host itself drifted by less than 0.2 % over
-two days on rows without such levels.
+about three quarters of the compiled code moved, relative to cache lines too. Every pull request
+moves the code in the same way. Two processes of the same binary differ as well: some rows land on one
+of a few levels per process (c-upcall-builtin-function 0.098 or 0.118 s, c-instantiate-large 1.05 or
+1.19 s in two processes of one build), decided by the timing of the compiler thread. Measured in one
+job, two processes of one binary differed by as much as two builds (90th percentile over the 82 rows
+5.1 % and 8.5 %, largest 19 % in both). A row measured once on a pull request and once on its base
+therefore differs by chance by up to its spread between builds of identical source, which for half of
+the rows is more than CodSpeed's threshold of about 10 %. Rows that neither touches drift by less than
+0.2 % over days, but rows that start processes once ran 4 to 6 % slower for the length of one job on
+every side of it.
 
 So a pull request is compared in its own run, with the spread taken into account:
 
