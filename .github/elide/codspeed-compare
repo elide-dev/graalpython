@@ -143,12 +143,13 @@ def suite_mde(sigma):
     return hi
 
 
-def load(path, base):
+def load(path, base, name):
     """-> {"head", "base": {row: value}, "roster", "failed_head", "failed_base", "informational", "workloads",
     "identities", "order", "problems"}
 
     Values: the median of a row's samples, and for a row with a peak RSS also NAME[peak-rss]. A summary
-    without the side base is an error (exit)."""
+    without the side base is an error (exit). name: what the problems call the summary ("first pair"),
+    since they reach the pull request's comment."""
     with open(path) as f:
         summary = json.load(f)
     if base not in summary.get("sides", {}):
@@ -174,13 +175,13 @@ def load(path, base):
         for uri in table:
             row, workload = ident_of(uri), workload_of(uri)
             if workloads.setdefault(row, workload) != workload:
-                problems.append("%s: %s ran with %s on side %s, %s elsewhere" % (path, row, workload, label,
+                problems.append("%s: %s ran with %s on side %s, %s elsewhere" % (name, row, workload, label,
                                                                                 workloads[row]))
     # A row that was to be measured and is neither measured nor failed on a side.
     for label, values_, failed in (("head", head, failed_head), (base, other, failed_base)):
         for row in sorted(roster):
             if row not in values_ and row not in failed:
-                problems.append("%s: %s is neither measured nor failed on side %s" % (path, row, label))
+                problems.append("%s: %s is neither measured nor failed on side %s" % (name, row, label))
     order = summary.get("order")
     if order is None:
         # Written before "order" existed: the positions of the measured rows.
@@ -214,8 +215,8 @@ def main():
     parser.add_argument("--output", required=True, help="directory for the results")
     args = parser.parse_args()
     noise, suite_noise = read_noise(args.noise)
-    first = load(args.stage1, args.base)
-    second = load(args.stage2, args.base) if args.stage2 else None
+    first = load(args.stage1, args.base, "first pair")
+    second = load(args.stage2, args.base, "second pair") if args.stage2 else None
     head1, base1, roster = first["head"], first["base"], first["roster"]
     failed_head, failed_base, informational = first["failed_head"], first["failed_base"], first["informational"]
     workloads, identities = first["workloads"], first["identities"] or {}
@@ -370,7 +371,7 @@ def main():
     elif again:
         title = "first pair of builds; the candidates are measured again"
     else:
-        title = "first pair of builds; nothing moved, so no second pair was measured"
+        title = "first pair of builds; no candidate, so no second pair was measured"
     lines = ["### Comparison with the base (%s)" % title, ""]
     lines.append("This comparison of the head with its base, measured in this run, is the authoritative verdict. A row "
                  "counts as changed only when the head and the base differ by more than the row's spread between "
