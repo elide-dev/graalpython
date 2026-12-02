@@ -1,7 +1,8 @@
 # Written by codspeed-noise from 28 builds in 8 groups of identical source (20 builds of 7 commits from the
 # walltime runs of 2026-11-30 and 2026-12-01, 8 of comparison runs of one commit on 2026-12-01); the startup
-# rows from those 8 only, one group per comparison run (the job's own state cancels in a comparison), the
-# first measured without GraalPy's 20 ms waitpid rounding. See codspeed-compare.
+# rows from 16 builds of 8 comparison runs of identical start-up code (2026-12-01 and -02, 4 of them inside the
+# CodSpeed runner), one group per run (the job's own state cancels in a comparison), the first measured
+# without GraalPy's 20 ms waitpid rounding. See codspeed-compare.
 # sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row;
 # workload: the row's arguments; a suite's rows: those its spread was fitted on.
 # row                                                           sigma    range  builds  workload or a suite's rows
@@ -89,12 +90,12 @@ packages/pandas-groupby-merge                                    1.99    10.01  
 packages/pandas-str                                              2.47     8.24      28  [20000]
 packages/pydantic-json                                           4.54    15.25      28  [8000]
 packages/pydantic-models                                         1.64     7.10      28  [10000]
-startup/first-run                                                0.77     2.06       8  [3]
-startup/pass                                                     2.19     5.65       8  [10]
-startup/stdlib-imports                                           1.50     3.69       8  [3]
+startup/first-run                                                0.93     2.65      16  [3]
+startup/pass                                                     2.10     5.65      16  [10]
+startup/stdlib-imports                                           1.17     3.69      16  [3]
 suite:interp                                                     1.45     4.40      28  interp/bm-float,interp/fannkuchredux3,interp/fasta3,interp/nbody3,interp/raytrace-simple,interp/richards3
 suite:memory                                                     1.96     7.19      28  memory/dicts,memory/idle,memory/objects,memory/stdlib-imports,memory/strings
 suite:meso                                                       0.78     2.95      28  meso/ai-nqueen,meso/backprop_rodinia-sized2,meso/binarytrees3,meso/bm-float,meso/chaos-sized2,meso/euler11,meso/euler31,meso/fannkuchredux3,meso/fasta3,meso/go-sized2,meso/image-magix-sized2,meso/knucleotide,meso/lavaMD_rodinia-sized2,meso/lud-sized2,meso/mandelbrot3,meso/meteor3,meso/mm-sized2,meso/nbody3,meso/pads-bipartite-sized,meso/pads-eratosthenes,meso/pads-integerpartitions,meso/pads-lyndon,meso/parrot-b2,meso/particlefilter_rodinia,meso/pathfinder_rodinia-sized2,meso/pidigits,meso/raytrace-simple,meso/regexdna-sized2,meso/richards3,meso/sieve-sized,meso/spectralnorm3,meso/srad_rodinia-sized2,meso/threadring
 suite:micro-native                                               1.15     5.16      28  micro-native/c-arith-binop,micro-native/c-arith-binop2,micro-native/c-call-classmethod,micro-native/c-call-method,micro-native/c-call-method-fastcall,micro-native/c-call-method-int-float,micro-native/c-call-method-noargs,micro-native/c-call-method-o,micro-native/c-call-method-obj-args,micro-native/c-call-method-varargs,micro-native/c-dict-iterating,micro-native/c-instantiate-large,micro-native/c-issubtype-monorphic,micro-native/c-issubtype-polymorphic,micro-native/c-list-iterating-obj,micro-native/c-magic-bool,micro-native/c-magic-iter,micro-native/c-many-shortlived-objs,micro-native/c-member-access,micro-native/c-to-c,micro-native/c-upcall,micro-native/c-upcall-builtin-function,micro-native/c-upcall-slot
 suite:packages                                                   1.59     6.69      28  packages/lxml-xpath,packages/numpy-small-ops,packages/numpy-vectorized,packages/orjson-dumps,packages/orjson-loads,packages/orjson-roundtrip,packages/pandas-apply,packages/pandas-csv,packages/pandas-groupby-merge,packages/pandas-str,packages/pydantic-json,packages/pydantic-models
-suite:startup                                                    0.61     1.17       8  startup/first-run,startup/pass,startup/stdlib-imports
+suite:startup                                                    0.80     2.35      16  startup/first-run,startup/pass,startup/stdlib-imports

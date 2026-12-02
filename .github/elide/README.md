@@ -158,9 +158,9 @@ extension each side compiled (`extensions`). Each side also has its own standalo
 environment and wheels, built with its own interpreter.
 
 What the comparison can see, with the spreads of `codspeed-noise.txt` (80 %, normal noise): the
-geometric mean of a suite moving by 2.7 % (startup), 3.5 % (meso), 5.1 % (micro-native), 6.5 %
-(interp), 7.2 % (packages) or 8.9 % (memory); single rows from 6 % (the quietest) to more than 100 %
-(euler31). The arithmetic of what more measurements would buy is in "Sensitivity" below.
+geometric mean of a suite moving by 3.5 % (startup, meso), 5.1 % (micro-native), 6.5 %
+(interp), 7.2 % (packages) or 8.9 % (memory); single rows from 2.1 % (the quietest, c-magic-bool and c-upcall)
+to more than 100 % (euler31); 59 of the 82 timed rows only from more than 10 %. The arithmetic of what more measurements would buy is in "Sensitivity" below.
 
 Without candidates `confirm` only reports. A pull request run occupies the benchmark host for about
 twice as long as a push run: the head and the base, about 28 minutes each, plus the candidates
@@ -178,7 +178,7 @@ gh workflow run elide-codspeed.yml --ref <branch> -f base=develop -f same-binary
 identical source, grouped by source. Give each comparison run of a commit against itself a `--group`
 of its own: its sides were measured in one job, as a pull request's are, so the state of the host
 during that job cancels, as it does in a pull request's comparison (the start-up rows once ran 6 %
-slower for the length of one job). The start-up rows rest on four such runs so far. Refit it when the
+slower for the length of one job). The start-up rows rest on eight such runs so far. Refit it when the
 spread changes (for example after a change of GraalVM), with the summaries of such runs; the side
 `again` of a `same-binary` run is the head's build once more and is left out. Each row's line keeps the
 workload arguments it was fitted with, and each suite's line the rows its geometric mean was fitted
@@ -206,7 +206,7 @@ the MDE is (3 + 0.84) x sigma x sqrt(2 / m). Host minutes per pair (both sides) 
 | meso | 0.78 % | 3.5 % | 3.0 % | 3 | 26.7 | 80 |
 | micro-native | 1.15 % | 5.1 % | 4.5 % | 5 | 9.8 | 49 |
 | packages | 1.59 % | 7.2 % | 6.3 % | 9 | 13.6 | 122 |
-| startup | 0.61 % | 2.7 % | 2.4 % | 2 | 0.4 | 1 |
+| startup | 0.80 % | 3.5 % | 3.1 % | 3 | 0.4 | 1 |
 
 Giving the extra pairs only to the rows that dominate a suite's noise saves little: assuming its rows
 independent, packages would need 36 instead of 39 host minutes, but its rows are not independent (its
