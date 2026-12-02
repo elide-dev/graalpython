@@ -40,8 +40,10 @@
 # checkout: a second run of the driver in the same checkout waits for the first (LOCK). The summary
 # records the hash of every extension a side compiled (the last compile of each module name: several
 # benchmarks compile modules of the same name), and the environment the benchmarks ran in (CPU
-# affinity, control group, PYTHONHASHSEED), so that runs measured in and outside the CodSpeed runner
-# can be told apart.
+# affinity, control group, PYTHONHASHSEED, fixed layout), so that runs measured in and outside the
+# CodSpeed runner can be told apart. Every process the driver starts runs without address space
+# randomization (fix_layout), so that its addresses, and the rows that depend on them, are the same in
+# every process.
 #
 # Every row has an identity (identity()): a hash of its own file and of how it is run (the
 # interpreter options of its suite, its harness options and iteration count). codspeed-noise.txt
@@ -556,6 +558,31 @@ def extension_hashes(root):
     return dict(sorted(out.items()))
 
 
+# Personality flag ADDR_NO_RANDOMIZE (linux/personality.h), what `setarch -R` sets.
+ADDR_NO_RANDOMIZE = 0x0040000
+
+
+def fix_layout():
+    """Turns off address space randomization for the processes this driver starts (the flag is inherited
+    through fork and exec; this process's own mappings and the host's setting are unchanged). With it, every
+    process of a binary gets the same addresses for its image, libraries, heap and stack. On the benchmark
+    host some rows land on one of a few levels per process depending on those addresses (c-upcall-slot
+    0.0015 or 0.0018 s, c-upcall-builtin-function 0.098 s or slower); with a fixed layout every process and
+    every build measured lands on one of them. The program measured is the same: only where it is mapped is
+    fixed, as a seed would be. The JIT's code cache keeps its own randomization. -> True if the flag is set."""
+    if not sys.platform.startswith("linux"):
+        return False
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.personality.restype = ctypes.c_int
+    libc.personality.argtypes = [ctypes.c_ulong]
+    current = libc.personality(0xffffffff)
+    if current == -1 or libc.personality(current | ADDR_NO_RANDOMIZE) == -1:
+        print("::warning::cannot turn off address space randomization: errno %d" % ctypes.get_errno(), flush=True)
+        return False
+    return bool(libc.personality(0xffffffff) & ADDR_NO_RANDOMIZE)
+
+
 def environment():
     """What the benchmark processes inherit that can change their speed, for the summary."""
     env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"), "CODSPEED_ENV": os.environ.get("CODSPEED_ENV"),
@@ -567,6 +594,11 @@ def environment():
         with open("/proc/self/cgroup") as f:
             env["cgroup"] = f.read().strip()
     except OSError:
+        pass
+    try:
+        with open("/proc/self/personality") as f:
+            env["fixed_layout"] = bool(int(f.read(), 16) & ADDR_NO_RANDOMIZE)
+    except (OSError, ValueError):
         pass
     return env
 
@@ -781,6 +813,7 @@ def main():
         order[bench["id"]] = turned
     lock = lock_sides()
     trees = side_trees(slots)
+    fix_layout()
     env = environment()
     print("environment: %s" % json.dumps(env), flush=True)
     if len(sides) > 1:
