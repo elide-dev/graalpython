@@ -1,12 +1,14 @@
 # Packages of the suite "web" (.github/elide/web-bench) with all their dependencies, pinned, for
 # GraalPy and CPython alike. Resolved for CPython 3.13 on linux-x86_64 with
 #   uv pip compile --python-version 3.13 --python-platform x86_64-unknown-linux-gnu
-# from the frameworks, servers and libraries the applications use. pydantic and pydantic-core are those
+# from the frameworks, servers and libraries the applications use. waitress is only for diagnosis
+# (web-bench --wsgi-server waitress, see .github/elide/README.md). pydantic and pydantic-core are those
 # of packages/requirements.txt: the job web-prepare of elide-codspeed.yml takes GraalPy's pydantic-core
 # wheel from the suite "packages" and fails when the pins differ.
 #
 # For GraalPy every package comes from what GraalPy's pip makes of PyPI, as for a user (built from
 # source with GraalPy's patches, or the pure Python wheel); for CPython from PyPI's wheels.
+a2wsgi==1.10.10
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0

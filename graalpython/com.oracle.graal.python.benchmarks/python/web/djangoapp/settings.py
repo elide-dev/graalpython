@@ -16,6 +16,7 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = "djangoapp.urls"
 WSGI_APPLICATION = "djangoapp.wsgi.application"
+ASGI_APPLICATION = "djangoapp.asgi.application"
 
 TEMPLATES = [
     {

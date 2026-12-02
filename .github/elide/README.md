@@ -328,8 +328,9 @@ the CPython of "CPython baseline". The job also compiles the load generator and 
 for a few seconds per phase on both interpreters. The job `web` then measures both interpreters on the
 benchmark host, in one job. The comparison goes to the run's summary page (`web-summary.md`); the
 artifact `codspeed-web-<attempt>` has `web-summary.json` with every process, every second of every
-phase, and the servers' logs. `web` takes about 40 minutes of the host, as long as the walltime job, so
-it is not part of the measurement of pull requests.
+phase, and the servers' logs. `web` takes about 40 minutes of the host, more than the walltime job, so
+it is not part of the measurement of pull requests. The input `web-args` passes more arguments to
+`web-bench` on the host, for diagnosis (for example `--framework flask --processes 1`).
 
 The applications are in the fork's folder `graalpython/com.oracle.graal.python.benchmarks/python/web`,
 with the same endpoints and responses (`webdata.py` has the data):
@@ -342,15 +343,34 @@ with the same endpoints and responses (`webdata.py` has the data):
 | `GET /template` | `template` | an HTML page from the framework's template engine, a loop over 50 items |
 | `GET /db?category=books` | `db` | five rows of an in-memory SQLite table, through the framework's data layer |
 
-| Framework | Server | Validation | Templates | Data layer |
+| Framework | Application | Validation | Templates | Data layer |
 |---|---|---|---|---|
-| FastAPI (`fastapi_app.py`) | uvicorn, one process; uvloop and httptools when they import, else asyncio and h11 | pydantic models | Jinja2 | SQLAlchemy ORM in a sync endpoint (FastAPI's thread pool) |
-| Flask (`flask_app.py`) | waitress, one process, one worker thread | marshmallow | Jinja2 | SQLAlchemy ORM |
-| Django 5.2 LTS (`djangoapp/`) | waitress, one process, one worker thread | Django forms | Django templates | Django ORM |
+| FastAPI | `fastapi_app:app` | pydantic models | Jinja2 | SQLAlchemy ORM in a sync endpoint (FastAPI's thread pool) |
+| Flask | `flask_app:asgi_app`: the WSGI app through a2wsgi's adapter, one worker thread | marshmallow | Jinja2 | SQLAlchemy ORM |
+| Django 5.2 LTS | `djangoapp.asgi:application`: Django's ASGI handler, sync views in asgiref's one thread | Django forms | Django templates | Django ORM |
 
-The WSGI server is waitress, not gunicorn, because gunicorn forks its workers and GraalPy has no
-`os.fork`. The Django project has the middleware of a new project except the ones that need sessions
-or users, and no access log is written by any server. The database is SQLite's shared-cache in-memory
+All three run on uvicorn, one process: uvloop and httptools when they import, else asyncio and h11.
+No WSGI server works on both interpreters on the benchmark host:
+
+- **gunicorn** forks its workers, and GraalPy has no `os.fork`.
+- **cheroot** (CherryPy's server) calls `fcntl.fcntl`, which GraalPy's `fcntl` module lacks
+  (`web-bench` probes it).
+- **waitress** runs on both. On the benchmark host and on the pool, though, CPython served Flask and
+  Django at 50 to 300 requests per second with a p99 of 150 to 900 ms: about 50 times slower than
+  in Linux containers on another machine. With one worker thread, waitress's I/O thread used a full
+  core and the worker about 0.3 of one; `--asyncore-use-poll` changed nothing, and four worker threads
+  reached 300 to 1000 requests per second. GraalPy's waitress servers were not affected. The cause
+  is not established.
+
+So Flask and Django use the ASGI paths their documentation describes for uvicorn. Every request of
+Flask and Django, and FastAPI's db endpoint, is handed from the event loop to a thread and back; the
+other FastAPI endpoints run on the loop. asgiref's WSGI adapter, which Flask's documentation names,
+answers concurrent requests with "CurrentThreadExecutor already quit or is broken" (asgiref 3.13.0)
+on both interpreters, so Flask uses a2wsgi. `web-bench --wsgi-server waitress` runs Flask and Django
+on waitress (one worker thread) instead, for diagnosis.
+
+The Django project has the middleware of a new project except the ones that need sessions or users,
+and no server writes an access log. The database is SQLite's shared-cache in-memory
 database, so that every thread of a server sees the table. The versions of all packages are pinned in
 the folder's `requirements.txt`, the same for both interpreters.
 
@@ -360,10 +380,13 @@ processes, alternating between the interpreters, and in each:
 1. It waits for the first successful response, which gives the start-up time.
 2. It checks the content of every endpoint, an invalid POST, and the database from eight connections
    at once.
-3. It drives the mixed workload, all endpoints in equal shares, for 60 s: the warm-up of a fresh
-   process.
+3. It drives the mixed workload, all endpoints in equal shares, for 120 s on GraalPy and 30 s on
+   CPython, which is steady after a second: the warm-up of a fresh process.
 4. It drives each endpoint alone for 10 s, then checks the content again.
 5. It stops the server and takes its peak RSS and CPU time from `wait4`.
+
+The JSON and the summary page also give the CPU share of every server thread per phase, from
+`/proc`.
 
 The load comes from `.github/elide/web-loadgen`, a load generator in C with eight keep-alive
 connections and one request in flight on each. It checks the status and body length of every response;

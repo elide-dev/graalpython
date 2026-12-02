@@ -1,7 +1,12 @@
-# The Flask application of the suite "web" (.github/elide/web-bench), served by waitress:
-#   waitress-serve flask_app:app
+# The Flask application of the suite "web" (.github/elide/web-bench), served by uvicorn through
+# a2wsgi's WSGI-to-ASGI adapter with one worker thread:
+#   uvicorn flask_app:asgi_app
+# app is the WSGI application, for a WSGI server such as waitress. asgiref's adapter, which Flask's
+# documentation names, answers concurrent requests with "CurrentThreadExecutor already quit or is
+# broken" (asgiref 3.13.0), on CPython and GraalPy alike.
 # Marshmallow validates the POST body, Jinja2 renders the page, SQLAlchemy's ORM reads the in-memory
 # SQLite database.
+from a2wsgi import WSGIMiddleware
 from flask import Flask, jsonify, render_template, request
 from marshmallow import Schema, ValidationError, fields, validate
 from sqlalchemy import select
@@ -10,6 +15,7 @@ import webdata
 import webdb
 
 app = Flask(__name__)
+asgi_app = WSGIMiddleware(app, workers=1)
 engine, SessionLocal = webdb.setup()
 
 

@@ -53,8 +53,8 @@ PATHS = {
 }
 # The packages whose versions are reported, and those of the frameworks.
 PACKAGES = ["fastapi", "starlette", "pydantic", "pydantic-core", "uvicorn", "uvloop", "httptools", "h11",
-            "flask", "werkzeug", "jinja2", "markupsafe", "marshmallow", "django", "waitress", "sqlalchemy"]
-FRAMEWORK_MODULES = {"fastapi": ["fastapi", "uvicorn"], "flask": ["flask", "waitress"], "django": ["django", "waitress"]}
+            "flask", "werkzeug", "jinja2", "markupsafe", "marshmallow", "django", "asgiref", "a2wsgi", "waitress", "sqlalchemy"]
+FRAMEWORK_MODULES = {"fastapi": ["fastapi"], "flask": ["flask", "a2wsgi"], "django": ["django", "asgiref"]}
 
 # A phase is not steady when the two halves of its steady window differ by more than this.
 DRIFT_LIMIT = 0.05
@@ -80,12 +80,14 @@ def probe(key, fn):
         info["modules"][key] = False if key.endswith(("_speedups", "_compiled")) else "error: %%s: %%s" %% (type(e).__name__, e)
     except Exception as e:
         info["modules"][key] = "error: %%s: %%s" %% (type(e).__name__, str(e).splitlines()[0] if str(e) else "")
-for m in ("fastapi", "uvicorn", "flask", "waitress", "django", "sqlalchemy", "marshmallow", "pydantic_core"):
+for m in ("fastapi", "uvicorn", "flask", "a2wsgi", "asgiref", "waitress", "django", "sqlalchemy", "marshmallow", "pydantic_core"):
     probe(m, lambda m=m: bool(importlib.import_module(m)))
 probe("uvloop", lambda: bool(importlib.import_module("uvloop").new_event_loop()))
 probe("httptools", lambda: bool(importlib.import_module("httptools").HttpRequestParser))
 probe("markupsafe_speedups", lambda: bool(importlib.import_module("markupsafe._speedups")))
 probe("sqlalchemy_compiled", lambda: importlib.import_module("sqlalchemy.util").has_compiled_ext())
+# cheroot, another pure Python WSGI server, needs fcntl.fcntl (README.md).
+probe("fcntl.fcntl", lambda: hasattr(importlib.import_module("fcntl"), "fcntl"))
 print(json.dumps(info))
 """ % (PACKAGES,)
 
@@ -326,42 +328,39 @@ def analyse(totals, raw, seconds, endpoints):
 
 # ------------------------------------------------------------------------------------------- servers
 
+# The application of each framework: (ASGI application for uvicorn, WSGI application for waitress).
+APPS = {
+    "fastapi": ("fastapi_app:app", None),
+    "flask": ("flask_app:asgi_app", "flask_app:app"),
+    "django": ("djangoapp.asgi:application", "djangoapp.wsgi:application"),
+}
+
+
 def server_command(framework, python, port, config):
-    if framework == "fastapi":
-        return [python, "-m", "uvicorn", "fastapi_app:app", "--host", "127.0.0.1", "--port", str(port),
+    asgi, wsgi = APPS[framework]
+    if config["server"] == "uvicorn":
+        return [python, "-m", "uvicorn", asgi, "--host", "127.0.0.1", "--port", str(port),
                 "--workers", "1", "--loop", config["loop"], "--http", config["http"], "--no-access-log",
                 "--log-level", "warning"]
-    app = "flask_app:app" if framework == "flask" else "djangoapp.wsgi:application"
-    return ([python, "-m", "waitress", "--listen=127.0.0.1:%d" % port, "--threads=%d" % config["threads"]]
-            + config.get("extra", []) + [app])
+    return [python, "-m", "waitress", "--listen=127.0.0.1:%d" % port, "--threads=%d" % config["threads"], wsgi]
 
 
-def server_configs(framework, env, variants):
-    """The server settings to try, best first: the realistic default, then the fallback. A framework
-    of the form <framework>@<variant> has the waitress options of that --waitress-variant added."""
-    framework, _, variant = framework.partition("@")
-    if framework == "fastapi":
-        mods = env["modules"]
-        configs = []
-        if mods.get("uvloop") is True and mods.get("httptools") is True:
-            configs.append({"server": "uvicorn", "workers": 1, "loop": "uvloop", "http": "httptools"})
-        configs.append({"server": "uvicorn", "workers": 1, "loop": "asyncio", "http": "h11"})
-        return configs
-    config = {"server": "waitress", "processes": 1, "threads": 1}
-    if variant:
-        config["extra"] = variants[variant]
-    return [config]
+def server_configs(framework, env, wsgi_server):
+    """The server settings to try, best first: the realistic default, then the fallback."""
+    if framework != "fastapi" and wsgi_server == "waitress":
+        return [{"server": "waitress", "processes": 1, "threads": 1}]
+    mods = env["modules"]
+    configs = []
+    if mods.get("uvloop") is True and mods.get("httptools") is True:
+        configs.append({"server": "uvicorn", "workers": 1, "loop": "uvloop", "http": "httptools"})
+    configs.append({"server": "uvicorn", "workers": 1, "loop": "asyncio", "http": "h11"})
+    return configs
 
 
 def describe_config(config):
     if config["server"] == "uvicorn":
         return "uvicorn, 1 process, loop %s, HTTP parser %s" % (config["loop"], config["http"])
-    threads = config["threads"]
-    for a in config.get("extra", []):
-        if a.startswith("--threads="):
-            threads = int(a.split("=", 1)[1])
-    return "waitress, 1 process, %d worker thread%s%s" % (threads, "s" if threads > 1 else "", "".join(
-        " " + a for a in config.get("extra", []) if not a.startswith("--threads=")))
+    return "waitress, 1 process, %d worker thread" % config["threads"]
 
 
 def thread_cpu(pid):
@@ -450,7 +449,7 @@ def child_processes(pid):
 def run_server_process(args, framework, interpreter, python, config, layout, workdir, tag):
     client_cpus, server_cpus = layout
     port = free_port()
-    cmd = server_command(framework.partition("@")[0], python, port, config)
+    cmd = server_command(framework, python, port, config)
     env = dict(os.environ, DJANGO_SETTINGS_MODULE="djangoapp.settings", PYTHONUNBUFFERED="1")
     logpath = os.path.join(args.output, "logs", tag + ".log")
     result = {"framework": framework, "interpreter": interpreter, "config": config, "command": cmd[1:], "log": os.path.relpath(logpath, args.output)}
@@ -465,7 +464,7 @@ def run_server_process(args, framework, interpreter, python, config, layout, wor
             lengths = check_endpoints(port)
             result["body_bytes"] = lengths
             phases = {}
-            for phase, endpoints, seconds in [("mixed", ENDPOINTS, args.mixed_seconds)] + [
+            for phase, endpoints, seconds in [("mixed", ENDPOINTS, args.mixed_seconds[interpreter])] + [
                     (e, [e], args.endpoint_seconds) for e in ENDPOINTS]:
                 before = thread_cpu(proc.pid)
                 phases[phase] = analyse(*run_loadgen(args, port, endpoints, lengths, seconds, client_cpus, workdir,
@@ -574,10 +573,11 @@ def markdown(summary):
     lines = ["## Web applications: GraalPy vs CPython", ""]
     s = summary["settings"]
     lines.append("%d server processes per framework and interpreter, alternating; %d keep-alive connections; "
-                 "mixed workload %g s from a fresh process, then each endpoint %g s. Steady state = second half of "
+                 "mixed workload from a fresh process (%s), then each endpoint %g s. Steady state = second half of "
                  "each phase; values are the median over the processes, spread = (max - min) / median of the "
                  "processes' steady requests/s (one build: process-to-process spread only)."
-                 % (s["processes"], s["connections"], s["mixed_seconds"], s["endpoint_seconds"]))
+                 % (s["processes"], s["connections"], ", ".join("%s %g s" % kv for kv in sorted(s["mixed_seconds"].items())),
+                    s["endpoint_seconds"]))
     lines.append("")
     cal = summary.get("calibration")
     if cal:
@@ -694,23 +694,17 @@ def main():
     ap.add_argument("--framework", nargs="+", choices=FRAMEWORKS, default=FRAMEWORKS)
     ap.add_argument("--processes", type=int, default=3, help="server processes per framework and interpreter")
     ap.add_argument("--connections", type=int, default=8)
-    ap.add_argument("--mixed-seconds", type=float, default=60)
+    ap.add_argument("--mixed-seconds", default="graalpy=120,cpython=30", metavar="SECONDS|INTERPRETER=SECONDS,...",
+                    help="length of the mixed phase; GraalPy's JIT needs longer to reach its steady state")
     ap.add_argument("--endpoint-seconds", type=float, default=10)
     ap.add_argument("--calibration-seconds", type=float, default=5)
     ap.add_argument("--startup-timeout", type=float, default=180)
     ap.add_argument("--package-status", help="file of '<interpreter> <package> <status>' lines")
-    ap.add_argument("--waitress-variant", action="append", default=[], metavar="LABEL=OPTION[,OPTION...]",
-                    help="for diagnosis: also measure Flask and Django with these waitress options, as the "
-                         "frameworks flask@LABEL and django@LABEL")
+    ap.add_argument("--wsgi-server", choices=["uvicorn", "waitress"], default="uvicorn",
+                    help="the server of Flask and Django: uvicorn through their ASGI applications, or, only "
+                         "for diagnosis, waitress (README.md)")
     args = ap.parse_args()
 
-    variants = {}
-    for spec in args.waitress_variant:
-        label, _, options = spec.partition("=")
-        if not label or not options:
-            ap.error("--waitress-variant takes LABEL=OPTION[,OPTION...]")
-        variants[label] = options.split(",")
-    args.framework = list(args.framework) + ["%s@%s" % (fw, v) for v in variants for fw in args.framework if fw != "fastapi"]
     pythons = {}
     for spec in args.python:
         name, _, path = spec.partition("=")
@@ -723,9 +717,16 @@ def main():
     layout = cpu_layout()
     layout_text = ("on CPUs %s, servers on CPUs %s" % (sorted(layout[0]), sorted(layout[1]))) if layout[0] else "not pinned"
     log("CPUs: client %s" % layout_text)
-    per_process = 2 + args.mixed_seconds + len(ENDPOINTS) * args.endpoint_seconds
-    total = per_process * args.processes * len(args.framework) * len(pythons)
-    log("estimated duration: %.0f min (%.0f s per server process)" % (total / 60, per_process))
+    mixed = {}
+    for part in args.mixed_seconds.split(","):
+        name, _, value = part.rpartition("=")
+        for interp in ([name] if name else INTERPRETERS):
+            mixed[interp] = float(value)
+    args.mixed_seconds = {i: mixed[i] for i in pythons}
+    per_process = {i: 2 + args.mixed_seconds[i] + len(ENDPOINTS) * args.endpoint_seconds for i in pythons}
+    total = sum(per_process.values()) * args.processes * len(args.framework)
+    log("estimated duration: %.0f min (%s per server process)" % (
+        total / 60, ", ".join("%s %.0f s" % kv for kv in per_process.items())))
 
     summary = {"settings": {"processes": args.processes, "connections": args.connections, "mixed_seconds": args.mixed_seconds,
                             "endpoint_seconds": args.endpoint_seconds, "layout": layout_text, "drift_limit": DRIFT_LIMIT,
@@ -742,12 +743,13 @@ def main():
         summary["environments"][interp] = env
         log("%s: %s, fork %s, modules %s" % (interp, env["full_version"].replace("\n", " "), env["fork"], env["modules"]))
         for fw in args.framework:
-            missing = [m for m in FRAMEWORK_MODULES[fw.partition("@")[0]] if env["modules"].get(m) is not True]
+            server = "waitress" if fw != "fastapi" and args.wsgi_server == "waitress" else "uvicorn"
+            missing = [m for m in FRAMEWORK_MODULES[fw] + [server] if env["modules"].get(m) is not True]
             if missing:
                 summary["failures"]["%s/%s" % (fw, interp)] = "cannot import %s" % ", ".join(
                     "%s (%s)" % (m, env["modules"].get(m)) for m in missing)
             else:
-                usable[fw, interp] = server_configs(fw, env, variants)
+                usable[fw, interp] = server_configs(fw, env, args.wsgi_server)
 
     summary["calibration"] = calibrate(args, layout, workdir)
     log("calibration: %.0f requests/s against the trivial server" % summary["calibration"]["rps"])
