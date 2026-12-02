@@ -37,3 +37,6 @@ plain
 aslr-off         setarch x86_64 -R ::
 sync             --experimental-options --engine.BackgroundCompilation=false
 aslr-off-sync    setarch x86_64 -R :: --experimental-options --engine.BackgroundCompilation=false
+# Pinned to one hardware thread per core of the benchmark host (siblings 0,4 1,5 2,6 3,7). The interpreter
+# still counts 8 processors, so that its compiler and GC threads are as many as without pinning.
+pin-cores        taskset -c 0-3 :: --vm.XX:ActiveProcessorCount=8

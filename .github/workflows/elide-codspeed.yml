@@ -605,7 +605,7 @@ jobs:
           done
           if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
             sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
-              [ -n "$name" ] || continue
+              [ -n "$name" ] && [ "$name" != '!warm' ] || continue
               python3 .github/elide/codspeed-diagnose --preflight "${pythons[@]}" --variants "$variants" \
                 --bench "$bench" --output "$RUNNER_TEMP/diagnose/$name" < /dev/null
             done
@@ -1051,6 +1051,8 @@ jobs:
           if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
             sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
               [ -n "$name" ] || continue
+              # "!warm [fraction] [passes]": write once to the free memory (.github/elide/warm-memory)
+              if [ "$name" = '!warm' ]; then free -m; .github/elide/warm-memory $rounds $iterations; free -m; continue; fi
               echo "plan $name: $rounds rounds, $iterations iterations, $bench, $variants"
               python3 .github/elide/codspeed-diagnose "${pythons[@]}" --variants "$variants" --bench "$bench" \
                 --rounds "$rounds" --iterations "$iterations" --output "$DIAGNOSE_OUTPUT/$name" < /dev/null || true

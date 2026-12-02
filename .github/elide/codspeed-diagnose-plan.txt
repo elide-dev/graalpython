@@ -1,4 +1,9 @@
 # Diagnose plan: name, rounds, iterations, benchmarks (regular expression), BUILD/set list (sets of
 # codspeed-diagnose.txt, builds of codspeed-diagnose-builds.txt). Each line is one call of codspeed-diagnose.
-levels 16 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
-wide 5 10 ^(micro-native/(c-call-method|c-call-method-fastcall|c-call-method-int-float|c-dict-iterating|c-upcall)|interp/(fannkuchredux3|nbody3|richards3)|meso/(backprop_rodinia-sized2|bm-float|richards3|knucleotide|sieve-sized)|startup/pass|memory/idle|packages/(orjson-dumps|pydantic-models))$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
+# "!warm FRACTION PASSES" writes to that fraction of the free memory, PASSES times, and releases it.
+# Early in a job, allocating rows were slower in every process: cold, then warm, then a second warm-up pass.
+cold 3 10 ^micro-native/c-instantiate-large$ head/plain
+!warm 0.9 2
+warm 6 10 ^micro-native/c-instantiate-large$ head/plain
+# Pinning (experiment 4): the rows of the wide set.
+pin 5 10 ^(micro-native/(c-call-method|c-call-method-fastcall|c-call-method-int-float|c-dict-iterating|c-upcall|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|interp/(fannkuchredux3|nbody3|richards3)|meso/(backprop_rodinia-sized2|bm-float|richards3|knucleotide|sieve-sized)|startup/pass|memory/idle|packages/(orjson-dumps|pydantic-models))$ head/plain,head/pin-cores
