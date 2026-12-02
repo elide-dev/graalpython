@@ -1050,6 +1050,9 @@ jobs:
           ITERATIONS: ${{ inputs.iterations }}
         run: |
           mapfile -t pythons < "$RUNNER_TEMP/pythons"
+          mkdir -p "$DIAGNOSE_OUTPUT"
+          .github/elide/host-sampler 10 > "$DIAGNOSE_OUTPUT/host-samples.txt" 2>&1 &
+          sampler=$!
           if [ -f .github/elide/codspeed-diagnose-plan.txt ]; then
             sed 's/#.*//' .github/elide/codspeed-diagnose-plan.txt | while read -r name rounds iterations bench variants; do
               [ -n "$name" ] || continue
@@ -1061,6 +1064,7 @@ jobs:
             python3 .github/elide/codspeed-diagnose "${pythons[@]}" \
               --variants "$VARIANTS" --bench "$BENCH" --iterations "$ITERATIONS" --output "$DIAGNOSE_OUTPUT"
           fi
+          kill "$sampler"
 
       # Also after a timeout: the summary is written after every option set.
       - name: Keep the results

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Every INTERVAL seconds one line: UTC time, the CPU counters of /proc/stat (user nice system idle iowait irq
+# softirq steal), memory, IO and CPU pressure (avg10 and total of "some"), and a few /proc/vmstat counters
+# (page faults, compaction stalls, direct reclaim, THP faults). Describes the host while a job measures;
+# changes nothing. usage: host-sampler INTERVAL > file
+interval=${1:-10}
+psi() { [ -r /proc/pressure/$1 ] && awk '/^some/{split($2,a,"=");split($5,b,"=");printf " %s=%s/%s", "'$1'", a[2], b[2]}' /proc/pressure/$1; }
+while true; do
+  printf '%s cpu=%s' "$(date -u +%H:%M:%S)" "$(awk '/^cpu /{print $2","$3","$4","$5","$6","$7","$8","$9}' /proc/stat)"
+  psi cpu; psi memory; psi io
+  awk '/^(pgfault|pgmajfault|compact_stall|allocstall_normal|allocstall_movable|thp_fault_alloc|pgscan_direct|pgsteal_kswapd) /{printf " %s=%s", $1, $2}' /proc/vmstat
+  awk '/^(MemFree|Cached|Dirty):/{printf " %s=%dM", $1, $2/1024}' /proc/meminfo
+  printf ' load=%s\n' "$(cut -d' ' -f1 /proc/loadavg)"
+  sleep "$interval"
+done

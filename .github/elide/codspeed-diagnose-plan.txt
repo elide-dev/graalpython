@@ -4,6 +4,7 @@
 addr 1 3 ^meso/euler31$ head/trace,norand/trace
 # Per-process levels with the JIT code cache at kernel-chosen addresses, with and without kernel ASLR.
 levels 12 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-call-method-fastcall)$ head/plain,norand/plain,norand/aslr-off
-# Default vs 64-byte code alignment, four builds each, layout fixed per process (setarch -R).
-builds 1 10 ^(micro-native/(c-arith-binop2|c-call-method-fastcall|c-call-method-o|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|meso/(parrot-b2|backprop_rodinia-sized2|threadring|particlefilter_rodinia|euler11|chaos-sized2|pads-lyndon|knucleotide|richards3)|packages/(pydantic-json|numpy-small-ops|lxml-xpath|orjson-loads|pandas-str)|interp/.*|memory/.*|startup/.*)$ head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off
-pidigits 1 6 ^meso/pidigits$ head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off
+# Default vs 64-byte code alignment, four builds each, alternating, three processes per build, layout fixed per
+# process (setarch -R). Rows with levels in earlier runs, a few quiet pure Python rows, and rows that show slow
+# stretches of the host (startup, allocation, packages).
+builds 3 10 ^(micro-native/(c-call-method-fastcall|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|meso/(parrot-b2|threadring|chaos-sized2|richards3|knucleotide)|packages/(numpy-small-ops|lxml-xpath)|interp/(richards3|fasta3)|startup/pass|memory/(idle|objects))$ head/aslr-off,a1/aslr-off,d2/aslr-off,a2/aslr-off,d3/aslr-off,a3/aslr-off,d4/aslr-off,a4/aslr-off
