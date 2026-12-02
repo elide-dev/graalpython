@@ -282,16 +282,17 @@ jobs:
           mx sforceimports
           mx sversions
           # A diagnose build may add image builder options (.github/elide/codspeed-diagnose-builds.txt). They go
-          # through the environment: python-svm builds the standalone in another mx process, which does not
-          # get this one's --extra-image-builder-argument.
+          # to the native-image driver through NATIVE_IMAGE_OPTIONS (every image of the build gets them):
+          # python-svm builds the standalone in another mx process with its own --extra-image-builder-argument,
+          # so neither this process's option nor EXTRA_IMAGE_BUILDER_ARGUMENTS reaches the image builder.
           if [ "$DIAGNOSE" = true ] && [ -f .github/elide/codspeed-diagnose-builds.txt ]; then
             while read -r name args; do
               if [ "$name" = "$SIDE" ] && [ -n "$args" ]; then
-                export EXTRA_IMAGE_BUILDER_ARGUMENTS="$args"
+                export NATIVE_IMAGE_OPTIONS="$args"
               fi
             done < <(sed 's/#.*//' .github/elide/codspeed-diagnose-builds.txt)
           fi
-          echo "extra image builder arguments of $SIDE: ${EXTRA_IMAGE_BUILDER_ARGUMENTS:-none}"
+          echo "extra image builder arguments of $SIDE: ${NATIVE_IMAGE_OPTIONS:-none}"
           mx python-svm
           lib=$(find mxbuild/linux-amd64/GRAALPY_NATIVE_STANDALONE -name libpythonvm.so | head -1)
           ls -l "$lib"; sha256sum "$lib"
