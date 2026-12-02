@@ -172,10 +172,13 @@ space randomization (the personality flag `ADDR_NO_RANDOMIZE`, what `setarch -R`
 is unchanged): where the kernel maps the image, libraries, heap and stack decided per process which of two
 levels c-upcall-slot landed on (0.0015 or 0.0018 s) and whether c-upcall-builtin-function reached 0.098 s
 (otherwise 0.118 s or slower). With a fixed layout c-upcall-slot was 0.0018 s in all 74 processes of 19
-builds of the same source, and c-upcall-builtin-function never 0.098 s; no other row measured changed. The
-program is the same, only its addresses are fixed, as a seed would be; the JIT's code cache keeps its own
-randomization, and c-upcall-builtin-function still varies with the compiler thread's timing (0.118 or
-0.130 s). The two rows' history on CodSpeed steps to the slower level once. Every side runs the benchmark files from its own copy
+builds of the same source (15 default builds, 4 with their code at other offsets), and
+c-upcall-builtin-function never 0.098 s; their usual level is unchanged, only the fast draws are gone. No
+other of about 30 rows measured moved by more than 2 % (c-call-method-fastcall keeps its own per-process
+levels). The program is the same, only its addresses are fixed, as a seed would be; the JIT's code cache
+keeps its own randomization, and c-upcall-builtin-function still varies with the compiler thread's timing
+(0.118 or 0.130 s). Not yet measured: builds of different source (a change could move such a row to another
+level in a fixed layout and be confirmed by both pairs), and a refit of `codspeed-noise.txt` with it. Every side runs the benchmark files from its own copy
 (`mxbuild/codspeed-sides/<n>`, the head at 0 also in a push): the C API benchmarks compile their
 extension into a cache next to the files, keyed by the C source only, and the interpreter writes the
 files' bytecode next to them, keyed by GraalPy's bytecode version only; shared, one side would load
