@@ -1,0 +1,29 @@
+# Variants of the diagnosis of the suite "web" (.github/elide/web-bench --diagnose; README.md, "Web
+# applications"). One server process per variant and interpreter, in this order. Columns: name,
+# application (raw = raw_app.py, no framework), server stack (c = uvloop + httptools, py = asyncio + h11,
+# uvloop-h11, asyncio-httptools), uvicorn worker processes, interpreters, phases, GraalPy's options.
+# Phases, separated by ";": <endpoints>[@<connections>]:<seconds on GraalPy>[/<seconds on CPython>],
+# endpoints "all" or names joined by "+". {prefix}: the path prefix of the process's files in the output.
+#
+# raw-*: the server alone, and one request's hand-off to a pool thread (thread) or to a new thread
+# (newthread), with the four combinations of event loop and HTTP parser; plain@1: one connection
+# (latency without queueing), plain@32: 32 connections.
+# fastapi-long: is GraalPy still getting faster after the suite's 120 s, with its collections and
+# compilations per phase. fastapi-py: the frameworks' rows on the pure Python server stack.
+# *-sampled: GraalPy's CPU sampler (self time by package and by tier) from the start, the warm-up cut
+# into phases (Flask's and Django's memory is not taken from these); Django's only after a 60 s warm-up,
+# since it starts two threads per request and the sampler keeps a profile per thread. django-memory: Django's memory
+# growth, unsampled. fastapi-workers3: three uvicorn worker processes, 32 connections.
+#
+# name                 app      stack              workers  interpreters     phases  options
+raw-c                  raw      c                  1        graalpy,cpython  all:40/10;plain:10;thread:10;newthread:10;plain@1:10;plain@32:10  --vm.XX:+PrintGC
+raw-py                 raw      py                 1        graalpy,cpython  all:40/10;plain:10;thread:10;newthread:10;plain@1:10  --vm.XX:+PrintGC
+raw-uvloop-h11         raw      uvloop-h11         1        graalpy,cpython  plain:30/10;plain:10  --vm.XX:+PrintGC
+raw-asyncio-httptools  raw      asyncio-httptools  1        graalpy,cpython  plain:30/10;plain:10  --vm.XX:+PrintGC
+fastapi-long           fastapi  c                  1        graalpy,cpython  all:300/30;plain:10;json:10;post:10;template:10;db:10;plain@1:10;all@32:20  --vm.XX:+PrintGC --engine.TraceCompilation --log.file={prefix}-compilation.log
+fastapi-py             fastapi  py                 1        graalpy,cpython  all:90/10;plain:10;json:10;post:10;template:10;db:10  --vm.XX:+PrintGC
+fastapi-sampled        fastapi  c                  1        graalpy          all:15;all:15;all:30;all:30;all:30;plain:15;json:15;post:15;template:15;db:15  --vm.XX:+PrintGC --engine.TraceCompilation --log.file={prefix}-compilation.log --cpusampler --cpusampler.Output=json --cpusampler.GatherHitTimes --cpusampler.SummariseThreads --cpusampler.OutputFile={prefix}-samples.json
+flask-sampled          flask    c                  1        graalpy,cpython  all:15/5;all:15/5;all:30/5;all:30/5;all:30/10;plain:15/10;json:15/10;post:15/10;template:15/10;db:15/10  --vm.XX:+PrintGC --engine.TraceCompilation --log.file={prefix}-compilation.log --cpusampler --cpusampler.Output=json --cpusampler.GatherHitTimes --cpusampler.SummariseThreads --cpusampler.OutputFile={prefix}-samples.json
+django-sampled         django   c                  1        graalpy,cpython  all:60/10;all:20/10  --vm.XX:+PrintGC --engine.TraceCompilation --log.file={prefix}-compilation.log --cpusampler --cpusampler.Output=json --cpusampler.GatherHitTimes --cpusampler.SummariseThreads --cpusampler.Delay={warm_ms} --cpusampler.OutputFile={prefix}-samples.json
+django-memory          django   c                  1        graalpy,cpython  all:20/10;all:20/10;all:20/10;all:20/10;plain:10  --vm.XX:+PrintGC
+fastapi-workers3       fastapi  c                  3        graalpy,cpython  all@32:90/10;plain@32:10;all@32:20

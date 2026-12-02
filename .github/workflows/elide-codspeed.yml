@@ -770,17 +770,21 @@ jobs:
           EOF
 
       # A few seconds per phase: every endpoint's content, the load generator's self-test, the
-      # fallbacks and the summary, on both interpreters. No timing is taken from this job.
+      # fallbacks and the summary, on both interpreters, with the arguments of web-args (a diagnosis
+      # at 3 % of its phases' length). No timing is taken from this job.
       - name: Run the suite briefly
+        env:
+          WEB_ARGS: ${{ inputs.web-args }}
         run: |
           W="$RUNNER_TEMP/web"
           cp "$W/package-status.txt" "$W/check-status.txt"
           .github/elide/web-venv graalpy "$W/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$W/check-graalpy" "$W/wheels-graalpy" "$W/check-status.txt"
           .github/elide/web-venv cpython "$W/CPYTHON/bin/python3" "$W/check-cpython" "$W/wheels-cpython" "$W/check-status.txt"
+          read -ra extra <<< "$WEB_ARGS"
           python3 .github/elide/web-bench --python graalpy="$W/check-graalpy/bin/python" \
             --python cpython="$W/check-cpython/bin/python" --loadgen "$W/web-loadgen-bin" \
-            --package-status "$W/check-status.txt" --output "$W/check" \
-            --processes 1 --mixed-seconds 4 --endpoint-seconds 2 --calibration-seconds 1
+            --package-status "$W/check-status.txt" --output "$W/check" "${extra[@]}" \
+            --processes 1 --mixed-seconds 4 --endpoint-seconds 2 --calibration-seconds 1 --time-scale 0.03
 
       - name: Pack the inputs of the benchmark host
         run: |
