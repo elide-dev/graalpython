@@ -1,4 +1,7 @@
 # Diagnose plan: name, rounds, iterations, benchmarks (regular expression), BUILD/set list (sets of
 # codspeed-diagnose.txt, builds of codspeed-diagnose-builds.txt). Each line is one call of codspeed-diagnose.
-levels 16 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
-wide 5 10 ^(micro-native/(c-call-method|c-call-method-fastcall|c-call-method-int-float|c-dict-iterating|c-upcall)|interp/(fannkuchredux3|nbody3|richards3)|meso/(backprop_rodinia-sized2|bm-float|richards3|knucleotide|sieve-sized)|startup/pass|memory/idle|packages/(orjson-dumps|pydantic-models))$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
+# Rows that follow the build, and a few of every suite: one process per build and set, interleaved.
+builds 1 10 ^(micro-native/(c-arith-binop2|c-call-method-fastcall|c-call-method-o|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|meso/(parrot-b2|backprop_rodinia-sized2|threadring|particlefilter_rodinia|euler11|chaos-sized2|pads-lyndon|knucleotide|richards3)|packages/(pydantic-json|numpy-small-ops|lxml-xpath|orjson-loads|pandas-str)|interp/.*|memory/.*|startup/.*)$ head/plain,d2/plain,d3/plain,d4/plain,a1/plain,a2/plain,a3/plain,a4/plain,head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off
+pidigits 1 6 ^meso/pidigits$ head/plain,d2/plain,d3/plain,d4/plain,a1/plain,a2/plain,a3/plain,a4/plain,head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off
+# What is left of the per-process levels with a fixed layout, without background compilation.
+levels 12 10 ^micro-native/(c-upcall-builtin-function|c-instantiate-large)$ head/sync,head/aslr-off-sync,norand/aslr-off-sync,norand/aslr-off
