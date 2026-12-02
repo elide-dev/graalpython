@@ -5,11 +5,12 @@
 # Every --group is the walltime-summary.json files of builds of one source (one commit, or commits
 # that differ only in what no benchmark runs), at least two, each its own build measured in its own
 # process. A file with "sides" (a comparison run, see codspeed-bench --side) counts once per side,
-# since every side is its own build. For example, three comparison runs of a commit against itself
-# and two pushes of another:
+# since every side is its own build. A comparison run is a group of its own: its sides share one job,
+# as a pull request's head and base do. For example, two comparison runs of a commit against itself and
+# two pushes of another:
 #
-#   python3 .github/elide/codspeed-noise --group a/walltime-summary.json b/walltime-summary.json \
-#       c/walltime-summary.json --group d/walltime-summary.json e/walltime-summary.json > codspeed-noise.txt
+#   python3 .github/elide/codspeed-noise --group a/walltime-summary.json --group b/walltime-summary.json \
+#       --group c/walltime-summary.json d/walltime-summary.json > codspeed-noise.txt
 #
 # A row's value in a build is the median of its samples (the second half of its iterations), as
 # CodSpeed gets it. For each row: sigma, the pooled standard deviation of the natural logarithm of

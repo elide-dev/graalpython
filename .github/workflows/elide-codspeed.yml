@@ -544,6 +544,8 @@ jobs:
     outputs:
       # regular expression of the rows confirm measures again; empty for none
       candidates: ${{ steps.compare.outputs.candidates }}
+      # true once the first pair is compared, also when a benchmark failed afterwards
+      compared: ${{ steps.compare.outputs.compared }}
     env:
       BENCH_OUTPUT: ${{ github.workspace }}/codspeed-results
       INTERPRETER: ${{ needs.config.outputs.interpreter }}
@@ -692,6 +694,7 @@ jobs:
             --stage1 "$BENCH_OUTPUT/walltime-summary.json" --output "$BENCH_OUTPUT/compare"
           cat "$BENCH_OUTPUT/compare/verdict.md" >> "$GITHUB_STEP_SUMMARY"
           echo "candidates=$(cat "$BENCH_OUTPUT/compare/candidates.txt")" >> "$GITHUB_OUTPUT"
+          echo "compared=true" >> "$GITHUB_OUTPUT"
 
       # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page, with
       # the informational rows that are not reported to CodSpeed.
@@ -726,13 +729,14 @@ jobs:
           if-no-files-found: warn
 
   # With compare: the candidates of walltime once more, on the second builds of the head and the base,
-  # and the verdict. A pull request then reports to CodSpeed: the rows of report-rows.txt, from the
+  # and the verdict, also when walltime failed on a failed benchmark after comparing (as before, the
+  # other rows are still reported). A pull request then reports to CodSpeed: the rows of report-rows.txt, from the
   # measurement of walltime.
   confirm:
     name: confirm
     needs: [config, build, wheels, walltime]
     if: >-
-      !cancelled() && needs.config.outputs.compare == 'true' && needs.walltime.result == 'success' &&
+      !cancelled() && needs.config.outputs.compare == 'true' && needs.walltime.outputs.compared == 'true' &&
       (needs.walltime.outputs.candidates != '' || github.event_name == 'pull_request')
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
     timeout-minutes: 240

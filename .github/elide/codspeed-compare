@@ -185,7 +185,7 @@ def main():
     lines.append("Rows: " + ", ".join("%d %s" % (n, s) for s, n in sorted(states.items())) + ".")
     lines.append("")
     if flagged:
-        lines += ["| row | state | 1st pair | 2nd pair | change | threshold T | sigma | range seen | T in sigmas |",
+        lines += ["| row | state | 1st pair | 2nd pair | change | threshold T | sigma | range seen | 1st pair in sigmas |",
                   "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
         for r in flagged:
             e = verdict["rows"][r]

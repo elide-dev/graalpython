@@ -98,8 +98,8 @@ details from build to build (two builds of one commit had 172,408 and 172,409 re
 one method compiled to a different size), so the methods after that point sit at other addresses:
 about three quarters of the compiled code moved, relative to cache lines too. Every pull request
 moves the code in the same way. Two processes of the same binary differ as well: some rows land on one
-of a few levels per process (c-upcall-builtin-function 0.098 or 0.118 s, c-instantiate-large 1.05 or
-1.19 s in two processes of one build), decided by the timing of the compiler thread. Measured in one
+of a few levels per process (c-upcall-builtin-function 0.118 or 0.130 s in processes of one build,
+also with synchronous compilation; euler31 by the timing of the compiler thread). Measured in one
 job, two processes of one binary differed by as much as two builds (90th percentile over the 82 rows
 5.1 % and 8.5 %, largest 19 % in both). A row measured once on a pull request and once on its base
 therefore differs by chance by up to its spread between builds of identical source, which for half of
@@ -144,8 +144,10 @@ gh workflow run elide-codspeed.yml --ref <branch> -f base=develop -f same-binary
 ```
 
 `codspeed-noise.txt` is written by `codspeed-noise` from `walltime-summary.json` files of builds of
-identical source, grouped by source; a comparison run of a commit against itself gives two or three
-builds in one file. Refit it when the spread changes (for example after a change of GraalVM), with
+identical source, grouped by source. Give each comparison run of a commit against itself a `--group`
+of its own: its sides were measured in one job, as a pull request's are, so the state of the host
+during that job cancels, as it does in a pull request's comparison (the start-up rows once ran 6 %
+slower for the length of one job). The start-up rows rest on four such runs so far. Refit it when the spread changes (for example after a change of GraalVM), with
 the summaries of such runs. The job `config` fails when it names a row that is no benchmark; a new
 benchmark without a line gets T = 15 % until it has one. `host-state` prints the processor, its
 frequency policy, transparent huge pages, address space randomization, other load and the time the
