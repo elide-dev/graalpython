@@ -74,15 +74,27 @@ def run(cmd):
     """Runs cmd and waits for its exit. Not subprocess.run: GraalPy's waitpid polls every 20 ms, which
     rounds every process up to the next 20 ms and makes the row jump by 20 ms per process when a change
     of a millisecond crosses a step. The process holds the write end of a pipe until it exits, so a
-    blocking read returns at its exit; waitpid with WNOHANG then reaps it without sleeping."""
+    blocking read returns at its exit; waitpid with WNOHANG then reaps it without sleeping. Other
+    interpreters wait with subprocess.run, as before."""
+    if sys.implementation.name != "graalpy":
+        subprocess.run(cmd, stdin=subprocess.DEVNULL, check=True)
+        return
     r, w = os.pipe()
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, pass_fds=(w,))
+    except BaseException:
+        os.close(r)
+        raise
     finally:
         os.close(w)
     try:
         while os.read(r, 4096):
             pass
+    except BaseException:
+        # Interrupted: the process must not outlive the benchmark.
+        proc.kill()
+        proc.wait()
+        raise
     finally:
         os.close(r)
     pid = 0

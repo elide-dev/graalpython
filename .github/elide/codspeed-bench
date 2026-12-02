@@ -14,16 +14,28 @@
 # iteration's duration and the statistics of the samples.
 #
 # The rows of INFORMATIONAL are measured and kept in walltime-summary.json and on the summary page,
-# but not reported to CodSpeed: their speed differs between builds or processes of the same source,
-# so they cannot tell a regression from chance.
+# but not reported to CodSpeed by a push: their speed differs between builds or processes of the same
+# source, so they cannot tell a regression from chance. A pull request reports one when its comparison
+# with the base confirmed a change of it (--report-rows).
 #
 # --python-arg passes options to the interpreter, for diagnostic runs (codspeed-diagnose); such runs
 # are never reported to CodSpeed.
 #
 # --side LABEL=PATH measures another build of the interpreter in the same run, interleaved with
 # --python: for every row each build runs one process, in an order that alternates from row to row,
-# so that both see the same state of the machine. Only --python (the side "head") is reported to
-# CodSpeed; the other sides are kept in walltime-summary.json under "sides", for codspeed-compare.
+# so that both see the same state of the machine. Nothing is reported to CodSpeed from such a run (it
+# reports later with --report-from); the other sides are kept in walltime-summary.json under "sides",
+# for codspeed-compare.
+#
+# Every side runs the benchmarks from its own copy of the benchmark files (SIDES_DIR/<n>, n = 0 for
+# the head, also without --side, so that the head's paths are the same in every run): the C API
+# benchmarks compile their extension into a cache next to the files (mxbuild/cpyexts, keyed by the C
+# source only), and the interpreter writes the bytecode of the files next to them (__pycache__, keyed
+# by GraalPy's bytecode version only). Shared, a side would load the extension compiled against the
+# other side's C headers, or the bytecode the other side's compiler wrote. The summary records the
+# hash of every extension a side compiled, and the environment the benchmarks ran in (CPU affinity,
+# control group, PYTHONHASHSEED), so that runs measured in and outside the CodSpeed runner can be told
+# apart.
 # Every process also records the CPU time the hypervisor took from the machine while it ran (steal,
 # from /proc/stat) and the load average when it started.
 #
@@ -45,6 +57,8 @@ import json
 import math
 import os
 import re
+import hashlib
+import shutil
 import signal
 import statistics
 import subprocess
@@ -55,7 +69,11 @@ import types
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BENCH_REL = "graalpython/com.oracle.graal.python.benchmarks/python"
-HARNESS = os.path.join(REPO, BENCH_REL, "harness.py")
+# The C extension helper of the C API benchmarks (harness.ccompile imports it).
+TESTS_REL = "graalpython/com.oracle.graal.python.test/src/tests"
+# Where every side gets its copy of BENCH_REL and of the helper; their compiled extensions go to
+# SIDES_DIR/<n>/mxbuild/cpyexts.
+SIDES_DIR = os.path.join(REPO, "mxbuild", "codspeed-sides")
 PARAMS = os.path.join(REPO, "mx.graalpython", "mx_graalpython_bench_param.py")
 
 # suite name -> (table in mx_graalpython_bench_param.py, directory under BENCH_REL)
@@ -84,6 +102,8 @@ DEFAULT_SUITES = ["micro-native", "meso"]
 # Appended to the name of the second result of a benchmark of the suite "memory", which carries the
 # peak RSS of its processes as a time.
 MEMORY_SUFFIX = "[peak-rss: 1 ms = 1 MiB]"
+# The name of that peak RSS as a row of its own, for codspeed-compare and --report-rows.
+RSS_ROW = "[peak-rss]"
 
 # The second half of the iterations are the samples, so this gives at least four.
 MIN_ITERATIONS = 8
@@ -190,7 +210,7 @@ def benchmarks(suites, pattern, suite_options=True):
             # The identity CodSpeed keeps the history under. The workload size is part of it, the
             # iteration count is not.
             uri = "%s::%s%s" % (rel, ident, "[%s]" % ",".join(workload) if workload else "")
-            yield {"id": ident, "suite": suite, "uri": uri, "file": os.path.join(REPO, rel),
+            yield {"id": ident, "suite": suite, "uri": uri, "rel": rel, "file": os.path.join(REPO, rel),
                    "iterations": iterations, "options": options, "workload": workload,
                    "python_args": config.get("python_args", []) if suite_options else [],
                    "process": config.get("process", False)}
@@ -266,8 +286,10 @@ def spawn(cmd, cwd, env, timeout):
 
     On Linux the peak RSS is the maximum of the process and of the children it waited for."""
     started = time.monotonic()
+    # Its own process group, so that a timeout also ends the processes it started, which could hold
+    # its output pipe open.
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace")
+                            errors="replace", start_new_session=True)
     # The process is reaped with wait4 for its resource usage: getrusage(RUSAGE_CHILDREN) would give
     # the maximum over all benchmarks run so far.
     timed_out = threading.Event()
@@ -276,8 +298,8 @@ def spawn(cmd, cwd, env, timeout):
         # Not proc.kill(): that may reap the process before wait4 does.
         timed_out.set()
         try:
-            os.kill(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
             pass
 
     timer = threading.Timer(timeout, kill)
@@ -299,10 +321,11 @@ def spawn(cmd, cwd, env, timeout):
     return None, out, proc.pid, rss_kb, elapsed
 
 
-def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None):
+def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None, root=REPO):
     """-> (status, durations in seconds, pid, output tail, peak RSS in KiB of each process, host probe)
 
-    A benchmark of the harness is one process; one of the suite "memory" is one process per iteration."""
+    A benchmark of the harness is one process; one of the suite "memory" is one process per iteration.
+    root: the copy of the benchmark files to run (side_trees)."""
     iterations = max(bench["iterations"], min_iterations)
     if max_iterations:
         iterations = min(iterations, max_iterations)
@@ -312,11 +335,12 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
     # Some C API benchmarks call functions that the public headers do not declare. GCC 14 and
     # clang 16 made that an error; it was a warning when the benchmarks were written.
     env["CFLAGS"] = (env.get("CFLAGS", "") + " -Wno-error=implicit-function-declaration").strip()
-    cwd = os.path.dirname(bench["file"])
+    file = os.path.join(root, bench["rel"])
+    cwd = os.path.dirname(file)
     probe = host_probe()
     if bench["process"]:
         # The duration is the whole life of the process, from the start of the interpreter to its exit.
-        cmd = interpreter + [bench["file"]] + bench["workload"]
+        cmd = interpreter + [file] + bench["workload"]
         durations, rss, outputs, pid = [], [], [], None
         for _ in range(iterations):
             status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
@@ -327,7 +351,8 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
             durations.append(elapsed)
         out = "".join(outputs)
     else:
-        cmd = interpreter + [HARNESS, bench["file"], "-i", str(iterations)] + bench["options"] + bench["workload"]
+        cmd = interpreter + [os.path.join(root, BENCH_REL, "harness.py"), file, "-i", str(iterations)] + \
+            bench["options"] + bench["workload"]
         status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
         rss = [rss_kb]
     host = host_probe(probe)
@@ -354,11 +379,11 @@ def memory_result(bench, rss):
 
 
 def write_result(folder, bench, stats, pid, memory=None):
-    """memory: (uri, statistics) of a second result in the same file."""
+    """memory: (uri, statistics) of a second result in the same file; stats None: only that one."""
     results = os.path.join(folder, "results")
     os.makedirs(results, exist_ok=True)
     config = {"warmup_time_ns": None, "min_round_time_ns": None, "max_time_ns": None, "max_rounds": None}
-    entries = [(bench["uri"], stats)] + ([memory] if memory else [])
+    entries = ([(bench["uri"], stats)] if stats is not None else []) + ([memory] if memory else [])
     report = {
         "creator": dict(CREATOR, pid=pid),
         "instrument": {"type": "walltime"},
@@ -404,6 +429,48 @@ def ident_of(uri):
     return uri.split("::", 1)[1].split("[", 1)[0]
 
 
+def side_trees(labels):
+    """-> {side label: root of that side's copy of the benchmark files}, see the top of the file."""
+    shutil.rmtree(SIDES_DIR, ignore_errors=True)
+    trees = {}
+    for index, label in enumerate(labels):
+        root = os.path.join(SIDES_DIR, str(index))
+        shutil.copytree(os.path.join(REPO, BENCH_REL), os.path.join(root, BENCH_REL),
+                        ignore=shutil.ignore_patterns("__pycache__"), symlinks=True)
+        os.makedirs(os.path.join(root, TESTS_REL))
+        shutil.copy2(os.path.join(REPO, TESTS_REL, "__init__.py"), os.path.join(root, TESTS_REL))
+        trees[label] = root
+    return trees
+
+
+def extension_hashes(root):
+    """-> {extension file: sha256} of the C extensions the benchmarks compiled in a side's copy"""
+    out = {}
+    build = os.path.join(root, "mxbuild", "cpyexts", "build")
+    for directory, _, files in os.walk(build):
+        for name in files:
+            if name.endswith(".so") and os.path.dirname(os.path.relpath(os.path.join(directory, name), build)) == \
+                    name.split(".", 1)[0]:
+                with open(os.path.join(directory, name), "rb") as f:
+                    out[name] = hashlib.sha256(f.read()).hexdigest()[:16]
+    return dict(sorted(out.items()))
+
+
+def environment():
+    """What the benchmark processes inherit that can change their speed, for the summary."""
+    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"), "CODSPEED_ENV": os.environ.get("CODSPEED_ENV"),
+           "JAVA_TOOL_OPTIONS": os.environ.get("JAVA_TOOL_OPTIONS"),
+           "PYTHON_PERF_JIT_SUPPORT": os.environ.get("PYTHON_PERF_JIT_SUPPORT")}
+    if hasattr(os, "sched_getaffinity"):
+        env["cpus"] = sorted(os.sched_getaffinity(0))
+    try:
+        with open("/proc/self/cgroup") as f:
+            env["cgroup"] = f.read().strip()
+    except OSError:
+        pass
+    return env
+
+
 def implementation(python):
     """-> sys.implementation.name of an interpreter"""
     try:
@@ -416,7 +483,9 @@ def implementation(python):
 
 def report_from(summary_path, rows_path, folder):
     """Writes the CodSpeed result files of an earlier run's walltime-summary.json: the rows it measured and
-    reported (not informational), or, with rows_path, only the rows (suite/name) listed there."""
+    reported (not informational), or, with rows_path, exactly the rows listed there, informational or
+    not: suite/name for the time of a row, suite/name[peak-rss] (RSS_ROW) for the peak RSS of a row of
+    the suite memory (codspeed-compare decides on both separately)."""
     with open(summary_path) as f:
         summary = json.load(f)
     wanted = None
@@ -427,14 +496,17 @@ def report_from(summary_path, rows_path, folder):
     written = 0
     for number, (uri, data) in enumerate(summary["measured"].items()):
         ident = ident_of(uri)
-        if ident in summary.get("informational", {}) or wanted is not None and ident not in wanted:
-            continue
-        bench = {"uri": uri}
+        if wanted is None:
+            timed = rss = ident not in summary.get("informational", {})
+        else:
+            timed, rss = ident in wanted, ident + RSS_ROW in wanted
         second = None
-        if uri in memory:
+        if uri in memory and rss:
             memory_uri, mem = memory[uri]
             second = (memory_uri, memory_stats(mem["peak_rss_kb"], data["rounds"]))
-        write_result(folder, bench, reported_stats(data), data.get("pid", number + 1), second)
+        if not timed and not second:
+            continue
+        write_result(folder, {"uri": uri}, reported_stats(data) if timed else None, data.get("pid", number + 1), second)
         written += 1
     print("%d rows of %s written for CodSpeed" % (written, summary_path), flush=True)
     return 0 if written else 1
@@ -558,6 +630,11 @@ def main():
               flush=True)
     if not folder:
         print("CODSPEED_PROFILE_FOLDER is not set: nothing is reported to CodSpeed", flush=True)
+    elif len(sides) > 1:
+        print("comparison run: nothing is reported to CodSpeed here (see --report-from)", flush=True)
+    trees = side_trees(list(sides))
+    env = environment()
+    print("environment: %s" % json.dumps(env), flush=True)
     if len(sides) > 1:
         for label, (python, pythons) in sides.items():
             print("side %s: %s%s" % (label, python, "".join(" %s=%s" % item for item in sorted(pythons.items()))),
@@ -584,7 +661,8 @@ def main():
                 log = os.path.join(args.log_dir, bench["id"].replace("/", "__") +
                                    ("" if label == "head" else "." + label) + ".log")
             status, durations, pid, tail, rss, host = run_one(python_of(label, bench), bench, args.min_iterations,
-                                                              args.max_iterations, args.timeout, args.python_arg, log)
+                                                              args.max_iterations, args.timeout, args.python_arg, log,
+                                                              trees[label])
             if status != "ok":
                 (failed if label == "head" else other[label]["failed"]).append(bench["id"])
                 print("%-48s %-6s %10s %10s %7s  FAILED: %s" % (bench["id"], label, "-", "-", "-", status), flush=True)
@@ -613,17 +691,27 @@ def main():
                                       "rss_kb_per_process": rss}
             if bench["id"] in INFORMATIONAL:
                 informational[bench["id"]] = INFORMATIONAL[bench["id"]]
-            elif folder:
+            elif folder and len(sides) == 1:
                 write_result(folder, bench, reported_stats(stats), pid,
                              (memory_uri, memory_stats(rss_kb, stats["rounds"])) if bench["process"] else None)
             measured += 1
+    extensions = {label: extension_hashes(trees[label]) for label in sides}
+    for label, hashes in extensions.items():
+        print("side %s compiled %d C extensions: %s" % (label, len(hashes), " ".join(
+            "%s=%s" % (name.split(".", 1)[0], digest) for name, digest in hashes.items())), flush=True)
+    for label in other:
+        other[label]["extensions"] = extensions[label]
     if args.output:
         os.makedirs(args.output, exist_ok=True)
         # Checked above when reporting; a local run records what its rows ran on.
         interpreter = args.interpreter if folder else "+".join(sorted({implementation(p) for p in used}))
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
             result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": interpreter,
-                      "skipped": skipped, "informational": informational}
+                      "skipped": skipped, "informational": informational,
+                      # every row this run was to measure, for codspeed-compare: a failed row is not left out
+                      "selected": [b["id"] for b in selected if b["id"] not in skip],
+                      "workloads": {b["id"]: b["uri"].split("::", 1)[1][len(b["id"]):] for b in selected},
+                      "environment": env, "extensions": extensions["head"]}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
             suite_options = {b["suite"]: b["python_args"] for b in selected if b["python_args"]}
