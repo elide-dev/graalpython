@@ -328,7 +328,7 @@ the CPython of "CPython baseline". The job also compiles the load generator and 
 for a few seconds per phase on both interpreters. The job `web` then measures both interpreters on the
 benchmark host, in one job. The comparison goes to the run's summary page (`web-summary.md`); the
 artifact `codspeed-web-<attempt>` has `web-summary.json` with every process, every second of every
-phase, and the servers' logs. `web` takes about 40 minutes of the host, more than the walltime job, so
+phase, and the servers' logs. `web` takes about 38 minutes of the host, more than the walltime job, so
 it is not part of the measurement of pull requests. The input `web-args` passes more arguments to
 `web-bench` on the host, for diagnosis (for example `--framework flask --processes 1`).
 
@@ -347,7 +347,7 @@ with the same endpoints and responses (`webdata.py` has the data):
 |---|---|---|---|---|
 | FastAPI | `fastapi_app:app` | pydantic models | Jinja2 | SQLAlchemy ORM in a sync endpoint (FastAPI's thread pool) |
 | Flask | `flask_app:asgi_app`: the WSGI app through a2wsgi's adapter, one worker thread | marshmallow | Jinja2 | SQLAlchemy ORM |
-| Django 5.2 LTS | `djangoapp.asgi:application`: Django's ASGI handler, sync views in asgiref's one thread | Django forms | Django templates | Django ORM |
+| Django 5.2 LTS | `djangoapp.asgi:application`: Django's ASGI handler; sync middleware and views in threads asgiref starts per request (two per request) | Django forms | Django templates | Django ORM |
 
 All three run on uvicorn, one process: uvloop and httptools when they import, else asyncio and h11.
 No WSGI server works on both interpreters on the benchmark host:
@@ -356,15 +356,18 @@ No WSGI server works on both interpreters on the benchmark host:
 - **cheroot** (CherryPy's server) calls `fcntl.fcntl`, which GraalPy's `fcntl` module lacks
   (`web-bench` probes it).
 - **waitress** runs on both. On the benchmark host and on the pool, though, CPython served Flask and
-  Django at 50 to 300 requests per second with a p99 of 150 to 900 ms: about 50 times slower than
-  in Linux containers on another machine. With one worker thread, waitress's I/O thread used a full
-  core and the worker about 0.3 of one; `--asyncore-use-poll` changed nothing, and four worker threads
-  reached 300 to 1000 requests per second. GraalPy's waitress servers were not affected. The cause
-  is not established.
+  Django at 50 to 300 requests per second with a p99 of 150 to 900 ms. On the same host, CPython
+  serves Flask at about 3,650 per second through uvicorn, and Flask's db endpoint ran at 3,347 per
+  second on waitress itself. With one worker thread, waitress's I/O thread used a full core and the
+  worker about 0.3 of one; `--asyncore-use-poll` changed nothing, and four worker threads reached 300
+  to 1,000 requests per second. GraalPy's waitress servers were not affected. The cause is not
+  established.
 
 So Flask and Django use the ASGI paths their documentation describes for uvicorn. Every request of
 Flask and Django, and FastAPI's db endpoint, is handed from the event loop to a thread and back; the
-other FastAPI endpoints run on the loop. asgiref's WSGI adapter, which Flask's documentation names,
+other FastAPI endpoints run on the loop. Flask's thread is a2wsgi's single worker. Django starts two
+threads per request, so its rows include starting and ending threads; the per-thread CPU table cannot
+show those threads, which end within a phase. asgiref's WSGI adapter, which Flask's documentation names,
 answers concurrent requests with "CurrentThreadExecutor already quit or is broken" (asgiref 3.13.0)
 on both interpreters, so Flask uses a2wsgi. `web-bench --wsgi-server waitress` runs Flask and Django
 on waitress (one worker thread) instead, for diagnosis.
@@ -408,7 +411,9 @@ How the rows are computed:
 - Time to steady state is the first second whose throughput reaches 90% of the steady median second.
   Only the mixed rows start in a fresh process; the endpoint rows follow it and are marked "warm".
 - A phase is "not steady" when the two halves of its steady window differ by more than 5%, or when it
-  reaches the steady level only in its second half. The summary says in how many processes.
+  reaches the steady level only in its second half. The summary says in how many processes. On the
+  10 s endpoint phases the two halves are 2.5 s each, so the flag is sensitive there: in the first
+  runs it marked about half of the rows, CPython's included.
 - The warm-up table gives the throughput of the first 5 and 10 s and the curve of a fresh process in
   5-second steps, so that warm-up is reported rather than discarded.
 
