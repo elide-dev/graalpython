@@ -40,8 +40,9 @@
 # request reports to CodSpeed. CodSpeed flags a row whose speed moved by more than its regression
 # threshold (relative speed, CODSPEED_THRESHOLD of the project's settings; a time ratio beyond
 # 1 / (1 - threshold) or below 1 / (1 + threshold)) against its own baseline, the base branch's
-# stored measurement, whatever the row's spread. So only rows whose T is below the tighter of the two
-# bounds are reported unconditionally; the others only when they are changed here, and otherwise
+# stored measurement, whatever the row's spread. That baseline is another build, within about T of this
+# run's base, so a row is reported unconditionally only when it is within its spread and |d1| + T is
+# below the tighter of the two bounds; the others only when they are changed here, and otherwise
 # CodSpeed keeps the base branch's value for them. CodSpeed's comparison is a second one, against
 # another build and possibly another commit: it can flag a row this comparison did not confirm. The
 # verdict of this comparison is the authoritative one.
@@ -289,7 +290,11 @@ def main():
             return False
         if row in changed:
             return True
-        return e["calibration"] == "calibrated" and e["threshold"] < codspeed_bound and timed not in informational
+        # CodSpeed compares the head with its stored baseline, another build: that one is within about T of
+        # this run's base, so the head is within |d1| + T of it. A candidate that was not confirmed is not
+        # reported: its head value is the outlier.
+        return (e["calibration"] == "calibrated" and e["state"] == "within spread" and
+                abs(e["d1"]) + e["threshold"] < codspeed_bound and timed not in informational)
 
     report = [row for row in rows if reported(row)]
     with open(os.path.join(args.output, "report-rows.txt"), "w") as f:
@@ -368,8 +373,8 @@ def main():
             ", ".join("`%s`" % r for r in again) if again else "nothing"))
         lines.append("")
     if final:
-        lines.append("Reported to CodSpeed: %d rows (those whose T is below CodSpeed's regression threshold of %g %% in "
-                     "both directions, and the changed ones). CodSpeed compares them with its own baseline, the base "
+        lines.append("Reported to CodSpeed: %d rows (those within their spread whose first-pair change plus T stays "
+                     "below CodSpeed's regression threshold of %g %% in both directions, and the changed ones). CodSpeed compares them with its own baseline, the base "
                      "branch's stored measurement of other builds: its check can flag a row that this comparison did "
                      "not confirm, and this comparison decides." % (len(report), 100 * args.codspeed_threshold))
         lines.append("")

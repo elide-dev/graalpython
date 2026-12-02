@@ -132,10 +132,13 @@ So a pull request is compared in its own run, with the spread taken into account
    `codspeed-noise.txt`. A change smaller than the MDE can be there unreported: "within spread" is not
    "unchanged". A row that failed on either side is shown as failed, and a suite that misses one of its
    rows as incomplete; a failure fails the run after the other rows were reported.
-4. CodSpeed then gets, from the measurement of `walltime`, the head's rows whose T is below CodSpeed's
-   regression threshold in both directions (`report-rows.txt`; with the project's 10 %: a time ratio
-   below 1 / 1.1 or above 1 / 0.9, so T < ln 1.1), so that CodSpeed's comparison of them can only
-   flag a change beyond their spread, and the rows `confirm` found changed, also rows that are
+4. CodSpeed then gets, from the measurement of `walltime`, the head's rows that stayed within their
+   spread and whose first-pair change d1 plus T is below CodSpeed's regression threshold in both
+   directions (`report-rows.txt`; with the project's 10 %: a time ratio below 1 / 1.1 or above
+   1 / 0.9, so |d1| + T < ln 1.1; CodSpeed's baseline is another build, within about T of this run's
+   base), so that CodSpeed's comparison of them should not flag a change within their spread (an
+   unconfirmed candidate with T 7.8 % and d1 +9.6 % did, before this rule), and the rows `confirm`
+   found changed, also rows that are
    `INFORMATIONAL` in `codspeed-bench` (those have no history on CodSpeed: they appear as new). For
    the other rows CodSpeed keeps the base branch's value. CodSpeed compares with its own baseline, the
    base branch's stored measurement of other builds, possibly of another commit, so its check can flag
