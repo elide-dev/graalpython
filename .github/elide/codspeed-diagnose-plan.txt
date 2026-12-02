@@ -1,4 +1,9 @@
 # Diagnose plan: name, rounds, iterations, benchmarks (regular expression), BUILD/set list (sets of
 # codspeed-diagnose.txt, builds of codspeed-diagnose-builds.txt). Each line is one call of codspeed-diagnose.
-levels 16 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
-wide 5 10 ^(micro-native/(c-call-method|c-call-method-fastcall|c-call-method-int-float|c-dict-iterating|c-upcall)|interp/(fannkuchredux3|nbody3|richards3)|meso/(backprop_rodinia-sized2|bm-float|richards3|knucleotide|sieve-sized)|startup/pass|memory/idle|packages/(orjson-dumps|pydantic-models))$ head/plain,head/aslr-off,norand/plain,norand/aslr-off
+# Where JIT code lands with and without the code cache randomization (Addr in the compilation trace).
+addr 1 3 ^meso/euler31$ head/trace,norand/trace
+# Per-process levels with the JIT code cache at kernel-chosen addresses, with and without kernel ASLR.
+levels 12 10 ^micro-native/(c-upcall-builtin-function|c-upcall-slot|c-call-method-fastcall)$ head/plain,norand/plain,norand/aslr-off
+# Default vs 64-byte code alignment, four builds each, layout fixed per process (setarch -R).
+builds 1 10 ^(micro-native/(c-arith-binop2|c-call-method-fastcall|c-call-method-o|c-upcall-builtin-function|c-upcall-slot|c-instantiate-large)|meso/(parrot-b2|backprop_rodinia-sized2|threadring|particlefilter_rodinia|euler11|chaos-sized2|pads-lyndon|knucleotide|richards3)|packages/(pydantic-json|numpy-small-ops|lxml-xpath|orjson-loads|pandas-str)|interp/.*|memory/.*|startup/.*)$ head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off
+pidigits 1 6 ^meso/pidigits$ head/aslr-off,d2/aslr-off,d3/aslr-off,d4/aslr-off,a1/aslr-off,a2/aslr-off,a3/aslr-off,a4/aslr-off

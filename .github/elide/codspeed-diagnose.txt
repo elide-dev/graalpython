@@ -37,3 +37,4 @@ plain
 aslr-off         setarch x86_64 -R ::
 sync             --experimental-options --engine.BackgroundCompilation=false
 aslr-off-sync    setarch x86_64 -R :: --experimental-options --engine.BackgroundCompilation=false
+trace            --experimental-options --engine.TraceCompilation
