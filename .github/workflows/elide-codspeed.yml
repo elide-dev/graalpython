@@ -965,6 +965,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.confirm.result != 'skipped' }}
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 10
+    # Nothing in this job may fail the run, also not the clean-up of the workspace or a lost runner.
+    continue-on-error: true
     permissions:
       pull-requests: write
     steps:
