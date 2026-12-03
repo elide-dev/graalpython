@@ -328,9 +328,11 @@ the CPython of "CPython baseline". The job also compiles the load generator and 
 for a few seconds per phase on both interpreters. The job `web` then measures both interpreters on the
 benchmark host, in one job. The comparison goes to the run's summary page (`web-summary.md`); the
 artifact `codspeed-web-<attempt>` has `web-summary.json` with every process, every second of every
-phase, and the servers' logs. `web` takes about 38 minutes of the host, more than the walltime job, so
+phase, and the servers' logs. `web` takes about 46 minutes of the host, more than the walltime job, so
 it is not part of the measurement of pull requests. The input `web-args` passes more arguments to
-`web-bench` on the host, for diagnosis (for example `--framework flask --processes 1`).
+`web-bench` on the host, for diagnosis (for example `--framework flask --processes 1`, or `--interpreter
+graalpy` to measure GraalPy alone, for instance to compare two builds), and the pool job runs the suite
+briefly with the same arguments first.
 
 The applications are in the fork's folder `graalpython/com.oracle.graal.python.benchmarks/python/web`,
 with the same endpoints and responses (`webdata.py` has the data):
@@ -367,7 +369,8 @@ So Flask and Django use the ASGI paths their documentation describes for uvicorn
 Flask and Django, and FastAPI's db endpoint, is handed from the event loop to a thread and back; the
 other FastAPI endpoints run on the loop. Flask's thread is a2wsgi's single worker. Django starts two
 threads per request, so its rows include starting and ending threads; the per-thread CPU table cannot
-show those threads, which end within a phase. asgiref's WSGI adapter, which Flask's documentation names,
+show those threads, which end within a phase (it shows their sum as "threads that ended", from the
+process's own counters). asgiref's WSGI adapter, which Flask's documentation names,
 answers concurrent requests with "CurrentThreadExecutor already quit or is broken" (asgiref 3.13.0)
 on both interpreters, so Flask uses a2wsgi. `web-bench --wsgi-server waitress` runs Flask and Django
 on waitress (one worker thread) instead, for diagnosis.
@@ -385,7 +388,10 @@ processes, alternating between the interpreters, and in each:
    at once.
 3. It drives the mixed workload, all endpoints in equal shares, for 120 s on GraalPy and 30 s on
    CPython, which is steady after a second: the warm-up of a fresh process.
-4. It drives each endpoint alone for 10 s, then checks the content again.
+4. It drives each endpoint alone, 20 s on GraalPy and 10 s on CPython, then checks the content again.
+   GraalPy's requests per second vary by 5 to 13 % from one second to the next (collections of up to
+   0.4 s, compilations), CPython's by about 1 %; with 10 s phases the 5 s steady window alone gave
+   GraalPy's endpoint rows a standard error of 2 to 6 %, as large as their spread between processes.
 5. It stops the server and takes its peak RSS and CPU time from `wait4`.
 
 The JSON and the summary page also give the CPU share of every server thread per phase, from
@@ -411,9 +417,13 @@ How the rows are computed:
 - Time to steady state is the first second whose throughput reaches 90% of the steady median second.
   Only the mixed rows start in a fresh process; the endpoint rows follow it and are marked "warm".
 - A phase is "not steady" when the two halves of its steady window differ by more than 5%, or when it
-  reaches the steady level only in its second half. The summary says in how many processes. On the
-  10 s endpoint phases the two halves are 2.5 s each, so the flag is sensitive there: in the first
-  runs it marked about half of the rows, CPython's included.
+  reaches the steady level only in its second half. The summary says in how many processes. On short
+  endpoint phases the halves are short, so the flag is sensitive there: with 10 s phases it marked
+  about half of the rows, CPython's included.
+- GraalPy's mixed rows measure a process still warming up, not its steady state: in a 300 s run FastAPI
+  rose from about 1,950 requests per second at 100 s to 2,400 after 255 s, while it was still compiling
+  and deoptimizing. The second half of the 120 s phase lies on that curve, so these rows move with how
+  fast a build warms up as well as with how fast it serves.
 - The warm-up table gives the throughput of the first 5 and 10 s and the curve of a fresh process in
   5-second steps, so that warm-up is reported rather than discarded.
 
@@ -438,6 +448,21 @@ python3 .github/elide/web-bench --python graalpy=<venv>/bin/python --python cpyt
 
 Each virtual environment needs the folder's `requirements.txt`. `--framework` selects frameworks.
 The applications' files carry no copyright header, like those of `packages`.
+
+#### Diagnosis
+
+`web-bench --diagnose` (for example `-f web-args="--diagnose --variants raw-c,raw-py"`) measures the
+variants of `.github/elide/web-diagnose.txt` instead of the suite, to find out where a request's time
+goes; nothing of it is a row. A variant is one server process per interpreter with its own application
+(`raw_app.py`, an ASGI application without a framework, with endpoints that answer in the event loop,
+in a pool thread, or in a new thread per request), server stack (uvloop or asyncio, httptools or h11),
+number of uvicorn workers, phases (endpoints, connections and seconds per interpreter) and GraalPy
+options. Per phase it records what a row records plus each server thread's user and system CPU and
+context switches, the CPU of threads that ended, the resident memory, and, when the options ask for
+them, GraalPy's collections (`--vm.XX:+PrintGC`), compilations (`--engine.TraceCompilation`) and CPU
+sampler output (json with hit times) attributed to the phases; at the end the resident memory by
+mapping. The file describes the variants; the summary page has the tables and the artifact
+`web-diagnose.json` and the logs.
 
 ## Graal from Elide's fork
 

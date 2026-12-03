@@ -10,7 +10,7 @@
 #   2. checks the content of every endpoint (and that an invalid POST is refused),
 #   3. drives the mixed workload (all endpoints in equal shares) for --mixed-seconds: the warm-up of a
 #      fresh process,
-#   4. drives each endpoint alone for --endpoint-seconds,
+#   4. drives each endpoint alone for --endpoint-seconds (GraalPy 20 s, CPython 10 s),
 #   5. stops the server and takes its peak RSS and CPU time from wait4.
 # The load comes from web-loadgen (C, compiled by the job) with --connections keep-alive connections,
 # one request in flight on each. On Linux the client runs on its own physical core and the server on
@@ -483,7 +483,7 @@ def run_server_process(args, framework, interpreter, python, config, layout, wor
             result["body_bytes"] = lengths
             phases = {}
             for phase, endpoints, seconds in [("mixed", ENDPOINTS, args.mixed_seconds[interpreter])] + [
-                    (e, [e], args.endpoint_seconds) for e in ENDPOINTS]:
+                    (e, [e], args.endpoint_seconds[interpreter]) for e in ENDPOINTS]:
                 before = thread_cpu(proc.pid)
                 phases[phase] = analyse(*run_loadgen(args, port, endpoints, lengths, seconds, client_cpus, workdir,
                                                      tag + "-" + phase), seconds, endpoints)
@@ -591,11 +591,11 @@ def markdown(summary):
     lines = ["## Web applications: GraalPy vs CPython", ""]
     s = summary["settings"]
     lines.append("%d server processes per framework and interpreter, alternating; %d keep-alive connections; "
-                 "mixed workload from a fresh process (%s), then each endpoint %g s. Steady state = second half of "
+                 "mixed workload from a fresh process (%s), then each endpoint (%s). Steady state = second half of "
                  "each phase; values are the median over the processes, spread = (max - min) / median of the "
                  "processes' steady requests/s (one build: process-to-process spread only)."
                  % (s["processes"], s["connections"], ", ".join("%s %g s" % kv for kv in sorted(s["mixed_seconds"].items())),
-                    s["endpoint_seconds"]))
+                    ", ".join("%s %g s" % kv for kv in sorted(s["endpoint_seconds"].items()))))
     lines.append("")
     cal = summary.get("calibration")
     if cal:
@@ -1175,7 +1175,9 @@ def main():
     ap.add_argument("--connections", type=int, default=8)
     ap.add_argument("--mixed-seconds", default="graalpy=120,cpython=30", metavar="SECONDS|INTERPRETER=SECONDS,...",
                     help="length of the mixed phase; GraalPy's JIT needs longer to reach its steady state")
-    ap.add_argument("--endpoint-seconds", type=float, default=10)
+    ap.add_argument("--endpoint-seconds", default="graalpy=20,cpython=10", metavar="SECONDS|INTERPRETER=SECONDS,...",
+                    help="length of each endpoint's phase; GraalPy's requests per second vary by 5-13 %% from second "
+                         "to second (collections, compilations), CPython's by about 1 %%")
     ap.add_argument("--calibration-seconds", type=float, default=5)
     ap.add_argument("--startup-timeout", type=float, default=180)
     ap.add_argument("--package-status", help="file of '<interpreter> <package> <status>' lines")
@@ -1209,13 +1211,16 @@ def main():
     if args.diagnose:
         diagnose(args, pythons, layout, workdir)
         return
-    mixed = {}
-    for part in args.mixed_seconds.split(","):
-        name, _, value = part.rpartition("=")
-        for interp in ([name] if name else INTERPRETERS):
-            mixed[interp] = float(value)
-    args.mixed_seconds = {i: mixed[i] for i in pythons}
-    per_process = {i: 2 + args.mixed_seconds[i] + len(ENDPOINTS) * args.endpoint_seconds for i in pythons}
+    def per_interpreter(spec):
+        values = {}
+        for part in str(spec).split(","):
+            name, _, value = part.rpartition("=")
+            for interp in ([name] if name else INTERPRETERS):
+                values[interp] = float(value)
+        return {i: values[i] for i in pythons}
+    args.mixed_seconds = per_interpreter(args.mixed_seconds)
+    args.endpoint_seconds = per_interpreter(args.endpoint_seconds)
+    per_process = {i: 2 + args.mixed_seconds[i] + len(ENDPOINTS) * args.endpoint_seconds[i] for i in pythons}
     total = sum(per_process.values()) * args.processes * len(args.framework)
     log("estimated duration: %.0f min (%s per server process)" % (
         total / 60, ", ".join("%s %.0f s" % kv for kv in per_process.items())))
