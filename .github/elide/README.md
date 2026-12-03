@@ -91,6 +91,174 @@ The standalone and the packages' wheels are built on the pool. The measurement r
 benchmark runner with the label `linux-amd64-bench`, which is shared between repositories, so only
 the measurement runs there.
 
+### Comparing with the base
+
+Two builds of the same commit are not the same program. The image builder's results differ in
+details from build to build (two builds of one commit had 172,408 and 172,409 reachable methods, and
+one method compiled to a different size), so the methods after that point sit at other addresses:
+about three quarters of the compiled code moved, relative to cache lines too. Every pull request
+moves the code in the same way. Two processes of the same binary differ as well: some rows land on one
+of a few levels per process (c-upcall-builtin-function 0.118 or 0.130 s in processes of one build,
+also with synchronous compilation; euler31 by the timing of the compiler thread). Measured in one
+job, two processes of one binary differed by as much as two builds (90th percentile over the 82 rows
+5.1 % and 8.5 %, largest 19 % in both). A row measured once on a pull request and once on its base
+therefore differs by chance by up to its spread between builds of identical source, which for half of
+the rows is more than CodSpeed's threshold of about 10 %. Rows that neither touches drift by less than
+0.2 % over days, but rows that start processes once ran 4 to 6 % slower for the length of one job on
+every side of it.
+
+So a pull request is compared in its own run, with the spread taken into account:
+
+1. `build` builds the merge commit (`head`) and its first parent (`base`), each twice (`head2`,
+   `base2`), on whichever machines of the pool pick the jobs up; `wheels` builds the packages for each.
+2. `walltime` measures `head` and `base` in one job, one process each per row, the order of the two
+   turning from row to row, counted over every benchmark of the suites (`codspeed-bench --side`).
+   Both standalones are unpacked the same way into slots of one path length, the head into `s1` and
+   set up first (version check, virtual environment), the base into `s2`. The benchmark files and the
+   driver are the head's for both. `codspeed-compare` takes each row's change, ln(head / base), and compares it with
+   the row's threshold T = max(3 x sqrt(2) x sigma, range, 2 %), where sigma and range are the row's
+   spread between builds of identical source from `codspeed-noise.txt`. Rows beyond T, and every row
+   of a suite whose geometric mean moved by more than 3 x sigma of the suite (the cutoff of the final
+   decision), are candidates. The peak RSS of a row of the suite `memory` is a row of its own
+   (`memory/<name>[peak-rss]`), with its own spread.
+3. `confirm` measures the candidates again with `head2` and `base2`, crossed against the first pair:
+   `base2` is unpacked and set up first and takes the head's slots (`s1`, `v1`, copy 0 of the benchmark
+   files, `--slot-order`), `head2` the base's, and every row runs its two sides in the reverse of the
+   order it had in the first pair (`--invert-order-of`; the verdict counts the rows for which that
+   held). A row is changed only when the
+   second pair shows a change beyond T as well, in the same direction: a build that landed on a rare
+   level does so independently of the other builds. Both pairs must have measured a row in the same
+   way (workload and identity, see below); a row that differs is not confirmed and fails the run. A suite is changed when both pairs moved, in the
+   same direction, and their mean is beyond 3 x sigma of the suite. The verdict goes to the run's
+   summary page (`verdict.md` in the artifact `codspeed-confirm-<attempt>`): each flagged row's change,
+   threshold, sigma and the largest difference seen between builds of one source; each suite's change
+   with an approximate noise band (+- 1.96 sigma, sigma taken as known; not a confidence interval: it
+   ignores that the second pair is measured only after the first moved, and the uncertainty of
+   sigma); and for every row and suite the minimum detectable effect (MDE), the smallest change the
+   two stages report with probability 80 % if the noise is normal with the sigma of
+   `codspeed-noise.txt`. A change smaller than the MDE can be there unreported: "within spread" is not
+   "unchanged". A row that failed on either side is shown as failed, and a suite that misses one of its
+   rows as incomplete; a failure fails the run after the other rows were reported. So does a row
+   that a summary was to measure and has neither as measured nor as failed, a summary without the
+   side `base`, and a candidate that the second pair did not measure (`codspeed-failures`). With
+   `--defer-failures` the driver writes its summary and exits 0 also when every row failed, so that
+   the comparison and the report still run.
+4. A pull request shows on CodSpeed only the rows the comparison confirmed as changed
+   (`report-rows.txt`), from the measurement of `walltime`, also rows that are `INFORMATIONAL` in
+   `codspeed-bench` (those have no history on CodSpeed: they appear as new). When nothing changed,
+   the report is skipped and the run succeeds; a listed row that the measurement does not have is an
+   error. CodSpeed compares what it gets with its own baseline, the base branch's stored measurement
+   of other builds: a row within its spread here could cross CodSpeed's threshold there by chance (an
+   unconfirmed candidate with T 7.8 % and d1 +9.6 % failed CodSpeed's check once), so none is sent,
+   and CodSpeed shows the base branch's value for every other row. CodSpeed's check therefore cannot
+   flag a row the comparison did not confirm. For a confirmed row its number is against another build
+   than this run's base, so the size it shows can differ from the change on the summary page, which is
+   the authoritative one. The history of every row on CodSpeed comes from the pushes to `develop` and
+   `elide-*.x`, which measure one build and report every row that is not `INFORMATIONAL`.
+5. The job `comment` posts the verdict, shortened (`comment.md`: the summary line, the rows that are
+   not within their spread, the suites and a link to the run), as one comment on the pull request,
+   which later runs of the pull request edit in place. It runs on the pool, and is the only job with
+   `pull-requests: write`; pull requests from forks are not measured, so the default token can write.
+   It is best effort: when the comment cannot be written it warns and the run still passes, and a run
+   whose head is no longer the pull request's (a re-run of an older run) leaves the comment alone.
+
+Both measuring jobs of a comparison run their measurement inside the CodSpeed runner, as a push
+does, with nothing uploaded (`CODSPEED_SKIP_UPLOAD`): the runner sets variables such as
+`PYTHONHASHSEED=0` and runs the command in its own systemd scope (`codspeed.slice`) on this host, so a
+pull request's rows are measured in the same environment as the history they are compared with on
+CodSpeed. `codspeed-bench` records the environment of its processes (CPU affinity, control group,
+`PYTHONHASHSEED`) in `walltime-summary.json`. Every side runs the benchmark files from its own copy
+(`mxbuild/codspeed-sides/<n>`, the head at 0 also in a push): the C API benchmarks compile their
+extension into a cache next to the files, keyed by the C source only, and the interpreter writes the
+files' bytecode next to them, keyed by GraalPy's bytecode version only; shared, one side would load
+the extension compiled against the other side's headers. The summary records the hash of every
+extension each side compiled (`extensions`; of each module name the last compile: several C API
+benchmarks compile modules of the same name). Each side also has its own standalone, virtual
+environment and wheels, built with its own interpreter. The copies are one per checkout: a second run
+of the driver in the same checkout waits until the first has finished (a lock next to them).
+
+The first push to `develop` with the comparison (pull request 43) changes how some rows are measured
+under their existing names, so their history on CodSpeed is expected to step once there: the three
+`startup` rows time the new wait for their processes (without GraalPy's 20 ms `waitpid` rounding;
+pull request runs already showed a large step for `startup/pass` and a smaller one for
+`startup/first-run` against the older history); every row now runs from the copy of the benchmark
+files (other working directory and paths in `argv`, fresh bytecode caches), and the five `memory`
+rows' wall time includes starting the process in its own session. Steps of these rows at that push
+are the change of the measurement, not of the interpreter. Not every push is measured either: only one
+run per branch waits for the host, so a push that arrives while another one's run waits replaces it.
+
+What the comparison can see, with the spreads of `codspeed-noise.txt` (80 %, normal noise): the
+geometric mean of a suite moving by 3.5 % (startup, meso), 5.1 % (micro-native), 6.5 %
+(interp), 7.2 % (packages) or 8.9 % (memory); single rows from 2.1 % (the quietest, c-magic-bool and c-upcall)
+to more than 100 % (euler31); 59 of the 82 timed rows only from more than 10 %. The arithmetic of what more measurements would buy is in "Sensitivity" below.
+
+Without candidates `confirm` only decides (and reports nothing, nothing having changed). The build
+and wheel artifacts are kept for one day: re-running `confirm` alone with candidates works only within
+that day. A pull request run occupies the benchmark host for about
+twice as long as a push run: the head and the base, about 28 minutes each, plus the candidates
+(typically a few rows, a whole suite when its mean moved).
+
+A manual run with the input `base` (a branch or commit) compares the same way and reports nothing to
+CodSpeed; with `same-binary` it also measures the head's first build a second time, as a third side,
+which shows the spread between processes of one binary:
+
+```sh
+gh workflow run elide-codspeed.yml --ref <branch> -f base=develop -f same-binary=true
+```
+
+`codspeed-noise.txt` is written by `codspeed-noise` from `walltime-summary.json` files of builds of
+identical source, grouped by source. Give each comparison run of a commit against itself a `--group`
+of its own: its sides were measured in one job, as a pull request's are, so the state of the host
+during that job cancels, as it does in a pull request's comparison (the start-up rows once ran 6 %
+slower for the length of one job). The start-up rows rest on eight such runs so far. Refit it when the
+spread changes (for example after a change of GraalVM), with the summaries of such runs; the side
+`again` of a `same-binary` run is the head's build once more and is left out. Each row's line keeps the
+workload arguments it was fitted with and its identity: a hash of the row's own file and of how it is
+run (the interpreter options of its suite, its harness options and iteration count; `codspeed-bench
+--list` shows it). Each suite's line keeps the rows its geometric mean was fitted on. A row without a
+line, or whose arguments or identity changed since, is uncalibrated: it gets T = 15 %. A suite's
+geometric mean is taken over its fitted rows only (a new row is judged on its own); a suite that
+lost one of them, or one of whose rows is uncalibrated, is uncalibrated and not judged, since its
+spread was fitted on other workloads. The files that the rows of whole suites share are checked by
+suite (`SHARED_INPUTS` of `codspeed-bench`, their hashes in the `shared:` lines of the file and under
+`shared_inputs` in `walltime-summary.json`): `harness.py` for every suite but `memory`, the C extension
+helper (`tests/__init__.py`) for the C API suites, the package pins (`packages/requirements.txt`) for
+`packages`. When one changed since the fit, the rows of those suites are uncalibrated and the suites
+not judged; when the two pairs ran with different ones, those rows are not confirmed (measured
+differently) and the run fails. The job `config` warns about all of these. Not checked: the data files
+and modules a benchmark reads, the GraalVM and compiler versions, and the host: a change of those
+needs a refit by hand. `codspeed-noise --stamp` writes the identities and shared hashes of the current
+files into the file without refitting, for a change that does not touch what is timed. `host-state` prints the processor, its
+frequency policy, transparent huge pages, address space randomization, other load and the time the
+hypervisor took (steal) before every measurement, and every process records its steal and the load
+average in `walltime-summary.json` (`steal_s`, `load1`).
+
+#### Sensitivity
+
+The MDE of a suite follows from its sigma: with the two stages it is about 4.5 sigma (80 %;
+`codspeed-compare` computes it). Measuring a suite on more pairs of builds divides its
+noise by the square root of their number; a pair of builds costs the same host time as one more
+process of each side, and removes the build-to-build part of the noise as well as the process part,
+so more builds are never worse than more processes for the same host time. With m pairs and no screen
+the MDE is (3 + 0.84) x sigma x sqrt(2 / m). Host minutes per pair (both sides) from a comparison run:
+
+| suite | sigma | MDE now | MDE, always two pairs | pairs for 3 % | host min per pair | host min for 3 % |
+|---|---:|---:|---:|---:|---:|---:|
+| interp | 1.45 % | 6.5 % | 5.7 % | 8 | 0.2 | 2 |
+| memory | 1.96 % | 8.9 % | 7.8 % | 13 | 0.3 | 4 |
+| meso | 0.78 % | 3.5 % | 3.0 % | 3 | 26.7 | 80 |
+| micro-native | 1.15 % | 5.1 % | 4.5 % | 5 | 9.8 | 49 |
+| packages | 1.59 % | 7.2 % | 6.3 % | 9 | 13.6 | 122 |
+| startup | 0.80 % | 3.5 % | 3.1 % | 3 | 0.4 | 1 |
+
+Giving the extra pairs only to the rows that dominate a suite's noise saves little: assuming its rows
+independent, packages would need 36 instead of 39 host minutes, but its rows are not independent (its
+fitted sigma, 1.59 %, is larger than the 0.92 % its rows' sigmas give), so its noise is common to the
+rows of a build and only more builds of the whole suite remove it. So 3 % for packages (about two
+hours of the host per pull request) is out of reach within an hour; meso reaches about 3 % when it is
+always measured on both pairs (27 more minutes); interp needs eight pairs of builds, two minutes of the
+host but six more builds of each side on the pool. Not built.
+
 ### Package benchmarks
 
 The suite `packages` of `codspeed-bench` measures pydantic, orjson, pandas, numpy and lxml. Its
@@ -195,7 +363,13 @@ refused. The rows are `interp/<name>[<size>]`, next to `meso/<name>[<size>]`.
 `startup` is in the harness format, but one iteration starts fresh processes of the interpreter
 (`sys.executable`, with the interpreter options of the harness process, from `sys.orig_argv`), one
 after the other, and waits for each; the workload argument is the number of processes, so that an
-iteration takes at least about 0.3 s:
+iteration takes at least about 0.3 s. On GraalPy the wait is not `subprocess.run` (on CPython it
+is, as before): GraalPy's `waitpid` polls every 20 ms, so every process would count as a whole number of 20 ms steps, and a change of a
+millisecond that crosses a step would move `stdlib-imports` by 20 ms per process (it did, by 7.7 %,
+between builds of the same commit). The process inherits the write end of a pipe; the benchmark
+blocks in a read of the pipe until the process exits and then reaps it with `WNOHANG` (an
+interrupted wait kills the process; `codspeed-bench` runs every benchmark in its own process group
+and kills the whole group on its timeout):
 
 | Benchmark | What each process does |
 |---|---|

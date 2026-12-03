@@ -14,11 +14,54 @@
 # iteration's duration and the statistics of the samples.
 #
 # The rows of INFORMATIONAL are measured and kept in walltime-summary.json and on the summary page,
-# but not reported to CodSpeed: their speed differs between builds or processes of the same source,
-# so they cannot tell a regression from chance.
+# but not reported to CodSpeed by a push: their speed differs between builds or processes of the same
+# source, so they cannot tell a regression from chance. A pull request reports one when its comparison
+# with the base confirmed a change of it (--report-rows).
 #
 # --python-arg passes options to the interpreter, for diagnostic runs (codspeed-diagnose); such runs
 # are never reported to CodSpeed.
+#
+# --side LABEL=PATH measures another build of the interpreter in the same run, interleaved with
+# --python: for every row each build runs one process, in an order that turns by one from row to row
+# (counted over every benchmark of the selected suites, not only the --bench ones, so that a row has
+# the same order whatever else is selected), so that both see the same state of the machine. With
+# --invert-order-of SUMMARY every row runs its sides in the reverse of the order that run gave it
+# (the "order" of its walltime-summary.json): the second pair of a comparison undoes an order bias of
+# the first. Nothing is reported to CodSpeed from such a run (it reports later with --report-from);
+# the other sides are kept in walltime-summary.json under "sides", for codspeed-compare.
+#
+# Every side runs the benchmarks from its own copy of the benchmark files (SIDES_DIR/<n>, n = 0 for
+# the head, also without --side, so that the head's paths are the same in every run; --slot-order
+# gives the sides other numbers, and the copies are made in that order): the C API
+# benchmarks compile their extension into a cache next to the files (mxbuild/cpyexts, keyed by the C
+# source only), and the interpreter writes the bytecode of the files next to them (__pycache__, keyed
+# by GraalPy's bytecode version only). Shared, a side would load the extension compiled against the
+# other side's C headers, or the bytecode the other side's compiler wrote. SIDES_DIR is one per
+# checkout: a second run of the driver in the same checkout waits for the first (LOCK). The summary
+# records the hash of every extension a side compiled (the last compile of each module name: several
+# benchmarks compile modules of the same name), and the environment the benchmarks ran in (CPU
+# affinity, control group, PYTHONHASHSEED), so that runs measured in and outside the CodSpeed runner
+# can be told apart.
+#
+# Every row has an identity (identity()): a hash of its own file and of how it is run (the
+# interpreter options of its suite, its harness options and iteration count). codspeed-noise.txt
+# keeps the identity each row was fitted with; codspeed-compare treats a row whose identity changed
+# as uncalibrated. Files that the rows of whole suites share (SHARED_INPUTS: harness.py, the C
+# extension helper, the package pins) are not part of it: the summary records their hashes
+# (shared_inputs) and which suites each one affects (shared_input_suites), codspeed-noise.txt the
+# hashes of the fit, and codspeed-compare treats the rows of those suites as uncalibrated when one
+# changed since the fit, and as measured differently when the two pairs had different ones.
+# Every process also records the CPU time the hypervisor took from the machine while it ran (steal,
+# from /proc/stat) and the load average when it started.
+#
+# --report-from SUMMARY measures nothing: it writes the CodSpeed result files of the rows of an
+# earlier run's walltime-summary.json (those --report-rows names, by default all reported ones), so
+# that a run can measure first and decide afterwards what CodSpeed gets. An empty --report-rows
+# writes nothing and succeeds (the workflow does not call it then); a listed row that the summary does
+# not have is an error.
+#
+# With --defer-failures a failed benchmark, or every benchmark failing, still writes the summary and
+# exits 0: codspeed-failures fails the job afterwards, after the comparison and the report.
 #
 # --interpreter cpython runs the same benchmarks, with the same names and arguments, on CPython, as a
 # baseline: the interpreter options of a suite (those of interp) are left out, and the benchmarks of
@@ -29,11 +72,14 @@
 # CodSpeed result whose "time" is the peak RSS, 1 ms per MiB (MEMORY_SUFFIX).
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import math
 import os
 import re
+import hashlib
+import shutil
 import signal
 import statistics
 import subprocess
@@ -44,7 +90,23 @@ import types
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BENCH_REL = "graalpython/com.oracle.graal.python.benchmarks/python"
-HARNESS = os.path.join(REPO, BENCH_REL, "harness.py")
+# The C extension helper of the C API benchmarks (harness.ccompile imports it).
+TESTS_REL = "graalpython/com.oracle.graal.python.test/src/tests"
+# Where every side gets its copy of BENCH_REL and of the helper; their compiled extensions go to
+# SIDES_DIR/<n>/mxbuild/cpyexts.
+SIDES_DIR = os.path.join(REPO, "mxbuild", "codspeed-sides")
+# Held while a run uses SIDES_DIR.
+LOCK = os.path.join(REPO, "mxbuild", "codspeed-sides.lock")
+# Inputs that the rows of whole suites share, not part of a row's identity (see the top of the file):
+# file -> the suites whose rows depend on it. Keep codspeed-compare's DEFAULT_SHARED_SUITES equal.
+SHARED_INPUTS = {
+    # every suite that runs through the harness (all but memory)
+    BENCH_REL + "/harness.py": ["micro-native", "meso", "micro", "packages", "interp", "startup"],
+    # the C extension helper of the C API benchmarks (ccompile)
+    TESTS_REL + "/__init__.py": ["micro-native", "micro"],
+    # the package pins of the virtual environment (package-venv)
+    BENCH_REL + "/packages/requirements.txt": ["packages"],
+}
 PARAMS = os.path.join(REPO, "mx.graalpython", "mx_graalpython_bench_param.py")
 
 # suite name -> (table in mx_graalpython_bench_param.py, directory under BENCH_REL)
@@ -73,6 +135,8 @@ DEFAULT_SUITES = ["micro-native", "meso"]
 # Appended to the name of the second result of a benchmark of the suite "memory", which carries the
 # peak RSS of its processes as a time.
 MEMORY_SUFFIX = "[peak-rss: 1 ms = 1 MiB]"
+# The name of that peak RSS as a row of its own, for codspeed-compare and --report-rows.
+RSS_ROW = "[peak-rss]"
 
 # The second half of the iterations are the samples, so this gives at least four.
 MIN_ITERATIONS = 8
@@ -179,10 +243,28 @@ def benchmarks(suites, pattern, suite_options=True):
             # The identity CodSpeed keeps the history under. The workload size is part of it, the
             # iteration count is not.
             uri = "%s::%s%s" % (rel, ident, "[%s]" % ",".join(workload) if workload else "")
-            yield {"id": ident, "suite": suite, "uri": uri, "file": os.path.join(REPO, rel),
-                   "iterations": iterations, "options": options, "workload": workload,
-                   "python_args": config.get("python_args", []) if suite_options else [],
-                   "process": config.get("process", False)}
+            bench = {"id": ident, "suite": suite, "uri": uri, "rel": rel, "file": os.path.join(REPO, rel),
+                     "iterations": iterations, "options": options, "workload": workload,
+                     "python_args": config.get("python_args", []) if suite_options else [],
+                     "process": config.get("process", False)}
+            bench["identity"] = identity(bench)
+            yield bench
+
+
+def file_hash(path):
+    """-> the first 12 hex digits of the sha256 of a file, or "missing" """
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:12]
+    except OSError:
+        return "missing"
+
+
+def identity(bench):
+    """The calibration identity of a row: its own file and how it is run, see the top of the file. The
+    workload arguments are in its name already."""
+    key = json.dumps([file_hash(bench["file"]), bench["python_args"], bench["options"], bench["iterations"]])
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
 def quantile(values, p):
@@ -231,13 +313,34 @@ def reported_stats(stats):
     return single_value_stats(stats["median_ns"], stats["rounds"])
 
 
+def steal_seconds():
+    """CPU time the hypervisor took from this machine so far (all CPUs), or None without /proc/stat."""
+    try:
+        with open("/proc/stat") as f:
+            fields = f.readline().split()
+        return int(fields[8]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def host_probe(before=None):
+    """-> (steal so far, load average); with before: the steal while the process ran and the load at its start."""
+    steal = steal_seconds()
+    if before is None:
+        return steal, os.getloadavg()[0] if hasattr(os, "getloadavg") else None
+    return {"steal_s": None if steal is None or before[0] is None else round(steal - before[0], 3),
+            "load1": before[1]}
+
+
 def spawn(cmd, cwd, env, timeout):
     """Runs one process. -> (status or None after exit 0, output, pid, peak RSS in KiB, wall time in seconds)
 
     On Linux the peak RSS is the maximum of the process and of the children it waited for."""
     started = time.monotonic()
+    # Its own process group, so that a timeout also ends the processes it started, which could hold
+    # its output pipe open.
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace")
+                            errors="replace", start_new_session=True)
     # The process is reaped with wait4 for its resource usage: getrusage(RUSAGE_CHILDREN) would give
     # the maximum over all benchmarks run so far.
     timed_out = threading.Event()
@@ -246,18 +349,32 @@ def spawn(cmd, cwd, env, timeout):
         # Not proc.kill(): that may reap the process before wait4 does.
         timed_out.set()
         try:
-            os.kill(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
             pass
 
     timer = threading.Timer(timeout, kill)
     timer.start()
+    reaped = False
     try:
         out = proc.stdout.read()
         _, status, usage = os.wait4(proc.pid, 0)
+        reaped = True
         proc.returncode = os.waitstatus_to_exitcode(status)
     finally:
         timer.cancel()
+        if not reaped:
+            # The driver itself was interrupted (a signal, an error while reading): the benchmark and
+            # what it started must not outlive it.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                os.waitpid(proc.pid, 0)
+                proc.returncode = -signal.SIGKILL
+            except ChildProcessError:
+                pass
         proc.stdout.close()
     elapsed = time.monotonic() - started
     # KiB on Linux, bytes on macOS
@@ -269,10 +386,11 @@ def spawn(cmd, cwd, env, timeout):
     return None, out, proc.pid, rss_kb, elapsed
 
 
-def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None):
-    """-> (status, durations in seconds, pid, output tail, peak RSS in KiB of each process)
+def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=(), log=None, root=REPO):
+    """-> (status, durations in seconds, pid, output tail, peak RSS in KiB of each process, host probe)
 
-    A benchmark of the harness is one process; one of the suite "memory" is one process per iteration."""
+    A benchmark of the harness is one process; one of the suite "memory" is one process per iteration.
+    root: the copy of the benchmark files to run (side_trees)."""
     iterations = max(bench["iterations"], min_iterations)
     if max_iterations:
         iterations = min(iterations, max_iterations)
@@ -282,37 +400,49 @@ def run_one(python, bench, min_iterations, max_iterations, timeout, python_args=
     # Some C API benchmarks call functions that the public headers do not declare. GCC 14 and
     # clang 16 made that an error; it was a warning when the benchmarks were written.
     env["CFLAGS"] = (env.get("CFLAGS", "") + " -Wno-error=implicit-function-declaration").strip()
-    cwd = os.path.dirname(bench["file"])
-    if bench["process"]:
-        # The duration is the whole life of the process, from the start of the interpreter to its exit.
-        cmd = interpreter + [bench["file"]] + bench["workload"]
-        durations, rss, outputs, pid = [], [], [], None
-        for _ in range(iterations):
-            status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
+    file = os.path.join(root, bench["rel"])
+    cwd = os.path.dirname(file)
+    probe = host_probe()
+    durations, rss, outputs, pid, status = [], [], [], None, None
+    try:
+        if bench["process"]:
+            # The duration is the whole life of the process, from the start of the interpreter to its exit.
+            cmd = interpreter + [file] + bench["workload"]
+            for _ in range(iterations):
+                status, out, pid, rss_kb, elapsed = spawn(cmd, cwd, env, timeout)
+                outputs.append(out)
+                rss.append(rss_kb)
+                if status:
+                    break
+                durations.append(elapsed)
+        else:
+            cmd = interpreter + [os.path.join(root, BENCH_REL, "harness.py"), file, "-i", str(iterations)] + \
+                bench["options"] + bench["workload"]
+            status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
             outputs.append(out)
-            rss.append(rss_kb)
-            if status:
-                break
-            durations.append(elapsed)
-        out = "".join(outputs)
-    else:
-        cmd = interpreter + [HARNESS, bench["file"], "-i", str(iterations)] + bench["options"] + bench["workload"]
-        status, out, pid, rss_kb, _ = spawn(cmd, cwd, env, timeout)
-        rss = [rss_kb]
+            rss = [rss_kb]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        # The interpreter could not be started: a failure of the row, recorded like the others.
+        status = "could not start: %s" % e
+    out = "".join(outputs)
+    host = host_probe(probe)
     if log:
         with open(log, "w") as f:
             f.write(" ".join(cmd) + "\n" + out)
     if status:
-        return status, [], pid, out[-3000:], rss
+        return status, [], pid, out[-3000:], rss, host
     if not bench["process"]:
         # Full precision; the per-iteration lines are rounded to a millisecond.
         match = re.search(r"^### RAW DURATIONS: \[([^\]]*)\]", out, re.M)
-        durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
+        try:
+            durations = [float(x) for x in match.group(1).split(",")] if match and match.group(1).strip() else []
+        except ValueError:
+            return "malformed durations: %s" % match.group(0)[:200], [], pid, out[-3000:], rss, host
     if len(durations) != iterations:
-        return "%d of %d iterations reported" % (len(durations), iterations), [], pid, out[-3000:], rss
+        return "%d of %d iterations reported" % (len(durations), iterations), [], pid, out[-3000:], rss, host
     if any(not math.isfinite(d) or d <= 0 for d in durations):
-        return "non-positive duration", [], pid, out[-3000:], rss
-    return "ok", durations, pid, "", rss
+        return "non-positive duration", [], pid, out[-3000:], rss, host
+    return "ok", durations, pid, "", rss, host
 
 
 def memory_result(bench, rss):
@@ -322,11 +452,11 @@ def memory_result(bench, rss):
 
 
 def write_result(folder, bench, stats, pid, memory=None):
-    """memory: (uri, statistics) of a second result in the same file."""
+    """memory: (uri, statistics) of a second result in the same file; stats None: only that one."""
     results = os.path.join(folder, "results")
     os.makedirs(results, exist_ok=True)
     config = {"warmup_time_ns": None, "min_round_time_ns": None, "max_time_ns": None, "max_rounds": None}
-    entries = [(bench["uri"], stats)] + ([memory] if memory else [])
+    entries = ([(bench["uri"], stats)] if stats is not None else []) + ([memory] if memory else [])
     report = {
         "creator": dict(CREATOR, pid=pid),
         "instrument": {"type": "walltime"},
@@ -372,6 +502,75 @@ def ident_of(uri):
     return uri.split("::", 1)[1].split("[", 1)[0]
 
 
+def earlier_order(summary):
+    """-> {row: [side labels in the order they ran]} of a walltime-summary.json: its "order", or, in a
+    summary written before that existed, the positions of the measured rows."""
+    if "order" in summary:
+        return summary["order"]
+    positions = {}
+    tables = [("head", summary["measured"])] + [(label, side["measured"]) for label, side in summary.get("sides", {}).items()]
+    for label, table in tables:
+        for uri, data in table.items():
+            if "position" in data:
+                positions.setdefault(ident_of(uri), []).append((data["position"], label))
+    return {row: [label for _, label in sorted(found)] for row, found in positions.items()}
+
+
+def lock_sides():
+    """Waits until no other run of the driver in this checkout uses SIDES_DIR; held until this one exits."""
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    handle = open(LOCK, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another codspeed-bench uses %s: waiting for it" % SIDES_DIR, flush=True)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def side_trees(labels):
+    """-> {side label: root of that side's copy of the benchmark files}, see the top of the file. labels:
+    in the order of the copies (--slot-order); call with the lock of lock_sides held."""
+    shutil.rmtree(SIDES_DIR, ignore_errors=True)
+    trees = {}
+    for index, label in enumerate(labels):
+        root = os.path.join(SIDES_DIR, str(index))
+        shutil.copytree(os.path.join(REPO, BENCH_REL), os.path.join(root, BENCH_REL),
+                        ignore=shutil.ignore_patterns("__pycache__"), symlinks=True)
+        os.makedirs(os.path.join(root, TESTS_REL))
+        shutil.copy2(os.path.join(REPO, TESTS_REL, "__init__.py"), os.path.join(root, TESTS_REL))
+        trees[label] = root
+    return trees
+
+
+def extension_hashes(root):
+    """-> {extension file: sha256} of the C extensions the benchmarks compiled in a side's copy"""
+    out = {}
+    build = os.path.join(root, "mxbuild", "cpyexts", "build")
+    for directory, _, files in os.walk(build):
+        for name in files:
+            if name.endswith(".so") and os.path.dirname(os.path.relpath(os.path.join(directory, name), build)) == \
+                    name.split(".", 1)[0]:
+                with open(os.path.join(directory, name), "rb") as f:
+                    out[name] = hashlib.sha256(f.read()).hexdigest()[:16]
+    return dict(sorted(out.items()))
+
+
+def environment():
+    """What the benchmark processes inherit that can change their speed, for the summary."""
+    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"), "CODSPEED_ENV": os.environ.get("CODSPEED_ENV"),
+           "JAVA_TOOL_OPTIONS": os.environ.get("JAVA_TOOL_OPTIONS"),
+           "PYTHON_PERF_JIT_SUPPORT": os.environ.get("PYTHON_PERF_JIT_SUPPORT")}
+    if hasattr(os, "sched_getaffinity"):
+        env["cpus"] = sorted(os.sched_getaffinity(0))
+    try:
+        with open("/proc/self/cgroup") as f:
+            env["cgroup"] = f.read().strip()
+    except OSError:
+        pass
+    return env
+
+
 def implementation(python):
     """-> sys.implementation.name of an interpreter"""
     try:
@@ -382,15 +581,80 @@ def implementation(python):
     return out.stdout.strip() if out.returncode == 0 else "exit %d: %s" % (out.returncode, out.stderr[-500:])
 
 
+def report_from(summary_path, rows_path, folder):
+    """Writes the CodSpeed result files of an earlier run's walltime-summary.json: the rows it measured and
+    reported (not informational), or, with rows_path, exactly the rows listed there, informational or
+    not: suite/name for the time of a row, suite/name[peak-rss] (RSS_ROW) for the peak RSS of a row of
+    the suite memory (codspeed-compare decides on both separately)."""
+    with open(summary_path) as f:
+        summary = json.load(f)
+    wanted = None
+    if rows_path:
+        with open(rows_path) as f:
+            wanted = {line.strip() for line in f if line.strip() and not line.startswith("#")}
+    if wanted is not None and not wanted:
+        # Nothing selected (a comparison that confirmed no change): not an error.
+        print("%s selects no row: nothing written for CodSpeed" % rows_path, flush=True)
+        return 0
+    memory = {data["of"]: (uri, data) for uri, data in summary.get("memory", {}).items()}
+    written, produced = 0, set()
+    for number, (uri, data) in enumerate(summary["measured"].items()):
+        ident = ident_of(uri)
+        if wanted is None:
+            timed = rss = ident not in summary.get("informational", {})
+        else:
+            timed, rss = ident in wanted, ident + RSS_ROW in wanted
+        second = None
+        if uri in memory and rss:
+            memory_uri, mem = memory[uri]
+            second = (memory_uri, memory_stats(mem["peak_rss_kb"], data["rounds"]))
+            produced.add(ident + RSS_ROW)
+        if timed:
+            produced.add(ident)
+        if not timed and not second:
+            continue
+        write_result(folder, {"uri": uri}, reported_stats(data) if timed else None, data.get("pid", number + 1), second)
+        written += 1
+    print("%d rows of %s written for CodSpeed" % (written, summary_path), flush=True)
+    missing = sorted((wanted or set()) - produced)
+    if missing:
+        # Selected rows that the summary cannot give: the selection and the measurement disagree.
+        print("::error::%s selects rows that %s does not have: %s" % (rows_path, summary_path, ", ".join(missing)),
+              flush=True)
+        return 1
+    return 0 if written else 1
+
+
+def parse_suite_pythons(parser, items, option):
+    pythons = {}
+    for item in items:
+        suite, _, path = item.partition("=")
+        if suite not in SUITES and suite not in OWN_SUITES or not path:
+            parser.error("%s takes SUITE=PATH with a known suite: %s" % (option, item))
+        pythons[suite] = path
+    return pythons
+
+
 def main():
     parser = argparse.ArgumentParser(description="Report GraalPy harness benchmarks to CodSpeed (walltime).")
-    parser.add_argument("--python", required=True, help="interpreter to measure")
+    parser.add_argument("--python", help="interpreter to measure (the side \"head\")")
     parser.add_argument("--interpreter", choices=["graalpy", "cpython"], default="graalpy",
                         help="what --python and --suite-python are: cpython leaves out the interpreter options of "
                              "the suites and the benchmarks that cannot run on CPython (CPYTHON_SKIP)")
     parser.add_argument("--suite-python", action="append", default=[], metavar="SUITE=PATH",
                         help="interpreter for the benchmarks of one suite instead of --python, e.g. a "
                              "virtual environment of it with the packages the suite needs; repeatable")
+    parser.add_argument("--side", action="append", default=[], metavar="LABEL=PATH",
+                        help="another build to measure in the same run, interleaved with --python, under LABEL "
+                             "(not head); repeatable. Never reported to CodSpeed")
+    parser.add_argument("--side-suite-python", action="append", default=[], metavar="LABEL:SUITE=PATH",
+                        help="--suite-python of a --side; repeatable")
+    parser.add_argument("--slot-order", metavar="LABEL,...",
+                        help="the sides (head and every --side) in the order of their copies of the benchmark "
+                             "files, SIDES_DIR/0, 1, ... (default: head, then the --side in their order)")
+    parser.add_argument("--invert-order-of", metavar="SUMMARY",
+                        help="run the sides of every row in the reverse of the order this walltime-summary.json "
+                             "gave it (the second pair of a comparison)")
     parser.add_argument("--suite", nargs="+", choices=sorted(SUITES) + sorted(OWN_SUITES), default=DEFAULT_SUITES)
     parser.add_argument("--bench", help="regular expression matched against suite/name")
     parser.add_argument("--python-arg", action="append", default=[], metavar="ARG",
@@ -410,7 +674,21 @@ def main():
                         help="exit 0 when a benchmark fails, so that the others are still reported; "
                              "the failures are in walltime-summary.json")
     parser.add_argument("--list", action="store_true", help="print the benchmarks and exit")
+    parser.add_argument("--report-from", metavar="SUMMARY",
+                        help="measure nothing: write the CodSpeed result files of the rows of this "
+                             "walltime-summary.json to $CODSPEED_PROFILE_FOLDER")
+    parser.add_argument("--report-rows", metavar="FILE",
+                        help="with --report-from: only the rows (suite/name, one per line) of this file")
     args = parser.parse_args()
+    folder = os.environ.get("CODSPEED_PROFILE_FOLDER")
+    if args.report_from:
+        if not folder:
+            parser.error("--report-from needs CODSPEED_PROFILE_FOLDER")
+        return report_from(args.report_from, args.report_rows, folder)
+    if args.report_rows:
+        parser.error("--report-rows needs --report-from")
+    if not args.python:
+        parser.error("--python is required")
     if args.defer_failures and not args.output:
         parser.error("--defer-failures needs --output")
     if args.min_iterations < 4:
@@ -418,16 +696,21 @@ def main():
     if args.max_iterations is not None and args.max_iterations < 4:
         parser.error("--max-iterations must be at least 4: two samples are the minimum")
 
-    pythons = {}
-    for item in args.suite_python:
-        suite, _, path = item.partition("=")
-        if suite not in SUITES and suite not in OWN_SUITES or not path:
-            parser.error("--suite-python takes SUITE=PATH with a known suite: %s" % item)
-        pythons[suite] = path
     # Each benchmark runs in its own directory.
     absolute = lambda path: os.path.abspath(path) if os.path.exists(path) else path
-    args.python = absolute(args.python)
-    pythons = {suite: absolute(path) for suite, path in pythons.items()}
+    # side label -> (interpreter, {suite: interpreter})
+    sides = {"head": (absolute(args.python),
+                      {k: absolute(v) for k, v in parse_suite_pythons(parser, args.suite_python, "--suite-python").items()})}
+    for item in args.side:
+        label, _, path = item.partition("=")
+        if not label or not path or label in sides or not re.match(r"^[A-Za-z0-9_-]+$", label):
+            parser.error("--side takes LABEL=PATH with a new label of letters, digits, - and _: %s" % item)
+        sides[label] = (absolute(path), {})
+    for item in args.side_suite_python:
+        label, _, rest = item.partition(":")
+        if label not in sides or label == "head":
+            parser.error("--side-suite-python names no --side: %s" % item)
+        sides[label][1].update({k: absolute(v) for k, v in parse_suite_pythons(parser, [rest], "--side-suite-python").items()})
     cpython = args.interpreter == "cpython"
     skip = dict(SKIP, **CPYTHON_SKIP) if cpython else SKIP
     selected = list(benchmarks(args.suite, args.bench, not args.no_suite_options and not cpython))
@@ -439,20 +722,23 @@ def main():
         parser.error("no benchmark selected")
     if args.list:
         for bench in selected:
-            notes = bench["python_args"] + (["(skipped: %s)" % skip[bench["id"]]] if bench["id"] in skip else [])
+            notes = bench["python_args"] + ["identity=%s" % bench["identity"]] + \
+                (["(skipped: %s)" % skip[bench["id"]]] if bench["id"] in skip else [])
             if bench["id"] in INFORMATIONAL:
                 notes.append("(informational, not reported to CodSpeed: %s)" % INFORMATIONAL[bench["id"]])
             print(" ".join([bench["uri"]] + notes))
         return 0
 
-    folder = os.environ.get("CODSPEED_PROFILE_FOLDER")
     if folder and args.python_arg:
         parser.error("--python-arg changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
     if folder and args.no_suite_options:
         parser.error("--no-suite-options changes what is measured: not allowed with CODSPEED_PROFILE_FOLDER set")
     # So that CPython's times never end up in GraalPy's history on CodSpeed, or the other way round.
     # Only when reporting: a local run on another interpreter needs no --interpreter.
-    used = sorted({pythons.get(b["suite"], args.python) for b in selected if b["id"] not in skip})
+    def python_of(label, bench):
+        python, pythons = sides[label]
+        return pythons.get(bench["suite"], python)
+    used = sorted({python_of(label, b) for label in sides for b in selected if b["id"] not in skip})
     for python in used if folder else []:
         name = implementation(python)
         if name != args.interpreter:
@@ -464,64 +750,137 @@ def main():
               flush=True)
     if not folder:
         print("CODSPEED_PROFILE_FOLDER is not set: nothing is reported to CodSpeed", flush=True)
+    elif len(sides) > 1:
+        print("comparison run: nothing is reported to CodSpeed here (see --report-from)", flush=True)
+    slots = list(sides)
+    if args.slot_order:
+        slots = args.slot_order.split(",")
+        if sorted(slots) != sorted(sides):
+            parser.error("--slot-order must name every side once (%s): %s" % (",".join(sides), args.slot_order))
+    # The order of the sides of every row: turning by one from row to row over every benchmark of the
+    # selected suites, or the reverse of an earlier run's.
+    labels = list(sides)
+    roster = [b["id"] for b in benchmarks(args.suite, None) if b["id"] not in skip]
+    order = {}
+    earlier = None
+    if args.invert_order_of:
+        with open(args.invert_order_of) as f:
+            earlier = earlier_order(json.load(f))
+    for bench in selected:
+        if bench["id"] in skip:
+            continue
+        position = roster.index(bench["id"])
+        turned = labels[position % len(labels):] + labels[:position % len(labels)]
+        if earlier is not None:
+            before = [label for label in earlier.get(bench["id"], []) if label in sides]
+            if len(before) < 2:
+                print("::warning::%s: %s has no order of two sides of this run for %s; turning by row" % (
+                    args.invert_order_of, bench["id"], bench["id"]), flush=True)
+            else:
+                turned = list(reversed(before)) + [label for label in turned if label not in before]
+        order[bench["id"]] = turned
+    lock = lock_sides()
+    trees = side_trees(slots)
+    env = environment()
+    print("environment: %s" % json.dumps(env), flush=True)
+    if len(sides) > 1:
+        for label, (python, pythons) in sides.items():
+            print("side %s: %s%s" % (label, python, "".join(" %s=%s" % item for item in sorted(pythons.items()))),
+                  flush=True)
     failed, measured, summary, memory, skipped, informational = [], 0, {}, {}, {}, {}
-    print("%-48s %10s %10s %7s  %s" % ("benchmark", "median s", "stdev s", "rounds", "status"), flush=True)
+    other = {label: {"measured": {}, "failed": []} for label in sides if label != "head"}
+    print("%-48s %-6s %10s %10s %7s  %s" % ("benchmark", "side", "median s", "stdev s", "rounds", "status"),
+          flush=True)
     for bench in selected:
         if bench["id"] in skip:
             skipped[bench["id"]] = skip[bench["id"]]
-            print("%-48s %10s %10s %7s  skipped: %s" % (bench["id"], "-", "-", "-", skip[bench["id"]]), flush=True)
+            print("%-48s %-6s %10s %10s %7s  skipped: %s" % (bench["id"], "", "-", "-", "-", skip[bench["id"]]),
+                  flush=True)
             continue
-        started = time.monotonic()
-        log = os.path.join(args.log_dir, bench["id"].replace("/", "__") + ".log") if args.log_dir else None
-        status, durations, pid, tail, rss = run_one(pythons.get(bench["suite"], args.python), bench,
-                                                    args.min_iterations, args.max_iterations, args.timeout,
-                                                    args.python_arg, log)
-        if status != "ok":
-            failed.append(bench["id"])
-            print("%-48s %10s %10s %7s  FAILED: %s" % (bench["id"], "-", "-", "-", status), flush=True)
-            print(tail, flush=True)
-            continue
-        stats = walltime_stats(durations)
-        # The summary also keeps every iteration's duration, which CodSpeed does not take.
-        summary[bench["uri"]] = dict(stats, durations_s=durations, max_rss_kb=max(rss))
-        if bench["process"]:
-            memory_uri, rss_kb = memory_result(bench, rss)
-            summary[bench["uri"]].update(rss_kb_per_process=rss, peak_rss_kb=rss_kb)
-            # Kept apart from the times: a peak RSS that CodSpeed takes as a time, 1 ms per MiB.
-            memory[memory_uri] = {"kind": "memory", "metric": "peak RSS", "unit": "KiB",
-                                  "codspeed_scale": "1 ms = 1 MiB", "of": bench["uri"], "peak_rss_kb": rss_kb,
-                                  "rss_kb_per_process": rss}
-        else:
-            rss_kb = max(rss)
-        if bench["id"] in INFORMATIONAL:
-            informational[bench["id"]] = INFORMATIONAL[bench["id"]]
-        elif folder:
-            write_result(folder, bench, reported_stats(stats), pid,
-                         (memory_uri, memory_stats(rss_kb, stats["rounds"])) if bench["process"] else None)
-        measured += 1
-        print("%-48s %10.4f %10.4f %7d  ok (%ds, %d MiB)%s" % (
-            bench["id"], stats["median_ns"] / 1e9, stats["stdev_ns"] / 1e9, stats["rounds"],
-            time.monotonic() - started, rss_kb / 1024,
-            ", informational" if bench["id"] in INFORMATIONAL else ""), flush=True)
+        for index, label in enumerate(order[bench["id"]]):
+            started = time.monotonic()
+            log = None
+            if args.log_dir:
+                log = os.path.join(args.log_dir, bench["id"].replace("/", "__") +
+                                   ("" if label == "head" else "." + label) + ".log")
+            status, durations, pid, tail, rss, host = run_one(python_of(label, bench), bench, args.min_iterations,
+                                                              args.max_iterations, args.timeout, args.python_arg, log,
+                                                              trees[label])
+            if status != "ok":
+                (failed if label == "head" else other[label]["failed"]).append(bench["id"])
+                print("%-48s %-6s %10s %10s %7s  FAILED: %s" % (bench["id"], label, "-", "-", "-", status), flush=True)
+                print(tail, flush=True)
+                continue
+            stats = walltime_stats(durations)
+            # The summary also keeps every iteration's duration, which CodSpeed does not take.
+            row = dict(stats, durations_s=durations, max_rss_kb=max(rss), pid=pid, position=index, **host)
+            if bench["process"]:
+                memory_uri, rss_kb = memory_result(bench, rss)
+                row.update(rss_kb_per_process=rss, peak_rss_kb=rss_kb)
+            else:
+                rss_kb = max(rss)
+            print("%-48s %-6s %10.4f %10.4f %7d  ok (%ds, %d MiB)%s" % (
+                bench["id"], label, stats["median_ns"] / 1e9, stats["stdev_ns"] / 1e9, stats["rounds"],
+                time.monotonic() - started, rss_kb / 1024,
+                ", informational" if bench["id"] in INFORMATIONAL else ""), flush=True)
+            if label != "head":
+                other[label]["measured"][bench["uri"]] = row
+                continue
+            summary[bench["uri"]] = row
+            if bench["process"]:
+                # Kept apart from the times: a peak RSS that CodSpeed takes as a time, 1 ms per MiB.
+                memory[memory_uri] = {"kind": "memory", "metric": "peak RSS", "unit": "KiB",
+                                      "codspeed_scale": "1 ms = 1 MiB", "of": bench["uri"], "peak_rss_kb": rss_kb,
+                                      "rss_kb_per_process": rss}
+            if bench["id"] in INFORMATIONAL:
+                informational[bench["id"]] = INFORMATIONAL[bench["id"]]
+            elif folder and len(sides) == 1:
+                write_result(folder, bench, reported_stats(stats), pid,
+                             (memory_uri, memory_stats(rss_kb, stats["rounds"])) if bench["process"] else None)
+            measured += 1
+    extensions = {label: extension_hashes(trees[label]) for label in sides}
+    for label, hashes in extensions.items():
+        print("side %s compiled %d C extensions: %s" % (label, len(hashes), " ".join(
+            "%s=%s" % (name.split(".", 1)[0], digest) for name, digest in hashes.items())), flush=True)
+    for label in other:
+        other[label]["extensions"] = extensions[label]
     if args.output:
         os.makedirs(args.output, exist_ok=True)
         # Checked above when reporting; a local run records what its rows ran on.
         interpreter = args.interpreter if folder else "+".join(sorted({implementation(p) for p in used}))
         with open(os.path.join(args.output, "walltime-summary.json"), "w") as f:
             result = {"measured": summary, "memory": memory, "failed": failed, "interpreter": interpreter,
-                      "skipped": skipped, "informational": informational}
+                      "skipped": skipped, "informational": informational,
+                      # every row this run was to measure, for codspeed-compare: a failed row is not left out
+                      "selected": [b["id"] for b in selected if b["id"] not in skip],
+                      "workloads": {b["id"]: b["uri"].split("::", 1)[1][len(b["id"]):] for b in selected},
+                      # the calibration identity of every row (identity()) and what the rows share
+                      "identities": {b["id"]: b["identity"] for b in selected},
+                      "shared_inputs": {rel: file_hash(os.path.join(REPO, rel)) for rel in SHARED_INPUTS},
+                      "shared_input_suites": SHARED_INPUTS,
+                      # the sides of every row in the order they ran, and which copy each side used
+                      "order": order, "slots": {label: slots.index(label) for label in sides},
+                      "environment": env, "extensions": extensions["head"]}
             if args.label or args.python_arg:
                 result.update(label=args.label, python_args=args.python_arg)
             suite_options = {b["suite"]: b["python_args"] for b in selected if b["python_args"]}
             if suite_options:
                 result.update(suite_python_args=suite_options)
+            if other:
+                result.update(sides=other)
             json.dump(result, f, indent=1)
         with open(os.path.join(args.output, "walltime-summary.md"), "w") as f:
             f.write(markdown_table(result, args.label or ("CPython" if cpython else None)))
     print("%d measured, %d failed%s" % (measured, len(failed), ": " + ", ".join(failed) if failed else ""))
-    if not measured:
-        return 1
-    return 1 if failed and not args.defer_failures else 0
+    for label, data in other.items():
+        if data["failed"]:
+            print("side %s: %d failed: %s" % (label, len(data["failed"]), ", ".join(data["failed"])))
+    lock.close()
+    failures = failed or any(data["failed"] for data in other.values())
+    if args.defer_failures:
+        # Also when nothing was measured: the summary holds the failures, codspeed-failures fails the job.
+        return 0
+    return 1 if failures or not measured else 0
 
 
 if __name__ == "__main__":
