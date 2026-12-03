@@ -156,8 +156,9 @@ public final class PythonCextDictBuiltins {
 
     private static final CApiTiming TIMING_PYDICT_NEW = CApiTiming.create(false, "PyDict_New");
 
-    @CApiBuiltin(ret = Py_ssize_t, args = {PyObject}, call = Direct, retConversion = long.class, argConversions = {NativeToPythonNode.class})
-    static long GraalPyDict_GET_SIZE(long dictPtr) {
+    /** GraalPyDict_GET_SIZE (dictobject.c) when C has no current answer. */
+    @CApiBuiltin(ret = Py_ssize_t, args = {PyObject}, call = Ignored, retConversion = long.class, argConversions = {NativeToPythonNode.class})
+    static long GraalPyPrivate_Dict_GetSize(long dictPtr) {
         PDict dict = (PDict) NativeToPythonInternalNode.executeUncached(dictPtr, false);
         return HashingStorageLen.executeUncached(dict.getDictStorage());
     }

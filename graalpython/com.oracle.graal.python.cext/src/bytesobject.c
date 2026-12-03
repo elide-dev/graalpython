@@ -1213,6 +1213,28 @@ PyBytes_AsString(PyObject *op)
 }
 #endif // GraalPy change
 
+// GraalPy change: an exact bytes object's cell holds its length and the address of its native
+// storage (CellMirror.java); everything else asks Java
+Py_ssize_t
+PyBytes_Size(PyObject *op)
+{
+    GraalPyVarObject *c = graalpy_cell_of_type(op, &PyBytes_Type);
+    if (c != NULL && c->ob_item != NULL) {
+        return c->ob_size;
+    }
+    return GraalPyPrivate_Bytes_Size(op);
+}
+
+char *
+PyBytes_AsString(PyObject *op)
+{
+    GraalPyVarObject *c = graalpy_cell_of_type(op, &PyBytes_Type);
+    if (c != NULL && (uintptr_t) c->ob_item > GRAALPY_BYTES_NOT_NATIVE) {
+        return (char *) c->ob_item;
+    }
+    return (char *) GraalPyPrivate_Bytes_AsString(op);
+}
+
 int
 PyBytes_AsStringAndSize(PyObject *obj,
                          char **s,

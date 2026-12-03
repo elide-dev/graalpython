@@ -336,7 +336,7 @@ class TestGCRefCycles(unittest.TestCase):
 
         GCTestDeallocUpcall.set_callback(dealloc_callback)
         GCTestDeallocUpcall.create_decref_and_reuse()
-        assert seen == ["GCTestDeallocUpcall"]
+        assert seen == ["GCTestDeallocUpcall"], seen
         self._trigger_gc()
         GCTestDeallocUpcall.set_callback(None)
 

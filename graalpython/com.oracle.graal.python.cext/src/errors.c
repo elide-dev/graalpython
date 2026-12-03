@@ -593,13 +593,45 @@ get_exc_traceback(PyObject *exc_value)  /* returns a borrowed ref */
 }
 #endif // GraalPy change
 
+/*
+ * GraalPy: the exception being handled is Java-owned state. It changes only while Java runs (entering
+ * or leaving an except block, a call from Java into C, PyErr_SetExcInfo), so C remembers the epoch
+ * (capi.h) at which Java last answered "none is being handled" and answers that itself while the epoch
+ * is unchanged. Only that answer is kept: it holds no object.
+ */
+static uint64_t graalpy_no_handled_exc_epoch;
+
+static inline int
+graalpy_no_handled_exc(void)
+{
+    uint64_t *e = graalpy_java_epoch;
+    return e != NULL && graalpy_no_handled_exc_epoch == *e;
+}
+
+static inline void
+graalpy_set_no_handled_exc(uint64_t epoch_after_upcall)
+{
+    /* an error raised by the query itself is not an answer */
+    if (graalpy_java_epoch != NULL && !PyErr_Occurred()) {
+        graalpy_no_handled_exc_epoch = epoch_after_upcall;
+    }
+}
+
 void
 _PyErr_GetExcInfo(PyThreadState *tstate,
                   PyObject **p_type, PyObject **p_value, PyObject **p_traceback)
 {
     // GraalPy change: different implementation
+    if (graalpy_no_handled_exc()) {
+        *p_type = Py_NewRef(Py_None);
+        *p_value = Py_NewRef(Py_None);
+        *p_traceback = Py_NewRef(Py_None);
+        return;
+    }
     PyObject* result = GraalPyPrivate_Err_GetExcInfo();
+    uint64_t epoch = graalpy_java_epoch != NULL ? *graalpy_java_epoch : 0;
     if(result == NULL) {
+        graalpy_set_no_handled_exc(epoch);
         *p_type = Py_NewRef(Py_None);
         *p_value = Py_NewRef(Py_None);
         *p_traceback = Py_NewRef(Py_None);
@@ -627,8 +659,17 @@ _PyErr_GetHandledException(PyThreadState *tstate)
 PyObject*
 PyErr_GetHandledException(void)
 {
+    // GraalPy change: see _PyErr_GetExcInfo
+    if (graalpy_no_handled_exc()) {
+        return NULL;
+    }
     PyThreadState *tstate = _PyThreadState_GET();
-    return _PyErr_GetHandledException(tstate);
+    PyObject *result = _PyErr_GetHandledException(tstate);
+    uint64_t epoch = graalpy_java_epoch != NULL ? *graalpy_java_epoch : 0;
+    if (result == NULL) {
+        graalpy_set_no_handled_exc(epoch);
+    }
+    return result;
 }
 
 #if 0 // GraalPy change

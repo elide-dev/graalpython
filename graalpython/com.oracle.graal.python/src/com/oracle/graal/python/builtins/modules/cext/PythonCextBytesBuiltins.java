@@ -104,11 +104,12 @@ import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PythonCextBytesBuiltins {
 
-    /*
-     * Moving this to native regresses median time by about 1.84x, so leaving it here.
+    /**
+     * PyBytes_Size (bytesobject.c) when the stub does not hold the length (see CellMirror): a
+     * subclass, a native bytes object, a stub of the handle table, or not a bytes object at all.
      */
-    @CApiBuiltin(ret = Py_ssize_t, args = {PyObject}, call = Direct, retConversion = long.class, argConversions = {long.class})
-    static long PyBytes_Size(long objPtr) {
+    @CApiBuiltin(ret = Py_ssize_t, args = {PyObject}, call = Ignored, retConversion = long.class, argConversions = {long.class})
+    static long GraalPyPrivate_Bytes_Size(long objPtr) {
         Object obj = NativeToPythonInternalNode.executeUncached(objPtr, false);
         if (obj instanceof PBytes bytes) {
             return PyObjectSizeNode.executeUncached(bytes);
@@ -252,8 +253,12 @@ public final class PythonCextBytesBuiltins {
         return 0;
     }
 
-    @CApiBuiltin(ret = CHAR_PTR, args = {PyObject}, call = Direct, retConversion = long.class, argConversions = {long.class})
-    static long PyBytes_AsString(long bytesPtr) {
+    /**
+     * PyBytes_AsString (bytesobject.c) when the stub does not hold the address (see CellMirror). The
+     * first call makes the storage native; storing it updates the stub, so later calls stay in C.
+     */
+    @CApiBuiltin(ret = CHAR_PTR, args = {PyObject}, call = Ignored, retConversion = long.class, argConversions = {long.class})
+    static long GraalPyPrivate_Bytes_AsString(long bytesPtr) {
         Object obj = NativeToPythonInternalNode.executeUncached(bytesPtr, false);
         if (obj instanceof PBytes bytes) {
             return PySequenceArrayWrapper.ensureNativeSequence(bytes);

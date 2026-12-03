@@ -48,6 +48,7 @@ import static com.oracle.graal.python.annotations.ArgDescriptor.PyObject;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.AttributeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiCallPath.Direct;
+import static com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiCallPath.Ignored;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readByteArrayElement;
 import static com.oracle.graal.python.nodes.ErrorMessages.CALLED_WITH_INCORRECT_NAME;
@@ -130,8 +131,9 @@ public final class PythonCextCapsuleBuiltins {
         return 1;
     }
 
-    @CApiBuiltin(ret = Pointer, args = {PyObject, ConstCharPtr}, call = Direct, retConversion = long.class, argConversions = {long.class, long.class})
-    static long PyCapsule_GetPointer(long oPtr, long namePtr) {
+    /** PyCapsule_GetPointer (capsule.c) when the stub cannot answer (see CellMirror), and errors. */
+    @CApiBuiltin(ret = Pointer, args = {PyObject, ConstCharPtr}, call = Ignored, retConversion = long.class, argConversions = {long.class, long.class})
+    static long GraalPyPrivate_Capsule_GetPointer(long oPtr, long namePtr) {
         Object capsule = NativeToPythonInternalNode.executeUncached(oPtr, false);
         return PyCapsuleGetPointerNode.executeUncached(capsule, namePtr);
     }
