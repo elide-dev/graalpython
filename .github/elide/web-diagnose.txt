@@ -36,3 +36,11 @@ fastapi-young1g        fastapi  c                  1        graalpy          all
 raw-c-young1g          raw      c                  1        graalpy          all:30;plain:10;thread:10;newthread:10  --vm.XX:InitialCollectionPolicy=BySpaceAndTime --vm.Xmn1g --vm.XX:+PrintGC
 django-young1g         django   c                  1        graalpy          all:60;all:20;plain:10  --vm.XX:InitialCollectionPolicy=BySpaceAndTime --vm.Xmn1g --vm.XX:+PrintGC
 fastapi-compilers3     fastapi  c                  1        graalpy          all:120;plain:10;post:10;db:10  --engine.CompilerThreads=3 --vm.XX:+PrintGC --engine.TraceCompilation --log.file={prefix}-compilation.log
+#
+# Flask and Django on the pure Python stack against the C one, unsampled, in the same run; FastAPI's
+# collections with the collector's phase timers and GraalPy's C API tracking counters.
+flask-c                flask    c                  1        graalpy,cpython  all:120/30;plain:20/10;json:20/10;post:20/10;template:20/10;db:20/10  --vm.XX:+PrintGC
+flask-py               flask    py                 1        graalpy,cpython  all:120/30;plain:20/10;json:20/10;post:20/10;template:20/10;db:20/10  --vm.XX:+PrintGC
+django-c               django   c                  1        graalpy,cpython  all:80/10;plain:20/10;db:20/10  --vm.XX:+PrintGC
+django-py              django   py                 1        graalpy,cpython  all:80/10;plain:20/10;db:20/10  --vm.XX:+PrintGC
+fastapi-gctimes        fastapi  c                  1        graalpy          all:120;plain:20;post:20  --vm.XX:+PrintGC --vm.XX:+VerboseGC --vm.XX:+PrintGCTimes --experimental-options --python.CApiGCStats=true

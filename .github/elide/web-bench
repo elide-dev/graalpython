@@ -700,7 +700,7 @@ def markdown(summary):
 
 STACKS = {"c": ("uvloop", "httptools"), "py": ("asyncio", "h11"), "uvloop-h11": ("uvloop", "h11"),
           "asyncio-httptools": ("asyncio", "httptools")}
-GC_LINE = re.compile(r"^\[([\d.]+)s\] GC\(\d+\) Pause (.*?) \(([^)]*)\) ([\d.]+)M->([\d.]+)M ([\d.]+)ms")
+GC_LINE = re.compile(r"\[([\d.]+)s\] GC\(\d+\) Pause (.*?) \(([^)]*)\) ([\d.]+)M->([\d.]+)M ([\d.]+)ms")
 COMPILE_LINE = re.compile(r"^\[engine\] ([^=|]*?)\s+\S+=.*?\|UTC (\S+)\|")
 
 
@@ -842,7 +842,8 @@ def gc_pauses(logpath, phases):
     try:
         with open(logpath, errors="replace") as f:
             for line in f:
-                m = GC_LINE.match(line.strip())
+                # With -XX:+PrintGCTimes the line can follow the timers on the same line.
+                m = GC_LINE.search(line)
                 if m:
                     events.append((float(m.group(1)), m.group(2), float(m.group(5)), float(m.group(6))))
     except OSError:
