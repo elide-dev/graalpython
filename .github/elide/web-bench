@@ -1,0 +1,1316 @@
+#!/usr/bin/env python3
+# The suite "web": requests per second, latency, warm-up and memory of a FastAPI, a Flask and a Django
+# application on GraalPy and on CPython, measured in one run on the same machine. Used by the job
+# "web" of .github/workflows/elide-codspeed.yml; runs on CPython (any Python 3.9 or later).
+#
+# The applications are in graalpython/com.oracle.graal.python.benchmarks/python/web. For every
+# framework and interpreter it starts --processes fresh server processes, in an order that alternates
+# between the interpreters, and in each process:
+#   1. waits for the first successful response (start-up time),
+#   2. checks the content of every endpoint (and that an invalid POST is refused),
+#   3. drives the mixed workload (all endpoints in equal shares) for --mixed-seconds: the warm-up of a
+#      fresh process,
+#   4. drives each endpoint alone for --endpoint-seconds (GraalPy 20 s, CPython 10 s),
+#   5. stops the server and takes its peak RSS and CPU time from wait4.
+# The load comes from web-loadgen (C, compiled by the job) with --connections keep-alive connections,
+# one request in flight on each. On Linux the client runs on its own physical core and the server on
+# the others. A calibration against web-loadgen's own trivial server shows the client's limit.
+#
+# A phase's steady state is its second half: requests per second over that half and the latency
+# percentiles of its responses. The value of a row is the median over the server processes, shown
+# with the range of the processes. Writes web-summary.json (every process, every second) and
+# web-summary.md (the tables of the run's summary page) to --output.
+
+import argparse
+import http.client
+import json
+import os
+import re
+import signal
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WEB = os.path.join(REPO, "graalpython/com.oracle.graal.python.benchmarks/python/web")
+sys.path.insert(0, WEB)
+import webdata  # noqa: E402
+
+FRAMEWORKS = ["fastapi", "flask", "django"]
+ENDPOINTS = ["plain", "json", "post", "template", "db"]
+INTERPRETERS = ["graalpy", "cpython"]
+PATHS = {
+    "plain": ("GET", "/plain", None),
+    "json": ("GET", "/json", None),
+    "post": ("POST", "/echo", webdata.ECHO_INPUT),
+    "template": ("GET", "/template", None),
+    "db": ("GET", "/db?category=%s" % webdata.DB_CATEGORY, None),
+    # Only of raw_app.py (--diagnose).
+    "thread": ("GET", "/thread", None),
+    "newthread": ("GET", "/newthread", None),
+}
+RAW_ENDPOINTS = ["plain", "thread", "newthread"]
+# The packages whose versions are reported, and those of the frameworks.
+PACKAGES = ["fastapi", "starlette", "pydantic", "pydantic-core", "uvicorn", "uvloop", "httptools", "h11",
+            "flask", "werkzeug", "jinja2", "markupsafe", "marshmallow", "django", "asgiref", "a2wsgi", "waitress", "sqlalchemy"]
+FRAMEWORK_MODULES = {"fastapi": ["fastapi"], "flask": ["flask", "a2wsgi"], "django": ["django", "asgiref"]}
+
+# A phase is not steady when the two halves of its steady window differ by more than this.
+DRIFT_LIMIT = 0.05
+# Time to steady state: the first second that reaches this share of the steady median.
+STEADY_SHARE = 0.9
+# The calibration must reach this multiple of the highest measured rate, or the summary warns.
+CLIENT_HEADROOM = 3.0
+RECORD = struct.Struct("<IIBBH")
+
+ENV_PROBE = r"""
+import importlib, importlib.metadata, json, os, sys
+info = {"implementation": sys.implementation.name, "version": sys.version.split()[0], "full_version": sys.version,
+        "executable": sys.executable, "fork": hasattr(os, "fork"), "packages": {}, "modules": {}}
+for name in %r:
+    try:
+        info["packages"][name] = importlib.metadata.version(name)
+    except Exception:
+        info["packages"][name] = None
+def probe(key, fn):
+    try:
+        info["modules"][key] = fn()
+    except ImportError as e:
+        info["modules"][key] = False if key.endswith(("_speedups", "_compiled")) else "error: %%s: %%s" %% (type(e).__name__, e)
+    except Exception as e:
+        info["modules"][key] = "error: %%s: %%s" %% (type(e).__name__, str(e).splitlines()[0] if str(e) else "")
+for m in ("fastapi", "uvicorn", "flask", "a2wsgi", "asgiref", "waitress", "django", "sqlalchemy", "marshmallow", "pydantic_core"):
+    probe(m, lambda m=m: bool(importlib.import_module(m)))
+probe("uvloop", lambda: bool(importlib.import_module("uvloop").new_event_loop()))
+probe("httptools", lambda: bool(importlib.import_module("httptools").HttpRequestParser))
+probe("markupsafe_speedups", lambda: bool(importlib.import_module("markupsafe._speedups")))
+probe("sqlalchemy_compiled", lambda: importlib.import_module("sqlalchemy.util").has_compiled_ext())
+# cheroot, another pure Python WSGI server, needs fcntl.fcntl (README.md).
+probe("fcntl.fcntl", lambda: hasattr(importlib.import_module("fcntl"), "fcntl"))
+print(json.dumps(info))
+""" % (PACKAGES,)
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+# ---------------------------------------------------------------------------------------------- CPUs
+
+def cpu_layout():
+    """(client CPUs, server CPUs) on Linux with at least 4 CPUs; (None, None) elsewhere."""
+    if not hasattr(os, "sched_getaffinity"):
+        return None, None
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) < 4:
+        return None, None
+    last = cpus[-1]
+    client = {last}
+    try:
+        with open("/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list" % last) as f:
+            for part in f.read().strip().split(","):
+                lo, _, hi = part.partition("-")
+                client.update(range(int(lo), int(hi or lo) + 1))
+    except OSError:
+        pass
+    client &= set(cpus)
+    server = set(cpus) - client
+    return client, server
+
+
+def pinned(cpus):
+    if not cpus:
+        return None
+    return lambda: os.sched_setaffinity(0, cpus)
+
+
+# ---------------------------------------------------------------------------------------------- HTTP
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def request(port, method, path, body=None, timeout=30):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        headers = {}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        return resp.status, dict((k.lower(), v) for k, v in resp.getheaders()), resp.read()
+    finally:
+        conn.close()
+
+
+def raw_request(endpoint):
+    method, path, body = PATHS[endpoint]
+    lines = ["%s %s HTTP/1.1" % (method, path), "Host: localhost", "User-Agent: web-loadgen", "Accept: */*"]
+    data = b""
+    if body is not None:
+        data = json.dumps(body).encode()
+        lines += ["Content-Type: application/json", "Content-Length: %d" % len(data)]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode() + data
+
+
+def write_requests(path, endpoints, lengths):
+    with open(path, "wb") as f:
+        for e in endpoints:
+            raw = raw_request(e)
+            f.write(("%s %d %d\n" % (e, lengths.get(e, -1), len(raw))).encode())
+            f.write(raw + b"\n")
+
+
+# ---------------------------------------------------------------------------------- content checks
+
+def html_items(text):
+    pattern = r'<li class="(item[^"]*)"><span>([^<]*)</span> <b>([^<]*)</b> ([^<]*)</li>'
+    return re.findall(pattern, text)
+
+
+def expected_html_items():
+    def esc(s):
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return [("item" if it["in_stock"] else "item out", esc(it["name"]), "%.2f" % it["price"], esc(", ".join(it["tags"])))
+            for it in webdata.catalogue_items()]
+
+
+def check_endpoints(port):
+    """Checks every endpoint's content. Returns the body length of each endpoint's response."""
+    lengths = {}
+
+    def get(endpoint):
+        method, path, body = PATHS[endpoint]
+        status, headers, data = request(port, method, path, body)
+        if status != 200:
+            raise RuntimeError("%s: status %d: %r" % (endpoint, status, data[:300]))
+        return headers, data
+
+    headers, data = get("plain")
+    if data.decode() != webdata.PLAIN_TEXT or not headers.get("content-type", "").startswith("text/plain"):
+        raise RuntimeError("plain: %r (%s)" % (data[:100], headers.get("content-type")))
+    lengths["plain"] = len(data)
+
+    headers, data = get("json")
+    if json.loads(data) != webdata.catalogue_document() or "json" not in headers.get("content-type", ""):
+        raise RuntimeError("json: wrong document: %r" % data[:300])
+    lengths["json"] = len(data)
+
+    headers, data = get("post")
+    if json.loads(data) != webdata.ECHO_OUTPUT:
+        raise RuntimeError("post: %r, expected %r" % (data[:300], webdata.ECHO_OUTPUT))
+    lengths["post"] = len(data)
+    status, _, data = request(port, "POST", "/echo", webdata.ECHO_INVALID)
+    if not 400 <= status < 500:
+        raise RuntimeError("post: invalid body accepted with status %d: %r" % (status, data[:300]))
+
+    headers, data = get("template")
+    text = data.decode()
+    if html_items(text) != expected_html_items() or "<p>50 items</p>" not in text:
+        raise RuntimeError("template: %d items found, expected 50 as in webdata: %r" % (len(html_items(text)), text[:400]))
+    lengths["template"] = len(data)
+
+    headers, data = get("db")
+    if json.loads(data) != {"products": webdata.expected_db_rows()}:
+        raise RuntimeError("db: %r" % data[:300])
+    lengths["db"] = len(data)
+    # Several connections at once, so that the database is checked from more than one server thread.
+    failures = []
+
+    def one():
+        try:
+            _, d = get("db")
+            if json.loads(d) != {"products": webdata.expected_db_rows()}:
+                failures.append(d[:200])
+        except Exception as e:  # noqa: BLE001
+            failures.append(repr(e))
+    threads = [threading.Thread(target=one) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if failures:
+        raise RuntimeError("db from several connections: %s" % failures[0])
+
+    # The load generator checks every response's length, so the responses must not vary.
+    for e in ENDPOINTS:
+        _, data = get(e)
+        if len(data) != lengths[e]:
+            raise RuntimeError("%s: response length varies (%d, %d)" % (e, lengths[e], len(data)))
+    return lengths
+
+
+# --------------------------------------------------------------------------------------- the client
+
+def run_loadgen(args, port, endpoints, lengths, seconds, client_cpus, workdir, tag):
+    reqfile = os.path.join(workdir, tag + ".req")
+    recfile = os.path.join(workdir, tag + ".rec")
+    write_requests(reqfile, endpoints, lengths)
+    cmd = [args.loadgen, "run", str(port), str(args.connections), "%g" % seconds, reqfile, recfile]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=seconds + 120,
+                          preexec_fn=pinned(client_cpus))
+    if proc.returncode != 0:
+        raise RuntimeError("web-loadgen failed (%d): %s" % (proc.returncode, proc.stderr.strip()))
+    totals = json.loads(proc.stdout)
+    with open(recfile, "rb") as f:
+        raw = f.read()
+    os.unlink(recfile)
+    os.unlink(reqfile)
+    return totals, raw
+
+
+def percentile(sorted_values, p):
+    if not sorted_values:
+        return None
+    k = (len(sorted_values) - 1) * p / 100.0
+    lo = int(k)
+    hi = min(lo + 1, len(sorted_values) - 1)
+    return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (k - lo)
+
+
+def analyse(totals, raw, seconds, endpoints):
+    """Throughput per second, the steady state (second half) and its latency, and the warm-up."""
+    n = int(seconds)
+    curve = [0] * n
+    steady_from = n // 2
+    latencies = []
+    per_endpoint = {e: 0 for e in endpoints}
+    statuses = [0, 0, 0, 0]
+    for done, latency, req, status, _ in RECORD.iter_unpack(raw):
+        statuses[status] += 1
+        if status:
+            continue
+        sec = done // 1000000
+        if sec >= n:
+            continue
+        curve[sec] += 1
+        if sec >= steady_from:
+            latencies.append(latency)
+            per_endpoint[endpoints[req]] += 1
+    steady = curve[steady_from:]
+    window = len(steady)
+    rps = sum(steady) / window if window else 0.0
+    median_second = statistics.median(steady) if steady else 0
+    reached = next((i for i, c in enumerate(curve) if c >= STEADY_SHARE * median_second), None)
+    half = window // 2
+    first, second = sum(steady[:half]), sum(steady[half:half * 2])
+    drift = (second / first - 1.0) if first else None
+    latencies.sort()
+    result = {
+        "seconds": seconds,
+        "curve": curve,
+        "steady_window_s": [steady_from, n],
+        "rps": rps,
+        "s_per_1000_requests": 1000.0 / rps if rps else None,
+        "latency_ms": {"p50": None, "p90": None, "p99": None, "max": None},
+        "time_to_steady_s": reached + 1 if reached is not None else None,
+        "drift": drift,
+        "steady": reached is not None and reached < steady_from and drift is not None and abs(drift) <= DRIFT_LIMIT,
+        "first_5s_rps": sum(curve[:5]) / min(5, n) if n else None,
+        "first_10s_rps": sum(curve[:10]) / min(10, n) if n else None,
+        "responses": totals["responses"],
+        "errors": totals["errors"],
+        "error_kinds": {"wrong_status": statuses[1], "wrong_length": statuses[2], "connection": statuses[3]},
+        "reconnects": totals["reconnects"],
+        "client_cpu_share": (totals["cpu_user_s"] + totals["cpu_sys_s"]) / totals["wall_s"] if totals["wall_s"] else None,
+        "steady_share_per_endpoint": {e: c / max(1, sum(per_endpoint.values())) for e, c in per_endpoint.items()},
+    }
+    if latencies:
+        result["latency_ms"] = {p: percentile(latencies, q) / 1000.0 for p, q in (("p50", 50), ("p90", 90), ("p99", 99))}
+        result["latency_ms"]["max"] = latencies[-1] / 1000.0
+    return result
+
+
+# ------------------------------------------------------------------------------------------- servers
+
+# The application of each framework: (ASGI application for uvicorn, WSGI application for waitress).
+APPS = {
+    "fastapi": ("fastapi_app:app", None),
+    "flask": ("flask_app:asgi_app", "flask_app:app"),
+    "django": ("djangoapp.asgi:application", "djangoapp.wsgi:application"),
+    "raw": ("raw_app:app", None),
+}
+
+
+def server_command(framework, python, port, config):
+    asgi, wsgi = APPS[framework]
+    if config["server"] == "uvicorn":
+        return [python] + config.get("python_args", []) + ["-m", "uvicorn", asgi, "--host", "127.0.0.1", "--port", str(port),
+                "--workers", str(config.get("workers", 1)), "--loop", config["loop"], "--http", config["http"], "--no-access-log",
+                "--log-level", "warning"]
+    return [python, "-m", "waitress", "--listen=127.0.0.1:%d" % port, "--threads=%d" % config["threads"], wsgi]
+
+
+def server_configs(framework, env, wsgi_server):
+    """The server settings to try, best first: the realistic default, then the fallback."""
+    if framework != "fastapi" and wsgi_server == "waitress":
+        return [{"server": "waitress", "processes": 1, "threads": 1}]
+    mods = env["modules"]
+    configs = []
+    if mods.get("uvloop") is True and mods.get("httptools") is True:
+        configs.append({"server": "uvicorn", "workers": 1, "loop": "uvloop", "http": "httptools"})
+    configs.append({"server": "uvicorn", "workers": 1, "loop": "asyncio", "http": "h11"})
+    return configs
+
+
+def describe_config(config):
+    if config["server"] == "uvicorn":
+        return "uvicorn, 1 process, loop %s, HTTP parser %s" % (config["loop"], config["http"])
+    return "waitress, 1 process, %d worker thread" % config["threads"]
+
+
+def thread_stats(pid):
+    """Per thread of a process (Linux): {thread id: (name, user CPU s, system CPU s, voluntary and
+    involuntary context switches)}."""
+    out = {}
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    try:
+        tids = os.listdir("/proc/%d/task" % pid)
+    except OSError:
+        return out
+    for tid in tids:
+        try:
+            with open("/proc/%d/task/%s/stat" % (pid, tid)) as f:
+                data = f.read()
+            name = data[data.index("(") + 1:data.rindex(")")]
+            fields = data[data.rindex(")") + 2:].split()
+            switches = [0, 0]
+            with open("/proc/%d/task/%s/status" % (pid, tid)) as f:
+                for line in f:
+                    if line.startswith("voluntary_ctxt_switches:"):
+                        switches[0] = int(line.split()[1])
+                    elif line.startswith("nonvoluntary_ctxt_switches:"):
+                        switches[1] = int(line.split()[1])
+            out[int(tid)] = (name, int(fields[11]) / tick, int(fields[12]) / tick, switches[0], switches[1])
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def thread_cpu(pid):
+    """CPU seconds of each thread of a process (Linux): {thread id: (name, seconds)}."""
+    return {tid: (st[0], st[1] + st[2]) for tid, st in thread_stats(pid).items()}
+
+
+def thread_cpu_delta(pid, before, after, seconds):
+    """The busiest threads of a phase: their names and the share of a core each used."""
+    rows = []
+    for tid, (name, cpu) in after.items():
+        used = cpu - before.get(tid, (name, 0.0))[1]
+        if used > 0:
+            rows.append(("main" if tid == pid else "%s/%d" % (name, tid), used / seconds))
+    rows.sort(key=lambda r: -r[1])
+    return [[n, round(c, 3)] for n, c in rows[:8]]
+
+
+def wait_ready(proc, port, timeout):
+    start = time.monotonic()
+    last = None
+    while time.monotonic() - start < timeout:
+        if proc.poll() is not None:
+            raise RuntimeError("server exited with status %s before answering (%s)" % (proc.returncode, last))
+        try:
+            status, _, _ = request(port, "GET", "/plain", timeout=2)
+            if status == 200:
+                return
+            last = "status %d" % status
+        except (OSError, http.client.HTTPException) as e:
+            last = repr(e)
+        time.sleep(0.005)
+    raise RuntimeError("no successful response within %d s (%s)" % (timeout, last))
+
+
+def stop_server(proc, grace=15):
+    """Stops the server and returns its rusage (peak RSS, CPU time)."""
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while True:
+        pid, status, usage = os.wait4(proc.pid, os.WNOHANG)
+        if pid:
+            proc.returncode = status
+            return usage
+        if time.monotonic() > deadline:
+            proc.kill()
+            pid, status, usage = os.wait4(proc.pid, 0)
+            proc.returncode = status
+            return usage
+        time.sleep(0.02)
+
+
+def child_processes(pid):
+    """PIDs whose parent is pid (Linux), to make sure the measured process is the server itself."""
+    children = []
+    if not os.path.isdir("/proc"):
+        return children
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                with open("/proc/%s/stat" % entry) as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+                if int(fields[1]) == pid:
+                    children.append(int(entry))
+            except (OSError, IndexError, ValueError):
+                pass
+    return children
+
+
+def run_server_process(args, framework, interpreter, python, config, layout, workdir, tag):
+    client_cpus, server_cpus = layout
+    port = free_port()
+    cmd = server_command(framework, python, port, config)
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="djangoapp.settings", PYTHONUNBUFFERED="1")
+    logpath = os.path.join(args.output, "logs", tag + ".log")
+    result = {"framework": framework, "interpreter": interpreter, "config": config, "command": cmd[1:], "log": os.path.relpath(logpath, args.output)}
+    with open(logpath, "w") as logf:
+        start = time.monotonic()
+        proc = subprocess.Popen(cmd, cwd=WEB, env=env, stdout=logf, stderr=subprocess.STDOUT,
+                                preexec_fn=pinned(server_cpus))
+        try:
+            wait_ready(proc, port, args.startup_timeout)
+            result["startup_s"] = time.monotonic() - start
+            result["children"] = child_processes(proc.pid)
+            lengths = check_endpoints(port)
+            result["body_bytes"] = lengths
+            phases = {}
+            for phase, endpoints, seconds in [("mixed", ENDPOINTS, args.mixed_seconds[interpreter])] + [
+                    (e, [e], args.endpoint_seconds[interpreter]) for e in ENDPOINTS]:
+                before = thread_cpu(proc.pid)
+                phases[phase] = analyse(*run_loadgen(args, port, endpoints, lengths, seconds, client_cpus, workdir,
+                                                     tag + "-" + phase), seconds, endpoints)
+                # Which server threads used the CPU during the phase (Linux).
+                phases[phase]["server_threads"] = thread_cpu_delta(proc.pid, before, thread_cpu(proc.pid), seconds)
+            result["phases"] = phases
+            # The content once more after the load.
+            check_endpoints(port)
+            if proc.poll() is not None:
+                raise RuntimeError("server exited with status %s during the measurement" % proc.returncode)
+        except Exception as e:  # noqa: BLE001
+            result["error"] = "%s: %s" % (type(e).__name__, e)
+        finally:
+            usage = stop_server(proc)
+    # ru_maxrss is in KiB on Linux and in bytes on macOS.
+    rss_kib = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+    result["peak_rss_mib"] = rss_kib / 1024.0
+    result["cpu_s"] = usage.ru_utime + usage.ru_stime
+    served = sum(p["responses"] for p in result.get("phases", {}).values())
+    result["responses"] = served
+    result["server_cpu_ms_per_request"] = 1000.0 * result["cpu_s"] / served if served else None
+    with open(logpath) as f:
+        tail = f.read()[-3000:]
+    if "error" in result:
+        result["log_tail"] = tail
+    return result
+
+
+# ------------------------------------------------------------------------------------- calibration
+
+def calibrate(args, layout, workdir):
+    """web-loadgen against its own trivial server, pinned as in the measurement, and a self-test of
+    its error count (a wrong expected body length must count every response as an error)."""
+    client_cpus, server_cpus = layout
+    port = free_port()
+    proc = subprocess.Popen([args.loadgen, "serve", str(port)], preexec_fn=pinned(server_cpus))
+    try:
+        for _ in range(500):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.01)
+        bad = analyse(*run_loadgen(args, port, ["plain"], {"plain": 14}, 1, client_cpus, workdir, "selftest"), 1, ["plain"])
+        if bad["errors"] == 0 or bad["error_kinds"]["wrong_length"] != bad["responses"]:
+            raise RuntimeError("web-loadgen self-test: a wrong body length was not counted as an error: %r" % bad)
+        good = analyse(*run_loadgen(args, port, ["plain"], {"plain": len(webdata.PLAIN_TEXT)}, args.calibration_seconds,
+                                    client_cpus, workdir, "calibration"), args.calibration_seconds, ["plain"])
+        if good["errors"]:
+            raise RuntimeError("web-loadgen calibration: %d errors" % good["errors"])
+    finally:
+        proc.kill()
+        proc.wait()
+    return {"rps": good["rps"], "latency_ms": good["latency_ms"], "client_cpu_share": good["client_cpu_share"],
+            "self_test_errors": bad["errors"]}
+
+
+# ------------------------------------------------------------------------------------------ summary
+
+def aggregate(processes):
+    """Per framework, interpreter and row: the median over processes and the range."""
+    rows = {}
+    for p in processes:
+        key = (p["framework"], p["interpreter"])
+        for phase, r in p.get("phases", {}).items():
+            rows.setdefault(key + (phase,), []).append((p, r))
+    out = {}
+    for (fw, interp, phase), items in rows.items():
+        rps = [r["rps"] for _, r in items]
+        med = statistics.median(rps)
+
+        def med_of(f):
+            vals = [v for v in (f(p, r) for p, r in items) if v is not None]
+            return statistics.median(vals) if vals else None
+        out["web/%s-%s" % (fw, phase), interp] = {
+            "processes": len(items),
+            "rps": med,
+            "rps_per_process": rps,
+            "spread": (max(rps) - min(rps)) / med if med else None,
+            "s_per_1000_requests": 1000.0 / med if med else None,
+            "p50_ms": med_of(lambda p, r: r["latency_ms"]["p50"]),
+            "p90_ms": med_of(lambda p, r: r["latency_ms"]["p90"]),
+            "p99_ms": med_of(lambda p, r: r["latency_ms"]["p99"]),
+            "time_to_steady_s": med_of(lambda p, r: r["time_to_steady_s"]),
+            "time_to_steady_s_per_process": [r["time_to_steady_s"] for _, r in items],
+            "first_5s_rps": med_of(lambda p, r: r["first_5s_rps"]),
+            "first_10s_rps": med_of(lambda p, r: r["first_10s_rps"]),
+            "not_steady": sum(1 for _, r in items if not r["steady"]),
+            "drift_per_process": [r["drift"] for _, r in items],
+            "errors": sum(r["errors"] for _, r in items),
+            "peak_rss_mib": statistics.median([p["peak_rss_mib"] for p, _ in items]),
+            "startup_s": med_of(lambda p, r: p.get("startup_s")),
+            "client_cpu_share": max(r["client_cpu_share"] or 0 for _, r in items),
+            "curve": [statistics.median(c) for c in zip(*[r["curve"] for _, r in items])],
+            "config": describe_config(items[0][0]["config"]),
+        }
+    return out
+
+
+def fmt(v, spec="%.0f", none="-"):
+    return none if v is None else spec % v
+
+
+def markdown(summary):
+    lines = ["## Web applications: GraalPy vs CPython", ""]
+    s = summary["settings"]
+    lines.append("%d server processes per framework and interpreter, alternating; %d keep-alive connections; "
+                 "mixed workload from a fresh process (%s), then each endpoint (%s). Steady state = second half of "
+                 "each phase; values are the median over the processes, spread = (max - min) / median of the "
+                 "processes' steady requests/s (one build: process-to-process spread only)."
+                 % (s["processes"], s["connections"], ", ".join("%s %g s" % kv for kv in sorted(s["mixed_seconds"].items())),
+                    ", ".join("%s %g s" % kv for kv in sorted(s["endpoint_seconds"].items()))))
+    lines.append("")
+    cal = summary.get("calibration")
+    if cal:
+        lines.append("Client: web-loadgen (C) %s; against its own trivial server it reaches %.0f requests/s "
+                     "(client CPU %.0f%%); the highest rate measured below is %.0f requests/s (%.1fx headroom), and "
+                     "the client used at most %.0f%% of its core in any phase%s."
+                     % (s["layout"], cal["rps"], 100 * (cal["client_cpu_share"] or 0), summary["max_rps"],
+                        cal["rps"] / summary["max_rps"] if summary["max_rps"] else 0,
+                        100 * summary["max_client_cpu_share"],
+                        "" if summary["client_ok"] else " **below %gx: the client may limit the fastest rows**" % CLIENT_HEADROOM))
+        lines.append("")
+    lines += ["| row | GraalPy req/s (spread) | CPython req/s (spread) | GraalPy / CPython | p99 ms GraalPy / CPython | "
+              "time to steady s GraalPy / CPython | peak RSS MiB GraalPy / CPython |", "|---|---|---|---|---|---|---|"]
+    rows = summary["rows"]
+    for fw in summary["frameworks"]:
+        for phase in ["mixed"] + ENDPOINTS:
+            name = "web/%s-%s" % (fw, phase)
+            g, c = rows.get(name, {}).get("graalpy"), rows.get(name, {}).get("cpython")
+
+            def cell_rps(r, interp):
+                if r is None:
+                    fail = summary["failures"].get("%s/%s" % (fw, interp))
+                    return "failed: %s" % fail if fail else "-"
+                flag = " (not steady in %d)" % r["not_steady"] if r["not_steady"] else ""
+                return "%.0f (%.1f%%)%s" % (r["rps"], 100 * (r["spread"] or 0), flag)
+            ratio = "%.2f" % (g["rps"] / c["rps"]) if g and c and c["rps"] else "-"
+            tts_note = "" if phase == "mixed" else " (warm)"
+            lines.append("| `%s` | %s | %s | %s | %s / %s | %s / %s%s | %s / %s |" % (
+                name, cell_rps(g, "graalpy"), cell_rps(c, "cpython"), ratio,
+                fmt(g and g["p99_ms"], "%.1f"), fmt(c and c["p99_ms"], "%.1f"),
+                fmt(g and g["time_to_steady_s"], "%.0f"), fmt(c and c["time_to_steady_s"], "%.0f"), tts_note,
+                fmt(g and g["peak_rss_mib"], "%.0f"), fmt(c and c["peak_rss_mib"], "%.0f")))
+    lines.append("")
+    lines.append("Time to steady state: the first second of a phase whose throughput reaches %d%% of the median second "
+                 "of the steady window. Only the mixed rows start in a fresh process; the endpoint rows follow it in "
+                 "the same process (warm). \"not steady in n\": in n processes the steady window drifted by more than "
+                 "%d%% or the phase reached the steady level only in its second half."
+                 % (100 * STEADY_SHARE, 100 * DRIFT_LIMIT))
+    lines += ["", "### Warm-up of a fresh server process (mixed workload)", "",
+              "| framework | interpreter | start-up to first response s | first 5 s req/s | first 10 s req/s | steady req/s | "
+              "requests/s per 5 s from the start (median over processes) |", "|---|---|---|---|---|---|---|"]
+    for fw in summary["frameworks"]:
+        for interp in INTERPRETERS:
+            r = rows.get("web/%s-mixed" % fw, {}).get(interp)
+            if not r:
+                continue
+            curve = r["curve"]
+            bins = [sum(curve[i:i + 5]) / len(curve[i:i + 5]) for i in range(0, len(curve), 5)]
+            lines.append("| %s | %s | %s | %s | %s | %.0f | %s |" % (
+                fw, interp, fmt(r["startup_s"], "%.2f"), fmt(r["first_5s_rps"]), fmt(r["first_10s_rps"]), r["rps"],
+                " ".join("%.0f" % b for b in bins)))
+    lines += ["", "### Servers and packages", "", "| framework | interpreter | server | notes |", "|---|---|---|---|"]
+    for fw in summary["frameworks"]:
+        for interp in INTERPRETERS:
+            info = summary["servers"].get("%s/%s" % (fw, interp))
+            if info:
+                lines.append("| %s | %s | %s | %s |" % (fw, interp, info["config"], "; ".join(info["notes"]) or "-"))
+    lines += ["", "| interpreter | version | compiled parts in use | packages that failed to build or import |",
+              "|---|---|---|---|"]
+    for interp, env in summary["environments"].items():
+        mods = env.get("modules", {})
+        parts = ", ".join("%s: %s" % (k, "yes" if v is True else ("no" if v is False else v))
+                          for k, v in sorted(mods.items()) if k in ("uvloop", "httptools", "markupsafe_speedups", "sqlalchemy_compiled"))
+        broken = [k for k, v in mods.items() if v is not True and k not in ("markupsafe_speedups", "sqlalchemy_compiled")]
+        broken += ["%s (%s)" % (k, v) for k, v in summary["package_status"].get(interp, {}).items()]
+        lines.append("| %s | %s | %s | %s |" % (interp, env.get("full_version", "?").replace("\n", " "), parts,
+                                                ", ".join(broken) or "none"))
+    lines += ["", "### Server CPU by thread (Linux, first process, share of a core during the phase)", "",
+              "| framework | interpreter | mixed | plain |", "|---|---|---|---|"]
+    for fw in summary["frameworks"]:
+        for interp in INTERPRETERS:
+            first = next((p for p in summary["processes"] if p["framework"] == fw and p["interpreter"] == interp
+                          and "phases" in p), None)
+            if first:
+                lines.append("| %s | %s | %s | %s |" % (fw, interp, *(
+                    ", ".join("%s %.2f" % (n, c) for n, c in first["phases"][ph].get("server_threads", [])) or "-"
+                    for ph in ("mixed", "plain"))))
+    if summary["failures"]:
+        lines += ["", "### Failures", ""]
+        for k, v in summary["failures"].items():
+            lines.append("- `%s`: %s" % (k, v))
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------- diagnosis
+
+# --diagnose: instead of the suite, the variants of web-diagnose.txt (or --diagnose-file), each in one
+# server process per interpreter, to find out where a request's time goes. Nothing of it is a row of
+# the suite. A variant line: name, application (fastapi, flask, django, or raw: raw_app.py, no
+# framework), server stack (c: uvloop and httptools; py: asyncio and h11; uvloop-h11; asyncio-httptools),
+# uvicorn worker processes, interpreters, phases, then GraalPy's options. Phases are separated by ";":
+#   <endpoints>[@<connections>]:<seconds on GraalPy>[/<seconds on CPython>]
+# with endpoints "all" (every endpoint of the application in equal shares) or names joined by "+".
+# In GraalPy's options, {prefix} is the path prefix of the process's files in the output and {warm_ms}
+# the length of the first phase in milliseconds. Per phase it records what a row records, plus per
+# server thread the user and system CPU and the context switches, the resident memory at the end of
+# the phase, and, when the options ask for them, GraalPy's collections (--vm.XX:+PrintGC: pauses
+# from the server's log), compilations (--engine.TraceCompilation with --log.file={prefix}-compilation.log)
+# and samples (--cpusampler with --cpusampler.Output=json --cpusampler.GatherHitTimes
+# --cpusampler.OutputFile={prefix}-samples.json), each attributed to the phase in which it happened.
+
+STACKS = {"c": ("uvloop", "httptools"), "py": ("asyncio", "h11"), "uvloop-h11": ("uvloop", "h11"),
+          "asyncio-httptools": ("asyncio", "httptools")}
+GC_LINE = re.compile(r"\[([\d.]+)s\] GC\(\d+\) Pause (.*?) \(([^)]*)\) ([\d.]+)M->([\d.]+)M ([\d.]+)ms")
+COMPILE_LINE = re.compile(r"^\[engine\] ([^=|]*?)\s+\S+=.*?\|UTC (\S+)\|")
+
+
+def read_variants(path):
+    variants = []
+    with open(path) as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            name, app, stack, workers, interps, phases = parts[:6]
+            if app not in APPS or stack not in STACKS:
+                raise ValueError("%s: unknown application %s or stack %s" % (name, app, stack))
+            plan = []
+            for spec in phases.split(";"):
+                what, _, secs = spec.rpartition(":")
+                endpoints, _, conns = what.partition("@")
+                g, _, c = secs.partition("/")
+                plan.append({"endpoints": endpoints, "connections": int(conns) if conns else None,
+                             "seconds": {"graalpy": float(g), "cpython": float(c or g)}})
+            variants.append({"name": name, "app": app, "stack": stack, "workers": int(workers),
+                             "interpreters": interps.split(","), "phases": plan, "graalpy_args": parts[6:]})
+    return variants
+
+
+def process_tree(pid):
+    tree = [pid]
+    for child in child_processes(pid):
+        tree += process_tree(child)
+    return tree
+
+
+def tree_stats(pid):
+    """thread_stats of the process and its descendants (uvicorn's workers), keyed (process, thread)."""
+    out = {}
+    for n, p in enumerate(process_tree(pid)):
+        for tid, st in thread_stats(p).items():
+            name = ("main" if tid == p else st[0]) if n == 0 else ("w%d:%s" % (n, "main" if tid == p else st[0]))
+            out[p, tid] = (name,) + st[1:]
+    out["process"] = process_cpu(pid)
+    return out
+
+
+def process_cpu(pid):
+    """User and system CPU seconds of the process and its descendants, exited threads included (Linux)."""
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    user = system = 0.0
+    for p in process_tree(pid):
+        try:
+            with open("/proc/%d/stat" % p) as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            user += int(fields[11]) / tick
+            system += int(fields[12]) / tick
+        except (OSError, IndexError, ValueError):
+            pass
+    return user, system
+
+
+def stats_delta(before, after, seconds, responses):
+    rows = []
+    total = [0.0, 0.0, 0, 0]
+    for key, st in after.items():
+        if key == "process":
+            continue
+        b = before.get(key, (st[0], 0.0, 0.0, 0, 0))
+        d = [st[i] - b[i] for i in range(1, 5)]
+        for i in range(4):
+            total[i] += d[i]
+        if d[0] + d[1] > 0 or d[2] > 0:
+            rows.append({"thread": st[0], "user": round(d[0] / seconds, 3), "system": round(d[1] / seconds, 3),
+                         "voluntary_switches_per_request": round(d[2] / max(1, responses), 3)})
+    rows.sort(key=lambda r: -(r["user"] + r["system"]))
+    # The process's own counters include the threads that ended during the phase (Django's per-request
+    # threads, raw_app's /newthread), which the per-thread rows miss.
+    pu = after["process"][0] - before["process"][0]
+    ps = after["process"][1] - before["process"][1]
+    exited = (pu + ps) - (total[0] + total[1])
+    if exited > 0.01 * seconds:
+        rows.append({"thread": "(threads that ended)", "user": round(max(0.0, pu - total[0]) / seconds, 3),
+                     "system": round(max(0.0, ps - total[1]) / seconds, 3), "voluntary_switches_per_request": None})
+        rows.sort(key=lambda r: -(r["user"] + r["system"]))
+    if pu + ps > 0:
+        total[0], total[1] = pu, ps
+    return {"threads": rows[:10], "threads_seen": len(rows),
+            "cpu_share": round((total[0] + total[1]) / seconds, 3), "user_share": round(total[0] / seconds, 3),
+            "system_share": round(total[1] / seconds, 3), "ended_threads_share": round(max(0.0, exited) / seconds, 3),
+            "cpu_ms_per_request": 1000.0 * (total[0] + total[1]) / responses if responses else None,
+            "voluntary_switches_per_request": total[2] / responses if responses else None,
+            "involuntary_switches_per_request": total[3] / responses if responses else None}
+
+
+def memory_kib(pid):
+    """VmRSS and VmHWM of the process and its descendants (Linux), in KiB."""
+    rss = hwm = 0
+    for p in process_tree(pid):
+        try:
+            with open("/proc/%d/status" % p) as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        rss += int(line.split()[1])
+                    elif line.startswith("VmHWM:"):
+                        hwm += int(line.split()[1])
+        except OSError:
+            pass
+    return rss, hwm
+
+
+def smaps_summary(pid):
+    """Resident memory of the server process by kind of mapping (Linux), in MiB."""
+    kinds = {}
+    try:
+        with open("/proc/%d/smaps" % pid) as f:
+            name = None
+            for line in f:
+                first = line.split(None, 1)[0]
+                if not first.endswith(":") or "-" in first:
+                    parts = line.split(None, 5)
+                    path = parts[5].strip() if len(parts) > 5 else ""
+                    if not path:
+                        name = "anonymous"
+                    elif path.startswith("["):
+                        name = path
+                    else:
+                        base = os.path.basename(path)
+                        name = "libpythonvm" if base.startswith("libpythonvm") else (
+                            "extension " + base.split(".")[0] if ".so" in base and "site-packages" in path else
+                            ("other library" if ".so" in base else "file " + base))
+                elif first == "Rss:" and name:
+                    kinds[name] = kinds.get(name, 0) + int(line.split()[1])
+    except OSError:
+        return None
+    return {k: round(v / 1024.0, 1) for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]) if v >= 1024}
+
+
+def gc_pauses(logpath, phases):
+    """Collections from the server's log (--vm.XX:+PrintGC), counted into the phases."""
+    events = []
+    try:
+        with open(logpath, errors="replace") as f:
+            for line in f:
+                # With -XX:+PrintGCTimes the line can follow the timers on the same line.
+                m = GC_LINE.search(line)
+                if m:
+                    events.append((float(m.group(1)), m.group(2), float(m.group(5)), float(m.group(6))))
+    except OSError:
+        return None
+    if not events:
+        return None
+    for ph in phases:
+        mine = [e for e in events if ph["start_s"] <= e[0] < ph["end_s"]]
+        length = ph["end_s"] - ph["start_s"]
+        full = [e for e in mine if "Full" in e[1]]
+        ph["gc"] = {"collections": len(mine), "full": len(full), "pause_ms": round(sum(e[3] for e in mine), 1),
+                    "pause_share": round(sum(e[3] for e in mine) / 1000.0 / length, 4) if length else None,
+                    "max_pause_ms": max([e[3] for e in mine] or [0]),
+                    "ms_per_1000_requests": round(1000.0 * sum(e[3] for e in mine) / ph["responses"], 2) if ph["responses"] else None,
+                    "heap_after_mib": mine[-1][2] if mine else None}
+    return {"collections": len(events), "pause_ms": round(sum(e[3] for e in events), 1),
+            "last_heap_after_mib": events[-1][2]}
+
+
+def compilations(path, phases):
+    """Truffle's compilation events (--engine.TraceCompilation), counted into the phases."""
+    import datetime
+    events = []
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                m = COMPILE_LINE.match(line)
+                if not m:
+                    continue
+                kind = " ".join(m.group(1).split())
+                stamp = datetime.datetime.strptime(m.group(2), "%Y-%m-%dT%H:%M:%S.%f").replace(
+                    tzinfo=datetime.timezone.utc).timestamp()
+                t = re.search(r"\|Time\s+(\d+)\(", line)
+                events.append((stamp, kind, int(t.group(1)) if t else 0))
+    except OSError:
+        return None
+    for ph in phases:
+        mine = [e for e in events if ph["start_epoch"] <= e[0] < ph["end_epoch"]]
+        kinds = {}
+        for e in mine:
+            kinds[e[1]] = kinds.get(e[1], 0) + 1
+        ph["compilation"] = {"events": kinds, "compile_ms": sum(e[2] for e in mine if e[1] == "opt done")}
+    kinds = {}
+    for e in events:
+        kinds[e[1]] = kinds.get(e[1], 0) + 1
+    return {"events": kinds, "compile_ms": sum(e[2] for e in events if e[1] == "opt done"),
+            "first_epoch": events[0][0] if events else None}
+
+
+def sample_category(source):
+    if not source:
+        return "no source"
+    if "site-packages/" in source:
+        return source.split("site-packages/", 1)[1].split("/", 1)[0].split(".py")[0]
+    m = re.search(r"/lib/python3\.\d+/([^/]+)", source)
+    if m:
+        return "stdlib " + m.group(1).split(".py")[0]
+    if source.startswith("<frozen"):
+        return "stdlib frozen"
+    return "application" if source.endswith(".py") else source
+
+
+def samples_summary(path, phases):
+    """Self samples of GraalPy's CPU sampler (json, with hit times) per phase: by package, by tier
+    (0 interpreted, 1 first tier, 2 second tier), the largest functions, per thread."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    period = data["contexts"][0]["period"]
+    acc = [{"by_category": {}, "by_tier": [0, 0, 0], "by_function": {}, "by_thread": {}, "by_thread_category": {}, "samples": 0} for _ in phases]
+
+    def walk(node, thread):
+        times = node.get("self_hit_times") or []
+        if times:
+            source = (node.get("source_section") or {}).get("source_name")
+            line = (node.get("source_section") or {}).get("start_line")
+            cat = sample_category(source)
+            func = "%s (%s:%s)" % (node.get("root_name"), os.path.basename(source or "?"), line)
+            tiers = node.get("self_tier_count") or []
+            share_tier = [t / float(sum(tiers)) for t in tiers] if tiers and sum(tiers) else []
+            for t in times:
+                sec = t / 1000.0
+                for i, ph in enumerate(phases):
+                    if ph["start_epoch"] <= sec < ph["end_epoch"]:
+                        a = acc[i]
+                        a["samples"] += 1
+                        a["by_category"][cat] = a["by_category"].get(cat, 0) + 1
+                        a["by_function"][func] = a["by_function"].get(func, 0) + 1
+                        a["by_thread"][thread] = a["by_thread"].get(thread, 0) + 1
+                        tc = a["by_thread_category"].setdefault(thread, {})
+                        tc[cat] = tc.get(cat, 0) + 1
+                        for k, sh in enumerate(share_tier[:3]):
+                            a["by_tier"][k] += sh
+                        break
+    for ctx in data["contexts"]:
+        for prof in ctx["profile"]:
+            name = prof["thread"]
+            short = "main" if ",main," in name else re.sub(r"Thread\[#\d+,(.*?)(-\d+)?,\d+,.*", r"\1", name)
+            stack = list(prof["samples"])
+            while stack:
+                node = stack.pop()
+                walk(node, short)
+                stack.extend(node.get("children") or [])
+    for ph, a in zip(phases, acc):
+        if a["samples"]:
+            top = lambda d, n: [[k, v] for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:n]]
+            ph["samples"] = {"period_ms": period, "samples": a["samples"], "by_category": top(a["by_category"], 25),
+                             "by_tier": [round(x) for x in a["by_tier"]], "by_function": top(a["by_function"], 40),
+                             "by_thread": top(a["by_thread"], 10),
+                             "by_thread_category": {t: top(a["by_thread_category"][t], 12) for t, _ in top(a["by_thread"], 4)}}
+    return {"period_ms": period, "samples_in_phases": sum(a["samples"] for a in acc)}
+
+
+def raw_lengths(port, endpoints):
+    lengths = {}
+    for e in endpoints:
+        method, path, body = PATHS[e]
+        for _ in range(2):
+            status, _, data = request(port, method, path, body)
+            if status != 200:
+                raise RuntimeError("%s: status %d: %r" % (e, status, data[:200]))
+            if lengths.setdefault(e, len(data)) != len(data):
+                raise RuntimeError("%s: response length varies" % e)
+    return lengths
+
+
+def run_variant_process(args, variant, interp, python, layout, workdir, tag):
+    client_cpus, server_cpus = layout
+    loop, http = STACKS[variant["stack"]]
+    prefix = os.path.join(args.output, "logs", tag)
+    endpoints_all = RAW_ENDPOINTS if variant["app"] == "raw" else ENDPOINTS
+    scale = args.time_scale
+    plan = [dict(p, seconds=max(1.0, round(p["seconds"][interp] * scale))) for p in variant["phases"]]
+    gargs = [a.replace("{prefix}", prefix).replace("{warm_ms}", "%d" % (1000 * plan[0]["seconds"]))
+             for a in variant["graalpy_args"]] if interp == "graalpy" else []
+    config = {"server": "uvicorn", "workers": variant["workers"], "loop": loop, "http": http, "python_args": gargs}
+    port = free_port()
+    cmd = server_command(variant["app"], python, port, config)
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="djangoapp.settings", PYTHONUNBUFFERED="1")
+    logpath = prefix + ".log"
+    result = {"variant": variant["name"], "interpreter": interp, "command": cmd[1:], "log": os.path.relpath(logpath, args.output)}
+    phases = []
+    with open(logpath, "w") as logf:
+        start = time.monotonic()
+        proc = subprocess.Popen(cmd, cwd=WEB, env=env, stdout=logf, stderr=subprocess.STDOUT,
+                                preexec_fn=pinned(server_cpus))
+        try:
+            wait_ready(proc, port, args.startup_timeout)
+            result["startup_s"] = time.monotonic() - start
+            lengths = raw_lengths(port, endpoints_all) if variant["app"] == "raw" else check_endpoints(port)
+            for n, p in enumerate(plan):
+                endpoints = endpoints_all if p["endpoints"] == "all" else p["endpoints"].split("+")
+                conns = p["connections"] or args.connections
+                saved = args.connections
+                args.connections = conns
+                before = tree_stats(proc.pid)
+                t0, e0 = time.monotonic() - start, time.time()
+                try:
+                    r = analyse(*run_loadgen(args, port, endpoints, lengths, p["seconds"], client_cpus, workdir,
+                                             "%s-%d" % (tag, n)), p["seconds"], endpoints)
+                finally:
+                    args.connections = saved
+                t1, e1 = time.monotonic() - start, time.time()
+                r["server"] = stats_delta(before, tree_stats(proc.pid), t1 - t0, r["responses"])
+                r["rss_mib"], r["hwm_mib"] = [round(v / 1024.0, 1) for v in memory_kib(proc.pid)]
+                r.update({"name": "%s@%d" % ("+".join(endpoints) if p["endpoints"] != "all" else "all", conns),
+                          "start_s": t0, "end_s": t1, "start_epoch": e0, "end_epoch": e1})
+                phases.append(r)
+                log("  %-22s %8.0f req/s  p50 %6.2f ms  p99 %6.2f ms  server CPU %.2f (user %.2f, system %.2f)  RSS %.0f MiB" % (
+                    r["name"], r["rps"], r["latency_ms"]["p50"] or 0, r["latency_ms"]["p99"] or 0,
+                    r["server"]["cpu_share"], r["server"]["user_share"], r["server"]["system_share"], r["rss_mib"]))
+            result["smaps_mib"] = smaps_summary(proc.pid)
+            if proc.poll() is not None:
+                raise RuntimeError("server exited with status %s during the measurement" % proc.returncode)
+        except Exception as e:  # noqa: BLE001
+            result["error"] = "%s: %s" % (type(e).__name__, e)
+        finally:
+            # The sampler writes its file when the process exits.
+            usage = stop_server(proc, grace=300)
+    rss_kib = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+    result["peak_rss_mib"] = rss_kib / 1024.0
+    result["cpu_s"] = usage.ru_utime + usage.ru_stime
+    result["exit_status"] = proc.returncode
+    result["phases"] = phases
+    for key, fn in (("gc", lambda: gc_pauses(logpath, phases) if variant["workers"] == 1 else None),
+                    ("compilation", lambda: compilations(prefix + "-compilation.log", phases)),
+                    ("sampler", lambda: samples_summary(prefix + "-samples.json", phases))):
+        try:
+            result[key] = fn()
+        except Exception as e:  # noqa: BLE001
+            result[key] = None
+            result[key + "_error"] = "%s: %s" % (type(e).__name__, e)
+    if "error" in result:
+        with open(logpath, errors="replace") as f:
+            result["log_tail"] = f.read()[-3000:]
+    return result
+
+
+def diagnose_markdown(results, settings):
+    lines = ["## Web applications: diagnosis", "", settings, "",
+             "| variant | interpreter | phase | req/s | p50 / p99 ms | server CPU (user + system) | CPU ms per request | "
+             "voluntary switches per request | GC pause share | compilations (done / deopt+inval) | RSS MiB |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for res in results:
+        if "error" in res:
+            lines.append("| %s | %s | failed: %s | | | | | | | | |" % (res["variant"], res["interpreter"], res["error"][:200]))
+        for ph in res["phases"]:
+            gc = ph.get("gc")
+            comp = ph.get("compilation")
+            ev = (comp or {}).get("events", {})
+            lines.append("| %s | %s | %s | %.0f%s | %s / %s | %.2f (%.2f + %.2f) | %s | %s | %s | %s | %.0f |" % (
+                res["variant"], res["interpreter"], ph["name"], ph["rps"], "" if ph["steady"] else " (not steady)",
+                fmt(ph["latency_ms"]["p50"], "%.2f"), fmt(ph["latency_ms"]["p99"], "%.2f"),
+                ph["server"]["cpu_share"], ph["server"]["user_share"], ph["server"]["system_share"],
+                fmt(ph["server"]["cpu_ms_per_request"], "%.3f"), fmt(ph["server"]["voluntary_switches_per_request"], "%.2f"),
+                "%.1f%%" % (100 * gc["pause_share"]) if gc else "-",
+                "%d / %d" % (ev.get("opt done", 0), sum(v for k, v in ev.items() if "deopt" in k or "inval" in k)) if comp else "-",
+                ph["rss_mib"]))
+    lines += ["", "### Server threads per phase (share of a core, user + system)", ""]
+    for res in results:
+        for ph in res["phases"]:
+            lines.append("- %s / %s / %s: %s" % (res["variant"], res["interpreter"], ph["name"], ", ".join(
+                "%s %.2f+%.2f" % (t["thread"], t["user"], t["system"]) for t in ph["server"]["threads"][:6])))
+    sampled = [(res, ph) for res in results for ph in res["phases"] if ph.get("samples")]
+    if sampled:
+        lines += ["", "### GraalPy's samples per phase (self time; tiers: interpreted / tier 1 / tier 2)", ""]
+        for res, ph in sampled:
+            s = ph["samples"]
+            lines.append("- %s / %s: %d samples, tiers %s; %s" % (
+                res["variant"], ph["name"], s["samples"], "/".join(str(t) for t in s["by_tier"]),
+                ", ".join("%s %.1f%%" % (k, 100.0 * v / s["samples"]) for k, v in s["by_category"][:12])))
+            for t, cats in s["by_thread_category"].items():
+                n = sum(v for _, v in cats)
+                lines.append("  - thread %s: %s" % (t, ", ".join("%s %d" % (k, v) for k, v in cats[:8])))
+    lines += ["", "### Warm-up curves (requests per 5 s, first phase of each process)", ""]
+    for res in results:
+        if res["phases"]:
+            c = res["phases"][0]["curve"]
+            lines.append("- %s / %s: %s" % (res["variant"], res["interpreter"], " ".join(
+                "%.0f" % (sum(c[i:i + 5]) / len(c[i:i + 5])) for i in range(0, len(c), 5))))
+    lines += ["", "### Memory", ""]
+    for res in results:
+        lines.append("- %s / %s: peak RSS %.0f MiB; last collection left %s MiB of heap; by mapping %s" % (
+            res["variant"], res["interpreter"], res["peak_rss_mib"],
+            fmt((res.get("gc") or {}).get("last_heap_after_mib"), "%.0f"), res.get("smaps_mib")))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def diagnose(args, pythons, layout, workdir):
+    variants = read_variants(args.diagnose_file)
+    if args.variants:
+        wanted = args.variants.split(",")
+        unknown = set(wanted) - {v["name"] for v in variants}
+        if unknown:
+            sys.exit("unknown variants: %s" % ", ".join(sorted(unknown)))
+        variants = [v for v in variants if v["name"] in wanted]
+    total = sum(2 + sum(max(1.0, p["seconds"][i] * args.time_scale) for p in v["phases"])
+                for v in variants for i in v["interpreters"] if i in pythons)
+    log("diagnosis: %d variants, estimated %.0f min" % (len(variants), total / 60))
+    envs = {}
+    for interp, python in pythons.items():
+        envs[interp] = probe_environment(python)
+        log("%s: %s, modules %s" % (interp, envs[interp]["full_version"].replace("\n", " "), envs[interp]["modules"]))
+    calibration = calibrate(args, layout, workdir)
+    results = []
+    started = time.monotonic()
+    for v in variants:
+        order = [i for i in INTERPRETERS if i in v["interpreters"] and i in pythons]
+        for interp in order:
+            tag = "diag-%s-%s" % (v["name"], interp)
+            log("%s on %s" % (v["name"], interp))
+            res = run_variant_process(args, v, interp, pythons[interp], layout, workdir, tag)
+            if "error" in res:
+                log("  failed: %s\n%s" % (res["error"], res.get("log_tail", "")))
+            results.append(res)
+            # Kept after every process, so that a later failure loses nothing.
+            with open(os.path.join(args.output, "web-diagnose.json"), "w") as f:
+                json.dump({"calibration": calibration, "environments": envs, "variants": variants, "results": results},
+                          f, indent=1, sort_keys=True)
+    layout_text = ("client on CPUs %s, servers on CPUs %s" % (sorted(layout[0]), sorted(layout[1]))) if layout[0] else "not pinned"
+    settings = ("One server process per variant and interpreter, %d keep-alive connections unless a phase says "
+                "otherwise (@n), %s; the client reached %.0f requests/s against its own trivial server. Values of "
+                "a phase: its second half. Time scale %g." % (args.connections, layout_text, calibration["rps"], args.time_scale))
+    out = {"settings": settings, "calibration": calibration, "environments": envs, "variants": variants,
+           "results": results, "duration_s": time.monotonic() - started}
+    with open(os.path.join(args.output, "web-diagnose.json"), "w") as f:
+        json.dump(out, f, indent=1, sort_keys=True)
+    md = diagnose_markdown(results, settings) + "\nThe diagnosis took %.1f min.\n" % (out["duration_s"] / 60)
+    with open(os.path.join(args.output, "web-summary.md"), "w") as f:
+        f.write(md)
+    log(md)
+    failed = [r for r in results if "error" in r]
+    if failed:
+        sys.exit("failed: " + "; ".join("%s/%s: %s" % (r["variant"], r["interpreter"], r["error"]) for r in failed))
+
+
+# ---------------------------------------------------------------------------------------------- main
+
+def probe_environment(python):
+    proc = subprocess.run([python, "-c", ENV_PROBE], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          timeout=600, cwd=WEB)
+    if proc.returncode != 0:
+        raise RuntimeError("cannot start %s: %s" % (python, proc.stderr.strip()[-2000:]))
+    return json.loads(proc.stdout)
+
+
+def read_package_status(path):
+    """Lines '<interpreter> <package> <status>' written by the job that built the packages."""
+    status = {}
+    if path:
+        with open(path) as f:
+            for line in f:
+                parts = line.split(None, 2)
+                if len(parts) == 3 and parts[2].strip() != "ok":
+                    status.setdefault(parts[0], {})[parts[1]] = parts[2].strip()
+    return status
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--python", action="append", required=True, metavar="INTERPRETER=PATH",
+                    help="graalpy=<python of its virtual environment> and cpython=<...>")
+    ap.add_argument("--loadgen", required=True, help="the compiled web-loadgen")
+    ap.add_argument("--output", required=True)
+    ap.add_argument("--framework", nargs="+", choices=FRAMEWORKS, default=FRAMEWORKS)
+    ap.add_argument("--processes", type=int, default=3, help="server processes per framework and interpreter")
+    ap.add_argument("--connections", type=int, default=8)
+    ap.add_argument("--mixed-seconds", default="graalpy=120,cpython=30", metavar="SECONDS|INTERPRETER=SECONDS,...",
+                    help="length of the mixed phase; GraalPy's JIT needs longer to reach its steady state")
+    ap.add_argument("--endpoint-seconds", default="graalpy=20,cpython=10", metavar="SECONDS|INTERPRETER=SECONDS,...",
+                    help="length of each endpoint's phase; GraalPy's requests per second vary by 5-13 %% from second "
+                         "to second (collections, compilations), CPython's by about 1 %%")
+    ap.add_argument("--calibration-seconds", type=float, default=5)
+    ap.add_argument("--startup-timeout", type=float, default=180)
+    ap.add_argument("--package-status", help="file of '<interpreter> <package> <status>' lines")
+    ap.add_argument("--wsgi-server", choices=["uvicorn", "waitress"], default="uvicorn",
+                    help="the server of Flask and Django: uvicorn through their ASGI applications, or, only "
+                         "for diagnosis, waitress (README.md)")
+    ap.add_argument("--interpreter", nargs="+", choices=INTERPRETERS,
+                    help="measure only these of the --python interpreters (for example graalpy alone, to compare builds)")
+    ap.add_argument("--diagnose", action="store_true",
+                    help="measure the variants of --diagnose-file instead of the suite (see the section diagnosis)")
+    ap.add_argument("--diagnose-file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-diagnose.txt"))
+    ap.add_argument("--variants", help="--diagnose: the variants to measure, separated by commas (default: all)")
+    ap.add_argument("--time-scale", type=float, default=1.0,
+                    help="--diagnose: multiply every phase's length (at least 1 s), for a brief check")
+    args = ap.parse_args()
+
+    pythons = {}
+    for spec in args.python:
+        name, _, path = spec.partition("=")
+        if name not in INTERPRETERS or not path:
+            ap.error("--python takes graalpy=<path> or cpython=<path>")
+        pythons[name] = path
+    if args.interpreter:
+        pythons = {i: p for i, p in pythons.items() if i in args.interpreter}
+    os.makedirs(os.path.join(args.output, "logs"), exist_ok=True)
+    workdir = tempfile.mkdtemp(prefix="web-bench-")
+
+    layout = cpu_layout()
+    layout_text = ("on CPUs %s, servers on CPUs %s" % (sorted(layout[0]), sorted(layout[1]))) if layout[0] else "not pinned"
+    log("CPUs: client %s" % layout_text)
+    if args.diagnose:
+        diagnose(args, pythons, layout, workdir)
+        return
+    def per_interpreter(spec):
+        values = {}
+        for part in str(spec).split(","):
+            name, _, value = part.rpartition("=")
+            for interp in ([name] if name else INTERPRETERS):
+                values[interp] = float(value)
+        return {i: values[i] for i in pythons}
+    args.mixed_seconds = per_interpreter(args.mixed_seconds)
+    args.endpoint_seconds = per_interpreter(args.endpoint_seconds)
+    per_process = {i: 2 + args.mixed_seconds[i] + len(ENDPOINTS) * args.endpoint_seconds[i] for i in pythons}
+    total = sum(per_process.values()) * args.processes * len(args.framework)
+    log("estimated duration: %.0f min (%s per server process)" % (
+        total / 60, ", ".join("%s %.0f s" % kv for kv in per_process.items())))
+
+    summary = {"settings": {"processes": args.processes, "connections": args.connections, "mixed_seconds": args.mixed_seconds,
+                            "endpoint_seconds": args.endpoint_seconds, "layout": layout_text, "drift_limit": DRIFT_LIMIT,
+                            "steady_share": STEADY_SHARE},
+               "frameworks": args.framework, "environments": {}, "servers": {}, "failures": {}, "processes": [],
+               "package_status": read_package_status(args.package_status)}
+    started = time.monotonic()
+
+    usable = {}
+    for interp, python in pythons.items():
+        env = probe_environment(python)
+        if env["implementation"] != interp:
+            sys.exit("%s is %s, not %s" % (python, env["implementation"], interp))
+        summary["environments"][interp] = env
+        log("%s: %s, fork %s, modules %s" % (interp, env["full_version"].replace("\n", " "), env["fork"], env["modules"]))
+        for fw in args.framework:
+            server = "waitress" if fw != "fastapi" and args.wsgi_server == "waitress" else "uvicorn"
+            missing = [m for m in FRAMEWORK_MODULES[fw] + [server] if env["modules"].get(m) is not True]
+            if missing:
+                summary["failures"]["%s/%s" % (fw, interp)] = "cannot import %s" % ", ".join(
+                    "%s (%s)" % (m, env["modules"].get(m)) for m in missing)
+            else:
+                usable[fw, interp] = server_configs(fw, env, args.wsgi_server)
+
+    summary["calibration"] = calibrate(args, layout, workdir)
+    log("calibration: %.0f requests/s against the trivial server" % summary["calibration"]["rps"])
+
+    for rep in range(args.processes):
+        for fw in args.framework:
+            order = list(pythons) if rep % 2 == 0 else list(reversed(list(pythons)))
+            for interp in order:
+                if (fw, interp) not in usable:
+                    continue
+                configs = usable[fw, interp]
+                key = "%s/%s" % (fw, interp)
+                info = summary["servers"].setdefault(key, {"config": describe_config(configs[0]), "notes": []})
+                tag = "%s-%s-%d" % (fw, interp, rep + 1)
+                log("%s, process %d: %s" % (key, rep + 1, describe_config(configs[0])))
+                result = run_server_process(args, fw, interp, pythons[interp], configs[0], layout, workdir, tag)
+                if "error" in result and len(configs) > 1:
+                    # The realistic default does not work: say so, and measure the fallback from now on.
+                    note = "%s failed (%s); measured with %s instead" % (describe_config(configs[0]), result["error"],
+                                                                        describe_config(configs[1]))
+                    log(note)
+                    info["notes"].append(note)
+                    summary["processes"].append(result)
+                    configs.pop(0)
+                    info["config"] = describe_config(configs[0])
+                    result = run_server_process(args, fw, interp, pythons[interp], configs[0], layout, workdir, tag + "-fallback")
+                summary["processes"].append(result)
+                if "error" in result:
+                    log("  failed: %s\n%s" % (result["error"], result.get("log_tail", "")))
+                    summary["failures"][key] = result["error"]
+                    del usable[fw, interp]
+                    continue
+                m = result["phases"]["mixed"]
+                log("  start-up %.2f s, mixed %.0f req/s (p99 %.1f ms, steady after %s s), %s, peak RSS %.0f MiB" % (
+                    result["startup_s"], m["rps"], m["latency_ms"]["p99"] or 0, m["time_to_steady_s"],
+                    ", ".join("%s %.0f" % (e, result["phases"][e]["rps"]) for e in ENDPOINTS), result["peak_rss_mib"]))
+                errors = sum(p["errors"] for p in result["phases"].values())
+                if errors:
+                    summary["failures"][key + " errors"] = "%d failed responses in process %d" % (errors, rep + 1)
+
+    rows = aggregate([p for p in summary["processes"] if "error" not in p])
+    summary["rows"] = {}
+    for (name, interp), r in rows.items():
+        summary["rows"].setdefault(name, {})[interp] = r
+    summary["max_rps"] = max([r["rps"] for r in rows.values()] or [0])
+    cal = summary["calibration"]["rps"]
+    summary["client_ok"] = cal >= CLIENT_HEADROOM * summary["max_rps"]
+    summary["max_client_cpu_share"] = max([r["client_cpu_share"] for r in rows.values()] or [0])
+    summary["duration_s"] = time.monotonic() - started
+    with open(os.path.join(args.output, "web-summary.json"), "w") as f:
+        json.dump(summary, f, indent=1, sort_keys=True)
+    md = markdown(summary)
+    md += "\nThe suite took %.1f min.\n" % (summary["duration_s"] / 60)
+    with open(os.path.join(args.output, "web-summary.md"), "w") as f:
+        f.write(md)
+    log(md)
+    try:
+        os.rmdir(workdir)
+    except OSError:
+        pass
+    if summary["failures"]:
+        sys.exit("failed: " + "; ".join("%s: %s" % kv for kv in summary["failures"].items()))
+
+
+if __name__ == "__main__":
+    main()

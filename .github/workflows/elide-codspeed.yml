@@ -35,6 +35,12 @@ name: CodSpeed benchmarks
 # benchmarks run on CPython with the same names and arguments, as a baseline that CodSpeed compares
 # with GraalPy on the base branch. The never-merged pull request that sets cpython here is that
 # comparison; a CPython run is refused on the branches whose history CodSpeed keeps.
+#
+# A manual run with "web" set reports nothing to CodSpeed either: instead of the walltime job, the jobs
+# web-prepare (on the pool) and web (on the benchmark host) measure the suite "web" of
+# .github/elide/web-bench, requests per second of FastAPI, Flask and Django applications on GraalPy and
+# on CPython in one job, and put the comparison on the run's summary page, for example
+#   gh workflow run elide-codspeed.yml --ref <branch> -f web=true
 on:
   push:
     branches: [develop, 'elide-*.x']
@@ -42,6 +48,14 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
+      web:
+        description: Measure the suite "web" (GraalPy and CPython) instead of the walltime job; nothing is reported to CodSpeed
+        type: boolean
+        default: false
+      web-args:
+        description: 'web: more arguments of .github/elide/web-bench on the benchmark host, for diagnosis (for example --framework flask --processes 1)'
+        type: string
+        default: ''
       diagnose:
         description: Run the diagnose job instead of the measurement; nothing is reported to CodSpeed
         type: boolean
@@ -443,7 +457,7 @@ jobs:
   walltime:
     name: walltime
     needs: [config, build, wheels, cpython, check]
-    if: ${{ !cancelled() && !inputs.diagnose && needs.check.result == 'success' }}
+    if: ${{ !cancelled() && !inputs.diagnose && !inputs.web && needs.check.result == 'success' }}
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
     timeout-minutes: ${{ needs.config.outputs.interpreter == 'cpython' && 240 || 120 }}
     permissions:
@@ -607,5 +621,253 @@ jobs:
         with:
           name: codspeed-diagnose-${{ github.run_attempt }}
           path: ${{ env.DIAGNOSE_OUTPUT }}
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Manual runs with "web" set, see the top of the file. Everything the benchmark host needs for the
+  # suite "web", made on the pool: the packages' wheels for GraalPy, made by GraalPy's pip with the
+  # standalone of this run, as a user would get them, and PyPI's for CPython, CPython itself and the
+  # load generator. A package that GraalPy's pip cannot build is recorded, not a failure: web-bench
+  # reports it. A short run of the whole suite on both interpreters checks the applications' responses
+  # before the benchmark host is occupied.
+  web-prepare:
+    name: web (prepare)
+    needs: [config, build, wheels]
+    if: ${{ !cancelled() && inputs.web }}
+    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    timeout-minutes: 60
+    env:
+      REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/web/requirements.txt
+      PACKAGES_REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt
+    steps:
+      - name: Check the run
+        env:
+          INTERPRETER: ${{ needs.config.outputs.interpreter }}
+          BUILD: ${{ needs.build.result }}
+          WHEELS: ${{ needs.wheels.result }}
+        run: |
+          if [ "$INTERPRETER" != graalpy ]; then
+            echo "::error::web measures GraalPy and CPython in one job; run it with interpreter graalpy (the default)"
+            exit 1
+          fi
+          if [ "$BUILD" != success ] || [ "$WHEELS" != success ]; then
+            echo "::error::the standalone ($BUILD) or the package wheels ($WHEELS) were not built"
+            exit 1
+          fi
+
+      - name: Clean workspace
+        run: |
+          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          rm -rf "${RUNNER_TEMP:?}/web"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # By pattern: the artifacts are named with a suffix in runs that build several sides.
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: codspeed-graalpy-native-standalone*
+          path: ${{ runner.temp }}/web/artifacts/standalone
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: codspeed-package-wheels*
+          path: ${{ runner.temp }}/web/artifacts/package-wheels
+
+      - name: Unpack the standalone
+        run: |
+          W="$RUNNER_TEMP/web"
+          # The head's artifact: <name>, <name>-head, or the only one, extracted into the folder itself.
+          pick() {
+            for d in "$1/$2" "$1/$2-head" "$1"; do
+              if compgen -G "$d/$3" > /dev/null; then echo "$d"; return; fi
+            done
+            echo "::error::no $3 in $1" >&2; find "$1" >&2; return 1
+          }
+          tar -C "$W" -xf "$(pick "$W/artifacts/standalone" codspeed-graalpy-native-standalone graalpy-native-standalone.tar)/graalpy-native-standalone.tar"
+          "$W/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import os, sys; print(sys.version, "os.fork:", hasattr(os, "fork"))'
+          echo "PACKAGE_WHEELS=$(pick "$W/artifacts/package-wheels" codspeed-package-wheels 'pydantic_core-*.whl')" >> "$GITHUB_ENV"
+
+      # pydantic-core takes long to build (Rust); the suite "packages" built it already.
+      - name: Check that pydantic is pinned as in the suite packages
+        run: |
+          diff <(grep -E '^pydantic(-core)?==' "$PACKAGES_REQUIREMENTS") <(grep -E '^pydantic(-core)?==' "$REQUIREMENTS")
+
+      - name: Make GraalPy's wheels
+        env:
+          # Only PyPI. GraalPy's pip also looks for prebuilt wheels in GraalPy's own index otherwise.
+          PIP_INDEX_URL: https://pypi.org/simple
+        run: |
+          W="$RUNNER_TEMP/web"
+          "$W/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -m venv "$W/build-venv"
+          mkdir -p "$W/wheels-graalpy"
+          touch "$W/package-status.txt"
+          cp "$PACKAGE_WHEELS"/pydantic_core-*.whl "$W/wheels-graalpy/"
+          # One package at a time, so that a failure is recorded and the others are still made.
+          while IFS= read -r pin; do
+            case "$pin" in pydantic-core==*) continue ;; esac
+            echo "::group::$pin"
+            start=$SECONDS status=0
+            "$W/build-venv/bin/pip" wheel --no-cache-dir --no-deps -w "$W/wheels-graalpy" "$pin" || status=$?
+            echo "::endgroup::"
+            echo "$pin: exit status $status after $((SECONDS - start)) s"
+            if [ "$status" -ne 0 ]; then
+              echo "graalpy ${pin%%==*} pip could not build it (exit status $status)" >> "$W/package-status.txt"
+              echo "::warning::GraalPy's pip could not build $pin"
+            fi
+          done < <(grep -E '^[A-Za-z0-9_.-]+==' "$REQUIREMENTS")
+          ls -l "$W/wheels-graalpy"
+
+      - name: Install CPython and download its wheels
+        env:
+          PIP_INDEX_URL: https://pypi.org/simple
+        run: |
+          W="$RUNNER_TEMP/web"
+          curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" |
+            env UV_INSTALL_DIR="$W/uv" UV_NO_MODIFY_PATH=1 sh
+          UV_PYTHON_INSTALL_DIR="$W/uv-python" "$W/uv/uv" python install --no-bin "$CPYTHON_BUILD"
+          mv "$W/uv-python/$CPYTHON_BUILD" "$W/CPYTHON"
+          "$W/CPYTHON/bin/python3" -c 'import sys, sysconfig; print(sys.version); print(sysconfig.get_config_var("CONFIG_ARGS"))'
+          "$W/CPYTHON/bin/python3" -m pip download --no-cache-dir --only-binary :all: --no-deps \
+            -d "$W/wheels-cpython" -r "$REQUIREMENTS"
+          expected=$(grep -c -E '^[A-Za-z0-9_.-]+==' "$REQUIREMENTS")
+          found=$(find "$W/wheels-cpython" -name '*.whl' | wc -l)
+          if [ "$found" -ne "$expected" ]; then
+            echo "::error::$found wheels for $expected pinned packages"
+            exit 1
+          fi
+
+      - name: Compile the load generator
+        run: |
+          cc --version | head -1
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/web/web-loadgen-bin" -x c .github/elide/web-loadgen
+
+      # The pool and the benchmark host run the same system, but the host has only its base libraries.
+      - name: Check the libraries the wheels and the load generator need
+        run: |
+          python3 - "$RUNNER_TEMP/web" <<'EOF'
+          import os, re, subprocess, sys, tempfile, zipfile
+          system = {"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libutil.so.1",
+                    "ld-linux-x86-64.so.2", "libstdc++.so.6", "libgcc_s.so.1"}
+          problems = []
+          def needed(path):
+              out = subprocess.run(["readelf", "-d", path], capture_output=True, text=True, check=True).stdout
+              return set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", out))
+          for lib in needed(os.path.join(sys.argv[1], "web-loadgen-bin")) - system:
+              problems.append("web-loadgen needs " + lib)
+          for folder in ("wheels-graalpy", "wheels-cpython"):
+              path = os.path.join(sys.argv[1], folder)
+              for wheel in sorted(f for f in os.listdir(path) if f.endswith(".whl")):
+                  with zipfile.ZipFile(os.path.join(path, wheel)) as z, tempfile.TemporaryDirectory() as tmp:
+                      libs = [n for n in z.namelist() if re.search(r"\.so(\.\d+)*$", n)]
+                      shipped = {os.path.basename(n) for n in libs}
+                      for name in libs:
+                          for lib in needed(z.extract(name, tmp)) - system - shipped:
+                              problems.append("%s/%s: %s needs %s" % (folder, wheel, name, lib))
+                  if libs:
+                      print("%s/%s: %d libraries" % (folder, wheel, len(libs)))
+          if problems:
+              sys.exit("\n".join(problems))
+          EOF
+
+      # A few seconds per phase: every endpoint's content, the load generator's self-test, the
+      # fallbacks and the summary, on both interpreters, with the arguments of web-args (a diagnosis
+      # at 3 % of its phases' length). No timing is taken from this job.
+      - name: Run the suite briefly
+        env:
+          WEB_ARGS: ${{ inputs.web-args }}
+        run: |
+          W="$RUNNER_TEMP/web"
+          cp "$W/package-status.txt" "$W/check-status.txt"
+          .github/elide/web-venv graalpy "$W/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$W/check-graalpy" "$W/wheels-graalpy" "$W/check-status.txt"
+          .github/elide/web-venv cpython "$W/CPYTHON/bin/python3" "$W/check-cpython" "$W/wheels-cpython" "$W/check-status.txt"
+          read -ra extra <<< "$WEB_ARGS"
+          python3 .github/elide/web-bench --python graalpy="$W/check-graalpy/bin/python" \
+            --python cpython="$W/check-cpython/bin/python" --loadgen "$W/web-loadgen-bin" \
+            --package-status "$W/check-status.txt" --output "$W/check" "${extra[@]}" \
+            --processes 1 --mixed-seconds 4 --endpoint-seconds 2 --calibration-seconds 1 --time-scale 0.03
+
+      - name: Pack the inputs of the benchmark host
+        run: |
+          W="$RUNNER_TEMP/web"
+          tar -C "$W" -cf "$W/web-inputs.tar" CPYTHON wheels-graalpy wheels-cpython web-loadgen-bin package-status.txt
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-web-inputs
+          path: ${{ runner.temp }}/web/web-inputs.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # The suite "web" on the benchmark host: GraalPy and CPython, alternating, in one job; the comparison
+  # goes to the run's summary page and the artifact codspeed-web-<attempt>. No CodSpeed action and no
+  # token for it.
+  web:
+    name: web
+    needs: [web-prepare]
+    if: ${{ !cancelled() && inputs.web && needs.web-prepare.result == 'success' }}
+    runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
+    timeout-minutes: 80
+    env:
+      WEB_OUTPUT: ${{ github.workspace }}/web-results
+    steps:
+      # The benchmark host keeps its workspace and temporary directory between jobs.
+      - name: Clean workspace
+        run: |
+          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          rm -rf "${RUNNER_TEMP:?}/web"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: codspeed-graalpy-native-standalone*
+          path: ${{ runner.temp }}/web/artifacts/standalone
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: codspeed-web-inputs
+          path: ${{ runner.temp }}/web
+
+      # From the wheels made on the pool only, without a network.
+      - name: Install the interpreters and packages
+        run: |
+          W="$RUNNER_TEMP/web"
+          uname -a; nproc; free -m
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|NUMA node\(s\)):' || true
+          pick() {
+            for d in "$1/$2" "$1/$2-head" "$1"; do
+              if compgen -G "$d/$3" > /dev/null; then echo "$d"; return; fi
+            done
+            echo "::error::no $3 in $1" >&2; find "$1" >&2; return 1
+          }
+          tar -C "$W" -xf "$(pick "$W/artifacts/standalone" codspeed-graalpy-native-standalone graalpy-native-standalone.tar)/graalpy-native-standalone.tar"
+          tar -C "$W" -xf "$W/web-inputs.tar"
+          .github/elide/web-venv graalpy "$W/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$W/venv-graalpy" "$W/wheels-graalpy" "$W/package-status.txt"
+          .github/elide/web-venv cpython "$W/CPYTHON/bin/python3" "$W/venv-cpython" "$W/wheels-cpython" "$W/package-status.txt"
+
+      - name: Measure
+        env:
+          WEB_ARGS: ${{ inputs.web-args }}
+        run: |
+          W="$RUNNER_TEMP/web"
+          # Split into words; the arguments contain no spaces.
+          read -ra extra <<< "$WEB_ARGS"
+          python3 .github/elide/web-bench --python graalpy="$W/venv-graalpy/bin/python" \
+            --python cpython="$W/venv-cpython/bin/python" --loadgen "$W/web-loadgen-bin" \
+            --package-status "$W/package-status.txt" --output "$WEB_OUTPUT" "${extra[@]}"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$WEB_OUTPUT/web-summary.md" ]; then
+            cat "$WEB_OUTPUT/web-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-web-${{ github.run_attempt }}
+          path: ${{ env.WEB_OUTPUT }}
           retention-days: 14
           if-no-files-found: warn

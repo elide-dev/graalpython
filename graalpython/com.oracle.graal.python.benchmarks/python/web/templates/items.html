@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>{{ title }}</title></head>
+<body>
+<h1>{{ title }}</h1>
+<ul>
+{% for item in items %}<li class="item{% if not item.in_stock %} out{% endif %}"><span>{{ item.name }}</span> <b>{{ "%.2f"|format(item.price) }}</b> {{ item.tags|join(", ") }}</li>
+{% endfor %}</ul>
+<p>{{ items|length }} items</p>
+</body>
+</html>

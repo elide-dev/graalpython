@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Creates a virtual environment of an interpreter and installs the packages of the suite "web"
+# (graalpython/com.oracle.graal.python.benchmarks/python/web/requirements.txt) into it from a folder
+# of wheels, without a network. Unlike package-venv it installs whatever has a wheel: a package whose
+# wheel is missing (its build failed) is left out and appended to the status file as
+# "<name> <package> no wheel", so that web-bench reports it instead of the run stopping here. Used by
+# .github/workflows/elide-codspeed.yml.
+#
+# usage: web-venv <name> <python> <virtual environment> <folder of wheels> <status file>
+set -euo pipefail
+
+name=$1 python=$2 venv=$3 wheels=$4 status=$5
+requirements="$(dirname "$0")/../../graalpython/com.oracle.graal.python.benchmarks/python/web/requirements.txt"
+
+"$python" -m venv --clear "$venv"
+if ! "$venv/bin/python" -m pip --version; then
+    echo "the virtual environment has no pip, installing it with ensurepip"
+    "$venv/bin/python" -m ensurepip --default-pip
+fi
+
+# Wheel file names carry the normalized project name (lower case, "_" for "-" and ".").
+normalize() { tr 'A-Z' 'a-z' | tr -- '-.' '__'; }
+present=$(find "$wheels" -name '*.whl' -exec basename {} \; | sed 's/-.*//' | normalize | sort -u)
+install=()
+while IFS= read -r pin; do
+    package=${pin%%==*}
+    if grep -qx "$(printf '%s' "$package" | normalize)" <<<"$present"; then
+        install+=("$pin")
+    else
+        echo "$name $package no wheel" >> "$status"
+        echo "::warning::$name: no wheel of $pin, not installed"
+    fi
+done < <(grep -E '^[A-Za-z0-9_.-]+==' "$requirements")
+"$venv/bin/python" -m pip install --no-cache-dir --no-index --no-deps --find-links "$wheels" "${install[@]}"
+# Reports what is missing; web-bench reports which framework cannot run.
+"$venv/bin/python" -m pip check || true
