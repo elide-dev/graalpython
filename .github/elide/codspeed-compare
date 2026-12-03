@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+# Decides which rows a pull request changed, against the spread of each row between builds of
+# identical source (codspeed-noise.txt). Used by .github/workflows/elide-codspeed.yml; runs on CPython.
+#
+# Builds of the same commit differ: the image builder lays out the compiled methods differently from
+# build to build, and some rows land on a different speed in every build (see "Comparing with the
+# base" in README.md). So the change of a row between one build of the head and one build of the base
+# is only a change when it is larger than the row's spread between builds of one source, and since a
+# row can land on a level never seen before, also only when a second, independent pair of builds of
+# the head and the base shows it again. Two stages:
+#
+# 1. --stage1: a walltime-summary.json with the head ("measured") and the base (side "base"), measured
+#    in the same run (codspeed-bench --side). Each row's change is d1 = ln(head / base); the row is a
+#    candidate when |d1| > T, its threshold:
+#        T = max(K * sqrt(2) * sigma, range, FLOOR)
+#    with sigma and range of the row from codspeed-noise.txt (sqrt(2): two builds, each with sigma).
+#    A suite is a candidate when the mean of its rows' d1 (the change of its geometric mean) is beyond
+#    K * sigma of the suite, the same cutoff as in stage 2; then all its rows are measured again.
+#    Writes candidates.txt (a regular expression for codspeed-bench --bench, empty for none).
+# 2. --stage2: the same with a second build of each, run on the candidates only. A row is changed when
+#    d2 is beyond T as well, in the same direction; its change is the mean of d1 and d2. A suite is
+#    changed when d1 and d2 of its geometric mean are both nonzero, agree in direction, and their mean
+#    is beyond K * sigma of the suite (the mean of two pairs: sqrt(2) * sigma / sqrt(2)).
+#
+# The peak RSS of a row of the suite memory is a row of its own, NAME[peak-rss], with its own spread.
+#
+# Every row of the run is judged, the failed ones too (codspeed-bench writes the rows it was to measure
+# in "selected"): a row that failed on either side is reported as failed, and a suite that misses a row
+# is incomplete and never changed. A row that a summary was to measure but has neither as measured nor
+# as failed on a side is missing: an error, as is a candidate that the second pair did not measure.
+#
+# Calibration: a row whose workload arguments or identity (codspeed-bench identity(): its file and how
+# it is run) differ from those it was fitted with, or that codspeed-noise.txt does not know, is
+# uncalibrated: it gets UNKNOWN_THRESHOLD. A suite's geometric mean is taken over the rows its spread
+# was fitted on (codspeed-noise.txt lists them): a new row is judged on its own only, and a suite that
+# lost one of them, or one of whose rows is uncalibrated, is uncalibrated and not judged (its spread was
+# fitted on other workloads). Both pairs must measure every row in the same way (workload and
+# identity); a row that differs is not confirmed, and that is an error.
+#
+# Files that the rows of whole suites share (codspeed-bench SHARED_INPUTS: the harness, the C extension
+# helper, the package pins) are checked the same way, by suite: when one differs from the hash
+# codspeed-noise.txt was fitted with ("shared:" lines), every row of the suites it affects is
+# uncalibrated, and so are those suites; when the two pairs ran with different ones, those rows are
+# measured differently.
+#
+# The second pair runs the sides of every row in the reverse order of the first (codspeed-bench
+# --invert-order-of); the verdict says for how many rows that held.
+#
+# What a row or suite can show: the minimum detectable effect (MDE) is the smallest true change that
+# the two stages report with probability POWER, with the spread of codspeed-noise.txt taken as the
+# true, normal noise. A smaller change can be there and not be reported: "within spread" does not mean
+# unchanged.
+#
+# Writes verdict.md (for the run's summary page), comment.md (a short form of it for the pull request),
+# verdict.json and report-rows.txt: the rows a pull request reports to CodSpeed, which are the changed
+# ones only (both pairs). CodSpeed compares what it gets with its own baseline, the base branch's
+# stored measurement of other builds, whatever the row's spread; a row within its spread here could
+# be flagged there by chance, so none is reported, and CodSpeed shows the base branch's value for it.
+# The history of every row comes from the pushes to the base branch. For a changed row CodSpeed's
+# number is against another build than this run's base, so its size can differ from the change here.
+import argparse
+import json
+import math
+import os
+import re
+import statistics
+import sys
+
+K = 3.0
+FLOOR = 0.02
+# codspeed-bench SHARED_INPUTS, for summaries that do not record it.
+DEFAULT_SHARED_SUITES = {
+    "graalpython/com.oracle.graal.python.benchmarks/python/harness.py":
+        ["micro-native", "meso", "micro", "packages", "interp", "startup"],
+    "graalpython/com.oracle.graal.python.test/src/tests/__init__.py": ["micro-native", "micro"],
+    "graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt": ["packages"],
+}
+# A row that codspeed-noise.txt does not know (a new benchmark), or knows with other workload arguments.
+UNKNOWN_THRESHOLD = 0.15
+# The probability of reporting a change of the size of the minimum detectable effect.
+POWER = 0.8
+RSS_ROW = "[peak-rss]"
+
+
+def ident_of(uri):
+    return uri.split("::", 1)[1].split("[", 1)[0]
+
+
+def workload_of(uri):
+    rest = uri.split("::", 1)[1]
+    return rest[len(ident_of(uri)):] or "-"
+
+
+def read_noise(path):
+    """-> rows, suites, {shared input: hash it was fitted with}"""
+    rows, suites, shared = {}, {}, {}
+    with open(path) as f:
+        for line in f:
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            if fields[0].startswith("shared:"):
+                shared[fields[0][len("shared:"):]] = fields[1]
+                continue
+            name, sigma, largest, count = fields[0], float(fields[1]) / 100, float(fields[2]) / 100, int(fields[3])
+            extra = fields[4] if len(fields) > 4 else None
+            if name.startswith("suite:"):
+                suites[name[len("suite:"):]] = {"sigma": sigma, "range": largest, "builds": count,
+                                                "members": extra.split(",") if extra else None}
+            else:
+                rows[name] = {"sigma": sigma, "range": largest, "builds": count, "workload": extra,
+                              "identity": fields[5] if len(fields) > 5 else None}
+    return rows, suites, shared
+
+
+def threshold(noise):
+    return max(K * math.sqrt(2) * noise["sigma"], noise["range"], FLOOR) if noise else UNKNOWN_THRESHOLD
+
+
+def phi(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def quantile(p):
+    lo, hi = -10.0, 10.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if phi(mid) < p else (lo, mid)
+    return lo
+
+
+def row_mde(t, sigma):
+    """Smallest change (log) both pairs show beyond t with probability POWER: each pair is N(change, 2 sigma^2)."""
+    return t + quantile(math.sqrt(POWER)) * math.sqrt(2) * sigma
+
+
+def suite_power(delta, sigma):
+    """Probability that a suite with a true change delta (log) is screened (|d1| > K sigma) and confirmed
+    (d2 of the same sign, mean beyond K sigma); d1, d2 independent N(delta, 2 sigma^2)."""
+    sd = math.sqrt(2) * sigma
+    steps = 400
+    lo, hi = K * sigma, delta + 8 * sd
+    if hi <= lo:
+        return 0.0
+    width = (hi - lo) / steps
+    total = 0.0
+    for i in range(steps):
+        d1 = lo + (i + 0.5) * width
+        density = math.exp(-((d1 - delta) / sd) ** 2 / 2) / (sd * math.sqrt(2 * math.pi))
+        need = max(2 * K * sigma - d1, 0.0)
+        total += density * (1 - phi((need - delta) / sd)) * width
+    return total
+
+
+def suite_mde(sigma):
+    lo, hi = 0.0, 20 * sigma
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if suite_power(mid, sigma) < POWER else (lo, mid)
+    return hi
+
+
+def load(path, base, name):
+    """-> {"head", "base": {row: value}, "roster", "failed_head", "failed_base", "informational", "workloads",
+    "identities", "order", "problems"}
+
+    Values: the median of a row's samples, and for a row with a peak RSS also NAME[peak-rss]. A summary
+    without the side base is an error (exit). name: what the problems call the summary ("first pair"),
+    since they reach the pull request's comment."""
+    with open(path) as f:
+        summary = json.load(f)
+    if base not in summary.get("sides", {}):
+        sys.exit("%s has no side %s" % (path, base))
+
+    def values(table):
+        out = {}
+        for uri, data in table.items():
+            durations = data["durations_s"]
+            out[ident_of(uri)] = statistics.median(durations[len(durations) // 2:])
+            if "peak_rss_kb" in data:
+                out[ident_of(uri) + RSS_ROW] = data["peak_rss_kb"]
+        return out
+
+    side = summary["sides"][base]
+    head, other = values(summary["measured"]), values(side["measured"])
+    failed_head, failed_base = set(summary.get("failed", [])), set(side.get("failed", []))
+    roster = set(summary.get("selected") or []) | {r for r in head | other if not r.endswith(RSS_ROW)} | \
+        failed_head | failed_base
+    workloads = {r: w or "-" for r, w in summary.get("workloads", {}).items()}
+    problems = []
+    for label, table in (("head", summary["measured"]), (base, side["measured"])):
+        for uri in table:
+            row, workload = ident_of(uri), workload_of(uri)
+            if workloads.setdefault(row, workload) != workload:
+                problems.append("%s: %s ran with %s on side %s, %s elsewhere" % (name, row, workload, label,
+                                                                                workloads[row]))
+    # A row that was to be measured and is neither measured nor failed on a side.
+    for label, values_, failed in (("head", head, failed_head), (base, other, failed_base)):
+        for row in sorted(roster):
+            if row not in values_ and row not in failed:
+                problems.append("%s: %s is neither measured nor failed on side %s" % (name, row, label))
+    order = summary.get("order")
+    if order is None:
+        # Written before "order" existed: the positions of the measured rows.
+        order = {}
+        for label, table in (("head", summary["measured"]), (base, side["measured"])):
+            for uri, data in table.items():
+                if "position" in data:
+                    order.setdefault(ident_of(uri), []).append((data["position"], label))
+        order = {row: [label for _, label in sorted(found)] for row, found in order.items()}
+    return {"head": head, "base": other, "roster": roster, "failed_head": failed_head, "failed_base": failed_base,
+            "informational": summary.get("informational", {}), "workloads": workloads,
+            "identities": summary.get("identities"), "order": order, "problems": problems,
+            "shared_inputs": summary.get("shared_inputs") or {},
+            "shared_input_suites": summary.get("shared_input_suites") or DEFAULT_SHARED_SUITES}
+
+
+def pct(x):
+    return "%+.1f %%" % (100 * (math.exp(x) - 1))
+
+
+def size(x):
+    """a change of x (log) as a slowdown, without sign"""
+    return "%.1f %%" % (100 * (math.exp(x) - 1))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Rows a change moved beyond their spread between builds.")
+    parser.add_argument("--noise", required=True, help="codspeed-noise.txt")
+    parser.add_argument("--stage1", required=True, help="walltime-summary.json of the first pair of builds")
+    parser.add_argument("--stage2", help="walltime-summary.json of the second pair, on the candidates")
+    parser.add_argument("--base", default="base", help="label of the base side (codspeed-bench --side)")
+    parser.add_argument("--run-url", help="link to the workflow run, for comment.md")
+    parser.add_argument("--output", required=True, help="directory for the results")
+    args = parser.parse_args()
+    noise, suite_noise, shared_noise = read_noise(args.noise)
+    first = load(args.stage1, args.base, "first pair")
+    second = load(args.stage2, args.base, "second pair") if args.stage2 else None
+    head1, base1, roster = first["head"], first["base"], first["roster"]
+    failed_head, failed_base, informational = first["failed_head"], first["failed_base"], first["informational"]
+    workloads, identities = first["workloads"], first["identities"] or {}
+    errors = list(first["problems"])
+    if second:
+        errors += second["problems"]
+        head2, base2, roster2 = second["head"], second["base"], second["roster"]
+        failed_head2, failed_base2 = second["failed_head"], second["failed_base"]
+    else:
+        head2, base2, roster2, failed_head2, failed_base2 = {}, {}, set(), set(), set()
+    d1 = {r: math.log(head1[r] / base1[r]) for r in head1 if r in base1}
+    d2 = {r: math.log(head2[r] / base2[r]) for r in head2 if r in base2}
+    # Shared inputs: {suite: why its rows are uncalibrated}, {suite: why the pairs differ for its rows}.
+    shared_suites = first["shared_input_suites"]
+    stale, shared_differs = {}, {}
+    for rel, fitted in sorted(shared_noise.items()):
+        now = first["shared_inputs"].get(rel)
+        if now and now != fitted:
+            for suite in shared_suites.get(rel, []):
+                stale.setdefault(suite, []).append("%s %s, fitted with %s" % ("/".join(rel.split("/")[-2:]), now,
+                                                                              fitted))
+    if second:
+        for rel in sorted(set(first["shared_inputs"]) | set(second["shared_inputs"])):
+            h1, h2 = first["shared_inputs"].get(rel), second["shared_inputs"].get(rel)
+            if h1 and h2 and h1 != h2:
+                for suite in shared_suites.get(rel, []):
+                    shared_differs.setdefault(suite, []).append("%s %s, first pair %s" % (
+                        "/".join(rel.split("/")[-2:]), h2, h1))
+                errors.append("the pairs ran with different %s (%s, first pair %s): the rows of %s are not confirmed"
+                              % (rel, h2, h1, ", ".join(shared_suites.get(rel, [])) or "no suite"))
+    # Both pairs must have measured a row in the same way: the same workload, identity and shared inputs.
+    differs = {}
+    if second:
+        for row in sorted(roster2):
+            reasons = []
+            if second["workloads"].get(row, "-") != workloads.get(row, "-"):
+                reasons.append("workload %s, first pair %s" % (second["workloads"].get(row), workloads.get(row)))
+            id1, id2 = identities.get(row), (second["identities"] or {}).get(row)
+            if id1 and id2 and id1 != id2:
+                reasons.append("identity %s, first pair %s" % (id2, id1))
+            if reasons:
+                errors.append("%s was measured differently in the second pair: %s" % (row, "; ".join(reasons)))
+            reasons += shared_differs.get(row.split("/", 1)[0], [])
+            if reasons:
+                differs[row] = "; ".join(reasons)
+        for row in list(d2):
+            if (row[:-len(RSS_ROW)] if row.endswith(RSS_ROW) else row) in differs:
+                del d2[row]
+    # The peak RSS rows: of every row that has one on either side, or a spread for one.
+    rss = {r + RSS_ROW for r in roster if r + RSS_ROW in head1 or r + RSS_ROW in base1 or r + RSS_ROW in noise}
+    rows = sorted(roster | rss)
+    suites = sorted({r.split("/", 1)[0] for r in roster} | set(suite_noise))
+
+    verdict = {"rows": {}, "suites": {}, "stage2": bool(args.stage2), "errors": errors,
+               "constants": {"K": K, "FLOOR": FLOOR, "UNKNOWN_THRESHOLD": UNKNOWN_THRESHOLD, "POWER": POWER}}
+    candidates = set()
+    for row in rows:
+        timed = row[:-len(RSS_ROW)] if row.endswith(RSS_ROW) else row
+        n = noise.get(row)
+        calibration = "calibrated"
+        if n is None:
+            calibration = "uncalibrated: not in codspeed-noise.txt"
+        elif n["workload"] is not None and timed in workloads and n["workload"] != workloads[timed]:
+            calibration = "uncalibrated: workload %s, fitted with %s" % (workloads[timed], n["workload"])
+            n = None
+        elif n["identity"] is not None and identities.get(timed) and n["identity"] != identities[timed]:
+            calibration = "uncalibrated: benchmark changed since the fit (identity %s, fitted with %s)" % (
+                identities[timed], n["identity"])
+            n = None
+        elif timed.split("/", 1)[0] in stale:
+            calibration = "uncalibrated: shared input changed since the fit (%s)" % "; ".join(
+                stale[timed.split("/", 1)[0]])
+            n = None
+        t = threshold(n)
+        entry = {"threshold": t, "sigma": n and n["sigma"], "range": n and n["range"], "calibration": calibration,
+                 "d1": d1.get(row), "d2": d2.get(row), "mde": row_mde(t, n["sigma"]) if n else None}
+        if row not in d1:
+            sides = [label for label, failed in (("head", failed_head), ("base", failed_base)) if timed in failed]
+            entry["state"] = "failed (%s)" % " and ".join(sides) if sides else "missing"
+        elif abs(d1[row]) <= t:
+            entry["state"] = "within spread"
+        else:
+            candidates.add(row)
+            if not args.stage2:
+                entry["state"] = "candidate"
+            elif timed in differs:
+                entry["state"] = "not confirmed (measured differently in the second pair)"
+            elif row not in d2:
+                if timed in failed_head2 or timed in failed_base2:
+                    entry["state"] = "not confirmed (failed in the second pair)"
+                else:
+                    entry["state"] = "not confirmed (not measured again)"
+                    errors.append("candidate %s was not measured in the second pair" % row)
+            elif abs(d2[row]) > t and (d1[row] > 0) == (d2[row] > 0):
+                entry["state"] = "slower" if d1[row] > 0 else "faster"
+                entry["change"] = (d1[row] + d2[row]) / 2
+            else:
+                entry["state"] = "not confirmed"
+        verdict["rows"][row] = entry
+
+    def suite_change(d, members):
+        return statistics.fmean(d[r] for r in members) if all(r in d for r in members) else None
+
+    screened = []
+    for suite in suites:
+        sn = suite_noise.get(suite)
+        in_run = [r for r in roster if r.split("/", 1)[0] == suite]
+        members = sn and sn["members"] or in_run
+        entry = {"sigma": sn and sn["sigma"], "rows": len(members), "d1": None, "d2": None,
+                 "not_calibrated_rows": sorted(set(in_run) - set(members)),
+                 "mde": suite_mde(sn["sigma"]) if sn else None}
+        missing = sorted(set(members) - set(in_run))
+        # The suite's spread holds for its fitted rows as they were fitted: not if one of them changed.
+        changed_members = sorted(r for r in members if r in verdict["rows"] and
+                                 verdict["rows"][r]["calibration"] != "calibrated")
+        s1 = suite_change(d1, members)
+        entry["d1"] = s1
+        if not sn:
+            entry["state"] = "uncalibrated: not in codspeed-noise.txt"
+        elif missing:
+            entry["state"] = "uncalibrated: rows of its spread missing in this run (%s)" % ", ".join(missing)
+            entry["mde"] = None
+        elif suite in stale:
+            entry["state"] = "uncalibrated: shared input changed since the fit (%s)" % "; ".join(stale[suite])
+            entry["mde"] = None
+        elif changed_members:
+            entry["state"] = "uncalibrated: rows of its spread changed since the fit (%s)" % ", ".join(changed_members)
+            entry["mde"] = None
+        elif s1 is None:
+            entry["state"] = "incomplete (%d of %d rows compared)" % (sum(r in d1 for r in members), len(members))
+        elif abs(s1) <= K * sn["sigma"]:
+            entry["state"] = "within spread"
+        else:
+            screened.append(suite)
+            s2 = entry["d2"] = suite_change(d2, members) if args.stage2 else None
+            if not args.stage2:
+                entry["state"] = "candidate"
+            elif s2 is None:
+                entry["state"] = "not confirmed (second pair incomplete)"
+                absent = [r for r in members if r not in roster2]
+                if absent:
+                    errors.append("suite %s: rows not measured in the second pair: %s" % (suite, ", ".join(absent)))
+            elif s1 != 0 and s2 != 0 and (s1 > 0) == (s2 > 0) and abs((s1 + s2) / 2) > K * sn["sigma"]:
+                entry["state"] = "slower" if s1 > 0 else "faster"
+                entry["change"] = (s1 + s2) / 2
+            else:
+                entry["state"] = "not confirmed"
+        verdict["suites"][suite] = entry
+
+    # The second pair should run head and base of every row in the reverse order of the first.
+    if second:
+        compared = inverted = 0
+        for row in sorted(roster2):
+            before = [label for label in first["order"].get(row, []) if label in ("head", args.base)]
+            after = [label for label in second["order"].get(row, []) if label in ("head", args.base)]
+            if len(before) == 2 and len(after) == 2:
+                compared += 1
+                inverted += before == list(reversed(after))
+        verdict["order_inverted"] = {"rows": compared, "inverted": inverted}
+
+    # Stage 2 measures the candidate rows (a peak RSS candidate: its row) and every row of a candidate suite.
+    again = sorted({r[:-len(RSS_ROW)] if r.endswith(RSS_ROW) else r for r in candidates} |
+                   {r for r in roster if r.split("/", 1)[0] in screened})
+    pattern = "^(%s)$" % "|".join(re.escape(r) for r in again) if again else ""
+    os.makedirs(args.output, exist_ok=True)
+    with open(os.path.join(args.output, "candidates.txt"), "w") as f:
+        f.write(pattern + "\n" if pattern else "")
+    changed = [row for row in rows if verdict["rows"][row]["state"] in ("slower", "faster")]
+    # CodSpeed gets the changed rows only (see the top of the file).
+    report = [row for row in changed if row in head1]
+    with open(os.path.join(args.output, "report-rows.txt"), "w") as f:
+        f.write("".join(row + "\n" for row in report))
+    with open(os.path.join(args.output, "verdict.json"), "w") as f:
+        json.dump(verdict, f, indent=1)
+
+    # The summary page.
+    if args.stage2:
+        title = "both pairs of builds"
+    elif again:
+        title = "first pair of builds; the candidates are measured again"
+    else:
+        title = "first pair of builds; no candidate, so no second pair was measured"
+    lines = ["### Comparison with the base (%s)" % title, ""]
+    lines.append("This comparison of the head with its base, measured in this run, is the authoritative verdict. A row "
+                 "counts as changed only when the head and the base differ by more than the row's spread between "
+                 "builds of identical source (threshold T = max(%g x sqrt(2) x sigma, range, %g %%), from "
+                 "`codspeed-noise.txt`), in a first pair of builds and again, in the same direction, in a second pair "
+                 "built independently. A suite (geometric mean of its rows) counts as changed when its first pair "
+                 "moves by more than %g sigma, and both pairs move in the same direction by %g sigma on average. "
+                 "Change: head against base, + is slower." % (K, 100 * FLOOR, K, K))
+    lines.append("")
+    lines.append("Not reported here does not mean unchanged: the column MDE is the smallest change that would be "
+                 "reported with probability %d %% (normal noise with the sigma of `codspeed-noise.txt`); a smaller one "
+                 "can be there." % (100 * POWER))
+    lines.append("")
+    states = {}
+    for e in verdict["rows"].values():
+        states[e["state"]] = states.get(e["state"], 0) + 1
+    summary_line = "Rows: " + ", ".join("%d %s" % (n, s) for s, n in sorted(states.items())) + "."
+    suite_states = [(s, e["state"]) for s, e in verdict["suites"].items() if e["state"] in ("slower", "faster")]
+    summary_line += " Suites changed: %s." % (", ".join("%s %s" % item for item in suite_states) or "none")
+    lines.append(summary_line)
+    if errors:
+        lines += [""] + ["**Error:** %s" % e for e in errors]
+    uncalibrated = [r for r in rows if verdict["rows"][r]["calibration"] != "calibrated"]
+    if uncalibrated:
+        lines.append("")
+        lines.append("Uncalibrated (threshold %.0f %%): %s." % (
+            100 * UNKNOWN_THRESHOLD, "; ".join("`%s` (%s)" % (r, verdict["rows"][r]["calibration"]) for r in uncalibrated)))
+    if "order_inverted" in verdict:
+        o = verdict["order_inverted"]
+        lines += ["", "Order of head and base in the second pair the reverse of the first: %d of %d rows." % (
+            o["inverted"], o["rows"])]
+    lines.append("")
+
+    def row_line(r):
+        e = verdict["rows"][r]
+        return "| `%s` | %s | %s | %s | %s | %.1f %% | %s | %s | %s |" % (
+            r, e["state"], pct(e["d1"]) if e["d1"] is not None else "-",
+            pct(e["d2"]) if e["d2"] is not None else "-", pct(e["change"]) if "change" in e else "-",
+            100 * e["threshold"], size(e["mde"]) if e["mde"] is not None else "unknown",
+            "%.1f %%" % (100 * e["sigma"]) if e["sigma"] else "-",
+            "%.1f %%" % (100 * e["range"]) if e["range"] is not None else "-")
+
+    header = ["| row | state | 1st pair | 2nd pair | change | threshold T | MDE | sigma | range seen |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    flagged = [r for r in rows if verdict["rows"][r]["state"] != "within spread"]
+    if flagged:
+        lines += header + [row_line(r) for r in flagged] + [""]
+    suite_table = ["| suite | state | 1st pair | 2nd pair | change | sigma of the geometric mean | MDE | approximate noise band |",
+                   "|---|---|---:|---:|---:|---:|---:|---|"]
+    for suite, e in verdict["suites"].items():
+        mde = size(e["mde"]) if e["mde"] is not None else "-"
+        if e["d1"] is None or not e["sigma"]:
+            suite_table.append("| %s | %s | %s | - | - | %s | %s | - |" % (
+                suite, e["state"], pct(e["d1"]) if e["d1"] is not None else "-",
+                "%.2f %%" % (100 * e["sigma"]) if e["sigma"] else "-", mde))
+            continue
+        both = e["d2"] is not None
+        mean = (e["d1"] + e["d2"]) / 2 if both else e["d1"]
+        half = 1.96 * (e["sigma"] if both else math.sqrt(2) * e["sigma"])
+        suite_table.append("| %s | %s | %s | %s | %s | %.2f %% | %s | %s to %s |" % (
+            suite, e["state"], pct(e["d1"]), pct(e["d2"]) if both else "-", pct(e["change"]) if "change" in e else "-",
+            100 * e["sigma"], mde, pct(mean - half), pct(mean + half)))
+    lines += suite_table
+    lines.append("")
+    lines.append("The noise band is the change +- 1.96 sigma, with the sigma of `codspeed-noise.txt` taken as known; it "
+                 "ignores that the second pair is only measured after the first moved, and the uncertainty of sigma "
+                 "itself, so it is not a confidence interval.")
+    notes = ["`%s`: %s" % (s, ", ".join("`%s`" % r for r in e["not_calibrated_rows"]))
+             for s, e in verdict["suites"].items() if e["not_calibrated_rows"]]
+    if notes:
+        lines += ["", "Rows not in their suite's geometric mean (not in its calibration; judged on their own): " +
+                  "; ".join(notes) + "."]
+    lines.append("")
+    if not args.stage2 and again:
+        lines.append("Measured again with a second build of each: %s." % ", ".join("`%s`" % r for r in again))
+        lines.append("")
+    final = bool(args.stage2) or not again
+    if final:
+        report_line = ("Reported to CodSpeed: %s. A pull request reports only the rows changed here; CodSpeed shows "
+                       "the base branch's values for the others, and the history of every row comes from the pushes "
+                       "to the base branch. For a changed row CodSpeed compares with its stored measurement of "
+                       "another build, so the size it shows can differ from the change here." % (
+                           "%d rows (%s)" % (len(report), ", ".join("`%s`" % r for r in report)) if report else
+                           "nothing"))
+        lines += [report_line, ""]
+    lines += ["<details><summary>Every row: threshold and minimum detectable effect</summary>", ""]
+    lines += header + [row_line(r) for r in rows] + ["", "</details>"]
+    with open(os.path.join(args.output, "verdict.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+    # The short form for the pull request: the summary line, the rows that are not within their spread
+    # (changed, not confirmed, failed), the suites, and the link to the run.
+    short = ["### Benchmark comparison with the base (%s)" % title, "", summary_line, ""]
+    if errors:
+        short += ["**Error:** %s" % e for e in errors] + [""]
+    shown = [r for r in flagged if not verdict["rows"][r]["state"].startswith("candidate")] if args.stage2 else flagged
+    if shown:
+        if len(shown) > 40:
+            short.append("%d rows outside their spread; the first 40 (all on the run's summary page):" % len(shown))
+            shown = shown[:40]
+        short += header + [row_line(r) for r in shown] + [""]
+    short += suite_table + [""]
+    if final:
+        short += ["Reported to CodSpeed: %s (only the rows changed here)." % (
+            ", ".join("`%s`" % r for r in report) if report else "nothing"), ""]
+    short.append("Change: head against base, + is slower. Thresholds, sensitivity (MDE) and every row: %s." % (
+        "[the run's summary page](%s)" % args.run_url if args.run_url else "the run's summary page"))
+    with open(os.path.join(args.output, "comment.md"), "w") as f:
+        f.write("\n".join(short) + "\n")
+    for error in errors:
+        print("::error::%s" % error)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# Writes codspeed-noise.txt, the spread of every row between builds of identical source, which
+# codspeed-compare takes as the noise of a row. Used by hand, not by the workflow; runs on CPython.
+#
+# Every --group is the walltime-summary.json files of builds of one source (one commit, or commits
+# that differ only in what no benchmark runs), at least two, each its own build measured in its own
+# process. A file with "sides" (a comparison run, see codspeed-bench --side) counts once per side,
+# since every side is its own build, except the side "again" (same-binary), which is the head's build
+# once more and is left out. A comparison run is a group of its own: its sides share one job,
+# as a pull request's head and base do. For example, two comparison runs of a commit against itself and
+# two pushes of another:
+#
+#   python3 .github/elide/codspeed-noise --group a/walltime-summary.json --group b/walltime-summary.json \
+#       --group c/walltime-summary.json d/walltime-summary.json > codspeed-noise.txt
+#
+# A row's value in a build is the median of its samples (the second half of its iterations), as
+# CodSpeed gets it. For each row: sigma, the pooled standard deviation of the natural logarithm of
+# that value around its group's mean (13 degrees of freedom from 20 builds in 7 groups, for example),
+# and range, the largest difference of the logarithm between two builds of one group. Both are
+# written in percent of the logarithm (0.05 = 5 %), followed by the row's workload arguments (the
+# part of its CodSpeed name in brackets, "-" for none), so that codspeed-compare can tell when a row
+# was resized since. The peak RSS of a row of the suite memory is a row of its own, NAME[peak-rss],
+# from the median peak RSS of the processes. For each suite the same of the geometric mean of its
+# timed rows, followed by those rows (comma-separated): the suite's spread holds for these rows only.
+# A side or file that misses a row (a failure) is left out of that row, and of its suite.
+#
+# Each row's line ends with its calibration identity (codspeed-bench identity(): a hash of its file and
+# of how it is run), from the summaries when they record one (they must agree), otherwise from the
+# files of this checkout: refit from the checkout whose benchmarks the builds ran. codspeed-compare
+# treats a row whose identity changed since as uncalibrated, and its suite as not judged. The lines
+# "shared:<file> <hash>" keep the hashes of the files that the rows of whole suites share
+# (codspeed-bench SHARED_INPUTS), the same way: a change makes the rows of the suites it affects
+# uncalibrated.
+# --stamp FILE writes FILE again with the identities and shared hashes of this checkout and changes
+# nothing else.
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import statistics
+import sys
+
+
+RSS_ROW = "[peak-rss]"
+# A same-binary side: not a build of its own.
+NOT_A_BUILD = {"again"}
+
+
+def ident_of(uri):
+    return uri.split("::", 1)[1].split("[", 1)[0]
+
+
+def workload_of(uri):
+    rest = uri.split("::", 1)[1]
+    return rest[len(ident_of(uri)):] or "-"
+
+
+def bench_module():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codspeed-bench")
+    loader = importlib.machinery.SourceFileLoader("codspeed_bench", path)
+    spec = importlib.util.spec_from_loader("codspeed_bench", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def current_shared():
+    """-> {shared input: hash} of codspeed-bench SHARED_INPUTS in this checkout"""
+    module = bench_module()
+    return {rel: module.file_hash(os.path.join(module.REPO, rel)) for rel in module.SHARED_INPUTS}
+
+
+def shared_lines(hashes):
+    return ["%-60s %s" % ("shared:" + rel, h) for rel, h in sorted(hashes.items())]
+
+
+def current_identities():
+    """-> {row: identity} of every benchmark of codspeed-bench in this checkout"""
+    module = bench_module()
+    suites = sorted(module.SUITES) + sorted(module.OWN_SUITES)
+    return {b["id"]: b["identity"] for b in module.benchmarks(suites, None)}
+
+
+def with_identity(name, identity):
+    """the line of a row of codspeed-noise.txt with identity as its sixth field"""
+    fields = name.split()
+    return "%-60s %8s %8s %7s  %s %s" % (fields[0], fields[1], fields[2], fields[3], fields[4], identity)
+
+
+def stamp(path):
+    identities = current_identities()
+    out = []
+    with open(path) as f:
+        for line in f:
+            fields = line.split("#", 1)[0].split()
+            if fields and fields[0].startswith("shared:"):
+                continue
+            if not fields or fields[0].startswith("suite:"):
+                out.append(line.rstrip("\n"))
+                continue
+            row = fields[0].split("[", 1)[0]
+            if row not in identities:
+                sys.exit("%s: %s is no benchmark of this checkout" % (path, fields[0]))
+            out.append(with_identity(line, identities[row]))
+    print("\n".join(out + shared_lines(current_shared())))
+    return 0
+
+
+def builds(path, workloads, identities=None, shared=None):
+    """-> one {row: log of the median of its samples} per build in the file; fills workloads {row: workload},
+    identities {row: identity} and shared {shared input: hash} from what the summary records"""
+    with open(path) as f:
+        summary = json.load(f)
+    for rel, h in summary.get("shared_inputs", {}).items():
+        if shared is not None and shared.setdefault(rel, h) != h:
+            sys.exit("%s: %s has hash %s, other files %s" % (path, rel, h, shared[rel]))
+    for row, identity in summary.get("identities", {}).items():
+        if identities is not None and identities.setdefault(row, identity) != identity:
+            sys.exit("%s: %s has identity %s, other files %s" % (path, row, identity, identities[row]))
+    tables = [summary["measured"]] + [side["measured"] for label, side in summary.get("sides", {}).items()
+                                      if label not in NOT_A_BUILD]
+    out = []
+    for table in tables:
+        values = {}
+        for uri, data in table.items():
+            row, workload = ident_of(uri), workload_of(uri)
+            if workloads.setdefault(row, workload) != workload:
+                sys.exit("%s: %s ran with %s, other files with %s" % (path, row, workload, workloads[row]))
+            durations = data["durations_s"]
+            values[row] = math.log(statistics.median(durations[len(durations) // 2:]))
+            if "peak_rss_kb" in data:
+                values[row + RSS_ROW] = math.log(data["peak_rss_kb"])
+                workloads[row + RSS_ROW] = workload
+        out.append(values)
+    return out
+
+
+def spread(groups):
+    """groups: lists of values (logarithms) -> (pooled sigma, largest range, builds, degrees of freedom)"""
+    ss = dof = 0
+    largest = 0.0
+    count = 0
+    for values in groups:
+        if len(values) < 2:
+            continue
+        mean = statistics.fmean(values)
+        ss += sum((v - mean) ** 2 for v in values)
+        dof += len(values) - 1
+        largest = max(largest, max(values) - min(values))
+        count += len(values)
+    return (math.sqrt(ss / dof) if dof else None), largest, count, dof
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Spread of every row between builds of identical source.")
+    parser.add_argument("--group", nargs="+", action="append", metavar="SUMMARY",
+                        help="walltime-summary.json files of builds of one source; repeatable")
+    parser.add_argument("--stamp", metavar="FILE",
+                        help="print FILE (a codspeed-noise.txt) with the identities of this checkout")
+    args = parser.parse_args()
+    if args.stamp:
+        return stamp(args.stamp)
+    if not args.group:
+        parser.error("--group is required")
+    workloads, recorded, shared = {}, {}, {}
+    groups = [[b for path in group for b in builds(path, workloads, recorded, shared)] for group in args.group]
+    for rel, h in current_shared().items():
+        if rel not in shared:
+            print("warning: %s: no hash in the summaries, taken from this checkout" % rel, file=sys.stderr)
+            shared[rel] = h
+    current = current_identities()
+    identities = {}
+    for row in {r.split("[", 1)[0] for r in workloads}:
+        if row not in recorded:
+            print("warning: %s: no identity in the summaries, taken from this checkout" % row, file=sys.stderr)
+        identities[row] = recorded.get(row) or current.get(row, "unknown")
+    rows = sorted({row for group in groups for build in group for row in build})
+    lines = ["# Written by codspeed-noise from %d builds in %d groups of identical source; see codspeed-compare."
+             % (sum(len(g) for g in groups), len(groups)),
+             "# sigma and range in percent of the natural logarithm of the row's median; builds: how many had the row;",
+             "# workload: the row's arguments, then its identity (codspeed-bench); a suite's rows: those its spread was",
+             "# fitted on.",
+             "#",
+             "# %-58s %8s %8s %7s  %s" % ("row", "sigma", "range", "builds", "workload and identity, or a suite's rows")]
+    for row in rows:
+        sigma, largest, count, dof = spread([[b[row] for b in g if row in b] for g in groups])
+        if sigma is None:
+            print("warning: %s has no two builds of one source" % row, file=sys.stderr)
+            continue
+        lines.append("%-60s %8.2f %8.2f %7d  %s %s" % (row, 100 * sigma, 100 * largest, count, workloads[row],
+                                                       identities[row.split("[", 1)[0]]))
+    for suite in sorted({row.split("/", 1)[0] for row in rows}):
+        members = [row for row in rows if row.startswith(suite + "/") and not row.endswith(RSS_ROW)]
+        means = [[statistics.fmean(b[r] for r in members) for b in g if all(r in b for r in members)] for g in groups]
+        sigma, largest, count, dof = spread(means)
+        if sigma is not None:
+            lines.append("%-60s %8.2f %8.2f %7d  %s" % ("suite:" + suite, 100 * sigma, 100 * largest, count,
+                                                        ",".join(members)))
+    print("\n".join(lines + shared_lines(shared)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

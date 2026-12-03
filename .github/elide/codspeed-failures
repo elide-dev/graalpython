@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+# Fails (exit 1) when a benchmark failed on any side of the given walltime-summary.json files (the head
+# and every --side of codspeed-bench), when a summary is missing, misses an expected side
+# (--expect-side), or has a row it was to measure ("selected") neither as measured nor as failed on
+# a side, and when codspeed-compare recorded errors in a verdict.json (--verdict). Used by
+# .github/workflows/elide-codspeed.yml after the measurements were kept, compared and reported, so
+# that a failure does not cost the other rows; runs on CPython.
+import argparse
+import json
+import os
+import sys
+
+parser = argparse.ArgumentParser(description="Fail on failed or missing benchmarks.")
+parser.add_argument("summaries", nargs="+", metavar="SUMMARY", help="walltime-summary.json")
+parser.add_argument("--expect-side", action="append", default=[], metavar="LABEL",
+                    help="a side every summary must have (codspeed-bench --side); repeatable")
+parser.add_argument("--verdict", action="append", default=[], metavar="FILE",
+                    help="verdict.json of codspeed-compare; its errors fail; repeatable")
+args = parser.parse_args()
+
+
+def ident_of(uri):
+    return uri.split("::", 1)[1].split("[", 1)[0]
+
+
+failures = []
+for path in args.summaries:
+    if not os.path.exists(path):
+        failures.append("%s: missing" % path)
+        continue
+    with open(path) as f:
+        summary = json.load(f)
+    for label in args.expect_side:
+        if label not in summary.get("sides", {}):
+            failures.append("%s: no side %s" % (path, label))
+    sides = [("head", summary)] + list(summary.get("sides", {}).items())
+    for label, side in sides:
+        if side.get("failed"):
+            failures.append("%s, side %s: %s" % (path, label, ", ".join(side["failed"])))
+        accounted = {ident_of(uri) for uri in side.get("measured", {})} | set(side.get("failed", []))
+        absent = [row for row in summary.get("selected", []) if row not in accounted]
+        if absent:
+            failures.append("%s, side %s: neither measured nor failed: %s" % (path, label, ", ".join(absent)))
+for path in args.verdict:
+    if not os.path.exists(path):
+        failures.append("%s: missing" % path)
+        continue
+    with open(path) as f:
+        failures += ["%s: %s" % (path, e) for e in json.load(f).get("errors", [])]
+for failure in failures:
+    print("::error::%s" % failure)
+sys.exit(1 if failures else 0)

@@ -21,6 +21,17 @@ name: CodSpeed benchmarks
 # Pull requests are measured only when labelled "perf:bench", and never from a fork: both the build
 # and the measurement run on self-hosted runners.
 #
+# A pull request is compared with its base in the run itself (.github/elide/README.md, "Comparing with
+# the base"): the merge commit and its first parent are each built twice. walltime measures the first
+# build of each, interleaved row by row, and .github/elide/codspeed-compare picks the rows that moved
+# by more than their spread between builds of identical source (.github/elide/codspeed-noise.txt);
+# confirm measures those rows again with the second builds, in the other slots and in the reverse
+# order, and decides. The verdict is on the run's summary page and, shortened, in one comment on the
+# pull request that later runs update (job comment). CodSpeed then gets the rows the comparison found
+# changed, nothing else; with none the report is skipped. A manual run with "base" set compares the
+# same way and reports nothing to CodSpeed; "same-binary" adds a third side, the first build of the
+# head unpacked a second time.
+#
 # A manual run with "diagnose" set reports nothing to CodSpeed: instead of the walltime job, the job
 # diagnose runs the selected benchmarks once per interpreter option set of
 # .github/elide/codspeed-diagnose.txt and keeps every iteration's duration, the GC log and the peak
@@ -62,6 +73,14 @@ on:
         description: 'graalpy, or cpython for a baseline run (refused on develop and elide-*.x); empty: DEFAULT_INTERPRETER'
         type: string
         default: ''
+      base:
+        description: 'Compare with this branch or commit (built twice, like the head); nothing is reported to CodSpeed'
+        type: string
+        default: ''
+      same-binary:
+        description: 'With base: also measure the first build of the head a second time, as a third side'
+        type: boolean
+        default: false
 
 env:
   # graalpy or cpython, see the top of the file.
@@ -76,7 +95,9 @@ permissions:
 
 concurrency:
   group: codspeed-${{ github.ref }}
-  # Every commit on a release branch is measured; a superseded pull request run is not.
+  # A push run is not cancelled by the next push, but only one run per branch waits: when a third
+  # push arrives while one run is measuring, the run of the second push is replaced by it, so not
+  # every commit of a release branch is measured. A superseded pull request run is cancelled.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -92,11 +113,20 @@ jobs:
     timeout-minutes: 5
     outputs:
       interpreter: ${{ steps.select.outputs.interpreter }}
+      # true when the run compares the head with a base (a pull request, or a manual run with "base")
+      compare: ${{ steps.select.outputs.compare }}
+      # the builds: head; with compare also base, head2 and base2
+      sides: ${{ steps.select.outputs.sides }}
+      # the commit of a manual run's "base", resolved once for both of its builds
+      base-sha: ${{ steps.select.outputs.base-sha }}
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
       - id: select
         env:
           INTERPRETER: ${{ inputs.interpreter || env.DEFAULT_INTERPRETER }}
           DIAGNOSE: ${{ inputs.diagnose }}
+          BASE: ${{ inputs.base }}
         run: |
           case "$INTERPRETER" in
             graalpy) ;;
@@ -115,24 +145,126 @@ jobs:
           esac
           echo "interpreter: $INTERPRETER"
           echo "interpreter=$INTERPRETER" >> "$GITHUB_OUTPUT"
+          compare=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$BASE" ]; }; then
+            compare=true
+          fi
+          if [ "$DIAGNOSE" = true ] || [ "$INTERPRETER" = cpython ]; then
+            if [ -n "$BASE" ]; then
+              echo "::error::base compares GraalPy builds; it does not run with diagnose or interpreter cpython"
+              exit 1
+            fi
+            compare=false
+          fi
+          echo "compare: $compare"
+          echo "compare=$compare" >> "$GITHUB_OUTPUT"
+          if [ "$compare" = true ]; then
+            echo 'sides=["head","base","head2","base2"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sides=["head"]' >> "$GITHUB_OUTPUT"
+          fi
+          # A branch or tag can move while the builds start: both builds of the base take this commit.
+          if [ "$compare" = true ] && [ -n "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+            sha=$(git rev-parse FETCH_HEAD)
+            echo "base: $BASE = $sha"
+            echo "base-sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Every row of codspeed-noise.txt should be a benchmark with the workload and identity it was fitted
+      # with, and every row of a suite's fit should still be in the suite; codspeed-compare marks what is
+      # not as uncalibrated (README.md, "Comparing with the base"). Only comparisons use the file.
+      - name: Check codspeed-noise.txt
+        if: steps.select.outputs.compare == 'true'
+        run: |
+          python3 - <<'EOF'
+          import hashlib, subprocess, sys
+          listed = subprocess.run([sys.executable, ".github/elide/codspeed-bench", "--python", "python3", "--list",
+                                   "--suite", "micro-native", "meso", "packages", "interp", "startup", "memory"],
+                                  capture_output=True, text=True, check=True).stdout.splitlines()
+          known, identity = {}, {}
+          for line in listed:
+              words = line.split()
+              if words and "::" in words[0]:
+                  name = words[0].split("::", 1)[1]
+                  row = name.split("[", 1)[0]
+                  known[row] = name[len(row):] or "-"
+                  identity[row] = next((w[len("identity="):] for w in words if w.startswith("identity=")), None)
+          problems, rows = [], set()
+          for line in open(".github/elide/codspeed-noise.txt"):
+              fields = line.split("#", 1)[0].split()
+              if not fields:
+                  continue
+              name = fields[0]
+              if name.startswith("shared:"):
+                  rel = name[len("shared:"):]
+                  try:
+                      now = hashlib.sha256(open(rel, "rb").read()).hexdigest()[:12]
+                  except OSError:
+                      now = "missing"
+                  if fields[1] != now:
+                      problems.append("%s was fitted with hash %s, it is %s now (the rows of the suites that share it)"
+                                      % (rel, fields[1], now))
+                  continue
+              if name.startswith("suite:"):
+                  gone = [r for r in fields[4].split(",") if r not in known] if len(fields) > 4 else []
+                  if gone:
+                      problems.append("%s was fitted with rows that are no benchmark: %s" % (name, ", ".join(gone)))
+                  continue
+              row = name.split("[", 1)[0]
+              rows.add(row)
+              if row not in known:
+                  problems.append("%s is no benchmark" % name)
+              elif len(fields) > 4 and fields[4] != known[row]:
+                  problems.append("%s was fitted with workload %s, it is %s now" % (name, fields[4], known[row]))
+              elif len(fields) > 5 and fields[5] != identity[row]:
+                  problems.append("%s was fitted with identity %s, it is %s now (its file or how it is run changed)"
+                                  % (name, fields[5], identity[row]))
+          for problem in problems:
+              print("::warning::codspeed-noise.txt: %s; uncalibrated until the file is refitted" % problem)
+          print("%d rows of codspeed-noise.txt, benchmarks without a spread: %s" % (
+              len(rows), ", ".join(sorted(set(known) - rows)) or "none"))
+          EOF
 
   # A release build. The standalone of the unittest workflow has assertions enabled and is built in
   # quick mode (-Ob), so it cannot be measured.
+  #
+  # One build per side: head, and with compare also base and second builds of both (head2, base2),
+  # each from scratch on whichever machine of the pool picks it up.
   build:
-    name: build native standalone
+    name: build native standalone (${{ matrix.side }})
     needs: config
     if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        side: ${{ fromJSON(needs.config.outputs.sides) }}
     steps:
       # The self-hosted runners keep their workspace between jobs, and mx and the graal
       # repository are cloned next to the checkout, so start from an empty workspace.
       - name: Clean workspace
         run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 
+      # The base of a pull request is the first parent of its merge commit; of a manual run, the input "base".
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: main
+          ref: ${{ startsWith(matrix.side, 'base') && github.event_name == 'workflow_dispatch' && needs.config.outputs.base-sha || '' }}
+          fetch-depth: ${{ startsWith(matrix.side, 'base') && github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Check out the base of the pull request
+        if: startsWith(matrix.side, 'base') && github.event_name == 'pull_request'
+        working-directory: main
+        run: git checkout --detach HEAD^1
+
+      # Which source and which machine: builds of one commit differ (README.md, "Comparing with the base").
+      - name: Source and machine
+        run: |
+          git -C main log -1 --format='%H %s'
+          lscpu | grep -E '^(Model name|CPU\(s\)|Flags):' | cut -c1-400
+          cc --version | head -1
 
       - name: Get mx and labsjdk
         run: |
@@ -158,7 +290,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-${{ matrix.side }}
           path: ${{ runner.temp }}/graalpy-native-standalone.tar
           retention-days: 1
           if-no-files-found: error
@@ -167,12 +299,18 @@ jobs:
   # interpreter. Their compiled ones are built from source with the standalone just built, with
   # GraalPy's patches, and every wheel is collected into one artifact that the benchmark host
   # installs from without a network. Nothing is cached: the wheels depend on the interpreter build.
+  # One set per side, with that side's standalone; the pins are the head's for every side, as the
+  # benchmark files are.
   wheels:
-    name: build package wheels
+    name: build package wheels (${{ matrix.side }})
     needs: [config, build]
     if: needs.config.outputs.interpreter == 'graalpy'
     runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        side: ${{ fromJSON(needs.config.outputs.sides) }}
     env:
       REQUIREMENTS: graalpython/com.oracle.graal.python.benchmarks/python/packages/requirements.txt
       # pydantic-core and orjson are written in Rust; orjson needs at least 1.95.
@@ -185,7 +323,7 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-${{ matrix.side }}
           path: ${{ runner.temp }}
 
       # Everything the build installs or caches stays in the job's temporary directory.
@@ -290,7 +428,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-${{ matrix.side }}
           path: ${{ runner.temp }}/wheelhouse/*.whl
           retention-days: 1
           if-no-files-found: error
@@ -344,7 +482,7 @@ jobs:
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse/*.whl
           retention-days: 1
           if-no-files-found: error
@@ -371,12 +509,12 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone-head' }}
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
 
       # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
@@ -440,33 +578,70 @@ jobs:
           python3 .github/elide/codspeed-diagnose --preflight --python "$RUNNER_TEMP/venv/bin/python" \
             --variants "$VARIANTS" --bench "$BENCH" --output "$RUNNER_TEMP/diagnose"
 
+  # Without compare (pushes, manual runs without "base") the head alone, reported to CodSpeed as it is
+  # measured. With compare the first builds of the head and the base, interleaved row by row, nothing
+  # reported yet: codspeed-compare picks the candidates that confirm measures again.
   walltime:
     name: walltime
     needs: [config, build, wheels, cpython, check]
     if: ${{ !cancelled() && !inputs.diagnose && needs.check.result == 'success' }}
     runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
-    timeout-minutes: ${{ needs.config.outputs.interpreter == 'cpython' && 240 || 120 }}
+    timeout-minutes: ${{ (needs.config.outputs.interpreter == 'cpython' || needs.config.outputs.compare == 'true') && 240 || 120 }}
     permissions:
       contents: read
       id-token: write # CodSpeed OIDC
+    outputs:
+      # regular expression of the rows confirm measures again; empty for none
+      candidates: ${{ steps.compare.outputs.candidates }}
+      # true once the first pair is compared, also when a benchmark failed afterwards
+      compared: ${{ steps.compare.outputs.compared }}
+      # the artifact with the measurements, of the attempt that measured: a re-run of confirm alone finds it
+      artifact: codspeed-walltime-${{ github.run_attempt }}
     env:
       BENCH_OUTPUT: ${{ github.workspace }}/codspeed-results
       INTERPRETER: ${{ needs.config.outputs.interpreter }}
+      COMPARE: ${{ needs.config.outputs.compare }}
+      SAME_BINARY: ${{ needs.config.outputs.compare == 'true' && inputs.same-binary || false }}
       # CPython has no compiler to warm up, and the sizes are chosen for GraalPy's compiled code, so
       # CPython runs fewer iterations; the first half is still not reported.
       ITERATION_LIMIT: ${{ needs.config.outputs.interpreter == 'cpython' && '--max-iterations 4' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # The benchmark host keeps the temporary directory between jobs: a side must not start from what
+      # an earlier job unpacked or downloaded there.
+      - name: Remove what earlier jobs left
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf s1 s2 s3 v1 v2 v3 venv head base head2 base2 wheelhouse wheelhouse-base wheelhouse-head2 \
+            wheelhouse-base2 GRAALPY_NATIVE_STANDALONE graalpy-native-standalone.tar CPYTHON cpython.tar
+
+      # A comparison unpacks every side in the same way, from its own directory.
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone' }}
-          path: ${{ runner.temp }}
+          name: ${{ env.INTERPRETER == 'cpython' && 'codspeed-cpython' || 'codspeed-graalpy-native-standalone-head' }}
+          path: ${{ env.COMPARE == 'true' && format('{0}/head', runner.temp) || runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.COMPARE == 'true'
+        with:
+          name: codspeed-graalpy-native-standalone-base
+          path: ${{ runner.temp }}/base
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.COMPARE == 'true'
+        with:
+          name: codspeed-package-wheels-base
+          path: ${{ runner.temp }}/wheelhouse-base
+
+      # The state of the machine, for the run's record (README.md, "Comparing with the base").
+      - name: Host state
+        run: .github/elide/host-state
 
       # BENCH_PYTHON: the interpreter. The CPython must be of the version GraalPy implements (its C API
       # headers, patchlevel.h), and optimized: one built without PGO and LTO, as some distributions'
@@ -492,6 +667,17 @@ jobs:
           if missing:
               sys.exit("CPython built without %s" % ", ".join(missing))
           EOF
+          elif [ "$COMPARE" = true ]; then
+            # Paths of one length for every side, each unpacked the same way into its slot; the first
+            # pair: the head in s1, set up first, the base in s2 (confirm crosses both). s3 is the
+            # head's build once more (same-binary).
+            unpack() { mkdir "$RUNNER_TEMP/$1"; tar -C "$RUNNER_TEMP/$1" -xf "$RUNNER_TEMP/$2/graalpy-native-standalone.tar"; }
+            unpack s1 head
+            unpack s2 base
+            if [ "$SAME_BINARY" = true ]; then unpack s3 head; fi
+            python="$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
+            for s in "$RUNNER_TEMP"/s?; do "$s/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'; done
+            sha256sum "$RUNNER_TEMP"/s?/GRAALPY_NATIVE_STANDALONE/lib/libpythonvm.so
           else
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/graalpy-native-standalone.tar"
             python="$RUNNER_TEMP/GRAALPY_NATIVE_STANDALONE/bin/graalpy"
@@ -502,9 +688,18 @@ jobs:
       # From the wheels built on the pool (or PyPI's, for CPython) only, without a network.
       - name: Install the packages
         run: |
-          .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
+          if [ "$COMPARE" = true ]; then
+            .github/elide/package-venv "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/wheelhouse"
+            .github/elide/package-venv "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v2" "$RUNNER_TEMP/wheelhouse-base"
+            if [ "$SAME_BINARY" = true ]; then
+              .github/elide/package-venv "$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v3" "$RUNNER_TEMP/wheelhouse"
+            fi
+          else
+            .github/elide/package-venv "$BENCH_PYTHON" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/wheelhouse"
+          fi
 
       - name: Measure
+        if: env.COMPARE != 'true'
         # Action and runner versions already in use on this host.
         uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
         env:
@@ -524,6 +719,52 @@ jobs:
             --defer-failures
             ${{ env.ITERATION_LIMIT }}
 
+      # The head and the base (and with same-binary the head again), one process of each per row, in an
+      # order that turns from row to row. Inside the CodSpeed runner, as the measurement of a push is, so
+      # that both run with the same environment and in the same place on the machine (the runner sets
+      # PYTHONHASHSEED and other variables, and runs the command in its own systemd scope); nothing is
+      # uploaded (CODSPEED_SKIP_UPLOAD) and codspeed-bench writes no results when it compares.
+      - name: Write the command for the head and the base
+        if: env.COMPARE == 'true'
+        run: |
+          again=""
+          if [ "$SAME_BINARY" = true ]; then
+            again="--side again=$RUNNER_TEMP/s3/GRAALPY_NATIVE_STANDALONE/bin/graalpy --side-suite-python again:packages=$RUNNER_TEMP/v3/bin/python"
+          fi
+          cat > "$RUNNER_TEMP/measure.sh" <<EOF
+          set -e
+          python3 .github/elide/codspeed-bench --python "$BENCH_PYTHON" --interpreter "$INTERPRETER" \\
+            --suite-python packages="$RUNNER_TEMP/v1/bin/python" \\
+            --side "base=$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --side-suite-python "base:packages=$RUNNER_TEMP/v2/bin/python" $again \\
+            --suite micro-native meso packages interp startup memory \\
+            --output "$BENCH_OUTPUT" --defer-failures
+          EOF
+          cat "$RUNNER_TEMP/measure.sh"
+
+      - name: Measure the head and the base
+        if: env.COMPARE == 'true'
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+          CODSPEED_SKIP_UPLOAD: 'true'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          allow-empty: true
+          run: bash "${{ runner.temp }}/measure.sh"
+
+      - name: Compare with the base
+        id: compare
+        if: env.COMPARE == 'true'
+        run: |
+          python3 .github/elide/codspeed-compare --noise .github/elide/codspeed-noise.txt \
+            --stage1 "$BENCH_OUTPUT/walltime-summary.json" --output "$BENCH_OUTPUT/compare" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          cat "$BENCH_OUTPUT/compare/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "candidates=$(cat "$BENCH_OUTPUT/compare/candidates.txt")" >> "$GITHUB_OUTPUT"
+          echo "compared=true" >> "$GITHUB_OUTPUT"
+
       # CodSpeed only takes times: the peak RSS of every benchmark goes to the run's summary page, with
       # the informational rows that are not reported to CodSpeed.
       - name: Peak RSS table
@@ -532,16 +773,6 @@ jobs:
           if [ -f "$BENCH_OUTPUT/walltime-summary.md" ]; then
             cat "$BENCH_OUTPUT/walltime-summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      # A failed benchmark does not stop the others from being reported, but it fails the job.
-      - name: Fail on failed benchmarks
-        run: |
-          python3 - "$BENCH_OUTPUT/walltime-summary.json" <<'EOF'
-          import json, sys
-          failed = json.load(open(sys.argv[1]))["failed"]
-          if failed:
-              sys.exit("failed benchmarks: " + ", ".join(failed))
-          EOF
 
       # Independent of the upload to CodSpeed.
       - name: Keep the measurements
@@ -552,8 +783,259 @@ jobs:
           path: |
             ${{ env.BENCH_OUTPUT }}/*.json
             ${{ env.BENCH_OUTPUT }}/*.md
+            ${{ env.BENCH_OUTPUT }}/compare/
           retention-days: 14
           if-no-files-found: warn
+
+      # A failed benchmark, of any side, does not stop the others from being measured and reported (a
+      # comparison reports in confirm), but it fails the job; so does a row neither measured nor failed,
+      # a missing side, and an error of the comparison.
+      - name: Fail on failed benchmarks
+        run: |
+          checks=()
+          if [ "$COMPARE" = true ]; then
+            checks=(--expect-side base)
+            if [ -f "$BENCH_OUTPUT/compare/verdict.json" ]; then checks+=(--verdict "$BENCH_OUTPUT/compare/verdict.json"); fi
+          fi
+          .github/elide/codspeed-failures "${checks[@]}" "$BENCH_OUTPUT/walltime-summary.json"
+
+  # With compare: the candidates of walltime once more, on the second builds of the head and the base,
+  # and the verdict, also when walltime failed on a failed benchmark after comparing (as before, the
+  # other rows are still reported). The second pair crosses the first: base2 is unpacked and set up
+  # first, into the slots the head had (s1, v1, the benchmark files' copy 0), head2 into the base's
+  # (s2, v2, copy 1), and every row runs its two sides in the reverse order of walltime. A pull request
+  # then reports to CodSpeed the rows of report-rows.txt (the changed ones), from the measurement of
+  # walltime, and skips the report when there are none. The build and wheel artifacts are kept for one
+  # day: a re-run of confirm alone with candidates works only within that day.
+  confirm:
+    name: confirm
+    needs: [config, build, wheels, walltime]
+    if: >-
+      !cancelled() && needs.config.outputs.compare == 'true' && needs.walltime.outputs.compared == 'true' &&
+      (needs.walltime.outputs.candidates != '' || github.event_name == 'pull_request')
+    runs-on: ${{ vars.CODSPEED_WALLTIME_RUNNER || 'linux-amd64-bench' }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
+    outputs:
+      # the artifact with the verdict, for the job comment
+      artifact: codspeed-confirm-${{ github.run_attempt }}
+    env:
+      STAGE1: ${{ github.workspace }}/stage1
+      BENCH_OUTPUT: ${{ github.workspace }}/confirm-results
+      CANDIDATES: ${{ needs.walltime.outputs.candidates }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # The benchmark host keeps the temporary directory between jobs: a side must not start from what
+      # an earlier job unpacked or downloaded there.
+      - name: Remove what earlier jobs left
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf s1 s2 s3 v1 v2 v3 venv base head2 base2 wheelhouse wheelhouse-base wheelhouse-head2 \
+            wheelhouse-base2 GRAALPY_NATIVE_STANDALONE graalpy-native-standalone.tar CPYTHON cpython.tar
+
+      # The measurements of the attempt of walltime that compared, which is an earlier one when only
+      # confirm is re-run.
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: ${{ needs.walltime.outputs.artifact }}
+          path: ${{ github.workspace }}/stage1
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-graalpy-native-standalone-head2
+          path: ${{ runner.temp }}/head2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-package-wheels-head2
+          path: ${{ runner.temp }}/wheelhouse-head2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-graalpy-native-standalone-base2
+          path: ${{ runner.temp }}/base2
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: env.CANDIDATES != ''
+        with:
+          name: codspeed-package-wheels-base2
+          path: ${{ runner.temp }}/wheelhouse-base2
+
+      - name: Host state
+        run: .github/elide/host-state
+
+      - name: Install the second builds
+        if: env.CANDIDATES != ''
+        run: |
+          # Crossed against walltime: the base first and into s1, the head into s2; unpacked as there.
+          unpack() { mkdir "$RUNNER_TEMP/$1"; tar -C "$RUNNER_TEMP/$1" -xf "$RUNNER_TEMP/$2/graalpy-native-standalone.tar"; }
+          unpack s1 base2
+          unpack s2 head2
+          for s in "$RUNNER_TEMP"/s?; do "$s/GRAALPY_NATIVE_STANDALONE/bin/graalpy" -c 'import sys; print(sys.version)'; done
+          sha256sum "$RUNNER_TEMP"/s?/GRAALPY_NATIVE_STANDALONE/lib/libpythonvm.so
+          .github/elide/package-venv "$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/wheelhouse-base2"
+          .github/elide/package-venv "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" "$RUNNER_TEMP/v2" "$RUNNER_TEMP/wheelhouse-head2"
+          cat > "$RUNNER_TEMP/measure.sh" <<EOF
+          set -e
+          python3 .github/elide/codspeed-bench --python "$RUNNER_TEMP/s2/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --suite-python packages="$RUNNER_TEMP/v2/bin/python" \\
+            --side "base=$RUNNER_TEMP/s1/GRAALPY_NATIVE_STANDALONE/bin/graalpy" \\
+            --side-suite-python "base:packages=$RUNNER_TEMP/v1/bin/python" \\
+            --slot-order base,head --invert-order-of "$STAGE1/walltime-summary.json" \\
+            --suite micro-native meso packages interp startup memory --bench '$CANDIDATES' \\
+            --output "$BENCH_OUTPUT" --defer-failures
+          EOF
+          cat "$RUNNER_TEMP/measure.sh"
+
+      # In the CodSpeed runner, as in walltime; nothing uploaded here.
+      - name: Measure the candidates again
+        if: env.CANDIDATES != ''
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+          CODSPEED_SKIP_UPLOAD: 'true'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          allow-empty: true
+          run: bash "${{ runner.temp }}/measure.sh"
+
+      - name: Verdict
+        id: verdict
+        run: |
+          stage2=()
+          if [ -n "$CANDIDATES" ]; then stage2=(--stage2 "$BENCH_OUTPUT/walltime-summary.json"); fi
+          python3 .github/elide/codspeed-compare --noise .github/elide/codspeed-noise.txt \
+            --stage1 "$STAGE1/walltime-summary.json" "${stage2[@]}" --output "$BENCH_OUTPUT/compare" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          cat "$BENCH_OUTPUT/compare/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          # Nothing changed: nothing to report (not an error).
+          if [ -s "$BENCH_OUTPUT/compare/report-rows.txt" ]; then report=true; else report=false; fi
+          echo "report: $report"
+          echo "report=$report" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: codspeed-confirm-${{ github.run_attempt }}
+          path: |
+            ${{ env.BENCH_OUTPUT }}/*.json
+            ${{ env.BENCH_OUTPUT }}/compare/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The head's rows of walltime, those report-rows.txt names: the changed ones. Only for a pull
+      # request (a manual comparison reports nothing), and only when there are any. A row listed there
+      # that the measurement does not have fails the step.
+      - name: Report to CodSpeed
+        if: github.event_name == 'pull_request' && steps.verdict.outputs.report == 'true'
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          CODSPEED_PROFILER_ENABLED: 'false'
+        with:
+          mode: walltime
+          runner-version: "5.2.1"
+          run: >-
+            python3 .github/elide/codspeed-bench
+            --report-from "${{ env.STAGE1 }}/walltime-summary.json"
+            --report-rows "${{ env.BENCH_OUTPUT }}/compare/report-rows.txt"
+
+      # After the report: a failed benchmark of either pair, on any side, a row neither measured nor
+      # failed, and an error of the comparison fail the run.
+      - name: Fail on failed benchmarks
+        if: ${{ !cancelled() }}
+        run: |
+          summaries=("$STAGE1/walltime-summary.json")
+          if [ -n "$CANDIDATES" ]; then summaries+=("$BENCH_OUTPUT/walltime-summary.json"); fi
+          .github/elide/codspeed-failures --expect-side base --verdict "$BENCH_OUTPUT/compare/verdict.json" "${summaries[@]}"
+
+  # A pull request gets the verdict (comment.md of codspeed-compare, a short form of verdict.md) as one
+  # comment, which later runs edit in place. On the pool, not the benchmark host, and the only job that
+  # may write to the pull request. Pull requests from forks are not measured, so the token can write.
+  comment:
+    name: comment the verdict
+    needs: confirm
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.confirm.result != 'skipped' }}
+    runs-on: ${{ vars.CODSPEED_BUILD_RUNNER || 'linux-amd64-cipool' }}
+    timeout-minutes: 10
+    # Nothing in this job may fail the run, also not the clean-up of the workspace or a lost runner.
+    continue-on-error: true
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Clean workspace
+        run: find "${GITHUB_WORKSPACE:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      # confirm can fail before it keeps the verdict: then there is nothing to post.
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        continue-on-error: true
+        with:
+          name: ${{ needs.confirm.outputs.artifact }}
+          path: ${{ github.workspace }}/confirm
+
+      # Best effort: the comment never fails the run (the verdict is on the run's summary page anyway),
+      # and a run of a head that is no longer the pull request's (a re-run of an older run) leaves the
+      # comment of the current head alone.
+      - name: Comment on the pull request
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COMMENT: ${{ github.workspace }}/confirm/compare/comment.md
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys, urllib.request
+          run_url = "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"],
+                                               os.environ["GITHUB_RUN_ID"])
+          path = os.environ["COMMENT"]
+          if not os.path.exists(path):
+              print("::warning::no verdict to post (comment.md missing); see %s" % run_url)
+              sys.exit(0)
+          marker = "<!-- elide-codspeed-verdict -->"
+          body = "%s\n%s\nHead %s, run attempt %s.\n" % (marker, open(path).read(), os.environ["HEAD_SHA"],
+                                                         os.environ["GITHUB_RUN_ATTEMPT"])
+          api = "%s/repos/%s" % (os.environ["GITHUB_API_URL"], os.environ["GITHUB_REPOSITORY"])
+
+          def call(method, url, data=None):
+              request = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None,
+                                               headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                                                        "Accept": "application/vnd.github+json",
+                                                        "X-GitHub-Api-Version": "2022-11-28"})
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return json.load(response)
+
+          try:
+              current = call("GET", "%s/pulls/%s" % (api, os.environ["PR"]))["head"]["sha"]
+              if current != os.environ["HEAD_SHA"]:
+                  print("::warning::this run measured head %s, the pull request is at %s now: comment left alone"
+                        % (os.environ["HEAD_SHA"], current))
+                  sys.exit(0)
+              existing, page = None, 1
+              while existing is None:
+                  comments = call("GET", "%s/issues/%s/comments?per_page=100&page=%d" % (api, os.environ["PR"], page))
+                  existing = next((c for c in comments if marker in (c.get("body") or "") and
+                                   c["user"]["login"] == "github-actions[bot]"), None)
+                  if len(comments) < 100:
+                      break
+                  page += 1
+              if existing:
+                  call("PATCH", "%s/issues/comments/%d" % (api, existing["id"]), {"body": body})
+                  print("updated %s" % existing["html_url"])
+              else:
+                  created = call("POST", "%s/issues/%s/comments" % (api, os.environ["PR"]), {"body": body})
+                  print("created %s" % created["html_url"])
+          except Exception as e:
+              print("::warning::the verdict could not be posted on the pull request (%s); it is on %s" % (e, run_url))
+          EOF
 
   # Manual runs with "diagnose" set, see the top of the file. Same host and packages as walltime, no
   # CodSpeed action and no token for it.
@@ -575,12 +1057,12 @@ jobs:
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-graalpy-native-standalone
+          name: codspeed-graalpy-native-standalone-head
           path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: codspeed-package-wheels
+          name: codspeed-package-wheels-head
           path: ${{ runner.temp }}/wheelhouse
 
       - name: Install the packages
