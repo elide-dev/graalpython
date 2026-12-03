@@ -3421,6 +3421,12 @@ GraalPyPrivate_MemoryViewFromObject(PyObject *v, int flags)
             return NULL;
         }
         if (!needs_release) {
+            /*
+             * The exporter has no release slot to call later, so release the buffer now. This
+             * drops the reference that bf_getbuffer stored in buffer->obj; the memoryview keeps
+             * the exporter alive through its own reference to the owner.
+             */
+            PyBuffer_Release(buffer);
             free(buffer);
         }
         return mv;
@@ -3436,13 +3442,8 @@ GraalPyPrivate_MemoryViewFromObject(PyObject *v, int flags)
 GraalPy_CAPI_HELPER_SYMBOL void
 GraalPyPrivate_ReleaseBuffer(Py_buffer* buffer)
 {
-    if (buffer->obj != NULL) {
-        PyBufferProcs *pb;
-        pb = Py_TYPE(buffer->obj)->tp_as_buffer;
-        if (pb) {
-            pb->bf_releasebuffer(buffer->obj, buffer);
-        }
-    }
+    /* Calls bf_releasebuffer and drops the reference that bf_getbuffer stored in buffer->obj. */
+    PyBuffer_Release(buffer);
     free(buffer);
 }
 
