@@ -25,7 +25,6 @@ jobs:
         uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
         env:
           CODSPEED_PROFILER_ENABLED: 'false'
-          CODSPEED_SKIP_UPLOAD: 'true'
         with:
           mode: walltime
           runner-version: "5.2.1"
