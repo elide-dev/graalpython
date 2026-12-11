@@ -1,64 +1,64 @@
 {
  "measured": {
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-member-access.py::micro-native/c-member-access[10000]": {
-   "median_ns": 2998329751.0,
+   "median_ns": 2957406825.6,
    "rounds": 5,
    "pid": 1,
-   "stdev_between_starts_ns": 94462354.11268447
+   "stdev_between_starts_ns": 6822096.06930036
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-list-iterating-obj.py::micro-native/c-list-iterating-obj[50000000]": {
-   "median_ns": 535147314.6,
+   "median_ns": 526869030.2,
    "rounds": 5,
    "pid": 2,
-   "stdev_between_starts_ns": 17586508.194901098
+   "stdev_between_starts_ns": 1559241.5492728588
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-many-shortlived-objs.py::micro-native/c-many-shortlived-objs[100000000]": {
-   "median_ns": 3118536906.1,
+   "median_ns": 3093511649.5,
    "rounds": 5,
    "pid": 3,
-   "stdev_between_starts_ns": 84140253.64992206
+   "stdev_between_starts_ns": 28846797.562513255
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-dict-iterating.py::micro-native/c-dict-iterating[50000000]": {
-   "median_ns": 310562577.7,
+   "median_ns": 310169112.7,
    "rounds": 5,
    "pid": 4,
-   "stdev_between_starts_ns": 1083509.1859061234
+   "stdev_between_starts_ns": 672177.9889707041
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-magic-bool.py::micro-native/c-magic-bool[100000000]": {
-   "median_ns": 821810796.0,
+   "median_ns": 820099717.1,
    "rounds": 5,
    "pid": 5,
-   "stdev_between_starts_ns": 2954467.6965378635
+   "stdev_between_starts_ns": 1699118.86119164
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-magic-iter.py::micro-native/c-magic-iter[50000000]": {
-   "median_ns": 2145692792.6333334,
+   "median_ns": 2142112786.8333333,
    "rounds": 15,
    "pid": 6,
-   "stdev_between_starts_ns": 48886857.86096894
+   "stdev_between_starts_ns": 51547423.99459354
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-arith-binop.py::micro-native/c-arith-binop[1000]": {
-   "median_ns": 3501415683.0,
+   "median_ns": 3476571847.9,
    "rounds": 5,
    "pid": 7,
-   "stdev_between_starts_ns": 59295385.97378999
+   "stdev_between_starts_ns": 33932301.50052321
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-arith-binop2.py::micro-native/c-arith-binop2[100]": {
-   "median_ns": 2519988049.04,
+   "median_ns": 2499822164.52,
    "rounds": 25,
    "pid": 8,
-   "stdev_between_starts_ns": 179776199.58119428
+   "stdev_between_starts_ns": 122876551.71290547
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-classmethod.py::micro-native/c-call-classmethod[50000000]": {
-   "median_ns": 1942367605.5,
+   "median_ns": 1930968537.2,
    "rounds": 5,
    "pid": 9,
-   "stdev_between_starts_ns": 30622232.83664083
+   "stdev_between_starts_ns": 29880033.911080174
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-issubtype-polymorphic.py::micro-native/c-issubtype-polymorphic[50000000]": {
-   "median_ns": 2216224703.65,
+   "median_ns": 2217453873.9,
    "rounds": 10,
    "pid": 10,
-   "stdev_between_starts_ns": 39118228.08704976
+   "stdev_between_starts_ns": 39686380.521763556
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-issubtype-monorphic.py::micro-native/c-issubtype-monorphic[50000000]": {
    "median_ns": 1898526185.4333334,
