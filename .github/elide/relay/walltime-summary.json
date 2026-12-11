@@ -1,518 +1,518 @@
 {
  "measured": {
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-member-access.py::micro-native/c-member-access[10000]": {
-   "median_ns": 2943675478.7,
+   "median_ns": 2998329751.0,
    "rounds": 5,
    "pid": 1,
-   "stdev_between_starts_ns": 1788085.2860822803
+   "stdev_between_starts_ns": 94462354.11268447
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-list-iterating-obj.py::micro-native/c-list-iterating-obj[50000000]": {
-   "median_ns": 526400142.2,
+   "median_ns": 535147314.6,
    "rounds": 5,
    "pid": 2,
-   "stdev_between_starts_ns": 1177782.7150973985
+   "stdev_between_starts_ns": 17586508.194901098
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-many-shortlived-objs.py::micro-native/c-many-shortlived-objs[100000000]": {
-   "median_ns": 3060044547.4,
+   "median_ns": 3118536906.1,
    "rounds": 5,
    "pid": 3,
-   "stdev_between_starts_ns": 17485469.103789456
+   "stdev_between_starts_ns": 84140253.64992206
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-dict-iterating.py::micro-native/c-dict-iterating[50000000]": {
-   "median_ns": 309242192.1,
+   "median_ns": 310562577.7,
    "rounds": 5,
    "pid": 4,
-   "stdev_between_starts_ns": 538491.3272812989
+   "stdev_between_starts_ns": 1083509.1859061234
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-magic-bool.py::micro-native/c-magic-bool[100000000]": {
-   "median_ns": 818086360.0,
+   "median_ns": 821810796.0,
    "rounds": 5,
    "pid": 5,
-   "stdev_between_starts_ns": 604607.6543784407
+   "stdev_between_starts_ns": 2954467.6965378635
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-magic-iter.py::micro-native/c-magic-iter[50000000]": {
-   "median_ns": 2145442930.6333334,
+   "median_ns": 2145692792.6333334,
    "rounds": 15,
    "pid": 6,
-   "stdev_between_starts_ns": 48337554.0324465
+   "stdev_between_starts_ns": 48886857.86096894
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-arith-binop.py::micro-native/c-arith-binop[1000]": {
-   "median_ns": 3464778059.7,
+   "median_ns": 3501415683.0,
    "rounds": 5,
    "pid": 7,
-   "stdev_between_starts_ns": 46360026.331678525
+   "stdev_between_starts_ns": 59295385.97378999
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-arith-binop2.py::micro-native/c-arith-binop2[100]": {
-   "median_ns": 2487467383.14,
+   "median_ns": 2519988049.04,
    "rounds": 25,
    "pid": 8,
-   "stdev_between_starts_ns": 137713466.33288118
+   "stdev_between_starts_ns": 179776199.58119428
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-classmethod.py::micro-native/c-call-classmethod[50000000]": {
-   "median_ns": 1925296450.0,
+   "median_ns": 1942367605.5,
    "rounds": 5,
    "pid": 9,
-   "stdev_between_starts_ns": 31444819.36994467
+   "stdev_between_starts_ns": 30622232.83664083
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-issubtype-polymorphic.py::micro-native/c-issubtype-polymorphic[50000000]": {
-   "median_ns": 2195034724.95,
+   "median_ns": 2216224703.65,
    "rounds": 10,
    "pid": 10,
-   "stdev_between_starts_ns": 13228072.149107154
+   "stdev_between_starts_ns": 39118228.08704976
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-issubtype-monorphic.py::micro-native/c-issubtype-monorphic[50000000]": {
-   "median_ns": 1898747499.2333333,
+   "median_ns": 1898526185.4333334,
    "rounds": 15,
    "pid": 11,
-   "stdev_between_starts_ns": 21438601.908609852
+   "stdev_between_starts_ns": 17681171.7693156
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method.py::micro-native/c-call-method[5000000]": {
-   "median_ns": 330106747.4,
+   "median_ns": 332613771.6,
    "rounds": 5,
    "pid": 12,
-   "stdev_between_starts_ns": 1224263.1288846466
+   "stdev_between_starts_ns": 1286183.9070995252
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-o.py::micro-native/c-call-method-o[5000000]": {
-   "median_ns": 55364170.1,
+   "median_ns": 55918761.6,
    "rounds": 5,
    "pid": 13,
-   "stdev_between_starts_ns": 1607572.411056474
+   "stdev_between_starts_ns": 1719132.3521761422
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-noargs.py::micro-native/c-call-method-noargs[5000000]": {
-   "median_ns": 53284513.35,
+   "median_ns": 53369627.05,
    "rounds": 10,
    "pid": 14,
-   "stdev_between_starts_ns": 434172.83321040164
+   "stdev_between_starts_ns": 512828.4217459768
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-varargs.py::micro-native/c-call-method-varargs[5000000]": {
-   "median_ns": 231815583.8,
+   "median_ns": 232496182.5,
    "rounds": 10,
    "pid": 15,
-   "stdev_between_starts_ns": 2460055.343813023
+   "stdev_between_starts_ns": 1637890.7152484937
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-fastcall.py::micro-native/c-call-method-fastcall[5000000]": {
-   "median_ns": 77027984.2,
+   "median_ns": 77045164.8,
    "rounds": 5,
    "pid": 16,
-   "stdev_between_starts_ns": 954770.4702053787
+   "stdev_between_starts_ns": 922733.0687994632
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-int-float.py::micro-native/c-call-method-int-float[5000000]": {
-   "median_ns": 69771937.56,
+   "median_ns": 68485080.57,
    "rounds": 50,
    "pid": 17,
-   "stdev_between_starts_ns": 2189783.351676461
+   "stdev_between_starts_ns": 698727.2805913124
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-call-method-obj-args.py::micro-native/c-call-method-obj-args[5000000]": {
-   "median_ns": 39538157.1,
+   "median_ns": 39716441.4,
    "rounds": 5,
    "pid": 18,
-   "stdev_between_starts_ns": 173898.8900483554
+   "stdev_between_starts_ns": 164946.9363853873
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-instantiate-large.py::micro-native/c-instantiate-large[1000]": {
-   "median_ns": 749051817.0,
+   "median_ns": 750623591.45,
    "rounds": 10,
    "pid": 19,
-   "stdev_between_starts_ns": 7463078.36275495
+   "stdev_between_starts_ns": 9414529.684433337
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-upcall.py::micro-native/c-upcall[268435456]": {
-   "median_ns": 522948179.88,
+   "median_ns": 512341005.16,
    "rounds": 25,
    "pid": 20,
-   "stdev_between_starts_ns": 24689376.60703519
+   "stdev_between_starts_ns": 19810333.29170644
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-upcall-builtin-function.py::micro-native/c-upcall-builtin-function[67108864]": {
-   "median_ns": 103721659.78,
+   "median_ns": 102048118.28,
    "rounds": 50,
    "pid": 21,
-   "stdev_between_starts_ns": 10156002.477049744
+   "stdev_between_starts_ns": 7556663.070726182
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-upcall-slot.py::micro-native/c-upcall-slot[1048576]": {
-   "median_ns": 1381503.3,
+   "median_ns": 1371220.2,
    "rounds": 25,
    "pid": 22,
-   "stdev_between_starts_ns": 43732.617730981605
+   "stdev_between_starts_ns": 61794.27654558039
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/micro/c-to-c.py::micro-native/c-to-c[2147483647]": {
-   "median_ns": 1989017156.9,
+   "median_ns": 1990474519.7,
    "rounds": 5,
    "pid": 23,
-   "stdev_between_starts_ns": 348155.0968367762
+   "stdev_between_starts_ns": 1106064.3396653966
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/euler31.py::meso/euler31[200]": {
-   "median_ns": 1147110852.2,
+   "median_ns": 1190584954.6,
    "rounds": 5,
    "pid": 24,
-   "stdev_between_starts_ns": 3755364.8767240583
+   "stdev_between_starts_ns": 47798571.63640616
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/euler11.py::meso/euler11[10000]": {
-   "median_ns": 989762928.1333333,
+   "median_ns": 965995057.2,
    "rounds": 15,
    "pid": 25,
-   "stdev_between_starts_ns": 26320515.710102417
+   "stdev_between_starts_ns": 11214697.260492088
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/ai-nqueen.py::meso/ai-nqueen[10]": {
-   "median_ns": 2488762382.0,
+   "median_ns": 2485478504.3,
    "rounds": 10,
    "pid": 26,
-   "stdev_between_starts_ns": 15656004.648457019
+   "stdev_between_starts_ns": 25988300.75191182
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pads-eratosthenes.py::meso/pads-eratosthenes[100000]": {
-   "median_ns": 1110040613.3,
+   "median_ns": 1097627641.0,
    "rounds": 10,
    "pid": 27,
-   "stdev_between_starts_ns": 14205196.52130728
+   "stdev_between_starts_ns": 15522708.624026077
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pads-integerpartitions.py::meso/pads-integerpartitions[700]": {
-   "median_ns": 1070221628.7,
+   "median_ns": 1071267230.3,
    "rounds": 10,
    "pid": 28,
-   "stdev_between_starts_ns": 8371010.086838442
+   "stdev_between_starts_ns": 7721301.384166566
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pads-bipartite-sized.py::meso/pads-bipartite-sized[100_000]": {
-   "median_ns": 728130419.22,
+   "median_ns": 708503404.38,
    "rounds": 50,
    "pid": 29,
-   "stdev_between_starts_ns": 59021099.50328495
+   "stdev_between_starts_ns": 48400820.43181075
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pads-lyndon.py::meso/pads-lyndon[10000000]": {
-   "median_ns": 187198899.08,
+   "median_ns": 184687262.32,
    "rounds": 25,
    "pid": 30,
-   "stdev_between_starts_ns": 6560460.975413786
+   "stdev_between_starts_ns": 3523728.47632048
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/richards3.py::meso/richards3[200]": {
-   "median_ns": 191071448.3,
+   "median_ns": 192402286.1,
    "rounds": 10,
    "pid": 31,
-   "stdev_between_starts_ns": 3515103.647562332
+   "stdev_between_starts_ns": 2001915.0460121068
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/bm-float.py::meso/bm-float[1000]": {
-   "median_ns": 360412283.4,
+   "median_ns": 362301466.6,
    "rounds": 5,
    "pid": 32,
-   "stdev_between_starts_ns": 960484.4515997123
+   "stdev_between_starts_ns": 1489682.8234259465
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/binarytrees3.py::meso/binarytrees3[18]": {
-   "median_ns": 2863712586.4,
+   "median_ns": 2847933330.2,
    "rounds": 10,
    "pid": 33,
-   "stdev_between_starts_ns": 60313660.56394101
+   "stdev_between_starts_ns": 67446825.09035197
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/fannkuchredux3.py::meso/fannkuchredux3[11]": {
-   "median_ns": 1538295721.6,
+   "median_ns": 1543843706.2,
    "rounds": 5,
    "pid": 34,
-   "stdev_between_starts_ns": 4915781.584239204
+   "stdev_between_starts_ns": 9638737.6379503
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/fasta3.py::meso/fasta3[25000000]": {
-   "median_ns": 1025439915.8,
+   "median_ns": 984595175.04,
    "rounds": 25,
    "pid": 35,
-   "stdev_between_starts_ns": 39373292.149653606
+   "stdev_between_starts_ns": 25664847.641421586
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/mandelbrot3.py::meso/mandelbrot3[4000]": {
-   "median_ns": 2629074723.0,
+   "median_ns": 2629316943.8,
    "rounds": 5,
    "pid": 36,
-   "stdev_between_starts_ns": 22014923.488028284
+   "stdev_between_starts_ns": 16514322.893884651
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/meteor3.py::meso/meteor3[2098]": {
-   "median_ns": 1429137094.5,
+   "median_ns": 1423270636.9,
    "rounds": 5,
    "pid": 37,
-   "stdev_between_starts_ns": 11507669.416965893
+   "stdev_between_starts_ns": 5885894.768227824
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/nbody3.py::meso/nbody3[5000000]": {
-   "median_ns": 2155711923.4,
+   "median_ns": 2166273157.6,
    "rounds": 5,
    "pid": 38,
-   "stdev_between_starts_ns": 51224142.46645579
+   "stdev_between_starts_ns": 41049971.95331933
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/spectralnorm3.py::meso/spectralnorm3[3000]": {
-   "median_ns": 274084925.8,
+   "median_ns": 274574508.8,
    "rounds": 5,
    "pid": 39,
-   "stdev_between_starts_ns": 278793.50575954956
+   "stdev_between_starts_ns": 356661.1485790119
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pidigits.py::meso/pidigits": {
-   "median_ns": 5840636268.6,
+   "median_ns": 4875270212.4,
    "rounds": 5,
    "pid": 40,
-   "stdev_between_starts_ns": 34360597.75408518
+   "stdev_between_starts_ns": 4331334.051995909
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/sieve-sized.py::meso/sieve-sized[500_000]": {
-   "median_ns": 444427607.3,
+   "median_ns": 452859271.8333333,
    "rounds": 15,
    "pid": 41,
-   "stdev_between_starts_ns": 9618839.117245825
+   "stdev_between_starts_ns": 7082982.848367968
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/image-magix-sized2.py::meso/image-magix-sized2[30000]": {
-   "median_ns": 162010240.6,
+   "median_ns": 162846094.2,
    "rounds": 5,
    "pid": 42,
-   "stdev_between_starts_ns": 1020729.4983080972
+   "stdev_between_starts_ns": 755484.0797033383
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/parrot-b2.py::meso/parrot-b2[200]": {
-   "median_ns": 934856261.8,
+   "median_ns": 862581028.4666667,
    "rounds": 15,
    "pid": 43,
-   "stdev_between_starts_ns": 14582467.211769097
+   "stdev_between_starts_ns": 9205876.201553905
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/threadring.py::meso/threadring[100_000_000]": {
-   "median_ns": 854336178.0,
+   "median_ns": 852062812.6,
    "rounds": 5,
    "pid": 44,
-   "stdev_between_starts_ns": 1585954.5676716277
+   "stdev_between_starts_ns": 5751181.98137142
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/regexdna-sized2.py::meso/regexdna-sized2[4]": {
-   "median_ns": 1105218867.8,
+   "median_ns": 1102782360.0,
    "rounds": 5,
    "pid": 45,
-   "stdev_between_starts_ns": 3365487.3328243564
+   "stdev_between_starts_ns": 4968027.406634448
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/knucleotide.py::meso/knucleotide": {
-   "median_ns": 766078471.6,
+   "median_ns": 763962680.0,
    "rounds": 5,
    "pid": 46,
-   "stdev_between_starts_ns": 4431699.529215378
+   "stdev_between_starts_ns": 1521822.3611257984
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/chaos-sized2.py::meso/chaos-sized2[500]": {
-   "median_ns": 651404523.6666666,
+   "median_ns": 648847089.6666666,
    "rounds": 15,
    "pid": 47,
-   "stdev_between_starts_ns": 8886672.754684003
+   "stdev_between_starts_ns": 9635602.179005573
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/go-sized2.py::meso/go-sized2[50]": {
-   "median_ns": 414573278.2,
+   "median_ns": 414553852.2,
    "rounds": 5,
    "pid": 48,
-   "stdev_between_starts_ns": 1516453.131904618
+   "stdev_between_starts_ns": 1940633.4431374012
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/raytrace-simple.py::meso/raytrace-simple": {
-   "median_ns": 154910286.35,
+   "median_ns": 156030253.4,
    "rounds": 10,
    "pid": 49,
-   "stdev_between_starts_ns": 1756896.5387906479
+   "stdev_between_starts_ns": 3661404.3417225536
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/lud-sized2.py::meso/lud-sized2[1536]": {
-   "median_ns": 2234086205.6666665,
+   "median_ns": 2236718474.4666667,
    "rounds": 15,
    "pid": 50,
-   "stdev_between_starts_ns": 25130933.291817915
+   "stdev_between_starts_ns": 40030203.38618596
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/mm-sized2.py::meso/mm-sized2[350]": {
-   "median_ns": 971323258.6,
+   "median_ns": 974552162.5,
    "rounds": 15,
    "pid": 51,
-   "stdev_between_starts_ns": 6477575.603104135
+   "stdev_between_starts_ns": 8648617.819561487
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/backprop_rodinia-sized2.py::meso/backprop_rodinia-sized2[8388608]": {
-   "median_ns": 921634760.7,
+   "median_ns": 921801264.7,
    "rounds": 5,
    "pid": 52,
-   "stdev_between_starts_ns": 739995.9839068047
+   "stdev_between_starts_ns": 1790068.579466252
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/lavaMD_rodinia-sized2.py::meso/lavaMD_rodinia-sized2[48]": {
-   "median_ns": 345391246.0,
+   "median_ns": 345129711.5,
    "rounds": 5,
    "pid": 53,
-   "stdev_between_starts_ns": 2448741.5490131867
+   "stdev_between_starts_ns": 1093935.655589201
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/pathfinder_rodinia-sized2.py::meso/pathfinder_rodinia-sized2[50]": {
-   "median_ns": 684517126.1333333,
+   "median_ns": 687506272.6666666,
    "rounds": 15,
    "pid": 54,
-   "stdev_between_starts_ns": 2698281.8374444945
+   "stdev_between_starts_ns": 12061406.359447787
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/particlefilter_rodinia.py::meso/particlefilter_rodinia[2048]": {
-   "median_ns": 748947486.4666667,
+   "median_ns": 756207802.4666667,
    "rounds": 15,
    "pid": 55,
-   "stdev_between_starts_ns": 9353200.65537789
+   "stdev_between_starts_ns": 10505259.67455589
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/srad_rodinia-sized2.py::meso/srad_rodinia-sized2[1000]": {
-   "median_ns": 1628833549.78,
+   "median_ns": 1642390284.08,
    "rounds": 25,
    "pid": 56,
-   "stdev_between_starts_ns": 4498389.104128339
+   "stdev_between_starts_ns": 38359496.958184876
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pydantic-json.py::packages/pydantic-json[8000]": {
-   "median_ns": 701133483.38,
+   "median_ns": 680776061.54,
    "rounds": 25,
    "pid": 57,
-   "stdev_between_starts_ns": 35129017.515271574
+   "stdev_between_starts_ns": 28636293.404281896
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pydantic-models.py::packages/pydantic-models[10000]": {
-   "median_ns": 612685100.8,
+   "median_ns": 610010721.6,
    "rounds": 5,
    "pid": 58,
-   "stdev_between_starts_ns": 3373722.215731213
+   "stdev_between_starts_ns": 2923864.0589466407
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/orjson-roundtrip.py::packages/orjson-roundtrip[2500]": {
-   "median_ns": 463772597.4,
+   "median_ns": 467306203.16,
    "rounds": 25,
    "pid": 59,
-   "stdev_between_starts_ns": 7684761.444513376
+   "stdev_between_starts_ns": 7545166.044917392
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/orjson-loads.py::packages/orjson-loads[2500]": {
-   "median_ns": 389255810.75,
+   "median_ns": 395264326.5,
    "rounds": 10,
    "pid": 60,
-   "stdev_between_starts_ns": 4457291.954367262
+   "stdev_between_starts_ns": 3114958.710970188
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/orjson-dumps.py::packages/orjson-dumps[2500]": {
-   "median_ns": 134127404.45,
+   "median_ns": 132781219.65,
    "rounds": 10,
    "pid": 61,
-   "stdev_between_starts_ns": 696387.0544929854
+   "stdev_between_starts_ns": 1285379.1896789975
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pandas-csv.py::packages/pandas-csv[50000]": {
-   "median_ns": 916511339.08,
+   "median_ns": 923125486.52,
    "rounds": 25,
    "pid": 62,
-   "stdev_between_starts_ns": 26230999.24985054
+   "stdev_between_starts_ns": 24960980.97002966
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pandas-str.py::packages/pandas-str[20000]": {
-   "median_ns": 615266500.5666667,
+   "median_ns": 620842902.3666667,
    "rounds": 15,
    "pid": 63,
-   "stdev_between_starts_ns": 9765184.105919486
+   "stdev_between_starts_ns": 9636742.66028914
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pandas-groupby-merge.py::packages/pandas-groupby-merge[150000]": {
-   "median_ns": 604934873.2,
+   "median_ns": 603904248.6,
    "rounds": 5,
    "pid": 64,
-   "stdev_between_starts_ns": 2251308.2272380153
+   "stdev_between_starts_ns": 8478575.537368817
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/pandas-apply.py::packages/pandas-apply[20000]": {
-   "median_ns": 693778039.0666667,
+   "median_ns": 689281150.3,
    "rounds": 15,
    "pid": 65,
-   "stdev_between_starts_ns": 8721211.878196774
+   "stdev_between_starts_ns": 11290658.241940606
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/numpy-small-ops.py::packages/numpy-small-ops[600]": {
-   "median_ns": 422131140.44,
+   "median_ns": 428268204.8,
    "rounds": 25,
    "pid": 66,
-   "stdev_between_starts_ns": 13640730.381057288
+   "stdev_between_starts_ns": 16666188.3469032
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/numpy-vectorized.py::packages/numpy-vectorized[4000000]": {
-   "median_ns": 202615876.4,
+   "median_ns": 206238259.3,
    "rounds": 5,
    "pid": 67,
-   "stdev_between_starts_ns": 4044507.6548810364
+   "stdev_between_starts_ns": 13768315.156555869
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/packages/lxml-xpath.py::packages/lxml-xpath[2500]": {
-   "median_ns": 1197790980.74,
+   "median_ns": 1204588129.08,
    "rounds": 25,
    "pid": 68,
-   "stdev_between_starts_ns": 92992153.06672142
+   "stdev_between_starts_ns": 99124367.17559183
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/richards3.py::interp/richards3[1]": {
-   "median_ns": 64534889.2,
+   "median_ns": 62167775.5,
    "rounds": 10,
    "pid": 69,
-   "stdev_between_starts_ns": 369518.50406495004
+   "stdev_between_starts_ns": 369700.0352193215
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/bm-float.py::interp/bm-float[4]": {
-   "median_ns": 66055209.4,
+   "median_ns": 68199594.0,
    "rounds": 5,
    "pid": 70,
-   "stdev_between_starts_ns": 284252.97480377916
+   "stdev_between_starts_ns": 1165810.9134400804
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/nbody3.py::interp/nbody3[30000]": {
-   "median_ns": 167831417.4,
+   "median_ns": 168370383.0,
    "rounds": 5,
    "pid": 71,
-   "stdev_between_starts_ns": 1161363.1721441834
+   "stdev_between_starts_ns": 851532.5579832518
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/raytrace-simple.py::interp/raytrace-simple[50,50]": {
-   "median_ns": 138080937.4,
+   "median_ns": 138866783.2,
    "rounds": 5,
    "pid": 72,
-   "stdev_between_starts_ns": 447262.8337234159
+   "stdev_between_starts_ns": 481871.2040900556
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/fannkuchredux3.py::interp/fannkuchredux3[8]": {
-   "median_ns": 58468609.4,
+   "median_ns": 59171846.0,
    "rounds": 5,
    "pid": 73,
-   "stdev_between_starts_ns": 194227.29658263794
+   "stdev_between_starts_ns": 227528.32158876397
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/meso/fasta3.py::interp/fasta3[50000]": {
-   "median_ns": 93355898.4,
+   "median_ns": 93985905.8,
    "rounds": 5,
    "pid": 74,
-   "stdev_between_starts_ns": 373676.35497018
+   "stdev_between_starts_ns": 448711.180687756
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/startup/pass.py::startup/pass[10]": {
-   "median_ns": 225362270.9,
+   "median_ns": 225568588.4,
    "rounds": 10,
    "pid": 75,
-   "stdev_between_starts_ns": 2044480.414923527
+   "stdev_between_starts_ns": 4356596.571625384
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/startup/stdlib-imports.py::startup/stdlib-imports[3]": {
-   "median_ns": 646226994.4,
+   "median_ns": 642337728.8,
    "rounds": 5,
    "pid": 76,
-   "stdev_between_starts_ns": 5355718.026285392
+   "stdev_between_starts_ns": 6124274.025393843
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/startup/first-run.py::startup/first-run[3]": {
-   "median_ns": 312018792.2,
+   "median_ns": 312456319.0,
    "rounds": 10,
    "pid": 77,
-   "stdev_between_starts_ns": 4406816.465939299
+   "stdev_between_starts_ns": 5948188.015628121
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/idle.py::memory/idle": {
-   "median_ns": 21378798.92718047,
+   "median_ns": 21589181.572198868,
    "rounds": 25,
    "pid": 78,
-   "stdev_between_starts_ns": 804990.9833687972
+   "stdev_between_starts_ns": 904126.7426453889
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/stdlib-imports.py::memory/stdlib-imports": {
-   "median_ns": 215024887.68892366,
+   "median_ns": 216373814.2931834,
    "rounds": 10,
    "pid": 79,
-   "stdev_between_starts_ns": 4389142.933059935
+   "stdev_between_starts_ns": 4443976.849428771
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/objects.py::memory/objects[1000000]": {
-   "median_ns": 275698582.2226852,
+   "median_ns": 273671603.8081795,
    "rounds": 10,
    "pid": 80,
-   "stdev_between_starts_ns": 2374266.431871053
+   "stdev_between_starts_ns": 5136725.716009679
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/dicts.py::memory/dicts[1000000]": {
-   "median_ns": 238440580.17013595,
+   "median_ns": 238212847.3627381,
    "rounds": 50,
    "pid": 81,
-   "stdev_between_starts_ns": 6423882.205592664
+   "stdev_between_starts_ns": 10306500.207985673
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/strings.py::memory/strings[1000000]": {
-   "median_ns": 312165127.9274374,
+   "median_ns": 309498816.759636,
    "rounds": 15,
    "pid": 82,
-   "stdev_between_starts_ns": 8158690.007550048
+   "stdev_between_starts_ns": 5032656.717312487
   }
  },
  "memory": {
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/idle.py::memory/idle[peak-rss: 1 ms = 1 MiB]": {
    "of": "graalpython/com.oracle.graal.python.benchmarks/python/memory/idle.py::memory/idle",
-   "peak_rss_kb": 171024.64
+   "peak_rss_kb": 171440.72
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/stdlib-imports.py::memory/stdlib-imports[peak-rss: 1 ms = 1 MiB]": {
    "of": "graalpython/com.oracle.graal.python.benchmarks/python/memory/stdlib-imports.py::memory/stdlib-imports",
-   "peak_rss_kb": 315143.0
+   "peak_rss_kb": 313808.2
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/objects.py::memory/objects[1000000][peak-rss: 1 ms = 1 MiB]": {
    "of": "graalpython/com.oracle.graal.python.benchmarks/python/memory/objects.py::memory/objects[1000000]",
-   "peak_rss_kb": 364659.2
+   "peak_rss_kb": 364797.0
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/dicts.py::memory/dicts[1000000][peak-rss: 1 ms = 1 MiB]": {
    "of": "graalpython/com.oracle.graal.python.benchmarks/python/memory/dicts.py::memory/dicts[1000000]",
-   "peak_rss_kb": 418966.0
+   "peak_rss_kb": 419640.64
   },
   "graalpython/com.oracle.graal.python.benchmarks/python/memory/strings.py::memory/strings[1000000][peak-rss: 1 ms = 1 MiB]": {
    "of": "graalpython/com.oracle.graal.python.benchmarks/python/memory/strings.py::memory/strings[1000000]",
-   "peak_rss_kb": 369539.2
+   "peak_rss_kb": 365494.8
   }
  },
  "informational": {
