@@ -3,7 +3,7 @@
 #
 # Licensed under the PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
 
-import unittest, sys
+import itertools, unittest, sys
 from itertools import *
 
 
@@ -102,6 +102,28 @@ class CombinationsTests(unittest.TestCase):
         data = [None, None, None, 20]
         assert list(map(lambda x: x[0], list(groupby(data)))) == [None, 20]
 
+    def test_groupby_eq_advances_grouper(self):
+        # The key's __eq__ advances the same grouper while the grouper compares keys (bpo-30347)
+        g = None
+        calls = 0
+        inner = []
+
+        class K:
+            def __init__(self, v):
+                pass
+
+            def __eq__(self, other):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    inner.append(next(g, "inner default"))
+                return True
+
+        g = next(groupby(range(10), K))[1]
+        self.assertEqual(next(g, "outer default"), 0)
+        self.assertEqual(next(g, "outer default"), "outer default")
+        self.assertEqual(inner, [1])
+
     def test_generators(self):
         # test that generators are accepted like input values
 
@@ -182,3 +204,72 @@ class CombinationsTests(unittest.TestCase):
         p = pairwise("abcd")
         self.assertEqual(list(p), [('a', 'b'), ('b', 'c'), ('c', 'd')])
         self.assertEqual(list(p), [])
+
+
+class CountTests(unittest.TestCase):
+
+    def test_count_rejects_none_start(self):
+        self.assertRaises(TypeError, count, None)
+        self.assertRaises(TypeError, count, start=None)
+
+    def test_count_rejects_none_step(self):
+        self.assertRaises(TypeError, count, 0, None)
+        self.assertRaises(TypeError, count, step=None)
+
+    def test_count_defaults(self):
+        c = count()
+        self.assertEqual(next(c), 0)
+        self.assertEqual(next(c), 1)
+        c = count(5)
+        self.assertEqual(next(c), 5)
+        self.assertEqual(next(c), 6)
+
+
+class TeeDataObjectTests(unittest.TestCase):
+
+    def test_teedataobject_rejects_none_values(self):
+        self.assertRaises(TypeError, itertools._tee_dataobject, iter([]), None, None)
+        self.assertRaises(TypeError, itertools._tee_dataobject, iter([]), None, 5)
+
+    def test_teedataobject_requires_three_arguments(self):
+        self.assertRaises(TypeError, itertools._tee_dataobject)
+        self.assertRaises(TypeError, itertools._tee_dataobject, 1)
+        self.assertRaises(TypeError, itertools._tee_dataobject, iter([]), [])
+
+    def test_teedataobject_list_values(self):
+        t = itertools._tee_dataobject(iter([]), [1, 2], None)
+        self.assertIs(type(t), itertools._tee_dataobject)
+
+
+class CountIntSubclassStartTests(unittest.TestCase):
+    def test_bool_start_with_default_step(self):
+        c = count(True)
+        self.assertEqual(repr(c), 'count(1)')
+        self.assertIs(type(next(c)), int)
+
+    def test_bool_start_with_other_step(self):
+        c = count(True, 2)
+        self.assertEqual(repr(c), 'count(True, 2)')
+        self.assertIs(next(c), True)
+
+    def test_int_subclass_step_one_is_not_added(self):
+        class RaisingAdd(int):
+            def __add__(self, other):
+                raise RuntimeError
+
+            def __radd__(self, other):
+                raise RuntimeError
+
+        c = count(RaisingAdd(0), RaisingAdd(1))
+        self.assertEqual(next(c), 0)
+        self.assertEqual(next(c), 1)
+
+
+class CombinationsArgumentOrderTests(unittest.TestCase):
+    def test_combinations_reads_iterable_before_checking_r(self):
+        self.assertRaises(TypeError, combinations, 1, -1)
+        self.assertRaises(ValueError, combinations, [1], -1)
+
+    def test_combinations_with_replacement_reads_iterable_before_checking_r(self):
+        self.assertRaises(TypeError, combinations_with_replacement, 1, -1)
+        self.assertRaises(ValueError, combinations_with_replacement, [1], -1)

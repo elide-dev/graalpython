@@ -119,7 +119,7 @@ public enum CFields {
 
     PyVarObject__ob_size(Py_ssize_t),
 
-    GraalPyObject__handle_table_index(Int),
+    GraalPyObject__handle_table_index__i(Int),
     GraalPyVarObject__ob_size(Py_ssize_t),
     GraalPyVarObject__ob_item(PyObjectPtr),
     GraalPyFloatObject__ob_fval(Double),
@@ -397,8 +397,6 @@ public enum CFields {
 
     PyGC_Head___gc_prev(UINTPTR_T),
     PyGC_Head___gc_next(UINTPTR_T),
-    GraalPyGC_CycleNode__item(PyObject),
-    GraalPyGC_CycleNode__next(Pointer),
 
     PyBaseExceptionObject__dict(PyObject),
     PyBaseExceptionObject__args(PyObject),

@@ -219,6 +219,7 @@ test.test_asyncio.test_events.ProactorEventLoopTests.test_connect_accepted_socke
 test.test_asyncio.test_events.ProactorEventLoopTests.test_connect_accepted_socket_ssl_timeout_for_plain_socket @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_events.ProactorEventLoopTests.test_create_connection @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_events.ProactorEventLoopTests.test_create_connection_local_addr_in_use @ win32-AMD64,win32-AMD64-github
+test.test_asyncio.test_events.ProactorEventLoopTests.test_create_connection_local_addr_nomatch_family @ win32-AMD64
 test.test_asyncio.test_events.ProactorEventLoopTests.test_create_datagram_endpoint @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_events.ProactorEventLoopTests.test_create_datagram_endpoint_ipv6 @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_events.ProactorEventLoopTests.test_create_datagram_endpoint_sock @ win32-AMD64,win32-AMD64-github
@@ -865,7 +866,8 @@ test.test_asyncio.test_sock_lowlevel.ProactorEventLoopTests.test_recvfrom_into_w
 test.test_asyncio.test_sock_lowlevel.ProactorEventLoopTests.test_sock_accept @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.ProactorEventLoopTests.test_sock_client_fail @ win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.ProactorEventLoopTests.test_sock_client_ops @ win32-AMD64,win32-AMD64-github
-test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_cancel_sock_accept @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+test.test_asyncio.test_sock_lowlevel.ProactorEventLoopTests.test_sock_client_racing @ win32-AMD64
+test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_cancel_sock_accept @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_create_connection_sock @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_huge_content @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_huge_content_recvinto @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
@@ -875,9 +877,9 @@ test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_recvfrom_into_wro
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sendto_blocking @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_accept @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_connect_racing @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
-test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_fail @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_fail @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_ops @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
-test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_racing @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_sock_client_racing @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64
 test.test_asyncio.test_sock_lowlevel.SelectEventLoopTests.test_unix_sock_client_ops @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.test_asyncio.test_ssl.TestSSL.test_connect_accepted_socket @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_ssl.TestSSL.test_connect_timeout_warning @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
@@ -889,7 +891,7 @@ test.test_asyncio.test_ssl.TestSSL.test_flush_before_shutdown @ darwin-arm64,lin
 test.test_asyncio.test_ssl.TestSSL.test_shutdown_cleanly @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 # transiently fails
 !test.test_asyncio.test_ssl.TestSSL.test_shutdown_timeout_handler_leak
-test.test_asyncio.test_ssl.TestSSL.test_shutdown_timeout_handler_not_set @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+test.test_asyncio.test_ssl.TestSSL.test_shutdown_timeout_handler_not_set @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64
 test.test_asyncio.test_ssl.TestSSL.test_ssl_connect_accepted_socket @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_ssl.TestSSL.test_ssl_handshake_connection_lost @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github
 test.test_asyncio.test_ssl.TestSSL.test_ssl_handshake_timeout @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github,win32-AMD64,win32-AMD64-github

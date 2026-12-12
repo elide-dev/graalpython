@@ -47,6 +47,7 @@ import static com.oracle.graal.python.PythonLanguage.J_GRAALPYTHON_ID;
 import static com.oracle.graal.python.PythonLanguage.MAGIC_NUMBER_BYTES;
 import static com.oracle.graal.python.PythonLanguage.RELEASE_LEVEL;
 import static com.oracle.graal.python.PythonLanguage.RELEASE_LEVEL_FINAL;
+import static com.oracle.graal.python.builtins.modules.io.IONodes.T_WRITE;
 import static com.oracle.graal.python.nodes.BuiltinNames.J_EXTEND;
 import static com.oracle.graal.python.nodes.BuiltinNames.J___GRAALPYTHON__;
 import static com.oracle.graal.python.nodes.BuiltinNames.T_FORMAT;
@@ -76,6 +77,7 @@ import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
@@ -97,7 +99,6 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.GraalPythonModuleBuiltinsFactory.DebugNodeFactory;
 import com.oracle.graal.python.builtins.modules.cext.PythonCextCapsuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
-import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
 import com.oracle.graal.python.builtins.objects.array.PArray;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.bytes.PBytesLike;
@@ -105,14 +106,9 @@ import com.oracle.graal.python.builtins.objects.capsule.PyCapsule;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.PySequenceArrayWrapper.ToNativeStorageNode;
-import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
-import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CApiNativeStub;
-import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
-import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonObjectReference;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.NativeCompanions;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryLocator;
 import com.oracle.graal.python.builtins.objects.cext.copying.NativeLibraryToolException;
-import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
-import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
 import com.oracle.graal.python.builtins.objects.code.PCode;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
@@ -125,6 +121,7 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetI
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum;
 import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.ErrorAndMessagePair;
+import com.oracle.graal.python.builtins.objects.exception.PBaseException;
 import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
@@ -176,6 +173,7 @@ import com.oracle.graal.python.runtime.IndirectCallData.InteropCallData;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonImageBuildOptions;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.graal.python.runtime.exception.ExceptionUtils;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonExitException;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -301,6 +299,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             mod.setAttribute(tsLiteral("storage_to_native"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("dump_heap"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("is_native_object"), PNone.NO_VALUE);
+            mod.setAttribute(tsLiteral("get_native_companion_backend"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("get_handle_table_id"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("is_strong_handle_table_ref"), PNone.NO_VALUE);
             mod.setAttribute(tsLiteral("has_id_reference"), PNone.NO_VALUE);
@@ -339,6 +338,74 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     @TruffleBoundary
     TruffleString getStdIOError() {
         return (TruffleString) getBuiltinConstant(T_STDIO_ERROR);
+    }
+
+    @Builtin(name = "run_interactive_hook")
+    @GenerateNodeFactory
+    abstract static class RunInteractiveHookNode extends PythonBuiltinNode {
+        private static final TruffleString T_INTERACTIVEHOOK = tsLiteral("__interactivehook__");
+        private static final TruffleString T_CPYTHON_RUN_INTERACTIVEHOOK = tsLiteral("cpython.run_interactivehook");
+
+        @Specialization
+        PNone run(VirtualFrame frame,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
+            Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                return runBoundary();
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, saved);
+            }
+        }
+
+        @TruffleBoundary
+        private PNone runBoundary() {
+            PythonContext context = getContext();
+            Object hook = context.getSysModule().getAttribute(T_INTERACTIVEHOOK);
+            if (hook != PNone.NO_VALUE) {
+                try {
+                    SysModuleBuiltins.AuditNode.auditUncached(T_CPYTHON_RUN_INTERACTIVEHOOK, hook);
+                    CallNode.executeUncached(hook);
+                } catch (PException e) {
+                    reportHookFailure(context, e);
+                }
+            }
+            return PNone.NONE;
+        }
+
+        private void reportHookFailure(PythonContext context, PException error) {
+            Object exception = error.getEscapedException();
+            PBaseException systemExit = exception instanceof PBaseException managedException &&
+                            IsSubtypeNode.getUncached().execute(GetClassNode.executeUncached(exception), PythonBuiltinClassType.SystemExit) ? managedException : null;
+            try {
+                PyObjectCallMethodObjArgs.executeUncached(context.getStderr(), T_WRITE, ErrorMessages.FAILED_CALLING_INTERACTIVE_HOOK);
+            } catch (PException ignored) {
+                writeToStandardErr(context, ErrorMessages.FAILED_CALLING_INTERACTIVE_HOOK.toJavaStringUncached());
+            }
+            try {
+                if (systemExit != null) {
+                    ExceptionUtils.handleSystemExit(this, context, systemExit);
+                }
+                ExceptionUtils.printExceptionForLauncher(context, error);
+            } catch (PException reportingError) {
+                if (systemExit != null && !context.getOption(PythonOptions.AlwaysRunExcepthook)) {
+                    throw reportingError;
+                }
+                writeToStandardErr(context, error.getMessage() + "\n");
+                if (systemExit != null) {
+                    throw new PythonExitException(this, 1);
+                }
+            }
+        }
+
+        private static void writeToStandardErr(PythonContext context, String message) {
+            try {
+                OutputStream stderr = context.getStandardErr();
+                stderr.write(message.getBytes(StandardCharsets.UTF_8));
+                stderr.flush();
+            } catch (IOException ignored) {
+                // A broken process stderr must not interrupt interactive startup.
+            }
+        }
     }
 
     /**
@@ -402,7 +469,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                     TruffleFile file = context.getPublicTruffleFileRelaxed(inputFilePath);
                     builder = Source.newBuilder(PythonLanguage.ID, file);
                 }
-                builder = PythonLanguage.setPythonOptions(builder, InputType.FILE, 0, 0);
+                builder = PythonLanguage.setPythonOptions(builder, InputType.FILE, -1, 0);
                 source = builder.build();
                 // TODO we should handle non-IO errors better
             } catch (IOException e) {
@@ -687,7 +754,32 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class Blackhole extends PythonUnaryBuiltinNode {
         @Specialization
-        Object doIt(Object value) {
+        Object doBoolean(boolean value) {
+            CompilerDirectives.blackhole(value);
+            return PNone.NONE;
+        }
+
+        @Specialization
+        Object doInt(int value) {
+            CompilerDirectives.blackhole(value);
+            return PNone.NONE;
+        }
+
+        @Specialization
+        Object doLong(long value) {
+            CompilerDirectives.blackhole(value);
+            return PNone.NONE;
+        }
+
+        @Specialization
+        Object doDouble(double value) {
+            CompilerDirectives.blackhole(value);
+            return PNone.NONE;
+        }
+
+        // Replace primitive specializations once a generic value is encountered.
+        @Specialization(replaces = {"doBoolean", "doInt", "doLong", "doDouble"})
+        Object doObject(Object value) {
             CompilerDirectives.blackhole(value);
             return PNone.NONE;
         }
@@ -1298,20 +1390,23 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
 
     }
 
+    @Builtin(name = "get_native_companion_backend", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    abstract static class GetNativeCompanionBackend extends PythonBuiltinNode {
+        @Specialization
+        @TruffleBoundary
+        static TruffleString getBackend() {
+            return toTruffleStringUncached(CApiContext.getNativeCompanionBackend());
+        }
+    }
+
     @Builtin(name = "get_handle_table_id", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     abstract static class GetHandleTableID extends PythonUnaryBuiltinNode {
         @Specialization
         @TruffleBoundary
-        static int doManaged(Object object) {
-            if (object instanceof PythonAbstractNativeObject) {
-                return -1;
-            }
-            if (object instanceof PythonObject pythonObject) {
-                long untagged = HandlePointerConverter.pointerToStub(pythonObject.getNativePointer());
-                return CStructAccess.readIntField(untagged, CFields.GraalPyObject__handle_table_index);
-            }
-            return -1;
+        static Object doManaged(Object object) {
+            return NativeCompanions.get().getDebugId(PythonContext.get(null), object);
         }
     }
 
@@ -1320,9 +1415,9 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     abstract static class IsWeakHandleTableRef extends PythonUnaryBuiltinNode {
         @Specialization
         @TruffleBoundary
-        static boolean doGeneric(int id) {
-            CApiNativeStub ref = CApiTransitions.nativeStubLookupGet(PythonContext.get(null).handleContext, 0, id);
-            return ref instanceof PythonAbstractObject || ref instanceof PythonObjectReference pythonObjectReference && pythonObjectReference.isStrongReference();
+        static boolean doGeneric(Object arg,
+                        @Bind Node node) {
+            return NativeCompanions.get().isStrongDebugReference(node, PythonContext.get(null), arg);
         }
     }
 
