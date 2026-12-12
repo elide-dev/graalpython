@@ -233,7 +233,14 @@
             "windows:amd64:jdk-latest"   : tier3,
         }),
         "python-svm-build": gpgate + platform_spec(no_jobs) + platform_spec({
-            "linux:amd64:jdk-latest"     : tier2                     + provide(GPY_NATIVE_STANDALONE),
+            "linux:amd64:jdk-latest"     : tier2                     + provide(GPY_NATIVE_STANDALONE) + task_spec({
+                environment+: {
+                    GRAALPY_HOST_INLINING_LOG: "host-inlining.txt",
+                },
+                run+: [
+                    ["mx", "python-check-call-host-inlining", "host-inlining.txt"],
+                ],
+            }),
             "linux:aarch64:jdk-latest"   : tier3                     + provide(GPY_NATIVE_STANDALONE),
             "darwin:aarch64:jdk-latest"  : tier3                     + provide(GPY_NATIVE_STANDALONE),
             "windows:amd64:jdk-latest"   : tier3                     + provide(GPY_NATIVE_STANDALONE),
@@ -409,6 +416,12 @@
             "vm_name:graalpython_enterprise_multi"                      : {"linux:amd64:jdk-latest" : weekly     + t("08:00:00")},
             "vm_name:cpython"                                           : {"linux:amd64:jdk-latest" : monthly    + t("04:00:00")},
             "vm_name:pypy"                                              : {"linux:amd64:jdk-latest" : on_demand    + t("04:00:00")},
+        }),
+        "micro-extended": bench_task("micro-extended") + platform_spec(no_jobs) + bench_variants({
+            "vm_name:graalvm_ee_default"                                : {"linux:amd64:jdk-latest" : weekly     + t("08:00:00") + need_pgo},
+            "vm_name:graalpython_enterprise"                            : {"linux:amd64:jdk-latest" : weekly     + t("08:00:00")},
+            "vm_name:graalpython_enterprise_multi"                      : {"linux:amd64:jdk-latest" : weekly     + t("08:00:00")},
+            "vm_name:cpython"                                           : {"linux:amd64:jdk-latest" : weekly     + t("04:00:00")},
         }),
         "meso": bench_task("meso") + platform_spec(no_jobs) + bench_variants({
             "vm_name:graalvm_ee_default"                                : {"linux:amd64:jdk-latest" : post_merge + t("08:00:00") + need_pgo + pr_bench_graalpy},

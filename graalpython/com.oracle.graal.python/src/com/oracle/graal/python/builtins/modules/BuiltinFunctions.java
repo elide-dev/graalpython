@@ -232,6 +232,7 @@ import com.oracle.graal.python.nodes.builtins.ListNodes;
 import com.oracle.graal.python.nodes.builtins.ListNodes.ConstructListNode;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.call.CallDispatchers;
+import com.oracle.graal.python.nodes.call.CallDispatchers.PFunctionCallTargetCachedInvokeNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
@@ -343,7 +344,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
         PythonModule builtinsModule = core.lookupBuiltinModule(BuiltinNames.T_BUILTINS);
-        builtinsModule.setAttribute(T___DEBUG__, !core.getLanguage().getEngineOption(PythonOptions.PythonOptimizeFlag));
+        builtinsModule.setAttribute(T___DEBUG__, core.getLanguage().getOptimizationLevel() == 0);
     }
 
     // abs(x)
@@ -883,8 +884,8 @@ public final class BuiltinFunctions extends PythonBuiltins {
         static Object eval(VirtualFrame frame, Node inliningTarget, Object source, Object globals, Object locals, TruffleString mode, @SuppressWarnings("unused") boolean shouldStripLeadingWhitespace,
                         @Cached("create(false, shouldStripLeadingWhitespace)") CompileNode compileNode,
                         @Cached CreateEvalExecArgumentsNode createArguments,
-                        @Cached CodeNodes.GetCodeCallTargetNode getCallTarget,
-                        @Cached CallDispatchers.CallTargetCachedInvokeNode invoke,
+                        @Cached CodeNodes.GetCodeRootAndInitCallTargetNode getRootNode,
+                        @Cached PFunctionCallTargetCachedInvokeNode invoke,
                         @Cached PRaiseNode raiseNode) {
             PCode code = compileNode.compile(frame, source, T_STRING_SOURCE, mode, -1, -1);
             if (code.getFreeVars().length > 0) {
@@ -892,8 +893,8 @@ public final class BuiltinFunctions extends PythonBuiltins {
             }
             Object[] args = createArguments.execute(frame, inliningTarget, globals, locals, mode);
             PArguments.setCodeObject(args, code);
-            RootCallTarget callTarget = getCallTarget.execute(inliningTarget, code);
-            return invoke.execute(frame, inliningTarget, callTarget, args);
+            PBytecodeDSLRootNode rootNode = getRootNode.execute(inliningTarget, code);
+            return invoke.execute(frame, inliningTarget, rootNode, args);
         }
     }
 
@@ -1124,7 +1125,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
             if (optimize >= 0) {
                 return optimize;
             }
-            return context.getLanguage().getEngineOption(PythonOptions.PythonOptimizeFlag) ? 1 : 0;
+            return context.getLanguage().getOptimizationLevel();
         }
 
         @TruffleBoundary
@@ -1137,7 +1138,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
         @TruffleBoundary
         private void checkOptimize(int optimize, Object kwOptimize) throws PException {
             if (optimize < -1 || optimize > 2) {
-                throw PRaiseNode.raiseStatic(this, TypeError, ErrorMessages.INVALID_OPTIMIZE_VALUE, kwOptimize);
+                throw PRaiseNode.raiseStatic(this, ValueError, ErrorMessages.INVALID_OPTIMIZE_VALUE, kwOptimize);
             }
         }
 

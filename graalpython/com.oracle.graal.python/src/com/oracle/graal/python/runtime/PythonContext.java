@@ -108,6 +108,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.PThreadState;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetItem;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetIterator;
@@ -215,7 +216,7 @@ public final class PythonContext extends Python3Core {
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(PythonContext.class);
     private static final long SIZEOF_INT64 = 8;
 
-    public final HandleContext handleContext = new HandleContext(DEBUG_CAPI);
+    public final HandleContext handleContext = HandleContext.create(DEBUG_CAPI);
     public final NativeBufferContext nativeBufferContext = new NativeBufferContext();
     public final ArrowSupport arrowSupport = new ArrowSupport(this);
 
@@ -362,6 +363,9 @@ public final class PythonContext extends Python3Core {
     public static final class PythonThreadState {
         private volatile boolean shuttingDown = false;
 
+        /* A temporary native detach leaves this object cached in Truffle's ContextThreadLocal. */
+        private boolean unused;
+
         /*
          * The reference to the last top frame on the Python stack during interop calls. Initially,
          * this is EMPTY representing the top frame.
@@ -452,6 +456,10 @@ public final class PythonContext extends Python3Core {
             return shuttingDown;
         }
 
+        public boolean isUnused() {
+            return unused;
+        }
+
         @TruffleBoundary
         boolean reprEnter(Object item) {
             if (reprObjectSet == null) {
@@ -533,7 +541,7 @@ public final class PythonContext extends Python3Core {
             this.contextVarsContext = contextVarsContext;
         }
 
-        public void dispose(boolean clearNativeThreadLocalVarPointer, boolean markShuttingDown) {
+        public void dispose(PythonContext context, boolean clearNativeThreadLocalVarPointer, boolean markShuttingDown) {
             // This method may be called twice on the same object.
 
             /*
@@ -542,8 +550,9 @@ public final class PythonContext extends Python3Core {
              * 'CApiTransitions.pollReferenceQueue'.
              */
             if (dict != null) {
-                if (dict.isNative() && dict.ref == null) {
-                    CApiTransitions.releaseNativeWrapper(dict.getNativePointer());
+                if (dict.isNative() && ((CApiContext.USE_PINNED_NATIVE_COMPANIONS && HandlePointerConverter.pointsToPyHandleSpace(dict.getNativePointer())) ||
+                                dict.getNativeObjectReference() == null)) {
+                    CApiTransitions.releaseNativeWrapper(context, dict.getNativePointer());
                 }
                 dict = null;
             }
@@ -570,6 +579,9 @@ public final class PythonContext extends Python3Core {
                 NativeMemory.writePtr(nativeThreadLocalVarPointer, NULLPTR);
             }
             nativeThreadLocalVarPointer = NULLPTR;
+            if (!markShuttingDown) {
+                unused = true;
+            }
         }
 
         public Object getTraceFun() {
@@ -2055,7 +2067,7 @@ public final class PythonContext extends Python3Core {
         Thread currentThread = Thread.currentThread();
         synchronized (this) {
             for (Map.Entry<Thread, PythonThreadState> entry : threadStateMapping.entrySet()) {
-                entry.getValue().dispose(true, entry.getKey() == currentThread);
+                entry.getValue().dispose(this, true, entry.getKey() == currentThread);
             }
             threadStateMapping.clear();
         }
@@ -2562,6 +2574,7 @@ public final class PythonContext extends Python3Core {
                 // initialize this thread's native TLS slot eagerly instead of on first use
                 initializeNativeThreadState(pythonThreadState);
             }
+            pythonThreadState.unused = false;
         } catch (PException e) {
             synchronized (this) {
                 if (previousThreadState == null) {
@@ -2608,7 +2621,8 @@ public final class PythonContext extends Python3Core {
      * for a still-alive thread, so a native thread that calls {@code PyGILState_Ensure} again after
      * {@code PyGILState_Release} may receive the same Java {@link PythonThreadState} object. Such a
      * detach must remove the thread from {@link #threadStateMapping} and free the native
-     * {@code PyThreadState}, but it must not mark the Java thread state as shutting down.
+     * {@code PyThreadState}, but it must not mark the Java thread state as shutting down. Instead,
+     * it marks the Java state as unused so that the next native attach can initialize it again.
      */
     public void disposeThread(Thread thread, boolean canRunGuestCode, boolean markShuttingDown) {
         CompilerAsserts.neverPartOfCompilation();
@@ -2625,7 +2639,7 @@ public final class PythonContext extends Python3Core {
             }
             threadStateMapping.remove(thread);
         }
-        ts.dispose(thread == Thread.currentThread(), markShuttingDown);
+        ts.dispose(this, thread == Thread.currentThread(), markShuttingDown);
         releaseSentinelLock(ts.sentinelLock);
     }
 

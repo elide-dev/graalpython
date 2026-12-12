@@ -151,6 +151,13 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final TruffleString winerror(int errorCode) {
+        checkNotInPreInitialization();
+        return nativePosixSupport.winerror(errorCode);
+    }
+
+    @Override
+    @TruffleBoundary
     public final long getpid() {
         checkNotInPreInitialization();
         return nativePosixSupport.getpid();
@@ -656,6 +663,20 @@ public final class PreInitPosixSupport extends PosixSupport {
     public final Object readlinkat(int dirFd, Object path) throws PosixException {
         checkNotInPreInitialization();
         return nativePosixSupport.readlinkat(dirFd, path);
+    }
+
+    @Override
+    @TruffleBoundary
+    public final Object getFinalPathName(Object path) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.getFinalPathName(path);
+    }
+
+    @Override
+    @TruffleBoundary
+    public final Object findFirstFile(Object path) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.findFirstFile(path);
     }
 
     @Override

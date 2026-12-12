@@ -96,7 +96,7 @@ class CopyFrom(AbstractRule):
             source_prefix = f"{self.source_path}/"
             for source_file in tracked_files:
                 if source_file.startswith(source_prefix):
-                    relative_path = source_file.removeprefix(source_prefix)
+                    relative_path = source_file[len(source_prefix):]
                     destination_file = os.path.join(dst, relative_path)
                     os.makedirs(os.path.dirname(destination_file), exist_ok=True)
                     shutil.copy(os.path.join(source_dir, source_file), destination_file)
@@ -119,7 +119,7 @@ class CopyFromWithOverrides(AbstractRule):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 src = os.path.join(source_dir, self.source_path)
                 if f.startswith(graalpy_prefix):
-                    src = os.path.join(src, f.removeprefix(graalpy_prefix))
+                    src = os.path.join(src, f[len(graalpy_prefix):])
                 if not os.path.exists(src):
                     sys.exit(f"File {f} from license overrides not found in {self.source_path}")
                 source_file = os.path.relpath(src, source_dir).replace(os.sep, '/')
@@ -143,6 +143,8 @@ CPYTHON_SOURCES_MAPPING = {
     "graalpython/lib-graalpython/modules/graalpy-config.py": Ignore(),
 
     # C API
+    # Backported from CPython 3.15 for experimental ABI3T support.
+    "graalpython/com.oracle.graal.python.cext/include/slots.h": Ignore(),
     "graalpython/com.oracle.graal.python.cext/include": CopyFromWithOverrides("Include"),
     # Different copyright
     "graalpython/com.oracle.graal.python.cext/include/dynamic_annotations.h": CopyFrom("Include/dynamic_annotations.h"),
@@ -241,7 +243,8 @@ def import_python_sources(args):
     with open(os.path.join(os.path.dirname(__file__), "copyrights", "overrides")) as f:
         entries = [line.strip().split(',') for line in f if ',' in line]
         cpython_files = [file for file, license in entries if
-                         license == "python.copyright" and not file.endswith('.java')]
+                         license in ("python.copyright", "expat.copyright", "siphash.copyright")
+                         and not file.endswith('.java')]
 
     import_dir = os.path.abspath(os.path.join(SUITE.dir, 'python-import'))
     shutil.rmtree(import_dir, ignore_errors=True)

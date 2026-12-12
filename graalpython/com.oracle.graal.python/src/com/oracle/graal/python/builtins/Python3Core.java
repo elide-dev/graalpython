@@ -333,7 +333,6 @@ import com.oracle.graal.python.builtins.objects.method.AbstractMethodBuiltins;
 import com.oracle.graal.python.builtins.objects.method.BuiltinClassmethodBuiltins;
 import com.oracle.graal.python.builtins.objects.method.BuiltinFunctionOrMethodBuiltins;
 import com.oracle.graal.python.builtins.objects.method.ClassmethodBuiltins;
-import com.oracle.graal.python.builtins.objects.method.ClassmethodCommonBuiltins;
 import com.oracle.graal.python.builtins.objects.method.DecoratedMethodBuiltins;
 import com.oracle.graal.python.builtins.objects.method.InstancemethodBuiltins;
 import com.oracle.graal.python.builtins.objects.method.MethodBuiltins;
@@ -506,7 +505,6 @@ public abstract class Python3Core {
                         new BuiltinFunctions(),
                         new DecoratedMethodBuiltins(),
                         new ClassmethodBuiltins(),
-                        new ClassmethodCommonBuiltins(),
                         new StaticmethodBuiltins(),
                         new InstancemethodBuiltins(),
                         new SimpleNamespaceBuiltins(),
@@ -1439,7 +1437,7 @@ public abstract class Python3Core {
         Supplier<CallTarget> createTarget = () -> getLanguage().parse(getContext(), source, InputType.FILE, false, 0, null, EnumSet.noneOf(FutureFeature.class));
         RootCallTarget callTarget = (RootCallTarget) getLanguage().cacheSourceTarget(sourceName, sourceText, InputType.FILE, 0, 0, createTarget);
         PCode code = PFactory.createCode(language, callTarget);
-        CallDispatchers.SimpleIndirectInvokeNode.executeUncached(callTarget, PArguments.withGlobals(code, mod));
+        CallDispatchers.SimpleIndirectInvokeNode.executeUncachedPCode(code, PArguments.withGlobals(code, mod));
     }
 
     public final PInt getTrue() {

@@ -154,6 +154,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
     private boolean inspectFlag = false;
     private boolean verboseFlag = false;
     private boolean quietFlag = false;
+    private int optimizationLevel = 0;
     private boolean noUserSite = false;
     private boolean noSite = false;
     private boolean unbufferedIO = false;
@@ -421,12 +422,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                             commandString = "import runpy; runpy._run_module_as_main('" + module + "')";
                             break shortOptionLoop;
                         case 'O':
-                            // TODO implement
-                            /*
-                             * Remove assert statements and any code conditional on the value of
-                             * __debug__; augment the filename for compiled (bytecode) files by
-                             * adding .opt-1 before the .pyc extension.
-                             */
+                            optimizationLevel++;
                             break;
                         case 'R':
                             // TODO implement
@@ -508,8 +504,8 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                 }
             }
         }
-        if (Boolean.getBoolean("python.DetailedAsserts")) {
-            addRelaunchArg("--vm.Dpython.DetailedAsserts=true");
+        if (Boolean.getBoolean("truffle.DetailedAssertions")) {
+            addRelaunchArg("--vm.Dtruffle.DetailedAssertions=true");
         }
 
         // According to CPython if no arguments are given, they contain an empty string.
@@ -795,6 +791,19 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
             if (pythonpath != null) {
                 contextBuilder.option("python.PythonPath", pythonpath);
             }
+            String optimize = getEnv("PYTHONOPTIMIZE");
+            if (optimize != null) {
+                int level = 1;
+                try {
+                    int value = Integer.parseInt(optimize.stripLeading());
+                    if (value >= 0) {
+                        level = value;
+                    }
+                } catch (NumberFormatException e) {
+                    // CPython treats non-empty invalid values as level 1.
+                }
+                optimizationLevel = Math.max(optimizationLevel, level);
+            }
             inspectFlag = inspectFlag || getBoolEnv("PYTHONINSPECT");
             noUserSite = noUserSite || getBoolEnv("PYTHONNOUSERSITE");
             safePath = safePath || getBoolEnv("PYTHONSAFEPATH");
@@ -868,6 +877,9 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
         // setting this to make sure our TopLevelExceptionHandler calls the excepthook
         // to print Python exceptions
         contextBuilder.option("python.AlwaysRunExcepthook", "true");
+        if (optimizationLevel > 0) {
+            contextBuilder.option("python.OptimizationLevel", Integer.toString(optimizationLevel));
+        }
         contextBuilder.option("python.InspectFlag", Boolean.toString(inspectFlag));
         contextBuilder.option("python.VerboseFlag", Boolean.toString(verboseFlag));
         contextBuilder.option("python.IsolateFlag", Boolean.toString(isolateFlag));
@@ -959,7 +971,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                 if ((tty && commandString == null && inputFile == null) || inspectFlag) {
                     boolean inspecting = commandString != null || inputFile != null;
                     inspectFlag = false;
-                    runInteractiveHook(sysModule);
+                    evalInternal(context, "__graalpython__.run_interactive_hook()");
                     if (inspecting) {
                         // The inspected program may have changed os.environ since the launcher started.
                         basicReplRequested = !tty || (!ignoreEnv && evalInternal(context, "import os; bool(os.environ.get('PYTHON_BASIC_REPL'))").asBoolean());
@@ -971,7 +983,9 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                     }
                 }
             } catch (RuntimeException e) {
-                if (e.getMessage() != null && e.getMessage().contains("did not complete all polyglot threads")) {
+                if (e instanceof PolyglotException pe && pe.isExit()) {
+                    rc = pe.getExitStatus();
+                } else if (e.getMessage() != null && e.getMessage().contains("did not complete all polyglot threads")) {
                     // Python may end up with stuck threads and code would legitimately expect those to
                     // simply die with the process. In an embedding (or CPython subinterpreters) this
                     // is a problem, so Truffle throws an IllegalStateException when closing the
@@ -1280,7 +1294,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                         "-i     : inspect interactively after running script; forces a prompt even\n" +
                         "         if stdin does not appear to be a terminal; also PYTHONINSPECT=x\n" +
                         "-m mod : run library module as a script (terminates option list)\n" +
-                        "-O     : remove assert statements from generated bytecode\n" +
+                        "-O     : remove assert statements from generated bytecode; also PYTHONOPTIMIZE=x\n" +
                         "-OO    : remove doc-strings in addition to the -O optimizations\n" +
                         "-P     : don't prepend a potentially unsafe path to sys.path; also PYTHONSAFEPATH" +
                         "-R     : on CPython, this enables the use of a pseudo-random salt to make\n" +
@@ -1395,18 +1409,6 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                 return e.getExitStatus();
             }
             throw e;
-        }
-    }
-
-    private static void runInteractiveHook(Value sysModule) {
-        Value hook = null;
-        try {
-            hook = sysModule.getMember("__interactivehook__");
-        } catch (PolyglotException e) {
-            // ignore
-        }
-        if (hook != null) {
-            hook.execute();
         }
     }
 
@@ -1556,7 +1558,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
     }
 
     private Value evalInternal(Context context, String code) {
-        return context.eval(Source.newBuilder(getLanguageId(), code, "<internal>").internal(true).option("python.NewGlobals", "true").buildLiteral());
+        return context.eval(Source.newBuilder(getLanguageId(), code, "<internal>").internal(true).option("python.NewGlobals", "true").option("python.NoPythonFrame", "true").buildLiteral());
     }
 
     /**

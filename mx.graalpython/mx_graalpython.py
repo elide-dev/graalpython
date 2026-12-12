@@ -744,7 +744,7 @@ def graalpy_native_pgo_build_and_test(args=None):
         host_inlining_log.unlink()
         mx.log(mx.colorize(f"[PGO] Gzipped host inlining log at: {host_inlining_log_gz}", color="yellow"))
     else:
-        mx.warn(f"[PGO] Host inlining log was not produced at expected location: {host_inlining_log}")
+        mx.abort(f"[PGO] Host inlining log was not produced at expected location: {host_inlining_log}")
 
     iprof_gz_path = str(iprof_path) + '.gz'
     with open(iprof_path, 'rb') as f_in, gzip.open(iprof_gz_path, 'wb') as f_out:
@@ -896,8 +896,8 @@ def _dev_pythonhome():
     return os.path.join(SUITE.dir, "graalpython")
 
 
-DELVEEWHEEL_GRAALPY_ARTIFACT = "graal/python-native-standalone-svm-svmee-java25-windows-amd64-25.5.5.0.3.zip"
-DELVEEWHEEL_GRAALPY_HOME = "graalpy3.13-25.5.5.0.3-windows-amd64"
+DELVEEWHEEL_GRAALPY_ARTIFACT = "graal/python-native-standalone-svm-svmee-java25-windows-amd64-25.6.5.1.zip"
+DELVEEWHEEL_GRAALPY_HOME = "graalpy3.13-25.6.5.1-windows-amd64"
 
 
 def _downloaded_graalpy_for_delvewheel():
@@ -1253,14 +1253,6 @@ def graalpy_standalone_home(standalone_type, enterprise=False, dev=False, build=
             mx_args.append(f"--extra-image-builder-argument=--pgo={pgo_profile}")
             mx_args.append(f"--extra-image-builder-argument=-H:+UnlockExperimentalVMOptions")
             mx_args.append(f"--extra-image-builder-argument=-H:+PGOPrintProfileQuality")
-            if host_inlining_log := os.environ.get("GRAALPY_HOST_INLINING_LOG"):
-                mx_args.extend([
-                    f"--extra-image-builder-argument=-H:Log=HostInliningPhase,~CanonicalizerPhase,~GraphBuilderPhase",
-                    f"--extra-image-builder-argument=-H:+TruffleHostInliningPrintExplored",
-                    f"--extra-image-builder-argument=-H:MethodFilter=com.oracle.graal.python.*.*",
-                    f"--extra-image-builder-argument=-H:-UnlockExperimentalVMOptions",
-                    f"--extra-image-builder-argument=-Dgraal.LogFile={host_inlining_log}",
-                ])
         else:
             mx_args.append(f"--extra-image-builder-argument=--pgo-instrument")
             mx_args.append(f"--extra-image-builder-argument=-H:+UnlockExperimentalVMOptions")
@@ -1268,7 +1260,18 @@ def graalpy_standalone_home(standalone_type, enterprise=False, dev=False, build=
     elif BUILD_NATIVE_IMAGE_WITH_ASSERTIONS:
         mx_args.append("--extra-image-builder-argument=-ea")
         mx_args.append("--extra-image-builder-argument=-J-ea")
-        mx_args.append("--extra-image-builder-argument=-Dpython.DetailedAsserts=true")
+        mx_args.append("--extra-image-builder-argument=-Dtruffle.DetailedAssertions=true")
+
+    if standalone_type == 'native' and (host_inlining_log := os.environ.get("GRAALPY_HOST_INLINING_LOG")):
+        host_inlining_log = os.path.abspath(host_inlining_log)
+        mx_args.extend([
+            "--extra-image-builder-argument=-H:+UnlockExperimentalVMOptions",
+            "--extra-image-builder-argument=-H:Log=HostInliningPhase,~CanonicalizerPhase,~GraphBuilderPhase",
+            "--extra-image-builder-argument=-H:+TruffleHostInliningPrintExplored",
+            "--extra-image-builder-argument=-H:MethodFilter=com.oracle.graal.python.*.*",
+            "--extra-image-builder-argument=-H:-UnlockExperimentalVMOptions",
+            f"--extra-image-builder-argument=-Dgraal.LogFile={host_inlining_log}",
+        ])
 
     if mx_gate.get_jacoco_agent_args() or (build and not DISABLE_REBUILD):
         # This build is purposefully done without the LATEST_JAVA_HOME in the
@@ -1569,9 +1572,15 @@ def deploy_graalpy_extensions_to_local_maven_repo_wrapper(*_):
     deploy_graalpy_extensions_to_local_maven_repo()
 
 def deploy_local_maven_repo_wrapper(args):
-    p, _, _ = deploy_local_maven_repo()
-    if '--with-extensions' in args:
+    parser = ArgumentParser(prog='mx deploy-local-maven-repo')
+    parser.add_argument('--with-extensions', action='store_true')
+    parser.add_argument('--version-file', help='write the deployed artifact version to this file')
+    parsed_args = parser.parse_args(args)
+    p, version, _ = deploy_local_maven_repo()
+    if parsed_args.with_extensions:
         deploy_graalpy_extensions_to_local_maven_repo()
+    if parsed_args.version_file:
+        pathlib.Path(parsed_args.version_file).write_text(version + "\n", encoding="utf-8")
     print(f"local Maven repo path: {p}")
 
 
@@ -1696,7 +1705,7 @@ def graalpytest(args):
     if is_graalpy:
         gp_args = ["--experimental-options=true", "--python.EnableDebuggingBuiltins"]
         if env.get("GRAALPYTEST_ALLOW_NO_JAVA_ASSERTIONS") != "true":
-            gp_args += ["--vm.ea", "--vm.esa", "--vm.Dpython.DetailedAsserts=true"]
+            gp_args += ["--vm.ea", "--vm.esa", "--vm.Dtruffle.DetailedAssertions=true"]
         if args.python:
             mx.log(f"Executable seems to be GraalPy, prepending arguments: {gp_args}")
         python_args = [*gp_args, *python_args]
@@ -1740,7 +1749,7 @@ def run_python_unittests(python_binary, args=None, paths=None, exclude=None, env
     if extra_args:
         mx.log("Adding GraalPy unittest args from GRAALPY_UNITTEST_ARGS: " + shlex.join(extra_args))
     args = [
-        "--vm.Dpython.DetailedAsserts=true",
+        "--vm.Dtruffle.DetailedAssertions=true",
         "--vm.ea",
         "--experimental-options=true",
         "--python.EnableDebuggingBuiltins",
@@ -1952,7 +1961,7 @@ def graalpython_gate_runner(_, tasks):
                 mvn_cmd_base = ['--settings', maven_settings,
                                 '-f', pom_path,
                                 f'-Dcom.oracle.graal.python.test.polyglot.version={artifacts_version}',
-                                '-Dpython.DetailedAsserts=true',
+                                '-Dtruffle.DetailedAssertions=true',
                                 '--batch-mode']
 
                 default_runtime_arg = []
@@ -1988,7 +1997,7 @@ def graalpython_gate_runner(_, tasks):
                 mvn_cmd_base = ['--settings', maven_settings,
                                 '-f', pom_path,
                                 f'-Dcom.oracle.graal.python.test.polyglot.version={artifacts_version}',
-                                '-Dpython.DetailedAsserts=true',
+                                '-Dtruffle.DetailedAssertions=true',
                                 '--batch-mode']
 
                 mx.log("Running integration JUnit tests on GraalVM SDK with external polyglot isolates")
@@ -3762,7 +3771,7 @@ def run_leak_launcher(input_args):
     vm_args += ['--add-exports', 'org.graalvm.py/com.oracle.graal.python.builtins=ALL-UNNAMED']
     vm_args += ['--add-exports', 'org.graalvm.py/com.oracle.graal.python.builtins.objects.cext.capi.transitions=ALL-UNNAMED']
     vm_args.append('-Dpolyglot.engine.WarnInterpreterOnly=false')
-    vm_args += ['-ea', '-esa', '-Dpython.DetailedAsserts=true']
+    vm_args += ['-ea', '-esa', '-Dtruffle.DetailedAssertions=true']
     jdk = get_jdk()
     vm_args.append("com.oracle.graal.python.test.advanced.LeakTest")
     out = mx.OutputCapture()
@@ -3892,6 +3901,63 @@ def host_inlining_log_extract_method(args_in):
     return 1
 
 
+def check_call_host_inlining(args_in):
+    parser = ArgumentParser(description="Check host inlining of specialized Python call bytecode handlers.")
+    parser.add_argument("filename", help="host inlining log (hint: use --env native-ee-host-inlining)")
+    args = parser.parse_args(args_in)
+
+    root_node = "com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNodeGen"
+    handlers = {
+        f"Root[{root_node}$CachedBytecodeNodeTailCall.__stub_handle{operation}$CallPFunction_]": operation
+        for operation in ("CallBinaryMethod", "CallTernaryMethod", "CallQuaternaryMethod", "CallNilaryMethod")
+    }
+    dispatch = root_node + "$AbstractBytecodeNode.continueAt"
+    permitted_methods = {dispatch, "com.oracle.truffle.runtime.BaseOSRRootNode.getFrame"}
+    # Deliberate inlining boundaries, interpreter slow paths, and exception unwinding.
+    expected_reasons = {
+        "SVM block listed",
+        "method annotated with @InliningCutoff",
+        "truffle boundary",
+        "dominated by transferToInterpreter()",
+        "protected by inInterpreter()",
+        "propagates transferToInterpreter",
+        "leads to unwind",
+        "propagates unwind",
+        "the invoke is marked to be not used for inlining",
+    }
+    handler_logs = {operation: [] for operation in handlers.values()}
+    operation = None
+    checked = set()
+    with open(args.filename, encoding="utf-8") as log:
+        for line in log:
+            if line.lstrip().startswith("Root["):
+                operation = handlers.get(line.strip())
+            if operation is not None:
+                handler_logs[operation].append(line)
+
+    def abort_with_log(message, operations):
+        excerpts = ''.join(line for name in operations for line in handler_logs[name])
+        mx.abort(f"{message}\nHost inlining log from {args.filename}:\n{excerpts}")
+
+    for operation, lines in handler_logs.items():
+        for line in lines:
+            if not line.lstrip().startswith("CUTOFF "):
+                continue
+            method = line.split()[1].split("(", 1)[0]
+            reason = line.rsplit("reason ", 1)[-1].strip()
+            if reason.endswith("]"):
+                reason = reason[:-1]
+            if method not in permitted_methods and reason not in expected_reasons:
+                abort_with_log(f"Unexpected host inlining cutoff in {operation}.callPFunction:\n{line.strip()}", [operation])
+            if method == dispatch:
+                checked.add(operation)
+    missing = [operation for operation in handlers.values() if operation not in checked]
+    if missing:
+        abort_with_log(f"Missing AbstractBytecodeNode.continueAt cutoff for {', '.join(missing)} in {args.filename}; "
+                       "build with --env native-ce-host-inlining or --env native-ee-host-inlining.", missing)
+    mx.log(f"Call handler host inlining verified: {', '.join(handlers.values())} (only permitted cutoffs).")
+
+
 class PythonMxUnittestConfig(mx_unittest.MxUnittestConfig):
     # We use global state, which influences what this unit-test config is going to do
     # The global state can be adjusted before a test run to achieve a different tests configuration
@@ -3899,7 +3965,7 @@ class PythonMxUnittestConfig(mx_unittest.MxUnittestConfig):
 
     def apply(self, config):
         (vmArgs, mainClass, mainClassArgs) = config
-        vmArgs.append('-Dpython.DetailedAsserts=true')
+        vmArgs.append('-Dtruffle.DetailedAssertions=true')
         mainClassArgs.extend(['-JUnitOpenPackages', 'org.graalvm.truffle/com.oracle.truffle.api.impl=ALL-UNNAMED'])  # for TruffleRunner/TCK
         mainClassArgs.extend(['-JUnitOpenPackages', 'org.graalvm.truffle/com.oracle.truffle.polyglot=ALL-UNNAMED'])  # for TruffleRunner/TCK
         mainClassArgs.extend(['-JUnitOpenPackages', 'org.graalvm.py/*=ALL-UNNAMED'])  # for Python internals
@@ -4044,9 +4110,10 @@ mx.update_commands(SUITE, {
     'python-checkcopyrights': [python_checkcopyrights, '[--fix]'],
     'verify-patches': [verify_patches, '[--git-mode]'],
     'host-inlining-log-extract': [host_inlining_log_extract_method, ''],
+    'python-check-call-host-inlining': [check_call_host_inlining, 'filename'],
     'tox-example': [tox_example, ''],
     'graalpy-jmh': [graalpy_jmh, ''],
-    'deploy-local-maven-repo': [deploy_local_maven_repo_wrapper, '[--with-extensions]'],
+    'deploy-local-maven-repo': [deploy_local_maven_repo_wrapper, '[--with-extensions] [--version-file FILE]'],
     'deploy-extensions-to-local-maven-repo': [deploy_graalpy_extensions_to_local_maven_repo_wrapper, ''],
     'downstream-test': [run_downstream_test, ''],
     'python-native-pgo': [graalpy_native_pgo_build_and_test, 'Build PGO-instrumented native image, run tests, then build PGO-optimized native image'],

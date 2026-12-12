@@ -132,6 +132,13 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final TruffleString winerror(int errorCode) {
+        logEnter(Level.FINEST, "winerror", "%d", errorCode);
+        return logExit(Level.FINEST, "winerror", "%s", delegate.winerror(errorCode));
+    }
+
+    @Override
+    @TruffleBoundary
     public final long getpid() {
         logEnter("getpid", "");
         return logExit("getpid", "%d", delegate.getpid());
@@ -849,6 +856,28 @@ public class LoggingPosixSupport extends PosixSupport {
             return logExit("readlinkat", "%s", delegate.readlinkat(dirFd, path));
         } catch (PosixException e) {
             throw logException("readlinkat", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public final Object getFinalPathName(Object path) throws PosixException {
+        logEnter("getFinalPathName", "%s", path);
+        try {
+            return logExit("getFinalPathName", "%s", delegate.getFinalPathName(path));
+        } catch (PosixException e) {
+            throw logException("getFinalPathName", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public final Object findFirstFile(Object path) throws PosixException {
+        logEnter("findFirstFile", "%s", path);
+        try {
+            return logExit("findFirstFile", "%s", delegate.findFirstFile(path));
+        } catch (PosixException e) {
+            throw logException("findFirstFile", e);
         }
     }
 

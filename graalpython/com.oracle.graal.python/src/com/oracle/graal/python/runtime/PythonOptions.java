@@ -61,6 +61,7 @@ import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Option;
 import com.oracle.truffle.api.TruffleLanguage.Env;
+import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
@@ -74,14 +75,12 @@ import com.oracle.truffle.api.strings.TruffleString;
  */
 @Option.Group(PythonLanguage.ID)
 public final class PythonOptions {
-    private static final boolean DETAILED_ASSERTIONS = Boolean.getBoolean("python.DetailedAsserts");
-
     /**
      * Enables expensive internal checks only when assertions are enabled for PythonOptions and
-     * {@code -Dpython.DetailedAsserts=true} was set at class initialization.
+     * {@link TruffleOptions#DetailedAssertions} is enabled.
      */
     public static boolean detailedAssertionsEnabled() {
-        return assertionsEnabled() && DETAILED_ASSERTIONS;
+        return assertionsEnabled() && TruffleOptions.DetailedAssertions;
     }
 
     @SuppressWarnings("all")
@@ -153,6 +152,9 @@ public final class PythonOptions {
 
     @EngineOption @Option(category = OptionCategory.USER, help = "Remove assert statements and any code conditional on the value of __debug__.", usageSyntax = "true|false", stability = OptionStability.STABLE) //
     public static final OptionKey<Boolean> PythonOptimizeFlag = new OptionKey<>(false);
+
+    @EngineOption @Option(category = OptionCategory.USER, help = "Optimization level: 0 keeps assertions and docstrings, 1 removes assertions, and 2 or higher also removes docstrings.", usageSyntax = "<int>", stability = OptionStability.STABLE) //
+    public static final OptionKey<Integer> OptimizationLevel = new OptionKey<>(0);
 
     @Option(category = OptionCategory.USER, help = "Equivalent to the Python -v flag. Turn on verbose mode.", usageSyntax = "true|false", stability = OptionStability.STABLE) //
     public static final OptionKey<Boolean> VerboseFlag = new OptionKey<>(false);

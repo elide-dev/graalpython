@@ -983,6 +983,10 @@ public abstract class PosixSupport {
     @TruffleBoundary
     public abstract TruffleString strerror(int errorCode);
 
+    /** Formats a Windows system error code rather than a CRT errno. */
+    @TruffleBoundary
+    public abstract TruffleString winerror(int errorCode);
+
     @TruffleBoundary
     public abstract long getpid();
 
@@ -1206,4 +1210,12 @@ public abstract class PosixSupport {
 
     @TruffleBoundary
     public abstract Object readlinkat(int dirFd, Object path) throws PosixException;
+
+    /** Windows GetFinalPathNameByHandleW, returning an extended absolute path. */
+    @TruffleBoundary
+    public abstract Object getFinalPathName(Object path) throws PosixException;
+
+    /** Windows FindFirstFileW, returning the name of the matching directory entry. */
+    @TruffleBoundary
+    public abstract Object findFirstFile(Object path) throws PosixException;
 }

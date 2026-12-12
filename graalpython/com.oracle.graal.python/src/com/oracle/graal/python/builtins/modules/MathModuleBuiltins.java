@@ -255,6 +255,22 @@ public final class MathModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "cbrt", minNumOfPositionalArgs = 1, doc = "Return the cube root of x.")
+    @GenerateNodeFactory
+    public abstract static class CbrtNode extends PythonUnaryBuiltinNode {
+
+        @Specialization
+        static double doGeneric(VirtualFrame frame, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached MathUnaryHelperNode helperNode) {
+            return helperNode.execute(frame, inliningTarget, value, CbrtNode::compute);
+        }
+
+        private static double compute(Node inliningTarget, double value, PRaiseNode raiseNode) {
+            return Math.cbrt(value);
+        }
+    }
+
     @Builtin(name = "exp", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class ExpNode extends PythonUnaryBuiltinNode {
@@ -268,6 +284,24 @@ public final class MathModuleBuiltins extends PythonBuiltins {
 
         private static double compute(Node inliningTarget, double value, PRaiseNode raiseNode) {
             double result = Math.exp(value);
+            checkMathRangeError(Double.isFinite(value) && Double.isInfinite(result), inliningTarget, raiseNode);
+            return result;
+        }
+    }
+
+    @Builtin(name = "exp2", minNumOfPositionalArgs = 1, doc = "Return 2 raised to the power of x.")
+    @GenerateNodeFactory
+    public abstract static class Exp2Node extends PythonUnaryBuiltinNode {
+
+        @Specialization
+        static double doGeneric(VirtualFrame frame, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached MathUnaryHelperNode helperNode) {
+            return helperNode.execute(frame, inliningTarget, value, Exp2Node::compute);
+        }
+
+        private static double compute(Node inliningTarget, double value, PRaiseNode raiseNode) {
+            double result = Math.pow(2.0, value);
             checkMathRangeError(Double.isFinite(value) && Double.isInfinite(result), inliningTarget, raiseNode);
             return result;
         }
@@ -533,19 +567,16 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             if (k.equals(BigInteger.ZERO)) {
                 return BigInteger.ONE;
             }
+            return permProduct(n, k);
+        }
+
+        // P(n, k) = P(n, j) * P(n - j, k - j) keeps the operands balanced.
+        private static BigInteger permProduct(BigInteger n, BigInteger k) {
             if (k.equals(BigInteger.ONE)) {
                 return n;
             }
-
-            BigInteger result = n;
-            BigInteger factor = n;
-            BigInteger i = BigInteger.ONE;
-            while (i.compareTo(k) < 0) {
-                factor = factor.subtract(BigInteger.ONE);
-                result = result.multiply(factor);
-                i = i.add(BigInteger.ONE);
-            }
-            return result;
+            BigInteger j = k.shiftRight(1);
+            return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
         }
 
         @Specialization
@@ -971,7 +1002,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached PyNumberIndexNode indexNode,
                         @Cached BuiltinFunctions.AbsNode absNode) {
-            return indexNode.execute(frame, inliningTarget, absNode.execute(frame, args[0]));
+            return absNode.execute(frame, indexNode.execute(frame, inliningTarget, args[0]));
         }
 
         @Specialization(guards = {"args.length == 0", "keywords.length == 0"})
@@ -1127,7 +1158,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Exclusive @Cached PyNumberIndexNode indexNode,
                         @Exclusive @Cached BuiltinFunctions.AbsNode absNode) {
-            return indexNode.execute(frame, inliningTarget, absNode.execute(frame, args[0]));
+            return absNode.execute(frame, indexNode.execute(frame, inliningTarget, args[0]));
         }
 
         @Specialization(guards = {"args.length == 0", "keywords.length == 0"})
@@ -1675,7 +1706,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             return logBase;
         }
 
-        @Specialization
+        @Specialization(guards = "isNoValue(novalue)")
         static double log(long value, PNone novalue,
                         @Bind Node inliningTarget,
                         @Shared @Cached InlinedConditionProfile doNotFit,
@@ -1683,7 +1714,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             return logDN(value, novalue, inliningTarget, doNotFit, raiseNode);
         }
 
-        @Specialization
+        @Specialization(guards = "isNoValue(novalue)")
         static double logDN(double value, @SuppressWarnings("unused") PNone novalue,
                         @Bind Node inliningTarget,
                         @Shared @Cached InlinedConditionProfile doNotFit,
@@ -1692,14 +1723,14 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             return Math.log(value);
         }
 
-        @Specialization
+        @Specialization(guards = "isNoValue(novalue)")
         @TruffleBoundary
         static double logPIN(PInt value, @SuppressWarnings("unused") PNone novalue,
                         @Bind Node inliningTarget,
                         @Shared @Cached InlinedConditionProfile doNotFit,
                         @Shared @Cached PRaiseNode raiseNode) {
             BigInteger bValue = value.getValue();
-            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) < 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) <= 0, raiseNode);
             return logBigInteger(bValue);
         }
 
@@ -1736,7 +1767,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Shared @Cached InlinedConditionProfile doNotFit,
                         @Shared @Cached InlinedConditionProfile divByZero,
                         @Shared @Cached PRaiseNode raiseNode) {
-            raiseMathError(inliningTarget, doNotFit, value < 0 || base <= 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, value <= 0 || base <= 0, raiseNode);
             double logBase = countBase(base, inliningTarget, divByZero, raiseNode);
             return Math.log(value) / logBase;
         }
@@ -1749,7 +1780,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Shared @Cached InlinedConditionProfile divByZero,
                         @Shared @Cached PRaiseNode raiseNode) {
             BigInteger bBase = base.getValue();
-            raiseMathError(inliningTarget, doNotFit, value < 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, value <= 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
             double logBase = countBase(bBase, inliningTarget, divByZero, raiseNode);
             return Math.log(value) / logBase;
         }
@@ -1771,7 +1802,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Shared @Cached InlinedConditionProfile divByZero,
                         @Shared @Cached PRaiseNode raiseNode) {
             BigInteger bValue = value.getValue();
-            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) < 0 || base <= 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) <= 0 || base <= 0, raiseNode);
             double logBase = countBase(base, inliningTarget, divByZero, raiseNode);
             return logBigInteger(bValue) / logBase;
         }
@@ -1784,7 +1815,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Shared @Cached InlinedConditionProfile divByZero,
                         @Shared @Cached PRaiseNode raiseNode) {
             BigInteger bBase = base.getValue();
-            raiseMathError(inliningTarget, doNotFit, value < 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, value <= 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
             double logBase = countBase(bBase, inliningTarget, divByZero, raiseNode);
             return Math.log(value) / logBase;
         }
@@ -1798,12 +1829,12 @@ public final class MathModuleBuiltins extends PythonBuiltins {
                         @Shared @Cached PRaiseNode raiseNode) {
             BigInteger bValue = value.getValue();
             BigInteger bBase = base.getValue();
-            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) < 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
+            raiseMathError(inliningTarget, doNotFit, bValue.compareTo(BigInteger.ZERO) <= 0 || bBase.compareTo(BigInteger.ZERO) <= 0, raiseNode);
             double logBase = countBase(bBase, inliningTarget, divByZero, raiseNode);
             return logBigInteger(bValue) / logBase;
         }
 
-        @Specialization(guards = "!isNumber(value)")
+        @Specialization(guards = {"!isNumber(value)", "isNoValue(novalue)"})
         double logO(VirtualFrame frame, Object value, PNone novalue,
                         @Bind Node inliningTarget,
                         @Shared @Cached PyFloatAsDoubleNode asDoubleNode) {
@@ -1813,28 +1844,41 @@ public final class MathModuleBuiltins extends PythonBuiltins {
         @Specialization(guards = {"!isNumber(value)", "!isNoValue(base)"})
         double logOO(VirtualFrame frame, Object value, Object base,
                         @Bind Node inliningTarget,
-                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode) {
-            return executeRecursiveLogNode(frame, asDoubleNode.execute(frame, inliningTarget, value), asDoubleNode.execute(frame, inliningTarget, base));
+                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode,
+                        @Shared @Cached InlinedConditionProfile doNotFit,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            double x = asDoubleNode.execute(frame, inliningTarget, value);
+            raiseMathError(inliningTarget, doNotFit, x <= 0, raiseNode);
+            return executeRecursiveLogNode(frame, x, asDoubleNode.execute(frame, inliningTarget, base));
         }
 
-        @Specialization(guards = {"!isNumber(base)"})
+        @Specialization(guards = {"!isNumber(base)", "!isNoValue(base)"})
         double logLO(VirtualFrame frame, long value, Object base,
                         @Bind Node inliningTarget,
-                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode) {
+                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode,
+                        @Shared @Cached InlinedConditionProfile doNotFit,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            raiseMathError(inliningTarget, doNotFit, value <= 0, raiseNode);
             return executeRecursiveLogNode(frame, value, asDoubleNode.execute(frame, inliningTarget, base));
         }
 
-        @Specialization(guards = {"!isNumber(base)"})
+        @Specialization(guards = {"!isNumber(base)", "!isNoValue(base)"})
         double logDO(VirtualFrame frame, double value, Object base,
                         @Bind Node inliningTarget,
-                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode) {
+                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode,
+                        @Shared @Cached InlinedConditionProfile doNotFit,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            raiseMathError(inliningTarget, doNotFit, value <= 0, raiseNode);
             return executeRecursiveLogNode(frame, value, asDoubleNode.execute(frame, inliningTarget, base));
         }
 
-        @Specialization(guards = {"!isNumber(base)"})
+        @Specialization(guards = {"!isNumber(base)", "!isNoValue(base)"})
         double logPIO(VirtualFrame frame, PInt value, Object base,
                         @Bind Node inliningTarget,
-                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode) {
+                        @Shared @Cached PyFloatAsDoubleNode asDoubleNode,
+                        @Shared @Cached InlinedConditionProfile doNotFit,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            raiseMathError(inliningTarget, doNotFit, value.isZeroOrNegative(), raiseNode);
             return executeRecursiveLogNode(frame, value, asDoubleNode.execute(frame, inliningTarget, base));
         }
 

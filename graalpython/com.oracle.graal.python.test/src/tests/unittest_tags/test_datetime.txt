@@ -1038,13 +1038,8 @@ test.datetimetester.ZoneInfoTest[Africa/Cairo]_Pure.test_gaps @ darwin-arm64,dar
 test.datetimetester.ZoneInfoTest[Africa/Cairo]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-# The system-transition checks for the zones below compare the OS tzdata (/usr/share/zoneinfo)
-# with the JDK tz rules that back time.localtime; they fail on the self-hosted GitHub runners
-# whose tzdata (2026c) is newer than the labsjdk's, so they are not expected on the *-github tag sets.
-test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[Africa/Casablanca]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[Africa/Ceuta]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Ceuta]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Ceuta]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1087,10 +1082,8 @@ test.datetimetester.ZoneInfoTest[Africa/Douala]_Pure.test_gaps @ darwin-arm64,da
 test.datetimetester.ZoneInfoTest[Africa/Douala]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[Africa/El_Aaiun]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[Africa/Freetown]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Freetown]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Africa/Freetown]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-x86_64
@@ -1309,10 +1302,12 @@ test.datetimetester.ZoneInfoTest[America/Antigua]_Pure.test_gaps @ darwin-arm64,
 test.datetimetester.ZoneInfoTest[America/Antigua]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[America/Araguaina]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Araguaina]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Araguaina]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Araguaina]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Araguaina]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Araguaina]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Araguaina]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Araguaina]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Argentina/Buenos_Aires]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Argentina/Buenos_Aires]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Argentina/Buenos_Aires]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1407,10 +1402,12 @@ test.datetimetester.ZoneInfoTest[America/Atikokan]_Pure.test_gaps @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Atikokan]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[America/Bahia]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Bahia]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Bahia]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Bahia]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Bahia]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia_Banderas]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia_Banderas]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bahia_Banderas]_Fast.test_system_transitions @ linux-aarch64-github,linux-x86_64-github
@@ -1429,10 +1426,12 @@ test.datetimetester.ZoneInfoTest[America/Barbados]_Pure.test_system_transitions 
 !test.datetimetester.ZoneInfoTest[America/Barbados]_Pure.test_system_transitions @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Belem]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belem]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Belem]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Belem]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belem]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belem]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Belem]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Belem]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belize]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belize]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Belize]_Fast.test_system_transitions @ linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1449,16 +1448,16 @@ test.datetimetester.ZoneInfoTest[America/Blanc-Sablon]_Pure.test_gaps @ darwin-a
 test.datetimetester.ZoneInfoTest[America/Blanc-Sablon]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Boa_Vista]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bogota]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bogota]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Bogota]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bogota]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Bogota]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Bogota]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boise]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boise]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Boise]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1473,10 +1472,12 @@ test.datetimetester.ZoneInfoTest[America/Cambridge_Bay]_Pure.test_gaps @ darwin-
 test.datetimetester.ZoneInfoTest[America/Cambridge_Bay]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Campo_Grande]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cancun]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cancun]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cancun]_Fast.test_system_transitions @ linux-aarch64-github,linux-x86_64-github
@@ -1545,10 +1546,12 @@ test.datetimetester.ZoneInfoTest[America/Creston]_Pure.test_gaps @ darwin-arm64,
 test.datetimetester.ZoneInfoTest[America/Creston]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[America/Cuiaba]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cuiaba]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Cuiaba]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Cuiaba]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cuiaba]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Cuiaba]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Cuiaba]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Cuiaba]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Curacao]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Curacao]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Curacao]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
@@ -1595,18 +1598,18 @@ test.datetimetester.ZoneInfoTest[America/Dominica]_Pure.test_gaps @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Dominica]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Edmonton]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Edmonton]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Edmonton]_Fast.test_system_transitions @ linux-aarch64,linux-x86_64
 !test.datetimetester.ZoneInfoTest[America/Edmonton]_Fast.test_system_transitions @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Edmonton]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Edmonton]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Edmonton]_Pure.test_system_transitions @ linux-aarch64,linux-x86_64
 !test.datetimetester.ZoneInfoTest[America/Edmonton]_Pure.test_system_transitions @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Eirunepe]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Eirunepe]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Eirunepe]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Eirunepe]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Eirunepe]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Eirunepe]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Eirunepe]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Eirunepe]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/El_Salvador]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/El_Salvador]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/El_Salvador]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1621,10 +1624,12 @@ test.datetimetester.ZoneInfoTest[America/Fort_Nelson]_Pure.test_gaps @ darwin-ar
 test.datetimetester.ZoneInfoTest[America/Fort_Nelson]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Fortaleza]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Fortaleza]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Fortaleza]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Fortaleza]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Fortaleza]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Fortaleza]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Fortaleza]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Fortaleza]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Glace_Bay]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Glace_Bay]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Glace_Bay]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1683,10 +1688,12 @@ test.datetimetester.ZoneInfoTest[America/Halifax]_Pure.test_gaps @ darwin-arm64,
 test.datetimetester.ZoneInfoTest[America/Halifax]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Havana]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Havana]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Hermosillo]_Fast.test_system_transitions @ linux-aarch64-github,linux-x86_64-github
@@ -1747,10 +1754,8 @@ test.datetimetester.ZoneInfoTest[America/Indiana/Winamac]_Pure.test_gaps @ darwi
 test.datetimetester.ZoneInfoTest[America/Indiana/Winamac]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Inuvik]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Inuvik]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Inuvik]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Inuvik]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Inuvik]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Inuvik]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Iqaluit]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Iqaluit]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Iqaluit]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1815,10 +1820,12 @@ test.datetimetester.ZoneInfoTest[America/Lower_Princes]_Pure.test_gaps @ darwin-
 test.datetimetester.ZoneInfoTest[America/Lower_Princes]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[America/Maceio]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Maceio]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Maceio]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Maceio]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Maceio]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Maceio]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Maceio]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Maceio]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Managua]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Managua]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Managua]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1827,10 +1834,12 @@ test.datetimetester.ZoneInfoTest[America/Managua]_Pure.test_gaps @ darwin-arm64,
 test.datetimetester.ZoneInfoTest[America/Managua]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Manaus]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Manaus]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Manaus]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Manaus]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Manaus]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Manaus]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Manaus]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Manaus]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Marigot]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Marigot]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Marigot]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -1935,10 +1944,12 @@ test.datetimetester.ZoneInfoTest[America/Nome]_Pure.test_gaps @ darwin-arm64,dar
 test.datetimetester.ZoneInfoTest[America/Nome]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Noronha]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Noronha]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Noronha]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Noronha]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Noronha]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Noronha]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Noronha]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Noronha]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/North_Dakota/Beulah]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/North_Dakota/Beulah]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/North_Dakota/Beulah]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -2005,10 +2016,12 @@ test.datetimetester.ZoneInfoTest[America/Port_of_Spain]_Pure.test_gaps @ darwin-
 test.datetimetester.ZoneInfoTest[America/Port_of_Spain]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Porto_Velho]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Puerto_Rico]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Puerto_Rico]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Puerto_Rico]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -2029,10 +2042,12 @@ test.datetimetester.ZoneInfoTest[America/Rankin_Inlet]_Pure.test_gaps @ darwin-a
 test.datetimetester.ZoneInfoTest[America/Rankin_Inlet]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Recife]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Recife]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Recife]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Recife]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Recife]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Recife]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Recife]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Recife]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Regina]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Regina]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Regina]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -2047,16 +2062,20 @@ test.datetimetester.ZoneInfoTest[America/Resolute]_Pure.test_gaps @ darwin-arm64
 test.datetimetester.ZoneInfoTest[America/Resolute]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Rio_Branco]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santarem]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santarem]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Santarem]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Santarem]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santarem]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santarem]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Santarem]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Santarem]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santiago]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santiago]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Santiago]_Fast.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -2071,10 +2090,12 @@ test.datetimetester.ZoneInfoTest[America/Santo_Domingo]_Pure.test_gaps @ darwin-
 test.datetimetester.ZoneInfoTest[America/Santo_Domingo]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Fast.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
+# GR-81485: disabled on darwin-arm64,linux-aarch64,linux-x86_64: JDK/system tzdb mismatch.
+test.datetimetester.ZoneInfoTest[America/Sao_Paulo]_Pure.test_system_transitions @ darwin-x86_64,linux-aarch64-github,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Scoresbysund]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Scoresbysund]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Scoresbysund]_Fast.test_system_transitions @ linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -2181,10 +2202,8 @@ test.datetimetester.ZoneInfoTest[America/Whitehorse]_Pure.test_gaps @ darwin-arm
 test.datetimetester.ZoneInfoTest[America/Whitehorse]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Winnipeg]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Winnipeg]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Winnipeg]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Winnipeg]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Winnipeg]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[America/Winnipeg]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Yakutat]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Yakutat]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[America/Yakutat]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
@@ -3007,10 +3026,8 @@ test.datetimetester.ZoneInfoTest[Europe/Copenhagen]_Pure.test_gaps @ darwin-arm6
 test.datetimetester.ZoneInfoTest[Europe/Copenhagen]_Pure.test_system_transitions @ darwin-arm64,linux-aarch64,linux-x86_64
 test.datetimetester.ZoneInfoTest[Europe/Dublin]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Dublin]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[Europe/Dublin]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Dublin]_Pure.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Dublin]_Pure.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
-test.datetimetester.ZoneInfoTest[Europe/Dublin]_Pure.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Gibraltar]_Fast.test_folds @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Gibraltar]_Fast.test_gaps @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github
 test.datetimetester.ZoneInfoTest[Europe/Gibraltar]_Fast.test_system_transitions @ darwin-arm64,darwin-x86_64,linux-aarch64,linux-aarch64-github,linux-x86_64,linux-x86_64-github

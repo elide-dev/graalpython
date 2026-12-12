@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -64,7 +64,7 @@ import com.oracle.graal.python.builtins.objects.tuple.TupleGetterBuiltinsClinicP
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrGet.DescrGetBuiltinNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrSet.DescrSetBuiltinNode;
-import com.oracle.graal.python.lib.PyObjectSizeNode;
+import com.oracle.graal.python.lib.PyTupleSizeNode;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -95,7 +95,7 @@ public final class TupleGetterBuiltins extends PythonBuiltins {
     }
 
     @Slot(value = SlotKind.tp_new, isComplex = true)
-    @SlotSignature(name = J_TUPLE_GETTER, parameterNames = {"cls", "index", "doc"})
+    @SlotSignature(name = J_TUPLE_GETTER, minNumOfPositionalArgs = 3, numOfPositionalOnlyArgs = 3, parameterNames = {"cls", "index", "doc"})
     @ArgumentClinic(name = "index", conversion = ArgumentClinic.ClinicConversion.Index)
     @GenerateNodeFactory
     public abstract static class TupleGetterNode extends PythonTernaryClinicBuiltinNode {
@@ -130,11 +130,11 @@ public final class TupleGetterBuiltins extends PythonBuiltins {
         @Specialization()
         static Object getTuple(VirtualFrame frame, PTupleGetter self, PTuple instance, @SuppressWarnings("unused") Object owner,
                         @Bind Node inliningTarget,
-                        @Cached PyObjectSizeNode sizeNode,
+                        @Cached PyTupleSizeNode sizeNode,
                         @Cached TupleBuiltins.GetItemNode getItemNode,
                         @Cached PRaiseNode raiseNode) {
             final int index = self.getIndex();
-            if (index >= sizeNode.execute(frame, inliningTarget, instance)) {
+            if (index < 0 || index >= sizeNode.execute(inliningTarget, instance)) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.IndexError, TUPLE_OUT_OF_BOUNDS);
             }
             return getItemNode.execute(frame, instance, index);
