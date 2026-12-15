@@ -99,7 +99,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class FcntlModuleBuiltins extends PythonBuiltins {
     private static final TruffleString T_FCNTL_FLOCK = tsLiteral("fcntl.flock");
     private static final TruffleString T_FCNTL_LOCKF = tsLiteral("fcntl.lockf");
-    private static final TruffleString T_FCNT_IOCTL = tsLiteral("fcnt.ioctl");
+    private static final TruffleString T_FCNTL_IOCTL = tsLiteral("fcntl.ioctl");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -216,7 +216,7 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
                         @Cached SysModuleBuiltins.AuditNode auditNode,
                         @Cached PyBufferRelease releaseBuffer) {
-            auditNode.audit(frame, inliningTarget, T_FCNT_IOCTL, fd, request, arg);
+            auditNode.audit(frame, inliningTarget, T_FCNTL_IOCTL, fd, request, arg);
 
             int intArg = 0;
             if (arg != PNone.NO_VALUE) {
