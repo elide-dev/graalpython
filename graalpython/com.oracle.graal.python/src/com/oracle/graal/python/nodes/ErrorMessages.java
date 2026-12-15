@@ -1089,6 +1089,7 @@ public abstract class ErrorMessages {
     public static final TruffleString N_OBJECT_DOES_NOT_SUPPORT_THE_ASYNC_CONTEXT_MANAGER_PROTOCOL = tsLiteral("'%N' object does not support the asynchronous context manager protocol");
     public static final TruffleString N_OBJECT_DOES_NOT_SUPPORT_THE_ASYNC_CONTEXT_MANAGER_PROTOCOL_AEXIT = tsLiteral(
                     "'%N' object does not support the asynchronous context manager protocol (missed __aexit__ method)");
+    public static final TruffleString FCNTL_STRING_ARG_TOO_LONG = tsLiteral("fcntl string arg too long");
     public static final TruffleString IOCTL_STRING_ARG_TOO_LONG = tsLiteral("ioctl string arg too long");
     public static final TruffleString S_NOT_SUPPORTED_ON_JAVA_POSIX_BACKEND = tsLiteral("'%s' not supported when using 'java' posix backend");
 

@@ -832,6 +832,12 @@ public abstract class PosixSupport {
                     throws UnsupportedPosixFeatureException, GetAddrInfoException;
 
     @TruffleBoundary
+    public abstract int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException;
+
+    @TruffleBoundary
+    public abstract int fcntlInt(int fd, int cmd, int arg) throws PosixException;
+
+    @TruffleBoundary
     public abstract int ioctlBytes(int fd, long request, byte[] arg) throws PosixException;
 
     @TruffleBoundary

@@ -189,6 +189,7 @@ abstract class PosixResources extends PosixSupport {
         Channel channel;
         int cnt;
         FileLock lock;
+        int statusFlags = -1;
         boolean isStandardStream;
 
         ChannelWrapper(Channel channel) {
@@ -373,15 +374,23 @@ abstract class PosixResources extends PosixSupport {
      *
      * @param path the path associated with the newly open Channel
      * @param fc the newly created Channel
+     * @param statusFlags file access and append flags shared by duplicate descriptors
      * @return the file descriptor associated with the new Channel
      */
     @TruffleBoundary
-    public int open(TruffleFile path, Channel fc) {
+    public int open(TruffleFile path, Channel fc, int statusFlags) {
         synchronized (files) {
             int fd = nextFreeFd();
             addFD(fd, fc, path.getAbsoluteFile().getPath());
+            files.get(fd).statusFlags = statusFlags;
             return fd;
         }
+    }
+
+    @TruffleBoundary
+    protected int getFileStatusFlags(int fd) {
+        ChannelWrapper wrapper = files.get(fd);
+        return wrapper == null ? -1 : wrapper.statusFlags;
     }
 
     @TruffleBoundary

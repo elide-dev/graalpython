@@ -69,6 +69,10 @@ DIR = Path(__file__).parent.parent
 
 includes = '''
 #ifndef _MSC_VER
+# ifdef __linux__
+#  include <linux/fs.h>
+#  include <sys/ioctl.h>
+# endif
 # include <dirent.h>
 # include <dlfcn.h>
 # include <netdb.h>
@@ -251,6 +255,84 @@ u x S_IFCHR
 * i F_RDLCK
 * i F_WRLCK
 * i F_UNLCK
+
+[fcntlConstants]
+* i LOCK_MAND
+* i LOCK_READ
+* i LOCK_WRITE
+* i LOCK_RW
+* i F_DUPFD
+* i F_DUPFD_CLOEXEC
+* i F_GETFD
+* i F_SETFD
+* i F_GETFL
+* i F_SETFL
+* i F_GETLK
+* i F_SETLK
+* i F_SETLKW
+* i F_OFD_GETLK
+* i F_OFD_SETLK
+* i F_OFD_SETLKW
+* i F_GETOWN
+* i F_SETOWN
+* i F_GETPATH
+* i F_GETSIG
+* i F_SETSIG
+* i F_GETLK64
+* i F_SETLK64
+* i F_SETLKW64
+* i FASYNC
+* i F_SETLEASE
+* i F_GETLEASE
+* i F_NOTIFY
+* i F_EXLCK
+* i F_SHLCK
+* i F_SETPIPE_SZ
+* i F_GETPIPE_SZ
+* i FICLONE
+* i FICLONERANGE
+* i F_GETOWN_EX
+* i F_SETOWN_EX
+* i F_OWNER_TID
+* i F_OWNER_PID
+* i F_OWNER_PGRP
+* i F_GET_RW_HINT
+* i F_SET_RW_HINT
+* i F_GET_FILE_RW_HINT
+* i F_SET_FILE_RW_HINT
+* i RWH_WRITE_LIFE_NOT_SET
+* i RWH_WRITE_LIFE_NONE
+* i RWH_WRITE_LIFE_SHORT
+* i RWH_WRITE_LIFE_MEDIUM
+* i RWH_WRITE_LIFE_LONG
+* i RWH_WRITE_LIFE_EXTREME
+* i F_FULLFSYNC
+* i F_NOCACHE
+* i F_DUP2FD
+* i F_DUP2FD_CLOEXEC
+* i F_READAHEAD
+* i F_RDAHEAD
+* i F_ISUNIONSTACK
+* i F_KINFO
+* i F_CLOSEM
+* i F_MAXFD
+* i F_GETNOSIGPIPE
+* i F_SETNOSIGPIPE
+* i FD_CLOEXEC
+* i DN_ACCESS
+* i DN_MODIFY
+* i DN_CREATE
+* i DN_DELETE
+* i DN_RENAME
+* i DN_ATTRIB
+* i DN_MULTISHOT
+* i F_ADD_SEALS
+* i F_GET_SEALS
+* i F_SEAL_SEAL
+* i F_SEAL_SHRINK
+* i F_SEAL_GROW
+* i F_SEAL_WRITE
+* i F_SEAL_FUTURE_WRITE
 
 [msvcrtLocking]
 * i _LK_UNLCK
@@ -692,7 +774,9 @@ def generate_platform():
                 f.write(f'    printf("        constants.put(\\"{c.name}\\", {val});\\n");\n')
                 continue
             if c.optional:
-                f.write(f'#ifdef {c.name}\n')
+                # Linux exposes F_OWNER_* as enum members alongside F_GETOWN_EX.
+                guard = "F_GETOWN_EX" if c.name.startswith("F_OWNER_") else c.name
+                f.write(f'#ifdef {guard}\n')
             f.write(f'    printf("        constants.put(\\"{c.name}\\", {c.format});\\n", {c.name});\n')
             if c.optional:
                 if c.optional != '*':
