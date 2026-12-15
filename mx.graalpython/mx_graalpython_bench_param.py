@@ -207,7 +207,11 @@ MICRO_BENCHMARKS = {
 
 # Focused microbenchmarks run weekly in CI.
 MICRO_BENCHMARKS_EXTENDED = {
+    'dict-popitem': ITER_10 + ['32_768'],
+    'str_split_join': ITER_10,
+    'str_split_whitespace': ITER_10,
     'stringio-universal-newlines': ITER_10 + ['32_768'],
+    'small-intersections': ITER_10 + ['32768', '256'],
     'virtualize-in-try-catch-oom': ITER_10,
 }
 
@@ -318,11 +322,11 @@ MICRO_BENCHMARKS_SMALL = {
 
 def _pickling_benchmarks(module='pickle'):
     return {
-        '{}-strings'.format(module): ITER_20 + ['4'],
-        '{}-lists'.format(module): ITER_20 + ['4'],
-        '{}-dicts'.format(module): ITER_20 + ['4'],
-        '{}-objects'.format(module): ITER_20 + ['20'],
-        '{}-funcs'.format(module): ITER_20 + ['30'],
+        f'{module}-strings': ITER_20 + ['4'],
+        f'{module}-lists': ITER_20 + ['4'],
+        f'{module}-dicts': ITER_20 + ['4'],
+        f'{module}-objects': ITER_20 + ['20'],
+        f'{module}-funcs': ITER_20 + ['30'],
     }
 
 

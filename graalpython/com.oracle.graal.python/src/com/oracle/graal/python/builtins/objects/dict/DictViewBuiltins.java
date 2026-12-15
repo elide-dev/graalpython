@@ -67,7 +67,6 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.Hashi
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetItemWithHash;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetIterator;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetReverseIterator;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIntersect;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIterator;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorKey;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorKeyHash;
@@ -169,7 +168,7 @@ public final class DictViewBuiltins extends PythonBuiltins {
                         @Shared("getit") @Cached HashingStorageGetIterator getIterator,
                         @Bind PythonLanguage language) {
             HashingStorage storage = self.getWrappedStorage();
-            return PFactory.createDictKeyIterator(language, getIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
+            return PFactory.createDictKeyIterator(language, self.getWrappedDict(), getIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
         }
 
         @Specialization
@@ -179,7 +178,7 @@ public final class DictViewBuiltins extends PythonBuiltins {
                         @Shared("getit") @Cached HashingStorageGetIterator getIterator,
                         @Bind PythonLanguage language) {
             HashingStorage storage = self.getWrappedStorage();
-            return PFactory.createDictItemIterator(language, getIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
+            return PFactory.createDictItemIterator(language, self.getWrappedDict(), getIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
         }
     }
 
@@ -193,7 +192,7 @@ public final class DictViewBuiltins extends PythonBuiltins {
                         @Shared @Cached HashingStorageGetReverseIterator getReverseIterator,
                         @Bind PythonLanguage language) {
             HashingStorage storage = self.getWrappedStorage();
-            return PFactory.createDictReverseKeyIterator(language, getReverseIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
+            return PFactory.createDictReverseKeyIterator(language, self.getWrappedDict(), getReverseIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
         }
 
         @Specialization
@@ -203,7 +202,7 @@ public final class DictViewBuiltins extends PythonBuiltins {
                         @Shared @Cached HashingStorageGetReverseIterator getReverseIterator,
                         @Bind PythonLanguage language) {
             HashingStorage storage = self.getWrappedStorage();
-            return PFactory.createDictReverseItemIterator(language, getReverseIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
+            return PFactory.createDictReverseItemIterator(language, self.getWrappedDict(), getReverseIterator.execute(inliningTarget, storage), storage, lenNode.execute(inliningTarget, storage));
         }
     }
 
@@ -526,13 +525,38 @@ public final class DictViewBuiltins extends PythonBuiltins {
 
     @Slot(value = SlotKind.nb_and, isComplex = true)
     @GenerateNodeFactory
+    @ImportStatic(PGuards.class)
     abstract static class AndNode extends BinaryOpBuiltinNode {
 
         @Specialization
+        static PBaseSet intersectKeysViews(VirtualFrame frame, PDictKeysView self, PDictKeysView other,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached SetNodes.IntersectSmallerStorageNode intersectNode,
+                        @Bind PythonLanguage language) {
+            return PFactory.createSet(language, intersectNode.execute(frame, inliningTarget, other.getWrappedStorage(), self.getWrappedStorage()));
+        }
+
+        @Specialization(guards = "isBuiltinSet(other)")
+        static PBaseSet intersectKeysViewAndSet(VirtualFrame frame, PDictKeysView self, PBaseSet other,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached SetNodes.IntersectSmallerStorageNode intersectNode,
+                        @Bind PythonLanguage language) {
+            return PFactory.createSet(language, intersectNode.execute(frame, inliningTarget, self.getWrappedStorage(), other.getDictStorage()));
+        }
+
+        @Specialization(guards = "isBuiltinSet(self)")
+        static PBaseSet intersectSetAndKeysView(VirtualFrame frame, PBaseSet self, PDictKeysView other,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached SetNodes.IntersectSmallerStorageNode intersectNode,
+                        @Bind PythonLanguage language) {
+            return intersectKeysViewAndSet(frame, other, self, inliningTarget, intersectNode, language);
+        }
+
+        @Fallback
         static PBaseSet doGeneric(VirtualFrame frame, Object self, Object other,
                         @Bind Node inliningTarget,
                         @Cached GetStorageForBinopNode getStorage,
-                        @Cached HashingStorageIntersect intersectNode,
+                        @Cached SetNodes.IntersectKeysNode intersectNode,
                         @Bind PythonLanguage language) {
             HashingStorage left = getStorage.execute(frame, inliningTarget, self);
             HashingStorage right = getStorage.execute(frame, inliningTarget, other);

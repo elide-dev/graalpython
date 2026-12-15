@@ -811,8 +811,7 @@ public abstract class CApiTransitions {
 
     public static boolean disableReferenceQueuePolling(HandleContext handleContext) {
         if (handleContext.referenceQueuePollingState == RQ_READY) {
-            PythonContext context = PythonContext.get(null);
-            if (!handleContext.referenceQueueCoordinator.disable(context.getLanguage().unavailableSafepointLocation)) {
+            if (!handleContext.referenceQueueCoordinator.disable(PythonLanguage.get(null).unavailableSafepointLocation)) {
                 return true;
             }
             handleContext.referenceQueuePollingState = RQ_DISABLED_TEMP;
@@ -1178,7 +1177,7 @@ public abstract class CApiTransitions {
              *
              * If we first set the empty struct and initialize it afterward, everything is fine.
              */
-            boolean heaptype = (GetTypeFlagsNode.executeUncached(clazz) & TypeFlags.HEAPTYPE) != 0;
+            boolean heaptype = (clazz.getFlags() & TypeFlags.HEAPTYPE) != 0;
             long size = CStructs.PyTypeObject.size();
             if (heaptype) {
                 size = CStructs.PyHeapTypeObject.size();

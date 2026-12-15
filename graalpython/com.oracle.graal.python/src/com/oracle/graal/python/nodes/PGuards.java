@@ -89,7 +89,6 @@ import com.oracle.graal.python.builtins.objects.type.PythonAbstractClass;
 import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
 import com.oracle.graal.python.builtins.objects.type.PythonManagedClass;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
-import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.lib.PyIndexCheckNode;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
@@ -181,16 +180,16 @@ public abstract class PGuards {
         return value instanceof PBuiltinFunction || value instanceof PFunction || value instanceof PBuiltinMethod || value instanceof PMethod;
     }
 
-    public static boolean isClass(Node inliningTarget, Object obj, TypeNodes.IsTypeNode isTypeNode) {
-        return isTypeNode.execute(inliningTarget, obj);
-    }
-
     public static boolean isEmptyStorage(PSequence sequence) {
         return sequence.getSequenceStorage() instanceof EmptySequenceStorage;
     }
 
     public static boolean isIntStorage(PSequence sequence) {
-        return sequence.getSequenceStorage() instanceof IntSequenceStorage;
+        return isIntStorage(sequence.getSequenceStorage());
+    }
+
+    public static boolean isIntStorage(SequenceStorage storage) {
+        return storage instanceof IntSequenceStorage;
     }
 
     public static boolean isByteStorage(PSequence array) {
@@ -202,11 +201,19 @@ public abstract class PGuards {
     }
 
     public static boolean isDoubleStorage(PSequence sequence) {
-        return sequence.getSequenceStorage() instanceof DoubleSequenceStorage;
+        return isDoubleStorage(sequence.getSequenceStorage());
+    }
+
+    public static boolean isDoubleStorage(SequenceStorage storage) {
+        return storage instanceof DoubleSequenceStorage;
     }
 
     public static boolean isObjectStorage(PSequence list) {
-        return list.getSequenceStorage() instanceof ObjectSequenceStorage;
+        return isObjectStorage(list.getSequenceStorage());
+    }
+
+    public static boolean isObjectStorage(SequenceStorage storage) {
+        return storage instanceof ObjectSequenceStorage;
     }
 
     public static boolean isForeignSequenceStorage(SequenceStorage sequenceStorage) {

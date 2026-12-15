@@ -40,7 +40,9 @@
 # ankitv 10/10/13
 # Iterating by Sequence Index
 
+import pickle
 from collections.abc import MutableSet
+from operator import length_hint
 
 def assert_raises(err, fn, *args, **kwargs):
     raised = False
@@ -310,6 +312,35 @@ def test_intersection():
     #     assert id(s) == id(z)
     # else:
     #     assert id(s) != id(z)
+
+
+def test_intersection_uses_smaller_set_keys():
+    class Key:
+        def __hash__(self):
+            if not hashing_allowed:
+                raise AssertionError("intersection must use the stored hashes")
+            return 0
+
+        def __eq__(self, other):
+            return isinstance(other, Key)
+
+    hashing_allowed = True
+    large_key, small_key, tied_key = Key(), Key(), Key()
+    large = {1, 2, large_key}
+    frozen = frozenset(large)
+    small = {small_key}
+    tied = {tied_key}
+    hashing_allowed = False
+
+    assert next(iter(large.intersection(small))) is small_key
+    assert next(iter(small.intersection(large))) is small_key
+    assert next(iter(small.intersection(tied))) is tied_key
+    assert next(iter(large.intersection(small, tied))) is tied_key
+    result = frozen.intersection(small, tied)
+    assert type(result) is frozenset
+    assert next(iter(result)) is tied_key
+    assert large.intersection_update(small) is None
+    assert next(iter(large)) is small_key
 
 
 def test_same_id():
@@ -622,6 +653,17 @@ def test_iter_changed_size():
     s = {1, 2}
     assert_raises(RuntimeError, iterate_and_update, s)
 
+def test_set_iterator_size_error_is_sticky():
+    s = {1}
+    iterator = iter(s)
+    s.add(2)
+    assert_raises(RuntimeError, next, iterator)
+    s.remove(2)
+    assert length_hint(iterator) == 0
+    assert_raises(RuntimeError, next, iterator)
+    assert_raises(RuntimeError, pickle.dumps, iterator)
+
+
 # copied and modified test_collections.py#test_issue_4920
 # the original will always fail on graalpython due to different set order
 def test_MutableSet_pop():
@@ -820,6 +862,7 @@ def test_pop_side_effects():
 def test_set_iterator_reduce():
     s = {1, 2, 3}
     it = s.__iter__()
+    id(it)
     it.__reduce__()
     assert [i for i in it] == [1, 2, 3]
 

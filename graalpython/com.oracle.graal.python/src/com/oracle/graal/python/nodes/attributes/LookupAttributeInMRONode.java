@@ -136,7 +136,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
         }
     }
 
-    private final boolean skipNonStaticBases;
+    final boolean skipNonStaticBases;
 
     /**
      * The suffix lookup used by super. Its result depends on the starting type as well as the
@@ -376,7 +376,9 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
         return assumptionPair;
     }
 
-    @Specialization(guards = {"isSingleContext()", "isSameTypeNode.execute(inliningTarget, cachedKlass, klass)", "cachedAttrInMROInfo.getAssumption() != null"}, //
+    // The final attribute assumptions stored in the MRO are shared by all lookups of the key, so
+    // they must not hold the result of a lookup that skips the non-static bases
+    @Specialization(guards = {"isSingleContext()", "!skipNonStaticBases", "isSameTypeNode.execute(inliningTarget, cachedKlass, klass)", "cachedAttrInMROInfo.getAssumption() != null"}, //
                     limit = "getAttributeAccessInlineCacheMaxDepth()", //
                     assumptions = "cachedAttrInMROInfo.getAssumption()")
     static Object lookupConstantMROCached(Object klass,
@@ -554,15 +556,18 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
     }
 
     /**
-     * The same as {@link #lookupSlowPath(Object, SlowPath)} except that it does not probe dictionaries
-     * that may have side effects, if such dictionary is encountered, returns {@code null}.
+     * Returns null if the class has no initialized MRO or if probing a dictionary might
+     * execute Python code through key comparison.
      */
     public static Object lookupSlowPathNoSideEffects(Object klass, TruffleString key) {
         CompilerAsserts.neverPartOfCompilation();
-        MroSequenceStorage mro = GetMroStorageNode.executeUncached(klass);
+        if (!(klass instanceof PythonClass pythonClass) || !pythonClass.isMROInitialized()) {
+            return null;
+        }
+        MroSequenceStorage mro = pythonClass.getMethodResolutionOrder();
         for (int i = 0; i < mro.length(); i++) {
-            Object kls = mro.getPythonClassItemNormalized(i);
-            Object value = ReadAttributeFromObjectNoSideEffects.executeUncached(kls, key);
+            PythonAbstractClass kls = mro.getPythonClassItemNormalized(i);
+            Object value = ReadAttributeFromObjectNoSideEffects.readFromMroEntry(kls, key);
             if (value == null) {
                 return null;
             }

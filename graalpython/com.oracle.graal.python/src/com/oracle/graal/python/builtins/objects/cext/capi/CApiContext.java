@@ -81,6 +81,7 @@ import org.graalvm.shadowed.com.ibm.icu.text.StringPrepParseException;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.CApiConstant;
+import com.oracle.graal.python.annotations.CApiUpcallTarget;
 import com.oracle.graal.python.annotations.NativeSimpleType;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.modules.cext.PythonCApiAssertions;
@@ -122,7 +123,6 @@ import com.oracle.graal.python.builtins.objects.str.StringNodes;
 import com.oracle.graal.python.builtins.objects.str.StringUtils;
 import com.oracle.graal.python.builtins.objects.type.PythonManagedClass;
 import com.oracle.graal.python.builtins.objects.type.TypeFlags;
-import com.oracle.graal.python.builtins.objects.type.TypeNodes.GetTypeFlagsNode;
 import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
@@ -207,6 +207,7 @@ public final class CApiContext {
     /** Native pointers for context-insensitive singletons like {@link PNone#NONE}. */
     @CompilationFinal(dimensions = 1) private final long[] singletonNativePtrs;
     private final PythonContext context;
+    private final byte[] hashSecret;
     /** The library object representing 'libpython.*.so' or similar. */
     private final NativeLibrary library;
     private final String libraryName;
@@ -394,6 +395,7 @@ public final class CApiContext {
         CompilerAsserts.neverPartOfCompilation();
         LOGGER.config("Native companion backend: " + getNativeCompanionBackend());
         this.context = context;
+        this.hashSecret = context.createHashSecret();
         this.library = library;
         this.libraryName = locator.getCapiLibrary();
 
@@ -417,6 +419,10 @@ public final class CApiContext {
         return Objects.toString(ptr);
     }
 
+    public byte[] getHashSecret() {
+        return hashSecret;
+    }
+
     public ConcurrentWeakSet<PString> getPstringInterningCache() {
         return pstringInterningCache;
     }
@@ -436,7 +442,7 @@ public final class CApiContext {
     public void updateNativeTypeName(PythonManagedClass type, boolean qualified) {
         assert context.ownsGil();
         long pointer = type.getNativePointer();
-        if ((GetTypeFlagsNode.executeUncached(type) & TypeFlags.HEAPTYPE) != 0) {
+        if ((type.getFlags() & TypeFlags.HEAPTYPE) != 0) {
             PString value = getNativeTypeMetadata(type).getName(type, qualified);
             WriteObjectNewRefNodeGen.getUncached().write(pointer,
                             qualified ? CFields.PyHeapTypeObject__ht_qualname : CFields.PyHeapTypeObject__ht_name, value);
@@ -972,6 +978,7 @@ public final class CApiContext {
      * context was already active on this thread from Truffle/Java/Python, and
      * {@link #GRAALPY_ATTACH_NATIVE_FAILED} if entering failed.
      */
+    @CApiUpcallTarget
     private int attachNativeThread() {
         CompilerAsserts.neverPartOfCompilation();
         PythonContext context = getContext();
@@ -1003,6 +1010,7 @@ public final class CApiContext {
      * Called from native immediately before detaching a thread that was previously attached by
      * {@link #attachNativeThread()}.
      */
+    @CApiUpcallTarget
     private void detachNativeThread() {
         CompilerAsserts.neverPartOfCompilation();
         Object previousContext = attachedThreadPreviousContext.get();

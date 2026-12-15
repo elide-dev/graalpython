@@ -540,7 +540,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     private BytecodeDSLCompilerResult compileRootNode(String name, ArgumentInfo argumentInfo, SSTNode node, BytecodeParser<Builder> parser) {
         qualName = getNewScopeQualName(name, scopeType);
 
-        BytecodeRootNodes<PBytecodeDSLRootNode> nodes = PBytecodeDSLRootNodeGen.create(ctx.language, INITIAL_BYTECODE_CONFIG, parser);
+        BytecodeRootNodes<PBytecodeDSLRootNode> nodes = PBytecodeDSLRootNodeGen.create(ctx.language, INITIAL_BYTECODE_CONFIG, builder -> {
+            // Metadata updates and serialization can invoke the parser concurrently. Nested
+            // compilers share code units and can collect static attributes in an enclosing class.
+            synchronized (ctx) {
+                parser.parse(builder);
+            }
+        });
         List<PBytecodeDSLRootNode> nodeList = nodes.getNodes();
         assert nodeList.size() == 1;
         PBytecodeDSLRootNode rootNode = nodeList.get(0);
@@ -852,13 +858,8 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     }
 
     public BytecodeLocal beginTemporaryLocalOrGetLocal(ExprTy target, Builder b) {
-        if (target instanceof ExprTy.Name nameExpr) {
-            BytecodeLocal l = getFastLocal(nameExpr.id);
-            if (l != null) {
-                return l;
-            }
-        }
-        return beginTemporaryLocal(b);
+        BytecodeLocal local = getFastLocal(target);
+        return local != null ? local : beginTemporaryLocal(b);
     }
 
     public boolean isTemporaryLocal(BytecodeLocal local) {
@@ -1886,6 +1887,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         emitNameSlowOperation(mangled, op, b);
     }
 
+    private BytecodeLocal getFastLocal(ExprTy target) {
+        return target instanceof ExprTy.Name name ? getFastLocal(name.id) : null;
+    }
+
     private BytecodeLocal getFastLocal(String name) {
         if (mayBeForbiddenName(name)) {
             return null;
@@ -2765,7 +2770,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             beginSourceSection(node, b);
             b.beginBlock();
             emitTraceLineChecked(node, b);
-            checkCaller(ctx.errorCallback, node.func);
+            if (ctx.collectWarnings) {
+                checkCaller(ctx.errorCallback, node.func);
+            }
             emitCall(node.func, node.args, node.keywords);
             b.endBlock();
             endSourceSection(b);
@@ -2869,7 +2876,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         @Override
         public Void visit(ExprTy.Compare node) {
             beginSourceSection(node, b);
-            checkCompare(ctx.errorCallback, node);
+            if (ctx.collectWarnings) {
+                checkCompare(ctx.errorCallback, node);
+            }
 
             boolean multipleComparisons = node.comparators.length > 1;
 
@@ -2943,7 +2952,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         }
 
         private void warn(SSTNode node, String message, Object... arguments) {
-            ctx.errorCallback.onWarning(WarningType.Syntax, node.getSourceRange(), message, arguments);
+            if (ctx.collectWarnings) {
+                ctx.errorCallback.onWarning(WarningType.Syntax, node.getSourceRange(), message, arguments);
+            }
         }
 
         private void createConstant(ConstantValue value) {
@@ -3443,7 +3454,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         public Void visit(ExprTy.Subscript node) {
             beginSourceSection(node, b);
             beginTraceLineChecked(b);
-            if (node.context == ExprContextTy.Load) {
+            if (ctx.collectWarnings && node.context == ExprContextTy.Load) {
                 checkSubscripter(ctx.errorCallback, node.value);
                 checkIndex(ctx.errorCallback, node.value, node.slice);
             }
@@ -3901,27 +3912,12 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             private void visitIterableAssign(ExprTy[] nodes) {
                 b.beginBlock();
 
-                if (nodes.length == 2 && containsNoStarred(nodes)) {
-                    BytecodeLocal target1 = allowFastLocalLookup ? beginTemporaryLocalOrGetLocal(nodes[0], b) : beginTemporaryLocal();
-                    BytecodeLocal target2 = allowFastLocalLookup ? beginTemporaryLocalOrGetLocal(nodes[1], b) : beginTemporaryLocal();
-                    // One instruction stores both targets; give each operand its own identifier
-                    // layer. Temporary targets are tagged when they are stored to the real target.
-                    SourceRange range1 = isTemporaryLocal(target1) ? null : variableAccessRange((ExprTy.Name) nodes[0]);
-                    SourceRange range2 = isTemporaryLocal(target2) ? null : variableAccessRange((ExprTy.Name) nodes[1]);
-                    boolean tagged = range1 != null || range2 != null;
-                    if (tagged) {
-                        beginVariableTag(true, b, range1 != null ? range1 : SourceRange.ARTIFICIAL_RANGE, range2 != null ? range2 : SourceRange.ARTIFICIAL_RANGE);
+                if ((nodes.length == 2 || nodes.length == 3) && containsNoStarred(nodes)) {
+                    if (nodes.length == 2) {
+                        emitFixedArityUnpack(nodes, (builder, targets) -> builder.beginUnpackToLocals2(targets[0], targets[1]), Builder::endUnpackToLocals2);
+                    } else {
+                        emitFixedArityUnpack(nodes, (builder, targets) -> builder.beginUnpackToLocals3(targets[0], targets[1], targets[2]), Builder::endUnpackToLocals3);
                     }
-                    b.beginUnpackToLocals2(target1, target2);
-                    generateValue.run();
-                    b.endUnpackToLocals2();
-                    if (tagged) {
-                        endVariableTag(true, 2, b);
-                    }
-                    storeTemporaryLocalToTarget(target1, nodes[0], b, allowFastLocalLookup);
-                    storeTemporaryLocalToTarget(target2, nodes[1], b, allowFastLocalLookup);
-                    endTemporaryLocal(target1);
-                    endTemporaryLocal(target2);
                     b.endBlock();
                     return;
                 }
@@ -3978,6 +3974,57 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 }
 
                 b.endBlock();
+            }
+
+            private void emitFixedArityUnpack(ExprTy[] nodes, BiConsumer<Builder, BytecodeLocal[]> beginUnpack, Consumer<Builder> endUnpack) {
+                BytecodeLocal[] targets = new BytecodeLocal[nodes.length];
+                boolean direct = resolveFastUnpackTargets(nodes, targets);
+                if (!direct) {
+                    // A mixed target can read a local before a later target rebinds it.
+                    for (int i = 0; i < targets.length; i++) {
+                        targets[i] = beginTemporaryLocal();
+                    }
+                }
+
+                // Temporary targets are tagged at their final stores.
+                boolean tagged = false;
+                if (direct) {
+                    SourceRange[] ranges = new SourceRange[nodes.length];
+                    for (int i = 0; i < nodes.length; i++) {
+                        SourceRange range = variableAccessRange((ExprTy.Name) nodes[i]);
+                        tagged |= range != null;
+                        ranges[i] = range != null ? range : SourceRange.ARTIFICIAL_RANGE;
+                    }
+                    if (tagged) {
+                        beginVariableTag(true, b, ranges);
+                    }
+                }
+                beginUnpack.accept(b, targets);
+                generateValue.run();
+                endUnpack.accept(b);
+                if (tagged) {
+                    endVariableTag(true, nodes.length, b);
+                }
+
+                if (!direct) {
+                    for (int i = 0; i < targets.length; i++) {
+                        storeTemporaryLocalToTarget(targets[i], nodes[i], b, allowFastLocalLookup);
+                        endTemporaryLocal(targets[i]);
+                    }
+                }
+            }
+
+            private boolean resolveFastUnpackTargets(ExprTy[] nodes, BytecodeLocal[] targets) {
+                if (!allowFastLocalLookup) {
+                    return false;
+                }
+                for (int i = 0; i < nodes.length; i++) {
+                    targets[i] = getFastLocal(nodes[i]);
+                    if (targets[i] == null) {
+                        return false;
+                    }
+                }
+                return true;
             }
 
             @Override

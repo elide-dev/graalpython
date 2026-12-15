@@ -37,10 +37,38 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-import unittest, sys
+import pickle
+import sys
+import unittest
+import weakref
 from collections import defaultdict
+from itertools import product
+from operator import length_hint
+
+from tests.util import gc_collect
 
 graalpy_only = unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy-specific dict storage test")
+
+
+def test_popitem_with_colliding_keys_and_deleted_tail():
+    class Key:
+        def __hash__(self):
+            return 42
+
+    keys = [Key() for _ in range(128)]
+    mapping = {key: index for index, key in enumerate(keys)}
+    for index in (63, 126, 127):
+        del mapping[keys[index]]
+
+    assert mapping.popitem() == (keys[125], 125)
+    mapping[keys[127]] = 127
+    assert list(mapping) == keys[:63] + keys[64:125] + keys[127:]
+    copied = mapping.copy()
+    for key, value in reversed(mapping.items()):
+        assert copied.popitem() == (key, value)
+    assert not copied
+    assert mapping.popitem() == (keys[127], 127)
+    assert mapping[keys[64]] == 64
 
 
 def test_namespace_reinitialization_with_backing_dict():
@@ -918,6 +946,28 @@ def test_dictview_set_operations_on_keys():
     assert k1 ^ k2 == {3}
     assert k1 ^ k3 == {1, 2, 4}
 
+def test_dictview_intersection_uses_smaller_operand_keys():
+    class Key:
+        def __hash__(self):
+            return 0
+
+        def __eq__(self, other):
+            return isinstance(other, Key)
+
+    large_key, small_key, tied_key = Key(), Key(), Key()
+    large = {large_key: [], 1: [], 2: []}.keys()
+    small = {small_key: []}.keys()
+    small_set = {small_key}
+    tied_set = {tied_key}
+
+    for result in (large & small, small & large, large & small_set, small_set & large):
+        assert type(result) is set
+        assert next(iter(result)) is small_key
+    assert next(iter(small & tied_set)) is small_key
+    assert next(iter(tied_set & small)) is small_key
+    assert next(iter(small & {tied_key: []}.keys())) is tied_key
+
+
 def test_dictview_keys_operations():
     d1 = {'a': 1, 'b': 2}
 
@@ -1741,6 +1791,173 @@ def test_module_dict():
     del foo.f
     assert foo.__dict__ == {}
 
+
+def test_module_dict_del_non_str_key_equal_to_str_key():
+    import types
+
+    class Key:
+        def __init__(self, value):
+            self.value = value
+        def __hash__(self):
+            return hash(self.value)
+        def __eq__(self, other):
+            return self.value == other
+
+    m = types.ModuleType("m")
+    m.x = 1
+    m.y = 2
+    d = vars(m)
+    assert d[Key("y")] == 2
+    assert d.pop(Key("y")) == 2
+    assert "y" not in d
+    assert d.pop(Key("y"), None) is None
+    del d[Key("x")]
+    assert "x" not in d
+    assert_raises(KeyError, d.__delitem__, Key("x"))
+    assert_raises(KeyError, d.__delitem__, Key("missing"))
+
+    def f(w):
+        ns = locals()
+        del ns[Key("w")]
+        return ns
+    assert "w" not in f(1)
+
+
+def test_module_dict_non_str_key_skips_deleted_entries():
+    import types
+
+    class Key:
+        def __hash__(self):
+            return hash("deleted")
+
+        def __eq__(self, other):
+            raise AssertionError("compared against a deleted entry")
+
+    m = types.ModuleType("m")
+    m.deleted = 1
+    d = vars(m)
+    del d["deleted"]
+    assert_raises(KeyError, d.__delitem__, "deleted")
+    assert_raises(KeyError, d.__delitem__, Key())
+
+
+def test_module_dict_inherited_str_key_operations():
+    import types
+
+    class Key(str):
+        pass
+
+    m = types.ModuleType("m")
+    m.x = 1
+    d = vars(m)
+    key = Key("x")
+    items = iter(d.items())
+    assert d[key] == 1
+    assert d.setdefault(key, 0) == 1
+    assert d.pop(Key("missing"), None) is None
+    size = len(d)
+    d[key] = 2
+    assert len(d) == size
+    stored_key, stored_value = list(items)[-1]
+    assert type(stored_key) is str
+    assert stored_value == 2
+
+    keys = iter(d)
+    assert d.pop(key) == 2
+    assert_raises(RuntimeError, next, keys)
+    assert_raises(KeyError, d.__delitem__, key)
+
+    # Insertion into a deleted slot must preserve the identity of the new key.
+    d[key] = 3
+    assert next(k for k in d if k == "x") is key
+
+
+def test_module_dict_str_subclass_overrides():
+    import types
+
+    class Key(str):
+        pass
+
+    m = types.ModuleType("m")
+    m.x = 1
+    d = vars(m)
+    key = Key("x")
+    assert d[key] == 1
+
+    Key.__hash__ = None
+    assert_raises(TypeError, d.__getitem__, key)
+
+    Key.__hash__ = lambda self: 0 if hash(str(self)) != 0 else 1
+    assert_raises(KeyError, d.__getitem__, key)
+    del Key.__hash__
+    assert d[key] == 1
+
+    Key.__hash__ = lambda self: hash("x")
+    Key.__eq__ = lambda self, other: other == "x"
+    alias = Key("alias")
+    assert d[alias] == 1
+    assert d.get(alias) == 1
+    assert alias in d
+    assert d.setdefault(alias, 0) == 1
+
+    Key.__hash__ = str.__hash__
+    Key.__eq__ = lambda self, other: False
+    assert_raises(KeyError, d.__getitem__, key)
+    assert d.pop(key, None) is None
+    assert d["x"] == 1
+
+
+def test_module_dict_unhashable_bytearray_key():
+    import types
+
+    for operation in ("__getitem__", "__delitem__", "pop"):
+        d = vars(types.ModuleType("m"))
+        args = (bytearray(b"x"), None) if operation == "pop" else (bytearray(b"x"),)
+        assert_raises(TypeError, getattr(d, operation), *args)
+
+
+def test_module_dict_keys_that_cannot_equal_strings():
+    import types
+
+    class IdentityKey:
+        pass
+
+    class IntKey(int):
+        pass
+
+    class BytesKey(bytes):
+        pass
+
+    m = types.ModuleType("m")
+    m.x = 1
+    d = vars(m)
+    items = iter(d.items())
+    for key in (False, 42, 1 << 40, 42.0, 42j, b"x", None, IdentityKey(), IntKey(hash("x")), BytesKey(b"x")):
+        assert_raises(KeyError, d.__getitem__, key)
+        assert_raises(KeyError, d.__delitem__, key)
+        assert d.pop(key, None) is None
+
+    # Missing keys should leave the shape-backed storage in place.
+    m.x = 2
+    assert dict(items)["x"] == 2
+
+
+def test_module_dict_file_and_cached_keep_insertion_order():
+    ModuleType = type(sys)
+    m = ModuleType("m")
+    m.a = 1
+    m.__file__ = "m.py"
+    m.__cached__ = "m.pyc"
+    m.b = 2
+    assert list(vars(m)) == ["__name__", "__doc__", "__package__", "__loader__", "__spec__",
+                             "a", "__file__", "__cached__", "b"], list(vars(m))
+
+    m = ModuleType("m")
+    m.__cached__ = "m.pyc"
+    m.__file__ = "m.py"
+    assert list(vars(m))[-2:] == ["__cached__", "__file__"], list(vars(m))
+
+
 def test_hashcode_str_subclass():
     class subclass(str):
         pass
@@ -2020,3 +2237,179 @@ def test_reversed_iterator_types():
     assert_raises(TypeError, type(reversed(d.values())))
     assert_raises(TypeError, type(reversed(d.items())))
     assert list(reversed(d.items())) == [(2, 'b'), (1, 'a')]
+
+
+# Keep construction outside the tests so calls return an unmodified kwargs dictionary.
+def _iterator_kwargs_dict(**kwargs):
+    return kwargs
+
+
+def _iterator_attribute_dict():
+    class Instance:
+        pass
+
+    obj = Instance()
+    obj.a, obj.b, obj.c, obj.d = 1, 2, 3, 4
+    del obj.b
+    return obj.__dict__
+
+
+def _iterator_dict_view(mapping, kind):
+    return mapping if kind == "dict" else getattr(mapping, kind)()
+
+
+def test_iterators_follow_keyword_storage_updates():
+    for reverse in (False, True):
+        for kind in ("dict", "keys", "values", "items"):
+            for consumed, should_pickle in product(range(4), (False, True)):
+                d = _iterator_kwargs_dict(a=1, b=2, c=3)
+                view = _iterator_dict_view(d, kind)
+                iterator = reversed(view) if reverse else iter(view)
+                for _ in range(consumed):
+                    next(iterator)
+                d["b"] = 20
+                d["c"] = 30
+                expected = list(_iterator_dict_view(d, kind))
+                if reverse:
+                    expected.reverse()
+                # Pickling must preserve both the remaining values and the original cursor.
+                if should_pickle:
+                    id(iterator)
+                    for _ in range(2):
+                        assert list(pickle.loads(pickle.dumps(iterator))) == expected[consumed:]
+                        assert length_hint(iterator) == len(expected) - consumed
+                assert list(iterator) == expected[consumed:]
+
+
+def test_iterators_follow_attribute_storage_updates():
+    class EqualKey:
+        def __hash__(self):
+            return hash("c")
+
+        def __eq__(self, other):
+            return other == "c"
+
+    for reverse in (False, True):
+        for kind in ("dict", "keys", "values", "items"):
+            for consumed, should_pickle in product(range(4), (False, True)):
+                d = _iterator_attribute_dict()
+                view = _iterator_dict_view(d, kind)
+                iterator = reversed(view) if reverse else iter(view)
+                for _ in range(consumed):
+                    next(iterator)
+                # This converts storage while only overwriting a value. Hidden and deleted
+                # attributes must not affect the cursor in the new representation.
+                d[EqualKey()] = 30
+                d["d"] = 40
+                expected = list(_iterator_dict_view(d, kind))
+                if reverse:
+                    expected.reverse()
+                if should_pickle:
+                    for _ in range(2):
+                        assert list(pickle.loads(pickle.dumps(iterator))) == expected[consumed:]
+                        assert length_hint(iterator) == len(expected) - consumed
+                assert list(iterator) == expected[consumed:]
+
+
+def test_iterators_check_size_after_storage_updates():
+    factories = (lambda: _iterator_kwargs_dict(a=1, b=2, c=3), _iterator_attribute_dict, dict)
+    for make_dict in factories:
+        for reverse in (False, True):
+            for kind in ("dict", "keys", "values", "items"):
+                for mutation in ("insert", "delete", "clear"):
+                    d = make_dict()
+                    if not d and mutation != "insert":
+                        continue
+                    view = _iterator_dict_view(d, kind)
+                    iterator = reversed(view) if reverse else iter(view)
+                    if d:
+                        next(iterator)
+                    if mutation == "insert":
+                        d["new"] = 5
+                    elif mutation == "delete":
+                        del d[next(iter(d))]
+                    else:
+                        d.clear()
+                    assert length_hint(iterator) == 0
+                    assert_raises(RuntimeError, next, iterator)
+
+
+def test_iterators_follow_attribute_dict_after_clear_and_refill():
+    for copy_first, reverse, kind, consumed in product(
+        (False, True), (False, True), ("dict", "keys", "values", "items"), range(4)
+    ):
+        d = _iterator_attribute_dict()
+        if copy_first:
+            d = d.copy()
+        view = _iterator_dict_view(d, kind)
+        iterator = reversed(view) if reverse else iter(view)
+        for _ in range(consumed):
+            next(iterator)
+        d.clear()
+        d["x"], d["y"], d["z"] = 10, 20, 30
+        expected = list(_iterator_dict_view(d, kind))
+        if reverse:
+            expected.reverse()
+        assert list(iterator) == expected[consumed:]
+
+
+def test_exhausted_dict_iterators_release_owner():
+    class Dict(dict):
+        pass
+
+    for reverse, kind in product((False, True), ("dict", "keys", "values", "items")):
+        d = Dict(a=1)
+        ref = weakref.ref(d)
+        view = _iterator_dict_view(d, kind)
+        iterator = reversed(view) if reverse else iter(view)
+        del view, d
+        gc_collect()
+        assert ref() is not None
+        list(iterator)
+        gc_collect(lambda: ref() is not None)
+        assert ref() is None
+        assert length_hint(iterator) == 0
+        assert list(pickle.loads(pickle.dumps(iterator))) == []
+
+
+def test_dict_iterator_size_error_is_sticky():
+    for reverse, kind in product((False, True), ("dict", "keys", "values", "items")):
+        d = _iterator_kwargs_dict(a=1, b=2)
+        view = _iterator_dict_view(d, kind)
+        iterator = reversed(view) if reverse else iter(view)
+        d["c"] = 3
+        assert_raises(RuntimeError, next, iterator)
+        del d["c"]
+        assert length_hint(iterator) == 0
+        assert_raises(RuntimeError, next, iterator)
+        assert_raises(RuntimeError, pickle.dumps, iterator)
+
+
+def test_invalidated_dict_iterator_releases_cleared_values():
+    class Instance:
+        pass
+
+    def make_dict():
+        obj = Instance()
+        obj.payload = Instance()
+        return obj.__dict__.copy()
+
+    d = make_dict()
+    ref = weakref.ref(d["payload"])
+    iterator = iter(d)
+    d.clear()
+    assert_raises(RuntimeError, next, iterator)
+    gc_collect(lambda: ref() is not None)
+    assert ref() is None
+    assert_raises(RuntimeError, next, iterator)
+
+
+def test_reverse_dict_iterators_after_storage_shrinks():
+    d = {f"k{i}": i for i in range(1000)}
+    for i in range(1, 1000):
+        del d[f"k{i}"]
+    iterators = [reversed(_iterator_dict_view(d, kind)) for kind in ("dict", "keys", "values", "items")]
+    d.clear()
+    d["k0"] = 0
+    for iterator in iterators:
+        assert list(iterator) == []

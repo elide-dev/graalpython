@@ -52,6 +52,7 @@ import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.LoadFromD
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.ReadName;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.StoreCell;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.UnpackToLocals2;
+import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.UnpackToLocals3;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.WriteGlobal;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode.WriteName;
 import com.oracle.graal.python.nodes.frame.ReadGlobalOrBuiltinNode;
@@ -182,7 +183,7 @@ public final class VariableAccessDescriptor implements TruffleObject {
     private static boolean isAccessOperation(Class<?> operation, boolean write) {
         if (write) {
             return operation == StoreCell.class || operation == WriteGlobal.class || operation == WriteName.class || operation == ForIterate.class ||
-                            operation == UnpackToLocals2.class;
+                            operation == UnpackToLocals2.class || operation == UnpackToLocals3.class;
         } else {
             return operation == LoadCell.class || operation == LoadFromDictOrCell.class || operation == ReadGlobalOrBuiltinNode.class ||
                             operation == LoadFromDictOrGlobals.class || operation == ReadName.class;
@@ -221,7 +222,7 @@ public final class VariableAccessDescriptor implements TruffleObject {
             }
             return new String[0];
         }
-        // Global and name operations carry the name; ForIterate and UnpackToLocals2 take local
+        // Global and name operations carry the name; ForIterate and fixed-arity unpack operations take local
         // accessors, whose info is the varnames index.
         List<String> names = new ArrayList<>(2);
         for (Argument argument : access.getArguments()) {

@@ -44,6 +44,7 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.nodes.ErrorMessages.FOREIGN_OBJ_ISNT_REVERSE_ITERABLE;
 
 import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage.UpdateStringSubclassKey;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage.EconomicMapSetStringKey;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodesFactory.CachedHashingStorageGetItemNodeGen;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodesFactory.HashingStorageAddAllToOtherNodeGen;
@@ -78,6 +79,7 @@ import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.nodes.util.CastBuiltinStringToTruffleStringNode;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
@@ -392,12 +394,16 @@ public class HashingStorageNodes {
 
             @Fallback
             static HashingStorage domTransition(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object key, long keyHash, Object value, boolean transition,
+                            @Cached UpdateStringSubclassKey updateStringSubclassKey,
                             @Cached PyObjectHashNode hashNode,
                             @Cached ObjectHashMap.PutNode putUnsafeNode,
                             @Cached PutNode putNode,
                             @Shared("setShapeFlags") @Cached DynamicObject.SetShapeFlagsNode setShapeFlags,
                             @Cached DynamicObject.GetKeyArrayNode getKeyArrayNode,
                             @Cached DynamicObject.GetNode getNode) {
+                if (updateStringSubclassKey.execute(inliningTarget, self, key, value)) {
+                    return self;
+                }
                 EconomicMapStorage result = dynamicObjectStorageToEconomicMap(inliningTarget, self, setShapeFlags, getKeyArrayNode, getNode, hashNode, putUnsafeNode);
                 putNode.execute(frame, inliningTarget, result, key, keyHash, value);
                 return result;
@@ -526,12 +532,16 @@ public class HashingStorageNodes {
 
             @Fallback
             static HashingStorage domTransition(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object key, Object value, boolean transition,
+                            @Cached UpdateStringSubclassKey updateStringSubclassKey,
                             @Cached PyObjectHashNode hashNode,
                             @Cached ObjectHashMap.PutNode putUnsafeNode,
                             @Cached PutNode putNode,
                             @Shared("setShapeFlags") @Cached DynamicObject.SetShapeFlagsNode setShapeFlags,
                             @Cached DynamicObject.GetKeyArrayNode getKeyArrayNode,
                             @Cached DynamicObject.GetNode getNode) {
+                if (updateStringSubclassKey.execute(inliningTarget, self, key, value)) {
+                    return self;
+                }
                 EconomicMapStorage result = dynamicObjectStorageToEconomicMap(inliningTarget, self, setShapeFlags, getKeyArrayNode, getNode, hashNode, putUnsafeNode);
                 putNode.execute(frame, inliningTarget, result, key, hashNode.execute(frame, inliningTarget, key), value);
                 return result;
@@ -599,32 +609,44 @@ public class HashingStorageNodes {
 
         @Specialization
         @InliningCutoff
-        static Object domStringKey(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object keyObj, boolean needsValue, @SuppressWarnings("unused") Object toUpdate,
-                        @Cached PyUnicodeCheckExactNode isBuiltinString,
-                        @Cached CastBuiltinStringToTruffleStringNode castStr,
+        static Object domStringKey(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object keyObj, boolean needsValue, @SuppressWarnings("unused") PHashingCollection toUpdate,
+                        @Cached DynamicObjectStorage.NormalizeStringKeyNode normalizeStringKeyNode,
                         @Exclusive @Cached PyObjectHashNode hashNode,
+                        @Cached PyObjectRichCompareBool eqNode,
+                        @Cached DynamicObject.GetKeyArrayNode getKeyArrayNode,
                         @Cached DynamicObject.GetNode getNode,
                         @Cached DynamicObject.PutNode putNode,
                         @Exclusive @Cached InlinedBranchProfile invalidateLengthProfile,
                         @Cached DynamicObject.SetShapeFlagsNode setShapeFlagsNode) {
-            if (!isBuiltinString.execute(inliningTarget, keyObj)) {
-                // Just for the potential side effects
-                hashNode.execute(frame, inliningTarget, keyObj);
+            Object match = keyObj instanceof TruffleString ? keyObj : normalizeStringKeyNode.execute(inliningTarget, keyObj);
+            if (match == PNone.NO_VALUE) {
                 return needsValue ? null : false;
             }
-            TruffleString key = castStr.execute(inliningTarget, keyObj);
-            DynamicObject store = self.store;
-            if (needsValue) {
-                Object val = getNode.execute(store, key, PNone.NO_VALUE);
-                if (val == PNone.NO_VALUE) {
-                    return null;
-                } else {
-                    self.setStringKey(inliningTarget, key, PNone.NO_VALUE, putNode, invalidateLengthProfile, setShapeFlagsNode);
-                    return val;
-                }
+            TruffleString key;
+            if (match instanceof TruffleString string) {
+                key = string;
             } else {
-                return self.setStringKeyIfPresent(inliningTarget, key, PNone.NO_VALUE, putNode, invalidateLengthProfile, setShapeFlagsNode);
+                long hash = hashNode.execute(frame, inliningTarget, keyObj);
+                DynamicObject store = self.store;
+                key = null;
+                for (Object currentKey : getKeyArrayNode.execute(store)) {
+                    if (currentKey instanceof TruffleString currentString && hashNode.execute(frame, inliningTarget, currentString) == hash &&
+                                    getNode.execute(store, currentString, PNone.NO_VALUE) != PNone.NO_VALUE &&
+                                    eqNode.executeEq(frame, inliningTarget, keyObj, currentString)) {
+                        key = currentString;
+                        break;
+                    }
+                }
+                if (key == null) {
+                    return needsValue ? null : false;
+                }
             }
+            Object value = getNode.execute(self.store, key, PNone.NO_VALUE);
+            if (value == PNone.NO_VALUE) {
+                return needsValue ? null : false;
+            }
+            self.setStringKey(inliningTarget, key, PNone.NO_VALUE, putNode, invalidateLengthProfile, setShapeFlagsNode);
+            return needsValue ? value : true;
         }
 
         @Specialization
@@ -717,8 +739,7 @@ public class HashingStorageNodes {
         @InliningCutoff
         static HashingStorage dom(Node inliningTarget, DynamicObjectStorage self,
                         @Cached DynamicObjectStorage.ClearNode clearNode) {
-            clearNode.execute(inliningTarget, self);
-            return self;
+            return clearNode.execute(inliningTarget, self);
         }
 
         @Specialization
@@ -791,7 +812,7 @@ public class HashingStorageNodes {
     public static final class HashingStorageIterator {
         int index = -1;
         Object currentValue;
-        final Object[] domKeys;
+        Object[] domKeys;
         final Object foreignHashEntriesIterator;
         final boolean isReverse;
 
@@ -818,9 +839,61 @@ public class HashingStorageNodes {
         }
 
         /**
-         * Captures internal state of the iterator such that it can be iterated and then restored
-         * back to that state and eventually iterated again.
+         * A dynamic-object cursor indexes the key array of a particular store, including hidden
+         * and deleted properties. Translate through the live-entry position when switching stores.
          */
+        public void checkStorageTransition(HashingStorage oldStorage, HashingStorage newStorage) {
+            if (oldStorage instanceof DynamicObjectStorage || newStorage instanceof DynamicObjectStorage) {
+                rebaseDynamicCursor(oldStorage, newStorage);
+            }
+        }
+
+        @TruffleBoundary
+        private void rebaseDynamicCursor(HashingStorage oldStorage, HashingStorage newStorage) {
+            int before = Math.max(0, isReverse ? index : index + 1);
+            if (oldStorage instanceof DynamicObjectStorage oldDom) {
+                int live = 0;
+                for (int i = 0; i < Math.min(before, domKeys.length); i++) {
+                    if (isLiveProperty(oldDom, domKeys[i])) {
+                        live++;
+                    }
+                }
+                before = live;
+            }
+
+            if (newStorage instanceof DynamicObjectStorage newDom) {
+                domKeys = DynamicObjectStorage.keyArray(newDom);
+                int live = 0;
+                for (int i = 0; i < domKeys.length; i++) {
+                    if (isLiveProperty(newDom, domKeys[i]) && live++ == before) {
+                        index = isReverse ? i : i - 1;
+                        return;
+                    }
+                }
+                index = isReverse ? domKeys.length : domKeys.length - 1;
+            } else {
+                domKeys = null;
+                index = isReverse ? before : before - 1;
+            }
+        }
+
+        private static boolean isLiveProperty(DynamicObjectStorage storage, Object key) {
+            return key instanceof TruffleString && DynamicObject.GetNode.getUncached().execute(storage.store, key, PNone.NO_VALUE) != PNone.NO_VALUE;
+        }
+
+        private HashingStorageIterator(HashingStorageIterator original) {
+            this.index = original.index;
+            this.domKeys = original.domKeys;
+            this.foreignHashEntriesIterator = null;
+            this.isReverse = original.isReverse;
+        }
+
+        public HashingStorageIterator copy() {
+            assert foreignHashEntriesIterator == null;
+            return new HashingStorageIterator(this);
+        }
+
+        /** Returns the current entry position for C-API traversal. */
         public int getState() {
             return index;
         }
@@ -979,13 +1052,15 @@ public class HashingStorageNodes {
         static boolean economicMapReverse(EconomicMapStorage self, HashingStorageIterator it) {
             ObjectHashMap map = self;
             it.index--;
-            while (it.index >= 0) {
-                Object val = map.getValue(it.index);
-                if (val != null) {
-                    it.currentValue = val;
-                    return true;
-                }
-                it.index--;
+            // A clear or compaction can leave the cursor past the end of the entries.
+            if (Integer.compareUnsigned(it.index, map.usedHashes) < 0) {
+                do {
+                    Object val = map.getValue(it.index);
+                    if (val != null) {
+                        it.currentValue = val;
+                        return true;
+                    }
+                } while (--it.index >= 0);
             }
             assert (it.currentValue = null) == null;
             return false;
@@ -1052,8 +1127,7 @@ public class HashingStorageNodes {
                     return false;
                 }
 
-                var keyValue = interop.getIteratorNextElement(iterator);
-                it.currentValue = keyValue;
+                it.currentValue = interop.getIteratorNextElement(iterator);
                 return true;
             } catch (UnsupportedMessageException | StopIterationException e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
@@ -1370,14 +1444,7 @@ public class HashingStorageNodes {
     }
 
     @ValueType
-    public static final class ResultAndOther {
-        final ObjectHashMap result;
-        final HashingStorage other;
-
-        public ResultAndOther(ObjectHashMap result, HashingStorage other) {
-            this.result = result;
-            this.other = other;
-        }
+    public record ResultAndOther(ObjectHashMap result, HashingStorage other) {
     }
 
     @GenerateUncached
@@ -1447,52 +1514,6 @@ public class HashingStorageNodes {
             assert copiedLeft == result;
             forEachRight.execute(frame, inliningTarget, rightStorage, callback, result);
 
-            return result;
-        }
-    }
-
-    @GenerateUncached
-    @GenerateInline
-    @GenerateCached(false)
-    @ImportStatic({PGuards.class})
-    public abstract static class HashingStorageIntersectCallback extends HashingStorageForEachCallback<ResultAndOther> {
-
-        @Override
-        public abstract ResultAndOther execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ResultAndOther accumulator);
-
-        @Specialization
-        static ResultAndOther doGeneric(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ResultAndOther acc,
-                        @Cached PutNode putResultNode,
-                        @Cached HashingStorageGetItemWithHash getFromOther,
-                        @Cached HashingStorageIteratorKey iterKey,
-                        @Cached HashingStorageIteratorKeyHash iterHash) {
-            Object key = iterKey.execute(inliningTarget, storage, it);
-            long hash = iterHash.execute(frame, inliningTarget, storage, it);
-            Object otherValue = getFromOther.execute(frame, inliningTarget, acc.other, key, hash);
-            if (otherValue != null) {
-                putResultNode.put(frame, inliningTarget, acc.result, key, hash, otherValue);
-            }
-            return acc;
-        }
-    }
-
-    /**
-     * In case the key is in both, this keeps the value from {@code b}.
-     */
-    @GenerateUncached
-    @GenerateInline
-    @GenerateCached(false)
-    @ImportStatic({PGuards.class})
-    public abstract static class HashingStorageIntersect extends Node {
-        public abstract HashingStorage execute(Frame frame, Node inliningTarget, HashingStorage a, HashingStorage b);
-
-        @Specialization
-        static HashingStorage doIt(Frame frame, Node inliningTarget, HashingStorage aStorage, HashingStorage bStorage,
-                        @Cached HashingStorageForEach forEachA,
-                        @Cached HashingStorageIntersectCallback callback) {
-            final EconomicMapStorage result = EconomicMapStorage.createWithSideEffects();
-            ResultAndOther acc = new ResultAndOther(result, bStorage);
-            forEachA.execute(frame, inliningTarget, aStorage, callback, acc);
             return result;
         }
     }

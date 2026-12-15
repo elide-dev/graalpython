@@ -53,7 +53,7 @@ suite = {
             },
             {
                 "name": "tools",
-                "version": "d94d5ba2004d83dcd5664836afc0349ee6d95bd2",
+                "version": "ec282aeb732c1c8f16d28e5610b5a2d4092caa4b",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
@@ -61,7 +61,7 @@ suite = {
             },
             {
                 "name": "regex",
-                "version": "d94d5ba2004d83dcd5664836afc0349ee6d95bd2",
+                "version": "ec282aeb732c1c8f16d28e5610b5a2d4092caa4b",
                 "subdir": True,
                 "urls": [
                     {"url": "https://github.com/elide-dev/graal", "kind": "git"},
@@ -846,7 +846,8 @@ suite = {
             "type": "dir",
             "prefix": "",
             "ignorePatterns": [
-                "[/\\\\]test[/\\\\](?!support[/\\\\])",
+                # The isolation runner imports this fixture in a fresh standalone process.
+                "[/\\\\]test[/\\\\](?!support[/\\\\]|_isolated_sample\\.py\\Z)",
                 "[/\\\\]tests[/\\\\]",
                 "[/\\\\]idle_test[/\\\\]",
             ],

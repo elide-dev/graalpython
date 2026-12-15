@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.array.ArrayNodes;
 import com.oracle.graal.python.builtins.objects.array.PArray;
+import com.oracle.graal.python.builtins.objects.common.ForeignHashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIterator;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorKey;
@@ -58,7 +59,7 @@ import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.dict.PDictView;
 import com.oracle.graal.python.builtins.objects.dict.PHashingStorageIterator;
-import com.oracle.graal.python.builtins.objects.ints.PInt;
+import com.oracle.graal.python.builtins.objects.iterator.IteratorNodes.CopyHashingStorageIteratorNode;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
@@ -102,6 +103,7 @@ import com.oracle.truffle.api.interop.StopIterationException;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedExactClassProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -190,6 +192,14 @@ public final class IteratorBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "!self.isExhausted()")
+        static Object next(PLongRangeIterator self) {
+            if (self.hasNext()) {
+                return self.nextLong();
+            }
+            return stopIteration(self);
+        }
+
+        @Specialization(guards = "!self.isExhausted()")
         static Object next(PBigRangeIterator self,
                         @Bind PythonLanguage language) {
             if (self.hasNextBigInt()) {
@@ -226,23 +236,36 @@ public final class IteratorBuiltins extends PythonBuiltins {
 
         @Specialization(guards = "!self.isExhausted()")
         static Object nextHashingStorageIter(Node inliningTarget, PHashingStorageIterator self,
-                        @Exclusive @Cached InlinedConditionProfile sizeChanged,
+                        @Exclusive @Cached InlinedBranchProfile sizeChanged,
+                        @Exclusive @Cached InlinedBranchProfile storageChanged,
+                        @Exclusive @Cached InlinedBranchProfile keysChanged,
                         @Cached HashingStorageLen lenNode,
                         @Cached HashingStorageIteratorNext nextNode,
                         @Cached PHashingStorageIteratorNextValue itValueNode,
-                        @Exclusive @Cached InlinedConditionProfile profile,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
-            HashingStorage storage = self.getHashingStorage();
+                        @Exclusive @Cached InlinedConditionProfile profile) {
+            HashingStorage storage = self.getCurrentStorage();
+            int currentSize = self.getSize() < 0 ? 0 : lenNode.execute(inliningTarget, storage);
+            int size = self.getSize();
+            if (currentSize != size) {
+                sizeChanged.enter(inliningTarget);
+                self.markSizeChanged();
+                String name = PBaseSetIterator.isInstance(self) ? "Set" : "dictionary";
+                throw PRaiseNode.raiseStatic(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, name);
+            }
+            self.refreshStorage(inliningTarget, storage, storageChanged);
             final HashingStorageIterator it = self.getIterator();
             if (profile.profile(inliningTarget, nextNode.execute(inliningTarget, storage, it))) {
-                if (sizeChanged.profile(inliningTarget, self.checkSizeChanged(inliningTarget, lenNode))) {
-                    String name = PBaseSetIterator.isInstance(self) ? "Set" : "dictionary";
-                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, name);
+                if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, self.index == size) && self instanceof PDictView.PBaseDictIterator) {
+                    // Prevent yielding more values than the size. This can happen when reinserting in a way that doesn't change size
+                    keysChanged.enter(inliningTarget);
+                    self.exhaust();
+                    throw PRaiseNode.raiseStatic(inliningTarget, RuntimeError, ErrorMessages.DICTIONARY_KEYS_CHANGED_DURING_ITERATION);
                 }
                 self.index++;
                 return itValueNode.execute(inliningTarget, self, storage, it);
             }
-            return stopIteration(self);
+            self.exhaust();
+            throw TpIterNextBuiltin.iteratorExhausted();
         }
 
         @Specialization(guards = {"!self.isExhausted()", "self.isPSequence()"})
@@ -344,84 +367,71 @@ public final class IteratorBuiltins extends PythonBuiltins {
     public abstract static class LengthHintNode extends PythonUnaryBuiltinNode {
 
         @Specialization(guards = "self.isExhausted()")
-        static int exhausted(@SuppressWarnings("unused") PBuiltinIterator self) {
+        static int doExhausted(@SuppressWarnings("unused") PBuiltinIterator self) {
             return 0;
         }
 
         @Specialization
-        static int lengthHint(PArrayIterator self) {
+        static int doArrayIterator(PArrayIterator self) {
             return self.array.getLength() - self.getIndex();
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(@SuppressWarnings({"unused"}) VirtualFrame frame, PDictView.PBaseDictIterator self,
+        static int doHashingStorageIterator(PHashingStorageIterator self,
                         @Bind Node inliningTarget,
-                        @Shared @Cached HashingStorageLen lenNode,
-                        @Shared @Cached InlinedConditionProfile profile) {
-            if (profile.profile(inliningTarget, self.checkSizeChanged(inliningTarget, lenNode))) {
-                return 0;
-            }
-            return self.getSize() - self.getIndex();
+                        @Cached HashingStorageLen lenNode) {
+            return self.lengthHint(inliningTarget, lenNode);
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PIntegerSequenceIterator self) {
+        static int doIntegerSequenceIterator(PIntegerSequenceIterator self) {
             int len = self.sequence.length() - self.getIndex();
             return len < 0 ? 0 : len;
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PObjectSequenceIterator self) {
+        static int doObjectSequenceIterator(PObjectSequenceIterator self) {
             int len = self.sequence.length() - self.getIndex();
             return len < 0 ? 0 : len;
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PIntRangeIterator self) {
+        static int doIntRangeIterator(PIntRangeIterator self) {
             return self.getRemainingLength();
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static Object lengthHint(PBigRangeIterator self,
+        static long doLongRangeIterator(PLongRangeIterator self) {
+            return self.getRemainingLength();
+        }
+
+        @Specialization(guards = "!self.isExhausted()")
+        static Object doBigRangeIterator(PBigRangeIterator self,
                         @Bind PythonLanguage language) {
-            return PFactory.createInt(language, self.getRemainingLength());
+            return self.getRemainingLength(language);
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PDoubleSequenceIterator self) {
+        static int doDoubleSequenceIterator(PDoubleSequenceIterator self) {
             int len = self.sequence.length() - self.getIndex();
             return len < 0 ? 0 : len;
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PLongSequenceIterator self) {
+        static int doLongSequenceIterator(PLongSequenceIterator self) {
             int len = self.sequence.length() - self.getIndex();
             return len < 0 ? 0 : len;
         }
 
         @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PBaseSetIterator self,
-                        @Bind Node inliningTarget,
-                        @Shared @Cached HashingStorageLen lenNode,
-                        @Shared @Cached InlinedConditionProfile profile) {
-            int size = self.getSize();
-            final int lenSet = lenNode.execute(inliningTarget, self.getHashingStorage());
-            if (profile.profile(inliningTarget, lenSet != size)) {
-                return 0;
-            }
-            int len = size - self.getIndex();
-            return len < 0 ? 0 : len;
-        }
-
-        @Specialization(guards = "!self.isExhausted()")
-        static int lengthHint(PStringIterator self,
+        static int doStringIterator(PStringIterator self,
                         @Cached TruffleString.CodePointLengthNode codePointLengthNode) {
             int len = codePointLengthNode.execute(self.value, TS_ENCODING) - self.getIndex();
             return len < 0 ? 0 : len;
         }
 
         @Specialization(guards = {"!self.isExhausted()", "self.isPSequence()"})
-        static int lengthHint(PSequenceIterator self,
+        static int doSequenceIterator(PSequenceIterator self,
                         @Bind Node inliningTarget,
                         @Cached SequenceNodes.GetSequenceStorageNode getSequenceStorageNode) {
             int len = getSequenceStorageNode.execute(inliningTarget, self.getPSequence()).length() - self.getIndex();
@@ -429,7 +439,7 @@ public final class IteratorBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"!self.isExhausted()", "!self.isPSequence()"})
-        static int lengthHint(VirtualFrame frame, PSequenceIterator self,
+        static int doSequenceIteratorGeneric(VirtualFrame frame, PSequenceIterator self,
                         @Bind Node inliningTarget,
                         @Cached PyObjectSizeNode sizeNode) {
             int len = sizeNode.execute(frame, inliningTarget, self.getObject()) - self.getIndex();
@@ -437,7 +447,7 @@ public final class IteratorBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"isForeignObjectNode.execute(inliningTarget, self)", "interop.isIterator(self)"}, limit = "1")
-        static int foreign(Object self,
+        static int doForeign(Object self,
                         @Bind Node inliningTarget,
                         @Cached IsForeignObjectNode isForeignObjectNode,
                         @CachedLibrary(limit = "getCallSiteInlineCacheMaxDepth()") InteropLibrary interop,
@@ -461,113 +471,112 @@ public final class IteratorBuiltins extends PythonBuiltins {
         @Specialization
         static Object reduce(VirtualFrame frame, PArrayIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached InlinedConditionProfile exhaustedProfile,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (!exhaustedProfile.profile(inliningTarget, self.isExhausted())) {
-                return reduceInternal(frame, inliningTarget, self.array, self.getIndex(), context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, self.array, self.getIndex(), getAttrNode);
             } else {
-                return reduceInternal(frame, inliningTarget, PFactory.createEmptyTuple(context.getLanguage(inliningTarget)), context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, PFactory.createEmptyTuple(language), null, getAttrNode);
             }
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PHashingStorageIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Cached SequenceStorageNodes.CreateStorageFromIteratorNode storageNode,
-                        // unused profile to avoid mixing shared and non-shared inlined nodes
-                        @SuppressWarnings("unused") @Shared @Cached InlinedConditionProfile exhaustedProfile,
-                        @Shared @Cached PyObjectGetAttr getAttrNode) {
-            int index = self.index;
-            boolean isExhausted = self.isExhausted();
-            int state = self.getIterator().getState();
-            PList list = PFactory.createList(context.getLanguage(inliningTarget), storageNode.execute(frame, self));
-            self.getIterator().setState(state);
-            self.setExhausted(isExhausted);
-            self.index = index;
-            return reduceInternal(frame, inliningTarget, list, context, getAttrNode);
+                        @Cached CopyHashingStorageIteratorNode copyNode,
+                        @Exclusive @Cached PyObjectGetAttr getAttrNode) {
+            if (self.getCurrentStorage() instanceof ForeignHashingStorage) {
+                throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CANNOT_PICKLE_FOREIGN_MAPPING_ITERATOR);
+            }
+            PHashingStorageIterator copy = copyNode.execute(inliningTarget, self);
+            PList list = PFactory.createList(language, storageNode.execute(frame, copy));
+            return reduceInternal(frame, inliningTarget, language, list, null, getAttrNode);
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PIntegerSequenceIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (self.isExhausted()) {
-                return reduceInternal(frame, inliningTarget, PFactory.createList(context.getLanguage(inliningTarget)), null, context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, PFactory.createList(language), null, getAttrNode);
             }
-            return reduceInternal(frame, inliningTarget, self.getObject(), self.getIndex(), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, self.getObject(), self.getIndex(), getAttrNode);
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PPrimitiveIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (self.isExhausted()) {
-                return reduceInternal(frame, inliningTarget, PFactory.createList(context.getLanguage(inliningTarget)), null, context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, PFactory.createList(language), null, getAttrNode);
             }
-            return reduceInternal(frame, inliningTarget, self.getObject(), self.getIndex(), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, self.getObject(), self.getIndex(), getAttrNode);
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PStringIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (self.isExhausted()) {
-                return reduceInternal(frame, inliningTarget, T_EMPTY_STRING, null, context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, T_EMPTY_STRING, null, getAttrNode);
             }
-            return reduceInternal(frame, inliningTarget, self.value, self.getIndex(), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, self.value, self.getIndex(), getAttrNode);
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PIntRangeIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             int start = self.getStart();
             int stop = self.getStop();
             int step = self.getStep();
             int len = self.getLen();
-            PythonLanguage language = context.getLanguage(inliningTarget);
-            return reduceInternal(frame, inliningTarget, PFactory.createIntRange(language, start, stop, step, len), self.getIndex(), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, PFactory.createIntRange(language, start, stop, step, len), self.getIndex(), getAttrNode);
+        }
+
+        @Specialization
+        static Object reduce(VirtualFrame frame, PLongRangeIterator self,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Shared @Cached PyObjectGetAttr getAttrNode) {
+            return reduceInternal(frame, inliningTarget, language, self.createRangeForPickling(language), PNone.NONE, getAttrNode);
         }
 
         @Specialization
         static Object reduce(VirtualFrame frame, PBigRangeIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
-            PInt start = self.getStart();
-            PInt stop = self.getStop();
-            PInt step = self.getStep();
-            PInt len = self.getLen();
-            PythonLanguage language = context.getLanguage(inliningTarget);
-            return reduceInternal(frame, inliningTarget, PFactory.createBigRange(language, start, stop, step, len), self.getLongIndex(language), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, self.createRangeForPickling(language), self.getPosition(language), getAttrNode);
         }
 
         @Specialization(guards = "self.isPSequence()")
         static Object reduce(VirtualFrame frame, PSequenceIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (self.isExhausted()) {
-                return reduceInternal(frame, inliningTarget, PFactory.createTuple(context.getLanguage(inliningTarget), new Object[0]), null, context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, PFactory.createTuple(language, new Object[0]), null, getAttrNode);
             }
-            return reduceInternal(frame, inliningTarget, self.getPSequence(), self.getIndex(), context, getAttrNode);
+            return reduceInternal(frame, inliningTarget, language, self.getPSequence(), self.getIndex(), getAttrNode);
         }
 
         @Specialization(guards = "!self.isPSequence()")
         static Object reduceNonSeq(@SuppressWarnings({"unused"}) VirtualFrame frame, PSequenceIterator self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
                         @Shared @Cached PyObjectGetAttr getAttrNode) {
             if (!self.isExhausted()) {
-                return reduceInternal(frame, inliningTarget, self.getObject(), self.getIndex(), context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, self.getObject(), self.getIndex(), getAttrNode);
             } else {
-                return reduceInternal(frame, inliningTarget, PFactory.createTuple(context.getLanguage(inliningTarget), new Object[0]), null, context, getAttrNode);
+                return reduceInternal(frame, inliningTarget, language, PFactory.createTuple(language, new Object[0]), null, getAttrNode);
             }
         }
 
@@ -577,21 +586,19 @@ public final class IteratorBuiltins extends PythonBuiltins {
             throw PRaiseNode.raiseStatic(inliningTarget, TypeError, DESCRIPTOR_REQUIRES_S_OBJ_RECEIVED_P, "iterator", self);
         }
 
-        private static PTuple reduceInternal(VirtualFrame frame, Node inliningTarget, Object arg, PythonContext context, PyObjectGetAttr getAttrNode) {
-            return reduceInternal(frame, inliningTarget, arg, null, context, getAttrNode);
-        }
-
-        private static PTuple reduceInternal(VirtualFrame frame, Node inliningTarget, Object arg, Object state, PythonContext context, PyObjectGetAttr getAttrNode) {
-            PythonModule builtins = context.getBuiltins();
-            PythonLanguage language = context.getLanguage(inliningTarget);
+        private static PTuple reduceInternal(VirtualFrame frame, Node inliningTarget, PythonLanguage language, Object arg, Object state,
+                        PyObjectGetAttr getAttrNode) {
+            PythonModule builtins = PythonContext.get(inliningTarget).getBuiltins();
             Object iter = getAttrNode.execute(frame, inliningTarget, builtins, T_ITER);
             PTuple args = PFactory.createTuple(language, new Object[]{arg});
             // callable, args, state (optional)
+            Object[] objects;
             if (state != null) {
-                return PFactory.createTuple(language, new Object[]{iter, args, state});
+                objects = new Object[]{iter, args, state};
             } else {
-                return PFactory.createTuple(language, new Object[]{iter, args});
+                objects = new Object[]{iter, args};
             }
+            return PFactory.createTuple(language, objects);
         }
     }
 
@@ -599,24 +606,29 @@ public final class IteratorBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class SetStateNode extends PythonBinaryBuiltinNode {
         @Specialization
+        static PNone setstate(PLongRangeIterator self, long index) {
+            self.advance(index);
+            return PNone.NONE;
+        }
+
+        @Specialization
         @TruffleBoundary
-        static Object setstate(PBigRangeIterator self, Object index,
+        static PNone setstate(PWideRangeIterator self, Object index,
                         @Bind Node inliningTarget,
-                        @Cached PyLongCheckExactNode longCheckExactNode,
                         @Cached CastToJavaBigIntegerNode castToJavaBigIntegerNode) {
-            if (!longCheckExactNode.execute(inliningTarget, index)) {
+            if (!PyLongCheckExactNode.executeUncached(index)) {
                 throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.STATE_MUST_BE_AN_INT_NOT_T, index);
             }
             BigInteger idx = castToJavaBigIntegerNode.execute(inliningTarget, index);
             if (idx.compareTo(BigInteger.ZERO) < 0) {
                 idx = BigInteger.ZERO;
             }
-            self.setLongIndex(idx);
+            self.restoreState(idx);
             return PNone.NONE;
         }
 
-        @Specialization(guards = "!isPBigRangeIterator(self)")
-        static Object setstate(VirtualFrame frame, PBuiltinIterator self, Object index,
+        @Specialization(guards = "!isWideRangeIterator(self)")
+        static PNone setstate(VirtualFrame frame, PBuiltinIterator self, Object index,
                         @Bind Node inliningTarget,
                         @Cached PyNumberAsSizeNode asSizeNode) {
             int idx = asSizeNode.executeExact(frame, inliningTarget, index);
@@ -633,8 +645,8 @@ public final class IteratorBuiltins extends PythonBuiltins {
             throw PRaiseNode.raiseStatic(inliningTarget, TypeError, DESCRIPTOR_REQUIRES_S_OBJ_RECEIVED_P, "iterator", self);
         }
 
-        protected static boolean isPBigRangeIterator(Object obj) {
-            return obj instanceof PBigRangeIterator;
+        protected static boolean isWideRangeIterator(PBuiltinIterator self) {
+            return self instanceof PWideRangeIterator;
         }
     }
 }

@@ -55,7 +55,6 @@ import static com.oracle.graal.python.runtime.exception.PythonErrorType.IndexErr
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
-import static com.oracle.graal.python.util.PythonUtils.tsbCapacity;
 
 import java.util.List;
 import java.util.Locale;
@@ -170,6 +169,7 @@ import com.oracle.graal.python.runtime.formatting.InternalFormat.Spec;
 import com.oracle.graal.python.runtime.formatting.StringFormatProcessor;
 import com.oracle.graal.python.runtime.formatting.TextFormatter;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.runtime.sequence.storage.ObjectSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -1279,27 +1279,58 @@ public final class StringBuiltins extends PythonBuiltins {
         @Specialization
         @SuppressWarnings("unused")
         static PList doStringNoSep(TruffleString self, PNone sep, int maxsplit,
+                        @Bind Node inliningTarget,
                         @Shared("cpLen") @Cached TruffleString.CodePointLengthNode codePointLengthNode,
-                        @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
-                        @Shared("substring") @Cached TruffleString.SubstringNode substringNode,
-                        @Shared("appendNode") @Cached AppendNode appendNode) {
-            return splitfields(self, maxsplit, appendNode, codePointLengthNode, codePointAtIndexNode, substringNode);
+                        @Shared("cpAt") @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
+                        @Shared("substring") @Cached TruffleString.SubstringNode substringNode) {
+            return splitfields(self, maxsplit, inliningTarget, codePointLengthNode, codePointAtIndexNode, substringNode);
         }
 
-        @Specialization
+        static boolean isSingleCodePoint(TruffleString sep) {
+            assert TS_ENCODING == TruffleString.Encoding.UTF_32;
+            return sep.byteLength(TS_ENCODING) == Integer.BYTES;
+        }
+
+        @Specialization(guards = "isSingleCodePoint(sep)")
+        static PList doStringSingleCodePointSep(TruffleString self, TruffleString sep, int maxsplit,
+                        @Bind Node inliningTarget,
+                        @Shared("cpLen") @Cached TruffleString.CodePointLengthNode codePointLengthNode,
+                        @Shared("cpAt") @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
+                        @Cached TruffleString.IndexOfCodePointNode indexOfCodePointNode,
+                        @Shared("substring") @Cached TruffleString.SubstringNode substringNode) {
+            int limit = maxsplit < 0 ? Integer.MAX_VALUE : maxsplit;
+            int splits = 0;
+            int lastEnd = 0;
+            int selfLen = codePointLengthNode.execute(self, TS_ENCODING);
+            int separator = codePointAtIndexNode.execute(sep, 0);
+            ObjectSequenceStorage parts = new ObjectSequenceStorage();
+            while (splits < limit && lastEnd < selfLen) {
+                int nextIndex = indexOfCodePointNode.execute(self, separator, lastEnd, selfLen, TS_ENCODING);
+                if (nextIndex < 0) {
+                    break;
+                }
+                parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
+                lastEnd = nextIndex + 1;
+                splits++;
+            }
+            LoopNode.reportLoopCount(inliningTarget, splits);
+            parts.appendItem(substringNode.execute(self, lastEnd, selfLen - lastEnd, TS_ENCODING, false));
+            return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
+        }
+
+        @Specialization(guards = "!isSingleCodePoint(sep)")
         static PList doStringSep(TruffleString self, TruffleString sep, int maxsplit,
                         @Bind Node inliningTarget,
                         @Shared("cpLen") @Cached TruffleString.CodePointLengthNode codePointLengthNode,
                         @Cached TruffleString.IndexOfStringNode indexOfStringNode,
                         @Shared("substring") @Cached TruffleString.SubstringNode substringNode,
-                        @Shared("appendNode") @Cached AppendNode appendNode,
                         @Cached PRaiseNode raiseNode) {
             if (sep.isEmpty()) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.EMPTY_SEPARATOR);
             }
             int splits = maxsplit < 0 ? Integer.MAX_VALUE : maxsplit;
 
-            PList list = PFactory.createList(PythonLanguage.get(inliningTarget));
+            ObjectSequenceStorage parts = new ObjectSequenceStorage();
             int lastEnd = 0;
             int selfLen = codePointLengthNode.execute(self, TS_ENCODING);
             int sepLen = codePointLengthNode.execute(sep, TS_ENCODING);
@@ -1309,23 +1340,23 @@ public final class StringBuiltins extends PythonBuiltins {
                     break;
                 }
                 splits--;
-                appendNode.execute(list, substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
+                parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
                 lastEnd = nextIndex + sepLen;
             }
             LoopNode.reportLoopCount(inliningTarget, (maxsplit < 0 ? Integer.MAX_VALUE : maxsplit) - splits);
-            appendNode.execute(list, substringNode.execute(self, lastEnd, selfLen - lastEnd, TS_ENCODING, false));
-            return list;
+            parts.appendItem(substringNode.execute(self, lastEnd, selfLen - lastEnd, TS_ENCODING, false));
+            return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
         }
 
         // See {@link PyString}
-        private static PList splitfields(TruffleString s, int maxsplit, AppendNode appendNode, TruffleString.CodePointLengthNode codePointLengthNode,
+        private static PList splitfields(TruffleString s, int maxsplit, Node inliningTarget, TruffleString.CodePointLengthNode codePointLengthNode,
                         TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
                         TruffleString.SubstringNode substringNode) {
             /*
              * Result built here is a list of split parts, exactly as required for s.split(None,
              * maxsplit). If there are to be n splits, there will be n+1 elements in L.
              */
-            PList list = PFactory.createList(PythonLanguage.get(appendNode));
+            ObjectSequenceStorage parts = new ObjectSequenceStorage();
             int length = codePointLengthNode.execute(s, TS_ENCODING);
             int start = 0;
             int splits = 0;
@@ -1367,14 +1398,14 @@ public final class StringBuiltins extends PythonBuiltins {
                 }
 
                 // Make a piece from start up to index
-                appendNode.execute(list, substringNode.execute(s, start, index - start, TS_ENCODING, false));
+                parts.appendItem(substringNode.execute(s, start, index - start, TS_ENCODING, false));
                 splits++;
 
                 // Start next segment search at that point
                 start = index;
             }
-            LoopNode.reportLoopCount(appendNode, splits);
-            return list;
+            LoopNode.reportLoopCount(inliningTarget, splits);
+            return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
         }
     }
 
@@ -2228,7 +2259,7 @@ public final class StringBuiltins extends PythonBuiltins {
                 return self;
             }
             int nzeros = width - len;
-            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(tsbCapacity(nzeros + len));
+            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(width);
             if (len > 0) {
                 int start = codePointAtIndexNode.execute(self, 0);
                 if (start == '+' || start == '-') {
@@ -2354,7 +2385,7 @@ public final class StringBuiltins extends PythonBuiltins {
             }
             int left = getLeftPaddingWidth(len, width);
             int right = width - len - left;
-            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(tsbCapacity(len + left + right));
+            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(len + left + right);
             if (left > 0) {
                 appendCodePointNode.execute(sb, fillChar, left, true);
             }
@@ -2435,7 +2466,7 @@ public final class StringBuiltins extends PythonBuiltins {
                         @Shared("cpAtIndex") @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
             int len = sliceLen.len(inliningTarget, slice);
             int start = slice.start;
-            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(tsbCapacity(len));
+            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(len);
             int j = 0;
             loopProfile.profileCounted(inliningTarget, len);
             for (int i = start; loopProfile.inject(inliningTarget, j < len); i += step) {

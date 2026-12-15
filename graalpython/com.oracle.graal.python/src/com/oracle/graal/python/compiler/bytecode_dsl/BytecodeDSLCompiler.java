@@ -70,9 +70,9 @@ public class BytecodeDSLCompiler {
     /*
      * Bump this with every Truffle import change because serialized GraalPy bytecode effectively
      * depends on Truffle bytecode internals. Also bump any time the serialized code unit format
-     * changes.
+     * changes or when an argument layout change invalidates serialized LoadArgument indices.
      */
-    public static final int BYTECODE_VERSION = 42;
+    public static final int BYTECODE_VERSION = 47;
 
     public static final record BytecodeDSLCompilerResult(PBytecodeDSLRootNode rootNode, BytecodeDSLCodeUnit codeUnit) {
     }
@@ -88,7 +88,9 @@ public class BytecodeDSLCompiler {
         ScopeEnvironment scopeEnvironment = ScopeEnvironment.analyze(mod, parserCallbacks, futureFeatures);
         BytecodeDSLCompilerContext ctx = new BytecodeDSLCompilerContext(language, mod, source, optimize, futureFeatures, futureLineNumber, parserCallbacks, scopeEnvironment);
         RootNodeCompiler compiler = new RootNodeCompiler(ctx, null, mod, futureFeatures);
-        return compiler.compile();
+        BytecodeDSLCompilerResult result = compiler.compile();
+        ctx.collectWarnings = false;
+        return result;
     }
 
     private static int parseFuture(ModTy mod, EnumSet<FutureFeature> futureFeatures, ParserCallbacksImpl parserCallbacks) {
@@ -193,6 +195,8 @@ public class BytecodeDSLCompiler {
         public final ScopeEnvironment scopeEnvironment;
         // Store code units for possible reparses
         public final Map<Object, BytecodeDSLCodeUnit> codeUnits = new HashMap<>();
+        // The warning list is read by callers once the initial compilation finishes.
+        boolean collectWarnings = true;
 
         public BytecodeDSLCompilerContext(PythonLanguage language, ModTy mod, Source source, int optimizationLevel,
                         EnumSet<FutureFeature> futureFeatures, int futureLineNumber, ParserCallbacksImpl errorCallback, ScopeEnvironment scopeEnvironment) {

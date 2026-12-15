@@ -144,6 +144,7 @@ import com.oracle.graal.python.builtins.objects.iterator.PBigRangeIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PDoubleSequenceIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PIntRangeIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PIntegerSequenceIterator;
+import com.oracle.graal.python.builtins.objects.iterator.PLongRangeIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PLongSequenceIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PObjectSequenceIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PSentinelIterator;
@@ -1061,12 +1062,8 @@ public final class PFactory {
         return new PBigRangeIterator(PythonBuiltinClassType.PIterator, PythonBuiltinClassType.PIterator.getInstanceShape(language), start, stop, step, len);
     }
 
-    public static PBigRangeIterator createBigRangeIterator(PythonLanguage language, PBigRange longRange) {
-        return createBigRangeIterator(language, longRange.getPIntStart(), longRange.getPIntStop(), longRange.getPIntStep(), longRange.getPIntLength());
-    }
-
-    public static PBigRangeIterator createBigRangeIterator(PythonLanguage language, BigInteger start, BigInteger stop, BigInteger step, BigInteger len) {
-        return createBigRangeIterator(language, createInt(language, start), createInt(language, stop), createInt(language, step), createInt(language, len));
+    public static PLongRangeIterator createLongRangeIterator(PythonLanguage language, long start, long step, long length) {
+        return new PLongRangeIterator(PythonBuiltinClassType.PIterator, PythonBuiltinClassType.PIterator.getInstanceShape(language), start, step, length);
     }
 
     public static PArrayIterator createArrayIterator(PythonLanguage language, PArray array) {
@@ -1077,32 +1074,36 @@ public final class PFactory {
         return new PBaseSetIterator(PythonBuiltinClassType.PIterator, PythonBuiltinClassType.PIterator.getInstanceShape(language), set, iterator, initialSize);
     }
 
-    public static PDictItemIterator createDictItemIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictItemIterator createDictItemIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
         return new PDictItemIterator(PythonBuiltinClassType.PDictItemIterator, PythonBuiltinClassType.PDictItemIterator.getInstanceShape(language), iterator, hashingStorage,
-                        initialSize);
+                        initialSize, owner);
     }
 
-    public static PDictItemIterator createDictReverseItemIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictItemIterator createDictReverseItemIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
         return new PDictItemIterator(PythonBuiltinClassType.PDictReverseItemIterator, PythonBuiltinClassType.PDictReverseItemIterator.getInstanceShape(language), iterator, hashingStorage,
-                        initialSize);
+                        initialSize, owner);
     }
 
-    public static PDictKeyIterator createDictKeyIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
-        return new PDictKeyIterator(PythonBuiltinClassType.PDictKeyIterator, PythonBuiltinClassType.PDictKeyIterator.getInstanceShape(language), iterator, hashingStorage, initialSize);
+    public static PDictKeyIterator createDictKeyIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+        return new PDictKeyIterator(PythonBuiltinClassType.PDictKeyIterator, PythonBuiltinClassType.PDictKeyIterator.getInstanceShape(language), iterator, hashingStorage, initialSize, owner);
     }
 
-    public static PDictKeyIterator createDictReverseKeyIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictKeyIterator createDictReverseKeyIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
         return new PDictKeyIterator(PythonBuiltinClassType.PDictReverseKeyIterator, PythonBuiltinClassType.PDictReverseKeyIterator.getInstanceShape(language), iterator, hashingStorage,
-                        initialSize);
+                        initialSize, owner);
     }
 
-    public static PDictValueIterator createDictValueIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
-        return new PDictValueIterator(PythonBuiltinClassType.PDictValueIterator, PythonBuiltinClassType.PDictValueIterator.getInstanceShape(language), iterator, hashingStorage, initialSize);
+    public static PDictValueIterator createDictValueIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
+        return new PDictValueIterator(PythonBuiltinClassType.PDictValueIterator, PythonBuiltinClassType.PDictValueIterator.getInstanceShape(language), iterator, hashingStorage, initialSize, owner);
     }
 
-    public static PDictValueIterator createDictReverseValueIterator(PythonLanguage language, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictValueIterator createDictReverseValueIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
         return new PDictValueIterator(PythonBuiltinClassType.PDictReverseValueIterator, PythonBuiltinClassType.PDictReverseValueIterator.getInstanceShape(language), iterator, hashingStorage,
-                        initialSize);
+                        initialSize, owner);
     }
 
     public static Object createSentinelIterator(PythonLanguage language, Object callable, Object sentinel) {
