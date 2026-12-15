@@ -571,10 +571,10 @@ license = 'BSD-3-Clause'
 dist-type = 'sdist'
 
 [[pip.rules]]
-version = '== 26.2.2'
+version = '== 26.3.1'
 # Adds GraalPy hooks for applying patches and version prioritization. Adds our index as default extra index
 # Backports https://github.com/psf/cachecontrol/pull/502 to fix cache problems on Windows
-patch = 'pip-26.2.2.patch'
+patch = 'pip-26.3.1.patch'
 license = 'MIT'
 subdir = 'src'
 
