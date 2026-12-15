@@ -48,8 +48,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLED_DIR = REPO_ROOT / "graalpython/lib-python/3/ensurepip/_bundled"
-# Update this explicitly when importing a new upstream wheel into `python-import` branch. Don't use a mutable branch here.
-SOURCE_COMMIT = "c64e1c57bab76889954e153d557cbd21ac9cdcbc"
+# Update this explicitly when importing a pristine upstream wheel. Don't use a mutable branch here.
+SOURCE_COMMIT = "07aaf04a1a2fe6ec5860015c6f38a76a48bf7fe2"
 
 
 def patch_wheel(name, patch, *, output_dir=BUNDLED_DIR):
@@ -102,4 +102,4 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", type=Path, default=BUNDLED_DIR, help="Directory for the repacked wheels")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    patch_wheel("pip", "graalpython/lib-graalpython/patches/pip-26.2.2.patch", output_dir=args.output_dir)
+    patch_wheel("pip", "graalpython/lib-graalpython/patches/pip-26.3.1.patch", output_dir=args.output_dir)

@@ -1,8 +1,8 @@
 diff --git a/pip/__init__.py b/pip/__init__.py
-index d4134a5..671b570 100644
+index 78140c4..0895928 100644
 --- a/pip/__init__.py
 +++ b/pip/__init__.py
-@@ -11,3 +11,6 @@ def main(args: list[str] | None = None) -> int:
+@@ -15,3 +15,6 @@ def main(args: list[str] | None = None) -> int:
      from pip._internal.utils.entrypoints import _wrapper
  
      return _wrapper(args)
@@ -10,10 +10,10 @@ index d4134a5..671b570 100644
 +
 +__GRAALPY_PATCHED = True
 diff --git a/pip/_internal/cli/cmdoptions.py b/pip/_internal/cli/cmdoptions.py
-index 2b99c79..28167b5 100644
+index fe60387..47ae60f 100644
 --- a/pip/_internal/cli/cmdoptions.py
 +++ b/pip/_internal/cli/cmdoptions.py
-@@ -450,7 +450,9 @@ def extra_index_url() -> Option:
+@@ -432,7 +432,9 @@ def extra_index_url() -> Option:
          dest="extra_index_urls",
          metavar="URL",
          action="append",
@@ -24,7 +24,7 @@ index 2b99c79..28167b5 100644
          help="Extra URLs of package indexes to use in addition to "
          "--index-url. Should follow the same rules as "
          "--index-url.",
-@@ -1197,7 +1199,7 @@ disable_pip_version_check: Callable[..., Option] = partial(
+@@ -1187,7 +1189,7 @@ disable_pip_version_check: Callable[..., Option] = partial(
      "--disable-pip-version-check",
      dest="disable_pip_version_check",
      action="store_true",
@@ -34,7 +34,7 @@ index 2b99c79..28167b5 100644
      "of pip is available for download. Implied with --no-index.",
  )
 diff --git a/pip/_internal/cli/index_command.py b/pip/_internal/cli/index_command.py
-index e1345ae..64c1379 100644
+index 277389a..f6db9de 100644
 --- a/pip/_internal/cli/index_command.py
 +++ b/pip/_internal/cli/index_command.py
 @@ -31,6 +31,9 @@ if TYPE_CHECKING:
@@ -59,7 +59,7 @@ index e1345ae..64c1379 100644
  
      def _build_session(
 diff --git a/pip/_internal/index/package_finder.py b/pip/_internal/index/package_finder.py
-index cf4a2ee..58c3ee4 100644
+index 09cf0ac..fc031f9 100644
 --- a/pip/_internal/index/package_finder.py
 +++ b/pip/_internal/index/package_finder.py
 @@ -45,6 +45,7 @@ from pip._internal.utils.logging import indent_log
@@ -94,10 +94,10 @@ index cf4a2ee..58c3ee4 100644
          return self._all_candidates[project_name]
  
 diff --git a/pip/_internal/network/download.py b/pip/_internal/network/download.py
-index 521abb7..4ae6ac2 100644
+index 2c59925..2dbd0aa 100644
 --- a/pip/_internal/network/download.py
 +++ b/pip/_internal/network/download.py
-@@ -11,6 +11,7 @@ from dataclasses import dataclass
+@@ -12,6 +12,7 @@ from dataclasses import dataclass
  from http import HTTPStatus
  from typing import BinaryIO
  
@@ -105,7 +105,7 @@ index 521abb7..4ae6ac2 100644
  from pip._vendor.requests import PreparedRequest
  from pip._vendor.requests.models import Response
  from pip._vendor.urllib3 import HTTPResponse as URLlib3Response
-@@ -143,7 +144,7 @@ def _get_http_response_filename(resp: Response, link: Link) -> PathComponent:
+@@ -144,7 +145,7 @@ def _get_http_response_filename(resp: Response, link: Link) -> PathComponent:
      filename: str = link.filename  # fallback
      # Have a look at the Content-Disposition header for a better guess
      content_disposition = resp.headers.get("content-disposition")
@@ -115,11 +115,11 @@ index 521abb7..4ae6ac2 100644
      ext: str | None = splitext(filename)[1]
      if not ext:
 diff --git a/pip/_internal/operations/install/wheel.py b/pip/_internal/operations/install/wheel.py
-index c026005..0d6ee2c 100644
+index 9346ad7..af1670c 100644
 --- a/pip/_internal/operations/install/wheel.py
 +++ b/pip/_internal/operations/install/wheel.py
-@@ -605,6 +605,9 @@ def _install_wheel(  # noqa: C901, PLR0915 function is too long
-         file.save()
+@@ -752,6 +752,9 @@ def _install_wheel(  # noqa: C901, PLR0915 function is too long
+
          record_installed(file.src_record_path, file.dest_path, file.changed)
  
 +    from graalpy_pip_extensions import apply_graalpy_patches
@@ -129,7 +129,7 @@ index c026005..0d6ee2c 100644
          # We de-duplicate installation paths, since there can be overlap (e.g.
          # file in .data maps to same location as file in wheel root).
 diff --git a/pip/_internal/resolution/resolvelib/candidates.py b/pip/_internal/resolution/resolvelib/candidates.py
-index b8b853c..59d2086 100644
+index 05e469e..d708055 100644
 --- a/pip/_internal/resolution/resolvelib/candidates.py
 +++ b/pip/_internal/resolution/resolvelib/candidates.py
 @@ -27,6 +27,7 @@ from pip._internal.req.constructors import (
@@ -140,7 +140,7 @@ index b8b853c..59d2086 100644
  
  from .base import Candidate, Requirement, format_name
  
-@@ -274,6 +275,10 @@ class _InstallRequirementBackedCandidate(Candidate):
+@@ -271,6 +272,10 @@ class _InstallRequirementBackedCandidate(Candidate):
          requires = self.dist.iter_dependencies() if with_requires else ()
          for r in requires:
              yield from self._factory.make_requirements_from_spec(str(r), self._ireq)
@@ -178,10 +178,10 @@ index 6d98171..b92a1f2 100644
          compatible_tags(
              python_version=python_version,
 diff --git a/pip/_internal/utils/unpacking.py b/pip/_internal/utils/unpacking.py
-index 5771648..01499be 100644
+index 934f7c3..e6bfbad 100644
 --- a/pip/_internal/utils/unpacking.py
 +++ b/pip/_internal/utils/unpacking.py
-@@ -371,11 +371,18 @@ def unpack_file(
+@@ -373,11 +373,18 @@ def unpack_file(
      filename = os.path.realpath(filename)
      zip_flatten = not filename.endswith(".whl")
  
@@ -272,8 +272,6 @@ index 0bf3801..d750396 100644
 -                # and should be deleted.
 -                logger.debug("Purging cached response: no date or etag")
 -                self.cache.delete(cache_url)
--            logger.debug("Ignoring cached response: no date")
--            return False
 +        keep_response = False
 +        try:
 +            headers: CaseInsensitiveDict[str] = CaseInsensitiveDict(resp.headers)
@@ -284,12 +282,7 @@ index 0bf3801..d750396 100644
 +        finally:
 +            if not keep_response:
 +                resp.close()
- 
--        now = time.time()
--        time_tuple = parsedate_tz(headers["date"])
--        assert time_tuple is not None
--        date = calendar.timegm(time_tuple[:6])
--        current_age = max(0, now - date)
++
 +        if keep_response:
 +            return resp
 +
@@ -298,8 +291,14 @@ index 0bf3801..d750396 100644
 +                # Keep entries with unparseable dates available for revalidation.
 +                logger.debug("Ignoring cached response: invalid date")
 +                return False
-+            logger.debug("Ignoring cached response: no date")
-+
+             logger.debug("Ignoring cached response: no date")
+-            return False
+
+-        now = time.time()
+-        time_tuple = parsedate_tz(headers["date"])
+-        assert time_tuple is not None
+-        date = calendar.timegm(time_tuple[:6])
+-        current_age = max(0, now - date)
 +        if "etag" not in headers:
 +            logger.debug("Purging cached response: stale or missing date, with no ETag")
 +            self.cache.delete(cache_url)
@@ -343,13 +342,13 @@ index 0bf3801..d750396 100644
              logger.debug('The response is "fresh", returning cached response')
              logger.debug("%i > %i", freshness_lifetime, current_age)
 -            return resp
-+            return True
- 
+-
 -        # we're not fresh. If we don't have an Etag, clear it out
 -        if "etag" not in headers:
 -            logger.debug('The cached response is "stale" with no etag, purging')
 -            self.cache.delete(cache_url)
--
++            return True
+
 -        # return the original handler
          return False
  
@@ -433,10 +432,10 @@ index a49487a..a4c30d4 100644
          if not data:
              return None
 diff --git a/pip/_vendor/packaging/tags.py b/pip/_vendor/packaging/tags.py
-index 979fbd2..7fab21d 100644
+index 5ba4a4d..bc62684 100644
 --- a/pip/_vendor/packaging/tags.py
 +++ b/pip/_vendor/packaging/tags.py
-@@ -842,6 +842,27 @@ def _version_nodot(version: PythonVersion) -> str:
+@@ -960,6 +960,27 @@ def _version_nodot(version: PythonVersion) -> str:
      return "".join(map(str, version))
  
  
@@ -464,24 +463,24 @@ index 979fbd2..7fab21d 100644
  def sys_tags(*, warn: bool = False) -> Iterator[Tag]:
      """
      Yields the sequence of tag triples that the running interpreter supports.
-@@ -876,6 +897,7 @@ def sys_tags(*, warn: bool = False) -> Iterator[Tag]:
+@@ -997,6 +1018,7 @@ def sys_tags(*, warn: bool = False) -> Iterator[Tag]:
          yield from cpython_tags(warn=warn)
      else:
-         yield from generic_tags()
+         yield from generic_tags(warn=warn)
 +        yield from _graalpy_abi3t_tags()
  
      if interp_name == "pp":
          interp = "pp3"
 diff --git a/pip/_vendor/platformdirs/api.py b/pip/_vendor/platformdirs/api.py
-index 91ef902..c349138 100644
+index ff2e83c..c936bde 100644
 --- a/pip/_vendor/platformdirs/api.py
 +++ b/pip/_vendor/platformdirs/api.py
-@@ -103,7 +103,7 @@ class PlatformDirsABC(ABC):  # noqa: PLR0904
-     def _append_app_name_and_version(self, *base: str) -> str:
+@@ -139,7 +139,7 @@ class PlatformDirsABC(ABC):  # ruff:ignore[too-many-public-methods]
+     def _join_app_name_and_version(self, *base: str) -> str:
          params = list(base[1:])
          if self.appname:
 -            params.append(self.appname)
 +            params.append(f'{self.appname}-graalpy')
              if self.version:
                  params.append(self.version)
-         path = os.path.join(base[0], *params)  # noqa: PTH118
+         return os.path.join(base[0], *params)  # ruff:ignore[os-path-join]
