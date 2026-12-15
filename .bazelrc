@@ -1,0 +1,58 @@
+# The launcher imports this file into rules_mx, including the nested Gazelle builds.
+# Keep invocation metadata in the build event stream, out of action inputs.
+startup --digest_function=BLAKE3
+common --experimental_strict_repo_env
+# The live generator starts Bazelisk in a separate output base.
+common --repo_env=HOME
+common --repo_env=USE_BAZEL_VERSION
+common --repo_env=BAZELISK_HOME_LINUX
+common --repo_env=ANDROID_SDK_ROOT=
+common --repo_env=DO_NOT_TRACK=1
+common --experimental_platform_in_output_dir
+common --experimental_output_paths=strip
+common --rewind_lost_inputs
+build --nostamp
+build --noslim_profile
+build --experimental_profile_include_target_label
+build --experimental_profile_include_primary_output
+build --build_metadata=REPO_URL=https://github.com/elide-dev/graalpython
+build --build_metadata=VISIBILITY=PUBLIC
+build --build_metadata=BUILDBUDDY_LINKS="[GraalVM Dashboard](https://graalvm.elide.dev)"
+build --build_metadata=TAGS=graalvm,graalpy,rules_mx,trufflestar
+build:ci --build_metadata=ROLE=CI
+test --test_output=errors
+test --nozip_undeclared_test_outputs
+test --remote_download_regex=.*/testlogs/.*
+
+# Use the GraalVM tenant for all services. Never select the rules_mx tenant or a private pool.
+build:graal-cache --bes_results_url=https://graalvm.buildbuddy.io/invocation/
+build:graal-cache --bes_backend=grpcs://graalvm.buildbuddy.io
+build:graal-cache --remote_cache=grpcs://graalvm.buildbuddy.io
+build:graal-cache --remote_instance_name=elide-dev/graal
+build:graal-cache --experimental_remote_downloader=grpcs://graalvm.buildbuddy.io
+build:graal-cache --experimental_remote_downloader_local_fallback
+build:graal-cache --remote_cache_compression
+build:graal-cache --experimental_remote_cache_chunking
+build:graal-cache --remote_timeout=10m
+build:graal-cache --noremote_upload_local_results
+build:graal-cache --remote_download_outputs=minimal
+
+# rules_mx supplies the pinned Linux AMD64 platform and local execution for host-only actions.
+build:remote --config=graal-cache
+build:remote --config=rbe
+build:remote --remote_executor=grpcs://graalvm.buildbuddy.io
+build:remote --remote_exec_header=x-buildbuddy-platform.use-self-hosted-executors=false
+build:remote --jobs=32
+build:remote --experimental_remote_mark_tool_inputs
+build:remote --experimental_inmemory_jdeps_files
+build:remote --experimental_inmemory_dotd_files
+build:remote --disk_cache=
+build:remote --verbose_failures
+
+# Packaging jobs and developers who need files locally opt in.
+build:download --remote_download_outputs=toplevel
+
+# Keep explicit rules_mx profile names on this tenant too. These declarations
+# follow the defaults in the pinned workspace and override its service URLs.
+build:buildbuddy --config=graal-cache
+build:buildbuddy-rbe --config=remote

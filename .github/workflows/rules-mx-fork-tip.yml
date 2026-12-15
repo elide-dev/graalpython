@@ -1,0 +1,30 @@
+name: Qualify GraalPy with rules_mx
+on:
+  push:
+    branches: [elide-25.7.x]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rules-mx-fork-tip-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bazel:
+    runs-on: linux-amd64-cipool
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check the Bazel launcher
+        run: python3 ci/elide/test-bazel-launcher.py
+      - uses: ./.github/actions/setup-bazel
+      - name: Build and test GraalPy
+        shell: bash
+        env:
+          GRAAL_BUILDBUDDY_API_KEY: ${{ secrets.GRAAL_BUILDBUDDY_API_KEY }}
+        run: |
+          bazelisk build "--build_metadata=COMMIT_STATUS_LABEL=GraalPy" //graal/graalpy:build
+          bazelisk test "--build_metadata=COMMIT_STATUS_LABEL=GraalPy smoke tests" //graal/graalpy:test

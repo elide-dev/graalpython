@@ -1,0 +1,4 @@
+# Keep Banda separate from stock Bazel and other previews of the same upstream version.
+BAZELISK_HOME=~/.cache/bazelisk-banda/trufflestar.4
+BAZELISK_FORMAT_URL=https://github.com/elide-dev/banda/releases/download/v%v-trufflestar.4/bazel-%v-trufflestar-native-%o-%m
+BAZELISK_WRAPPER_DIRECTORY=ci/elide/bin

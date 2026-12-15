@@ -1,0 +1,34 @@
+name: Set up native Bazel
+description: Install Bazelisk and verify the Linux AMD64 glibc build of Banda for Graal.
+runs:
+  using: composite
+  steps:
+    - name: Install Bazelisk
+      shell: bash
+      env:
+        BAZELISK_VERSION: v1.30.0
+        BAZELISK_SHA256: a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8
+      run: |
+        root=$(mktemp -d "${RUNNER_TEMP}/graal-bazel.XXXXXXXX")
+        mkdir -p "${root}/bin"
+        curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+          -o "${root}/bin/bazelisk" \
+          "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64"
+        echo "${BAZELISK_SHA256}  ${root}/bin/bazelisk" | sha256sum --check --strict
+        chmod +x "${root}/bin/bazelisk"
+        ln -s bazelisk "${root}/bin/bazel"
+        echo "${root}/bin" >> "${GITHUB_PATH}"
+        # Bazelisk checks the digest on download. Use a fresh cache on shared runners.
+        {
+          echo "BAZELISK_HOME_LINUX=${root}/bazelisk"
+          echo "BAZELISK_VERIFY_SHA256=58fefe25a874cbe651d789e3f835f5a0eb5c6f7bd500730079eb6f524340ef5d"
+          echo "BAZEL_OUTPUT_USER_ROOT=${root}/output"
+          echo "GRAAL_BAZEL_REMOTE=rbe"
+        } >> "${GITHUB_ENV}"
+
+    - name: Verify Banda
+      shell: bash
+      run: |
+        # Read .bazelversion and .bazeliskrc from the checkout that supplied this action.
+        cd "${GITHUB_ACTION_PATH}/../../.." || exit 1
+        BAZELISK_SKIP_WRAPPER=true bazelisk --version | grep -Fx 'bazel 9.3.3-trufflestar.4'

@@ -1,0 +1,6 @@
+# Only the outer invocation builds the live graph. Nested builds must not overwrite its logs.
+common --config=dev
+build --remote_grpc_log=bazel-remote-grpc.log
+build --execution_log_compact_file=execution_log.binpb.zst
+# info inherits build options. Looking up bazel-bin must preserve the preceding build's log.
+info --remote_grpc_log=

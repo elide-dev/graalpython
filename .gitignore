@@ -108,3 +108,8 @@ bench-results.json
 /.mxcache/
 /.mxenv
 /.mx-bootstrap-cache/
+
+# Local Bazel credentials and remote execution diagnostics
+/user.bazelrc
+bazel-remote-grpc.log
+execution_log.binpb.zst

@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Build the current GraalPy checkout with native Bazel and rules_mx."""
+
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parents[3]
+RULES_MX = "c5c2f6c324c925684064527ef58e878603e199af"
+RULES_MX_SHA256 = "f1b76e9965258dec1c59df4668f1fdc2421c77f2a10ab2c54caca1c4580c2aba"
+GRAAL = "d94d5ba2004d83dcd5664836afc0349ee6d95bd2"
+GRAAL_SHA256 = "a9ce1cac93214922b212a2d2fd113b9b1e21a0ba71a9e1b397b3ec02bc79ce72"
+SUITE = "graalpython"
+PEER = ROOT
+
+
+def dependency(cache, repo, revision, digest):
+    directory = cache / f"{repo}-{revision}"
+    if not directory.exists():
+        url = f"https://codeload.github.com/elide-dev/{repo}/tar.gz/{revision}"
+        with tempfile.TemporaryDirectory(dir=cache) as stage:
+            archive = Path(stage) / "source.tar.gz"
+            urllib.request.urlretrieve(url, archive)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+                sys.exit(f"Unexpected {repo} archive digest")
+            with tarfile.open(archive) as tar:
+                tar.extractall(stage, filter="data")
+            (Path(stage) / directory.name).rename(directory)
+    return directory
+
+
+def workspace(cache, override):
+    """Expose only the current language checkout and the selected Graal sources."""
+    work = dependency(cache, "rules_mx", RULES_MX, RULES_MX_SHA256)
+    graal = override or dependency(cache, "graal", GRAAL, GRAAL_SHA256)
+    for name, source in (("graal", graal), ("graalpython", ROOT)):
+        link = cache / name
+        if not link.is_symlink():
+            link.symlink_to(source, target_is_directory=True)
+    return work
+
+
+def project_key():
+    # The generic key can belong to another BuildBuddy organization.
+    os.environ.pop("BUILDBUDDY_API_KEY", None)
+    key = os.environ.pop("GRAAL_BUILDBUDDY_API_KEY", "")
+    if key or os.getenv("CI") or os.getenv("GRAAL_BAZEL_REMOTE") == "off":
+        return key
+    configured = subprocess.run(
+        ["git", "config", "--local", "--path", "--get", "graal.buildbuddyConfig"],
+        cwd=ROOT, stdout=subprocess.PIPE, text=True,
+    ).stdout.strip()
+    rc = ROOT / (configured or "user.bazelrc")
+    if not configured and not rc.is_file():
+        return ""
+    for line in rc.read_text().splitlines():
+        # Accept a project key or a standard BuildBuddy header. Never import other rc options.
+        match = re.fullmatch(
+            r"(?:common|build)\s+--remote_header=(?:x-buildbuddy-api-key=)?([a-zA-Z0-9_.-]+=*)", line.strip()
+        )
+        if match:
+            return match.group(1)
+    sys.exit(f"Expected a BuildBuddy remote header in {rc}")
+
+
+def build_metadata(source):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
+
+    commit = git("rev-parse", "HEAD")
+    branch = git("branch", "--show-current")
+    if os.getenv("GITHUB_SHA") == commit and os.getenv("GITHUB_REF_TYPE") == "branch":
+        branch = os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME") or branch
+    metadata = {"COMMIT_SHA": commit}
+    if branch:
+        metadata["BRANCH_NAME"] = branch
+    if os.getenv("GITHUB_ACTOR"):
+        metadata["USER"] = os.environ["GITHUB_ACTOR"]
+    if os.getenv("GITHUB_WORKFLOW"):
+        metadata["TAG_WORKFLOW"] = os.environ["GITHUB_WORKFLOW"]
+    if os.getenv("GRAAL_VERSION"):
+        metadata["TAG_VERSION"] = os.environ["GRAAL_VERSION"]
+    dirty = subprocess.run(["git", "diff-index", "--quiet", "HEAD", "--"], cwd=source).returncode
+    metadata["GIT_TREE_STATUS"] = "Modified" if dirty else "Clean"
+    for name, value in metadata.items():
+        if "\n" in value or "\r" in value:
+            sys.exit(f"Invalid build metadata for {name}")
+        yield "build " + shlex.quote(f"--build_metadata={name}={value}")
+
+
+def remote_profile(key):
+    mode = os.getenv("GRAAL_BAZEL_REMOTE", "auto")
+    if mode == "auto":
+        if not key:
+            return None
+        mode = "rbe" if (platform.system(), platform.machine()) == ("Linux", "x86_64") else "cache"
+    if mode == "off":
+        return None
+    if mode not in ("rbe", "cache"):
+        sys.exit("GRAAL_BAZEL_REMOTE must be auto, rbe, cache, or off")
+    if not re.fullmatch(r"[a-zA-Z0-9_.=-]+", key):
+        sys.exit(f"GRAAL_BAZEL_REMOTE={mode} requires a valid GRAAL_BUILDBUDDY_API_KEY")
+    return "remote" if mode == "rbe" else "graal-cache"
+
+
+def refresh_pins(work, source):
+    # The live repository generates BUILD files as sources change, but validates
+    # dependency pins against the workspace. Refresh those when suite metadata changes.
+    digest = hashlib.sha256((source / "common.json").read_bytes())
+    for suite in sorted(source.glob("*/mx.*/suite.py")):
+        digest.update(suite.read_bytes())
+    digest.update((PEER / f"mx.{SUITE}/suite.py").read_bytes())
+    stamp = work / ".graal-inputs"
+    if not stamp.exists() or stamp.read_text() != digest.hexdigest():
+        subprocess.run([work / "tools/generate-graal", source, "--peer", f"{SUITE}={PEER}"],
+                       cwd=work, stdout=sys.stderr, check=True)
+        stamp.write_text(digest.hexdigest())
+
+
+def main(args):
+    bazel = os.getenv("BAZEL_REAL")
+    if not bazel:
+        # Direct invocation (including mise) goes through the same Bazelisk pin.
+        os.chdir(ROOT)
+        os.execvp("bazelisk", ["bazelisk", *args])
+
+    if not args or args[0] in ("--version", "version", "help", "--help"):
+        os.execv(bazel, [bazel, *args])
+    key = project_key()
+
+    # Nested Bazelisk invocations from the rules_mx generator must use this exact binary.
+    os.environ["USE_BAZEL_VERSION"] = bazel
+    profile = remote_profile(key)
+    override = Path(os.environ["GRAAL_SOURCE"]).resolve() if os.getenv("GRAAL_SOURCE") else None
+    identity = os.fsencode(ROOT) + b"\0" + os.fsencode(override or GRAAL)
+    cache_home = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache"))
+    output = Path(os.getenv("BAZEL_OUTPUT_USER_ROOT", cache_home / "bazel/graalpython")).resolve()
+    cache = output / "checkouts" / hashlib.sha256(identity).hexdigest()[:16]
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # All Bazel commands, including the generator's nested builds, read user.bazelrc.
+    # Serialize changes to it and keep credentials out of the workspace and command line.
+    with (cache / "lock").open("a") as lock, tempfile.NamedTemporaryFile("w") as auth:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        work = workspace(cache, override)
+        rc = work / "user.bazelrc"
+        options = [
+            f"startup --output_user_root={shlex.quote(str(output))}",
+            f"import {shlex.quote(str(ROOT / '.bazelrc'))}",
+            f"common --repo_env=RULES_MX_CHECKOUTS={shlex.quote(str(cache))}",
+        ]
+        if repo_cache := os.getenv("BAZEL_REPOSITORY_CACHE"):
+            options.append(f"common --repository_cache={shlex.quote(repo_cache)}")
+        if profile:
+            for header in ("remote", "bes"):
+                auth.write(f"build:graal-cache --{header}_header=x-buildbuddy-api-key={key}\n")
+            auth.flush()
+            options.extend([
+                f"import {shlex.quote(auth.name)}",
+                f"build --config={profile}",
+                *build_metadata(ROOT),
+            ])
+            if os.getenv("CI"):
+                options.append("build --config=ci")
+        try:
+            rc.write_text("\n".join(options) + "\n")
+            refresh_pins(work, cache / "graal")
+            outer = ROOT / "ci/elide/target.bazelrc"
+            return subprocess.call([bazel, "--nohome_rc", f"--bazelrc={outer}", *args], cwd=work)
+        finally:
+            rc.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    # Let the temporary authentication file close on CI cancellation.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    sys.exit(main(sys.argv[1:]))

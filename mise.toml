@@ -1,0 +1,5 @@
+[tools]
+bazelisk = "1.30.0"
+
+[env]
+_.path = ["{{config_root}}/ci/elide/bin"]
