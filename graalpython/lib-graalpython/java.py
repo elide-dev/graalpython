@@ -121,13 +121,17 @@ class JavaTypeLoader:
     else:
         @staticmethod
         def exec_module(module):
+            name = module.__name__
             try:
-                sys.modules[module.__name__] = type(module.__name__)
-            except KeyError:
-                if module.__name__.startswith("java."):
-                    sys.modules[module.__name__] = type(module.__name__[len("java."):])
-                else:
-                    raise
+                java_type = type(name)
+            except KeyError as exc:
+                if not name.startswith("java."):
+                    raise ImportError(str(exc), name=name) from None
+                try:
+                    java_type = type(name[len("java."):])
+                except KeyError as fallback:
+                    raise ImportError(str(fallback), name=name) from None
+            sys.modules[name] = java_type
 
 
 class JavaImportFinder:
