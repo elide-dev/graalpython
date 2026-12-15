@@ -575,6 +575,18 @@ class InteropTests(unittest.TestCase):
             import sun.misc.Signal
             assert sun.misc.Signal is not None
 
+    def test_missing_java_class_import(self):
+        if __graalpython__.jython_emulation_enabled:
+            self.skipTest("Jython uses a different import finder")
+        name = "java.lang.MissingGraalPyTestClass"
+        with self.assertRaises(ImportError) as missing:
+            from java.lang import MissingGraalPyTestClass
+        self.assertEqual(missing.exception.name, name)
+        self.assertNotIn(name, sys.modules)
+
+        from java.lang import StringBuffer
+        self.assertEqual(str(StringBuffer("ok")), "ok")
+
     def test_java_import_from_jar(self):
         if __graalpython__.jython_emulation_enabled:
             import tempfile
