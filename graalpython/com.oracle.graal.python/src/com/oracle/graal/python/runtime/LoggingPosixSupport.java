@@ -1349,6 +1349,28 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException {
+        logEnter("fcntl", "%d %d %s", fd, cmd, arg);
+        try {
+            return logExit("fcntl", "%d", delegate.fcntlBytes(fd, cmd, arg));
+        } catch (PosixException e) {
+            throw logException("fcntl", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public final int fcntlInt(int fd, int cmd, int arg) throws PosixException {
+        logEnter("fcntl", "%d %d %d", fd, cmd, arg);
+        try {
+            return logExit("fcntl", "%d", delegate.fcntlInt(fd, cmd, arg));
+        } catch (PosixException e) {
+            throw logException("fcntl", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
     public final int ioctlBytes(int fd, long request, byte[] arg) throws PosixException {
         logEnter("ioctl", "%d %d %s", fd, request, arg);
         try {

@@ -63,6 +63,17 @@ For more details about GraalPy context and Virtual FileSystem configuration plea
 
 ## POSIX Backend Issues
 
+### File Descriptor Control on Linux and macOS
+
+The native POSIX backend supports `fcntl.fcntl(fd, cmd, arg)` with integer and buffer arguments.
+The available constants depend on the operating system.
+Use the correct structure layout for each command. String arguments use UTF-8, and the buffer limit is 1024 bytes.
+
+The Java backend supports `F_GETFL` and `F_SETFL` for checking and changing blocking mode on selectable channels such as pipes.
+It maps `F_GETFD` and `F_SETFD` to the same inheritance behavior as `os.get_inheritable` and `os.set_inheritable`.
+Java descriptors remain non-inheritable.
+Other commands and buffer arguments on this backend raise `OSError` with `EINVAL` for valid descriptors.
+
 ### Issues with Java POSIX Backend
 
 The Virtual FileSystem relies on GraalPy's Java POSIX backend.

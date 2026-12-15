@@ -1007,6 +1007,20 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.fcntlBytes(fd, cmd, arg);
+    }
+
+    @Override
+    @TruffleBoundary
+    public final int fcntlInt(int fd, int cmd, int arg) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.fcntlInt(fd, cmd, arg);
+    }
+
+    @Override
+    @TruffleBoundary
     public final int ioctlBytes(int fd, long request, byte[] arg) throws PosixException {
         checkNotInPreInitialization();
         return nativePosixSupport.ioctlBytes(fd, request, arg);

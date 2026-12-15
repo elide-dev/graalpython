@@ -447,7 +447,7 @@ public final class EmulatedPosixSupport extends PosixResources {
         Set<StandardOpenOption> options = flagsToOptions(flags);
         FileAttribute<Set<PosixFilePermission>> attributes = PosixFilePermissions.asFileAttribute(modeToPosixFilePermissions(mode & ~currentUmask));
         try {
-            return openTruffleFile(file, options, attributes);
+            return openTruffleFile(file, flags, options, attributes);
         } catch (Exception e) {
             ErrorAndMessagePair errAndMsg = OSErrorEnum.fromException(e);
             throw posixException(errAndMsg);
@@ -455,7 +455,7 @@ public final class EmulatedPosixSupport extends PosixResources {
     }
 
     @TruffleBoundary
-    private int openTruffleFile(TruffleFile truffleFile, Set<StandardOpenOption> options, FileAttribute<Set<PosixFilePermission>> attributes) throws IOException {
+    private int openTruffleFile(TruffleFile truffleFile, int flags, Set<StandardOpenOption> options, FileAttribute<Set<PosixFilePermission>> attributes) throws IOException {
         SeekableByteChannel fc;
         TruffleFile file;
         if (options.contains(StandardOpenOption.DELETE_ON_CLOSE)) {
@@ -472,7 +472,7 @@ public final class EmulatedPosixSupport extends PosixResources {
         } else {
             fc = file.newByteChannel(options, attributes);
         }
-        return open(file, fc);
+        return open(file, fc, flags & (O_WRONLY.value | O_RDWR.value | O_APPEND.value));
     }
 
     @Override
@@ -1032,6 +1032,42 @@ public final class EmulatedPosixSupport extends PosixResources {
 
     @Override
     @TruffleBoundary
+    public int fcntlInt(int fd, int cmd, int arg) throws PosixException {
+        Channel channel = getChannel(fd);
+        if (channel == null) {
+            throw posixException(OSErrorEnum.EBADF);
+        }
+        if (cmd == PosixConstants.F_GETFD.getValueIfDefined()) {
+            return getInheritable(fd) ? 0 : PosixConstants.FD_CLOEXEC.getValueIfDefined();
+        }
+        if (cmd == PosixConstants.F_SETFD.getValueIfDefined()) {
+            setInheritable(fd, (arg & PosixConstants.FD_CLOEXEC.getValueIfDefined()) == 0);
+            return 0;
+        }
+        int nonblock = PosixConstants.O_NONBLOCK.getValueIfDefined();
+        if (cmd == PosixConstants.F_GETFL.getValueIfDefined()) {
+            int flags = getFileStatusFlags(fd);
+            if (flags == -1) {
+                // Pipes, sockets and standard streams have no open flags.
+                flags = channel instanceof WritableByteChannel ? (channel instanceof ReadableByteChannel ? O_RDWR.value : O_WRONLY.value) : O_RDONLY.value;
+            }
+            return getBlocking(fd) ? flags : flags | nonblock;
+        }
+        if (cmd == PosixConstants.F_SETFL.getValueIfDefined()) {
+            setBlocking(fd, (arg & nonblock) == 0);
+            return 0;
+        }
+        throw posixException(OSErrorEnum.EINVAL);
+    }
+
+    @Override
+    @TruffleBoundary
+    public int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException {
+        throw posixException(getChannel(fd) == null ? OSErrorEnum.EBADF : OSErrorEnum.EINVAL);
+    }
+
+    @Override
+    @TruffleBoundary
     public boolean getBlocking(int fd) throws PosixException {
         Channel channel = getChannel(fd);
         if (channel == null) {
@@ -1067,6 +1103,7 @@ public final class EmulatedPosixSupport extends PosixResources {
             Channel fileChannel = getFileChannel(fd);
             if (fileChannel instanceof SelectableChannel selectableChannel) {
                 selectableChannel.configureBlocking(blocking);
+                return;
             } else if (fileChannel != null) {
                 if (blocking) {
                     // Already blocking

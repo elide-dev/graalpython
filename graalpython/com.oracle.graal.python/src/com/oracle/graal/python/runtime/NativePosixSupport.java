@@ -628,6 +628,12 @@ public final class NativePosixSupport extends PosixSupport {
         @DowncallSignature(returnType = SINT32, argumentTypes = {POINTER, SINT64})
         abstract int call_sem_timedwait(long handle, long deadlineNs);
 
+        @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32, SINT32, POINTER})
+        abstract int call_fcntl_bytes(int fd, int cmd, long buffer);
+
+        @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32, SINT32, SINT32})
+        abstract int call_fcntl_int(int fd, int cmd, int arg);
+
         @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32, SINT64, POINTER})
         abstract int call_ioctl_bytes(int fd, long request, long buffer);
 
@@ -3514,6 +3520,33 @@ public final class NativePosixSupport extends PosixSupport {
                         output[1], output[2],
                         Buffer.wrap(extractZeroTerminatedBytes(data, output[3])),
                         Buffer.wrap(extractZeroTerminatedBytes(data, output[4])));
+    }
+
+    @Override
+    @TruffleBoundary
+    public int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException {
+        long buffer = NativeMemory.mallocByteArray(arg.length);
+        try {
+            NativeMemory.writeByteArrayElements(buffer, 0, arg, 0, arg.length);
+            int result = posixNativeFunctionInvoker.call_fcntl_bytes(fd, cmd, buffer);
+            if (result == -1) {
+                throw getErrnoAndThrowPosixException();
+            }
+            NativeMemory.readByteArrayElements(buffer, 0, arg, 0, arg.length);
+            return result;
+        } finally {
+            NativeMemory.free(buffer);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public int fcntlInt(int fd, int cmd, int arg) throws PosixException {
+        int result = posixNativeFunctionInvoker.call_fcntl_int(fd, cmd, arg);
+        if (result == -1) {
+            throw getErrnoAndThrowPosixException();
+        }
+        return result;
     }
 
     @Override

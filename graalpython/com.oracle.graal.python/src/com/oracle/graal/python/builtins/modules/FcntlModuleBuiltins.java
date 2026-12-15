@@ -52,6 +52,7 @@ import static com.oracle.graal.python.runtime.PosixConstants.LOCK_SH;
 import static com.oracle.graal.python.runtime.PosixConstants.LOCK_UN;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
+import java.util.Arrays;
 import java.util.List;
 
 import com.oracle.graal.python.annotations.ArgumentClinic;
@@ -64,9 +65,12 @@ import com.oracle.graal.python.builtins.modules.FcntlModuleBuiltinsClinicProvide
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.FileDescriptorConversionNode;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
+import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum;
+import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyLongAsIntNode;
 import com.oracle.graal.python.lib.PyLongAsLongNode;
+import com.oracle.graal.python.lib.PyNumberIndexNode;
 import com.oracle.graal.python.lib.PyObjectCheckBuffer;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.nodes.ErrorMessages;
@@ -97,6 +101,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(defineModule = "fcntl", os = {PLATFORM_LINUX, PLATFORM_DARWIN})
 public final class FcntlModuleBuiltins extends PythonBuiltins {
+    private static final TruffleString T_FCNTL_FCNTL = tsLiteral("fcntl.fcntl");
     private static final TruffleString T_FCNTL_FLOCK = tsLiteral("fcntl.flock");
     private static final TruffleString T_FCNTL_LOCKF = tsLiteral("fcntl.lockf");
     private static final TruffleString T_FCNT_IOCTL = tsLiteral("fcnt.ioctl");
@@ -118,7 +123,101 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
                 addBuiltinConstant(c.name, c.getValueIfDefined());
             }
         }
+        for (IntConstant c : PosixConstants.fcntlConstants) {
+            if (c.defined) {
+                // DN_MULTISHOT uses the high bit of an unsigned int.
+                addBuiltinConstant(c.name, Integer.toUnsignedLong(c.getValueIfDefined()));
+            }
+        }
         super.initialize(core);
+    }
+
+    @Builtin(name = "fcntl", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 3, parameterNames = {"fd", "cmd", "arg"})
+    @ArgumentClinic(name = "fd", conversionClass = FileDescriptorConversionNode.class)
+    @ArgumentClinic(name = "cmd", conversion = ClinicConversion.Int)
+    @GenerateNodeFactory
+    abstract static class FcntlNode extends PythonClinicBuiltinNode {
+        private static final int BUFSIZE = 1024;
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return FcntlModuleBuiltinsClinicProviders.FcntlNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        Object fcntl(VirtualFrame frame, int fd, int cmd, Object arg,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached SysModuleBuiltins.AuditNode auditNode,
+                        @Cached PyObjectCheckBuffer checkBuffer,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached PyBufferRelease releaseBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached CastToTruffleStringNode castToString,
+                        @Cached TruffleString.SwitchEncodingNode switchEncoding,
+                        @Cached TruffleString.CopyToByteArrayNode copyBytes,
+                        @Cached PyNumberIndexNode indexNode,
+                        @Cached GilNode gil,
+                        @Cached PRaiseNode raiseNode,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
+            auditNode.audit(frame, inliningTarget, T_FCNTL_FCNTL, fd, cmd, arg == PNone.NO_VALUE ? PNone.NONE : arg);
+
+            int intArg = 0;
+            byte[] bytes = null;
+            int length = 0;
+            if (arg != PNone.NO_VALUE) {
+                if (checkBuffer.execute(arg)) {
+                    Object buffer = getBuffer.executeReadonly(frame, arg);
+                    try {
+                        length = bufferLib.getBufferLength(buffer);
+                        bytes = allocateBuffer(inliningTarget, length, raiseNode);
+                        bufferLib.readIntoByteArray(buffer, 0, bytes, 0, length);
+                    } finally {
+                        releaseBuffer.execute(frame, buffer);
+                    }
+                } else {
+                    try {
+                        TruffleString.Encoding utf8 = TruffleString.Encoding.UTF_8;
+                        TruffleString str = switchEncoding.execute(castToString.execute(inliningTarget, arg), utf8);
+                        length = str.byteLength(utf8);
+                        bytes = allocateBuffer(inliningTarget, length, raiseNode);
+                        copyBytes.execute(str, 0, bytes, 0, length, utf8);
+                    } catch (CannotCastException e) {
+                        // CPython converts the third argument modulo 2**32.
+                        Object value = indexNode.execute(frame, inliningTarget, arg);
+                        intArg = value instanceof PInt big ? big.intValue() : ((Number) value).intValue();
+                    }
+                }
+            }
+
+            while (true) {
+                try {
+                    gil.release(true);
+                    try {
+                        if (bytes == null) {
+                            return getPosixSupport().fcntlInt(fd, cmd, intArg);
+                        }
+                        getPosixSupport().fcntlBytes(fd, cmd, bytes);
+                    } finally {
+                        gil.acquire();
+                    }
+                    return PFactory.createBytes(context.getLanguage(inliningTarget), Arrays.copyOf(bytes, length));
+                } catch (PosixException e) {
+                    if (!e.hasErrno(OSErrorEnum.EINTR)) {
+                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                    }
+                    PythonContext.triggerAsyncActions(inliningTarget);
+                }
+            }
+        }
+
+        private static byte[] allocateBuffer(Node inliningTarget, int length, PRaiseNode raiseNode) {
+            if (length > BUFSIZE) {
+                throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.FCNTL_STRING_ARG_TOO_LONG);
+            }
+            // The kernel writes a command-specific structure even for short input strings.
+            return new byte[BUFSIZE + 1];
+        }
     }
 
     @Builtin(name = "flock", parameterNames = {"fd", "operation"})

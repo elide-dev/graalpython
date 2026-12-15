@@ -1556,6 +1556,8 @@ GP_EXPORT int32_t call_fsync(int32_t fd) {
 }
 
 GP_EXPORT int32_t call_flock(int32_t fd, int32_t operation) { return unsupported(); }
+GP_EXPORT int32_t call_fcntl_int(int32_t fd, int32_t cmd, int32_t arg) { return unsupported(); }
+GP_EXPORT int32_t call_fcntl_bytes(int32_t fd, int32_t cmd, char* buffer) { return unsupported(); }
 GP_EXPORT int32_t call_fcntl_lock(int32_t fd, int32_t blocking, int32_t lockType, int32_t whence, int64_t start, int64_t length) { return unsupported(); }
 GP_EXPORT int32_t get_blocking(int32_t fd) {
     return win_socket_blocking_from_fd(fd);
@@ -3048,6 +3050,15 @@ int32_t call_fsync(int32_t fd) {
 
 int32_t call_flock(int32_t fd, int32_t operation) {
     CAPTURE_ERRNO_AND_RETURN(-1, flock(fd, operation));
+}
+
+// Keep the variadic call in C so the compiler handles the Darwin arm64 calling convention.
+int32_t call_fcntl_int(int32_t fd, int32_t cmd, int32_t arg) {
+    CAPTURE_ERRNO_AND_RETURN(-1, fcntl(fd, cmd, (int)arg));
+}
+
+int32_t call_fcntl_bytes(int32_t fd, int32_t cmd, char* buffer) {
+    CAPTURE_ERRNO_AND_RETURN(-1, fcntl(fd, cmd, buffer));
 }
 
 int32_t call_fcntl_lock(int32_t fd, int32_t blocking, int32_t lockType, int32_t whence, int64_t start, int64_t length) {
