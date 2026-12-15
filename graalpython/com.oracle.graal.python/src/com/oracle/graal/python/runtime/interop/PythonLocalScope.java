@@ -289,7 +289,7 @@ public abstract class PythonLocalScope implements TruffleObject {
                 String variableName = name.toJavaStringUncached();
                 // Lexical bindings exist throughout the function, even before assignment. Compiler
                 // temporaries such as the implicit comprehension argument .0 are not source names.
-                if (frame == null ? !variableName.startsWith(".") : frame.getLocalValue(varIndex) != null) {
+                if (frame == null ? !variableName.startsWith(".") : frame.getLocalValue(varIndex) != BytecodeNode.INVALID) {
                     slots.put(variableName, varIndex);
                 }
                 varIndex++;
@@ -304,7 +304,7 @@ public abstract class PythonLocalScope implements TruffleObject {
 
         @Override
         protected Object readSlotValue(int slot) {
-            return bytecodeFrame.getLocalValue(slot);
+            return PBytecodeDSLRootNode.getLocalValueOrNull(bytecodeFrame, slot);
         }
 
         @Override

@@ -69,7 +69,8 @@ import com.oracle.truffle.api.source.Source;
 public class BytecodeDSLCompiler {
     /*
      * Bump this with every Truffle import change because serialized GraalPy bytecode effectively
-     * depends on Truffle bytecode internals.
+     * depends on Truffle bytecode internals. Also bump any time the serialized code unit format
+     * changes.
      */
     public static final int BYTECODE_VERSION = 42;
 

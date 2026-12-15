@@ -56,6 +56,7 @@ import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTy
 import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTypeObject__tp_subclasses;
 import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTypeObject__tp_weaklistoffset;
 import static com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readLongField;
+import static com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readPtrField;
 import static com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.writeLongField;
 import static com.oracle.graal.python.builtins.objects.type.TypeFlags.BASETYPE;
 import static com.oracle.graal.python.builtins.objects.type.TypeFlags.COLLECTION_FLAGS;
@@ -88,6 +89,7 @@ import static com.oracle.graal.python.nodes.SpecialMethodNames.T___INIT_SUBCLASS
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___NEW__;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
+import java.lang.ref.ReferenceQueue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -112,13 +114,13 @@ import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiMemberAccessNodes;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.EnsurePythonObjectNode;
+import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.FromCharPointerNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionInvoker;
 import com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
-import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
 import com.oracle.graal.python.builtins.objects.common.EmptyStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageCopy;
@@ -151,6 +153,7 @@ import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
 import com.oracle.graal.python.builtins.objects.object.ObjectBuiltinsFactory;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType;
+import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType.WeakRefStorage;
 import com.oracle.graal.python.builtins.objects.str.StringBuiltins.IsIdentifierNode;
 import com.oracle.graal.python.builtins.objects.str.StringUtils;
 import com.oracle.graal.python.builtins.objects.superobject.SuperObject;
@@ -215,11 +218,14 @@ import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
+import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
+import com.oracle.graal.python.runtime.object.IDUtils;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.storage.MroSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.ObjectSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -547,20 +553,13 @@ public abstract class TypeNodes {
         }
 
         @Specialization
-        TruffleString doNativeClass(PythonNativeClass obj,
-                        @Cached CStructAccess.ReadCharPtrNode getTpNameNode,
-                        @Cached TruffleString.CodePointLengthNode codePointLengthNode,
-                        @Cached TruffleString.LastIndexOfCodePointNode indexOfCodePointNode,
-                        @Cached TruffleString.SubstringNode substringNode) {
+        static TruffleString doNativeClass(Node inliningTarget, PythonNativeClass obj,
+                        @Cached FromCharPointerNode fromCharPointerNode) {
             assert IsTypeNode.executeUncached(obj);
-            // 'tp_name' contains the fully-qualified name, i.e., 'module.A.B...'
-            TruffleString tpName = getTpNameNode.readFromObj(obj, PyTypeObject__tp_name);
-            int nameLen = codePointLengthNode.execute(tpName, TS_ENCODING);
-            int lastDot = indexOfCodePointNode.execute(tpName, '.', nameLen, 0, TS_ENCODING);
-            if (lastDot < 0) {
-                return tpName;
-            }
-            return substringNode.execute(tpName, lastDot + 1, nameLen - lastDot - 1, TS_ENCODING, true);
+            long tpName = readPtrField(obj.getPtr(), PyTypeObject__tp_name);
+            // ASCII '.' cannot occur within a multibyte UTF-8 character. Decode only the suffix.
+            long lastDot = NativeMemory.strrchr(tpName, '.');
+            return fromCharPointerNode.execute(inliningTarget, lastDot == NativeMemory.NULLPTR ? tpName : lastDot + 1);
         }
     }
 
@@ -645,85 +644,69 @@ public abstract class TypeNodes {
     }
 
     public static final class GetSubclassesNode {
-        static record KeyAndHash(Object key, long hash) {
+        @SuppressWarnings("unchecked")
+        private static ReferenceQueue<Object> getQueue(PDict dict) {
+            return (ReferenceQueue<Object>) HiddenAttr.ReadNode.executeUncached(dict, HiddenAttr.SUBCLASS_REFERENCE_QUEUE, null);
         }
 
-        static final class CollectEmptyKeys extends HashingStorageForEachCallback<List<KeyAndHash>> {
-            @Override
-            public final List<KeyAndHash> execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, List<KeyAndHash> acc) {
-                Object value = HashingStorageIteratorValue.executeUncached(storage, it);
-                if (value instanceof PReferenceType pref) {
-                    Object subclassValue = pref.getObject();
-                    if (subclassValue == null) {
-                        Object key = HashingStorageIteratorKey.executeUncached(storage, it);
-                        // CPython uses the object pointer as the key, but we cannot so we do not
-                        // really know how the hash is arrived at and need to make sure to remove
-                        // the same hash that was stored.
-                        long hash = HashingStorageIteratorKeyHash.executeUncached(storage, it);
-                        acc.add(new KeyAndHash(key, hash));
-                    }
+        public static void drainQueue(PDict dict) {
+            ReferenceQueue<Object> queue = getQueue(dict);
+            if (queue != null) {
+                drainQueue(dict, queue);
+            }
+        }
+
+        @TruffleBoundary
+        private static void drainQueue(PDict dict, ReferenceQueue<Object> queue) {
+            WeakRefStorage ref;
+            while ((ref = (WeakRefStorage) queue.poll()) != null) {
+                Long key = ref.getSubclassKey();
+                // A delayed notification must only remove the registration that enqueued it.
+                if (dict.getItem(key) == ref.getRef()) {
+                    dict.delItem(key);
                 }
-                return acc;
             }
         }
 
-        static void clearEmptyReferences(EconomicMapStorage storage) {
-            List<KeyAndHash> acc = new ArrayList<>();
-            HashingStorageForEach.executeUncached(storage, new CollectEmptyKeys(), acc);
-            for (KeyAndHash k : acc) {
-                storage.removeUncached(k.key(), k.hash());
+        private static long getSubclassKey(PythonContext context, PythonManagedClass subclass) {
+            // Both generated and reserved IDs are distinct from aligned native pointers.
+            if (subclass instanceof PythonBuiltinClass builtinClass) {
+                return IDUtils.getId(builtinClass.getType());
             }
+            return ((PythonClass) subclass).getObjectId(null, context);
         }
 
         protected static void addSubclass(PythonAbstractClass base, PythonManagedClass subclass) {
             CompilerAsserts.neverPartOfCompilation();
             PDict dict = executeUncached(base);
-            // CPython uses the object pointer as the key, but we cannot since identity hashes are
-            // not unique. So we need to use the actual weakref as the key here, but not all
-            // classes are hashable. So we use the identity hash code for the map storage hash.
-            long hash = System.identityHashCode(subclass);
-            HashingStorage storage = dict.getDictStorage();
-            Object weakref = PFactory.createReferenceType(PythonLanguage.get(null), subclass);
-            if (!(storage instanceof EconomicMapStorage)) {
-                assert storage == EmptyStorage.INSTANCE : "Unexpected storage type!";
-                storage = EconomicMapStorage.create();
-                dict.setDictStorage(storage);
-            } else {
-                clearEmptyReferences((EconomicMapStorage) storage);
-            }
-            ((EconomicMapStorage) storage).putUncached(weakref, hash, weakref);
-        }
-
-        static final class RemoveSubclassValue extends HashingStorageForEachCallback<PythonManagedClass> {
-            @Override
-            public final PythonManagedClass execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, PythonManagedClass toRemove) {
-                if (toRemove == null) {
-                    return null;
+            PythonContext context = PythonContext.get(null);
+            ReferenceQueue<Object> queue = null;
+            // Builtins live as long as the context. The hosted GC can enqueue other references
+            // while Native Image snapshots the heap, so queue only classes created at runtime.
+            if (subclass instanceof PythonClass && !context.getEnv().isPreInitialization()) {
+                queue = getQueue(dict);
+                if (queue == null) {
+                    queue = new ReferenceQueue<>();
+                    HiddenAttr.WriteNode.executeUncached(dict, HiddenAttr.SUBCLASS_REFERENCE_QUEUE, queue);
+                } else {
+                    drainQueue(dict, queue);
                 }
-                Object value = HashingStorageIteratorValue.executeUncached(storage, it);
-                if (value instanceof PReferenceType pref) {
-                    Object subclassValue = pref.getObject();
-                    if (subclassValue == toRemove) {
-                        pref.clearRef();
-                        return null;
-                    }
-                }
-                return toRemove;
             }
+            long key = getSubclassKey(context, subclass);
+            dict.setItem(key, PFactory.createSubclassReference(context.getLanguage(), subclass, queue, key));
         }
 
         protected static void removeSubclass(PythonAbstractClass base, PythonManagedClass subclass) {
             CompilerAsserts.neverPartOfCompilation();
             PDict dict = executeUncached(base);
-            HashingStorage storage = dict.getDictStorage();
-            if (storage instanceof EconomicMapStorage ems) {
-                HashingStorageForEach.executeUncached(ems, new RemoveSubclassValue(), subclass);
-                clearEmptyReferences(ems);
-            } else {
-                assert storage == EmptyStorage.INSTANCE : "Unexpected storage type!";
+            drainQueue(dict);
+            Object removed = HashingStorageDelItem.executePopUncached(dict.getDictStorage(), getSubclassKey(null, subclass), dict);
+            if (removed instanceof PReferenceType ref) {
+                ref.clearRef();
             }
         }
 
+        @TruffleBoundary
         public static PDict executeUncached(PythonAbstractClass clazz) {
             if (clazz instanceof PythonManagedClass mc) {
                 return mc.getSubClasses();
@@ -731,6 +714,9 @@ public abstract class TypeNodes {
                 Object tpSubclasses = CStructAccess.ReadObjectNode.getUncached().readFromObj(PythonNativeClass.cast(clazz), PyTypeObject__tp_subclasses);
                 if (tpSubclasses instanceof PDict dict) {
                     return dict;
+                }
+                if (tpSubclasses == NO_VALUE) {
+                    return null;
                 }
                 throw CompilerDirectives.shouldNotReachHere("invalid subclasses dict " + tpSubclasses.getClass().getName());
             } else {
@@ -742,9 +728,9 @@ public abstract class TypeNodes {
     public static final class GetSubclassesAsArrayNode {
         private static final PythonAbstractClass[] EMPTY = new PythonAbstractClass[0];
 
-        static final class EachSubclassAdd extends HashingStorageForEachCallback<ArrayList<PythonAbstractClass>> {
+        static final class EachSubclassAdd extends HashingStorageForEachCallback<ArrayBuilder<PythonAbstractClass>> {
             @Override
-            public final ArrayList<PythonAbstractClass> execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ArrayList<PythonAbstractClass> subclasses) {
+            public final ArrayBuilder<PythonAbstractClass> execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ArrayBuilder<PythonAbstractClass> subclasses) {
                 Object value = HashingStorageIteratorValue.executeUncached(storage, it);
                 PythonAbstractClass clazz = PythonAbstractClass.cast(((PReferenceType) value).getObject());
                 if (clazz != null) {
@@ -769,9 +755,9 @@ public abstract class TypeNodes {
             if (storage == EmptyStorage.INSTANCE) {
                 return EMPTY;
             }
-            ArrayList<PythonAbstractClass> list = new ArrayList<>();
+            ArrayBuilder<PythonAbstractClass> list = new ArrayBuilder<>();
             HashingStorageForEach.executeUncached(storage, new EachSubclassAdd(), list);
-            return list.toArray(EMPTY);
+            return list.isEmpty() ? EMPTY : list.toArray(EMPTY);
         }
 
         public static PythonAbstractClass[] executeRecursiveUncached(Object object) {

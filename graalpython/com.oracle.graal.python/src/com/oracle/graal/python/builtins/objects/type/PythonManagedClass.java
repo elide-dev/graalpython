@@ -45,6 +45,7 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.GetSubclassesNode
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.MroSequenceStorage;
@@ -185,6 +186,9 @@ public abstract class PythonManagedClass extends PythonObject implements PythonA
 
     public void setQualName(TruffleString qualName) {
         this.qualName = qualName;
+        if (isNative()) {
+            PythonContext.get(null).getCApiContext().updateNativeTypeName(this, true);
+        }
     }
 
     public TruffleString getName() {
@@ -193,6 +197,9 @@ public abstract class PythonManagedClass extends PythonObject implements PythonA
 
     public void setName(TruffleString name) {
         this.name = name;
+        if (isNative()) {
+            PythonContext.get(null).getCApiContext().updateNativeTypeName(this, false);
+        }
     }
 
     public boolean isAbstractClass() {
@@ -313,7 +320,10 @@ public abstract class PythonManagedClass extends PythonObject implements PythonA
                         throw CompilerDirectives.shouldNotReachHere(t);
                     }
                 }
-                GetSubclassesNode.addSubclass(base, this);
+                if (this instanceof PythonClass) {
+                    // Builtin classes register after their type is initialized.
+                    GetSubclassesNode.addSubclass(base, this);
+                }
             }
         }
     }
