@@ -1067,6 +1067,7 @@ public final class EmulatedPosixSupport extends PosixResources {
             Channel fileChannel = getFileChannel(fd);
             if (fileChannel instanceof SelectableChannel selectableChannel) {
                 selectableChannel.configureBlocking(blocking);
+                return;
             } else if (fileChannel != null) {
                 if (blocking) {
                     // Already blocking

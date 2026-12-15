@@ -89,6 +89,37 @@ def python_flock_interacts_with_sh_flock(python_flock_type, sh_flock_type, shoul
         os.close(file)
 
 class FcntlTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == 'win32', 'Requires fcntl')
+    def test_ioctl_audit(self):
+        class AuditCalled(Exception):
+            pass
+
+        def hook(event, args):
+            if active and event == 'fcntl.ioctl':
+                raise AuditCalled(args)
+
+        active = True
+        sys.addaudithook(hook)
+        try:
+            with self.assertRaises(AuditCalled) as called:
+                fcntl.ioctl(0, 0, 0)
+            self.assertEqual(called.exception.args[0], (0, 0, 0))
+        finally:
+            # Audit hooks remain registered for the lifetime of the interpreter.
+            active = False
+
+    @unittest.skipIf(sys.platform == 'win32', 'Requires POSIX pipes')
+    def test_pipe_blocking(self):
+        reader, writer = os.pipe()
+        try:
+            for fd in (reader, writer):
+                for blocking in (False, True):
+                    os.set_blocking(fd, blocking)
+                    self.assertEqual(os.get_blocking(fd), blocking)
+        finally:
+            os.close(reader)
+            os.close(writer)
+
     @unittest.skipUnless(__graalpython__.posix_module_backend() != 'java', 'No support in Truffle API (GR-28740)')
     @unittest.skipUnless(sys.platform != 'darwin', 'MacOSX does not have flock utility')
     @unittest.skipUnless(sys.platform != 'win32', 'Windows does not have flock utility')
