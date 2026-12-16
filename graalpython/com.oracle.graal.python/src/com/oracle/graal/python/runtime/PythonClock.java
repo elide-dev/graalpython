@@ -38,6 +38,14 @@ public interface PythonClock {
     /** Nondecreasing nanoseconds from an arbitrary origin. */
     long monotonicNanos();
 
+    /**
+     * Nonnegative, nondecreasing process CPU time, or -1 to use elapsed time outside sleep.
+     * Choose one mode for the lifetime of the context.
+     */
+    default long processTimeNanos() {
+        return -1;
+    }
+
     /** Thread CPU time in nanoseconds. Override to model CPU usage independently. */
     default long threadTimeNanos() {
         return monotonicNanos();

@@ -455,7 +455,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         Object getProcesTime(PythonModule self) {
             ModuleState moduleState = self.getModuleState(ModuleState.class);
-            return (PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept) / 1000_000_000.0;
+            return moduleState.processTimeNanos(PythonContext.get(this)) / 1000_000_000.0;
         }
     }
 
@@ -466,7 +466,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         Object getProcesNsTime(PythonModule self) {
             ModuleState moduleState = self.getModuleState(ModuleState.class);
-            return (PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept);
+            return moduleState.processTimeNanos(PythonContext.get(this));
         }
     }
 
@@ -517,6 +517,10 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             }
             PythonContext context = PythonContext.get(inliningTarget);
             long start = context.monotonicNanos();
+            ModuleState moduleState = self.getModuleState(ModuleState.class);
+            if (moduleState.sleepers++ == 0) {
+                moduleState.sleepStart = start;
+            }
             gil.release(true);
             try {
                 if (context.getClock() != null) {
@@ -528,8 +532,9 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
                 }
             } finally {
                 gil.acquire();
-                ModuleState moduleState = self.getModuleState(ModuleState.class);
-                moduleState.timeSlept += context.monotonicNanos() - start;
+                if (--moduleState.sleepers == 0) {
+                    moduleState.timeSlept += context.monotonicNanos() - moduleState.sleepStart;
+                }
             }
             PythonContext.triggerAsyncActions(inliningTarget);
             return PNone.NONE;
@@ -1154,6 +1159,21 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
     }
 
     private static final class ModuleState {
+        // Protected by the GIL. Deduct the union of sleep intervals, including an open
+        // interval when another thread reads the counter before the last sleeper wakes.
+        int sleepers;
+        long sleepStart;
         long timeSlept;
+
+        long processTimeNanos(PythonContext context) {
+            if (context.getClock() != null) {
+                long cpu = context.getClock().processTimeNanos();
+                if (cpu >= 0) {
+                    return cpu;
+                }
+            }
+            long end = sleepers == 0 ? context.monotonicNanos() : sleepStart;
+            return end - context.getPerfCounterStart() - timeSlept;
+        }
     }
 }

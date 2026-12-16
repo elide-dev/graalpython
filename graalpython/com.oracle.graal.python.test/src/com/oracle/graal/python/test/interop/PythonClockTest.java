@@ -56,6 +56,7 @@ public class PythonClockTest {
     static final class Clock implements PythonClock {
         long epoch;
         long elapsed;
+        long cpu = -1;
 
         Clock(long epoch) {
             this.epoch = epoch;
@@ -72,6 +73,11 @@ public class PythonClockTest {
         }
 
         @Override
+        public long processTimeNanos() {
+            return cpu;
+        }
+
+        @Override
         public void sleepNanos(long nanos) {
             elapsed += nanos;
             epoch += nanos;
@@ -82,6 +88,7 @@ public class PythonClockTest {
     public void isolatedClocks() {
         Clock a = new Clock(-1);
         Clock b = new Clock(42);
+        b.cpu = 1250000000L;
         try (Engine engine = Engine.create()) {
             Context.Builder builder = Context.newBuilder("python").engine(engine).timeZone(ZoneId.of("UTC")).allowAllAccess(true);
             try (Context first = a.createContext(builder); Context second = b.createContext(builder); Context normal = builder.build()) {
@@ -101,6 +108,9 @@ public class PythonClockTest {
                                 """);
                 assertEquals(42L, second.eval("python", "__import__('time').time_ns()").asLong());
                 assertTrue(normal.eval("python", "__import__('time').time_ns()").asLong() > 1000000000L);
+                second.eval("python", "import time; time.sleep(2); assert time.process_time() == 1.25");
+                b.cpu++;
+                assertEquals(b.cpu, second.eval("python", "time.process_time_ns()").asLong());
                 a.epoch = 123;
                 assertEquals(123L, first.eval("python", "time.time_ns()").asLong());
             }

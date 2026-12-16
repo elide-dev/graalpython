@@ -293,7 +293,10 @@ You can reuse the builder or share an engine across contexts with different cloc
 
 Return Unix epoch nanoseconds from `epochNanos()` and a nondecreasing counter from `monotonicNanos()`.
 Python uses the first value for calendar time and the second for elapsed time.
-The performance counter starts when the context initializes. The process counter subtracts time spent asleep.
+The performance counter starts when the context initializes. By default the process counter estimates elapsed time outside sleep.
+Overlapping sleeps count once, so the estimate pauses while any thread sleeps.
+Starting with revision 3, override `processTimeNanos()` to supply an independent process CPU clock.
+Return nonnegative, nondecreasing values for the lifetime of the context.
 Override `threadTimeNanos()` to model thread CPU usage separately.
 Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler. Python releases the GIL during this callback.
 
