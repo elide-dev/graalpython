@@ -257,7 +257,7 @@ final class HandleTableNativeCompanions extends NativeCompanions {
 
     @Override
     public Object getDebugId(PythonContext context, Object object) {
-        if (object instanceof PythonObject pythonObject && HandlePointerConverter.pointsToPyHandleSpace(pythonObject.getNativePointer())) {
+        if (object instanceof PythonObject pythonObject && pythonObject.isNative() && HandlePointerConverter.pointsToPyHandleSpace(pythonObject.getNativePointer())) {
             long stub = HandlePointerConverter.pointerToStub(pythonObject.getNativePointer());
             return readIntField(stub, CFields.GraalPyObject__handle_table_index__i);
         }
@@ -347,6 +347,9 @@ final class HandleTableNativeCompanions extends NativeCompanions {
         assert gc || pythonObject.getRefCount() == MANAGED_REFCNT;
 
         PythonContext context = PythonContext.get(inliningTarget);
+        if (!gc && transition == OwnershipTransition.REFCOUNT_CHANGED && CApiTransitions.CallRelease.enabled(inliningTarget) && CApiTransitions.CallRelease.defer(context, pythonObject)) {
+            return;
+        }
         if (transition == OwnershipTransition.RETURN_TO_MANAGED) {
             // Native views install a StubReference and cannot reach this eager reclamation path.
             if (pythonObject instanceof PString stringObject && !stringObject.isMaterialized()) {

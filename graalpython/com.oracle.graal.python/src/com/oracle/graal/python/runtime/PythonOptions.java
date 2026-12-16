@@ -404,6 +404,10 @@ public final class PythonOptions {
     @EngineOption @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Whether the Python GC should be enabled (default) or not.") //
     public static final OptionKey<Boolean> PythonGC = new OptionKey<>(true);
 
+    @EngineOption @Option(category = OptionCategory.EXPERT, stability = OptionStability.EXPERIMENTAL, usageSyntax = "true|false", //
+                    help = "Release eligible handle-table stubs at the outermost C return. Requires extensions that do not retain borrowed pointers across calls.") //
+    public static final OptionKey<Boolean> CApiReleaseAtCallReturn = new OptionKey<>(false);
+
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether the background GC task should be enabled (default) or not.") //
     public static final OptionKey<Boolean> BackgroundGCTask = new OptionKey<>(true);
 

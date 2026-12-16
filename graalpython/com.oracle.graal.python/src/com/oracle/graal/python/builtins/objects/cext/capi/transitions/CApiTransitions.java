@@ -65,6 +65,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -193,6 +194,8 @@ public abstract class CApiTransitions {
             return NativeCompanions.get().createHandleContext(useShadowTable);
         }
 
+        private final CallRelease calls = new CallRelease();
+
         public final ArrayList<Long> referencesToBeFreed = new ArrayList<>();
         /** Untagged native wrappers and full replacement structures, used by both backends. */
         public final HashMap<Long, IdReference<?>> nativeLookup = new HashMap<>();
@@ -214,6 +217,90 @@ public abstract class CApiTransitions {
         long referenceQueueForcedDrains;
         long referenceQueueReferencesDrained;
 
+    }
+
+    /**
+     * Experimental handle-table backend policy. State is local to a context and accessed under
+     * the GIL. Overlapping calls on different threads and module initialization disable early
+     * release for the entire group of calls. The pinned backend retains its own lifetime rules.
+     */
+    public static final class CallRelease {
+        private static final int LIMIT = 1 << 18;
+        private int depth;
+        private PythonThreadState owner;
+        private IdentityHashMap<PythonObject, Boolean> pending;
+
+        private CallRelease() {
+        }
+
+        static boolean enabled(Node node) {
+            return !USE_PINNED_NATIVE_COMPANIONS && PythonLanguage.get(node).getEngineOption(PythonOptions.CApiReleaseAtCallReturn);
+        }
+
+        public static void enter(PythonThreadState thread, boolean init) {
+            if (enabled(null)) {
+                CallRelease calls = getContext().calls;
+                if (calls.depth++ == 0) {
+                    calls.owner = thread;
+                }
+                if (init || thread != calls.owner) {
+                    calls.owner = null;
+                }
+            }
+        }
+
+        public static void exit() {
+            if (enabled(null)) {
+                CallRelease calls = getContext().calls;
+                if (--calls.depth == 0) {
+                    boolean release = calls.owner != null;
+                    calls.owner = null;
+                    if (calls.pending != null) {
+                        calls.drain(release);
+                    }
+                }
+            }
+        }
+
+        @TruffleBoundary
+        static boolean defer(PythonContext context, PythonObject object) {
+            CallRelease calls = context.handleContext.calls;
+            if (calls.owner == null || calls.owner != context.getThreadState(context.getLanguage())) {
+                return false;
+            }
+            if (calls.pending == null) {
+                calls.pending = new IdentityHashMap<>();
+            } else if (calls.pending.size() >= LIMIT) {
+                return false;
+            }
+            calls.pending.putIfAbsent(object, Boolean.TRUE);
+            return true;
+        }
+
+        @TruffleBoundary
+        static void borrowed(PythonContext context, PythonObject object) {
+            var pending = context.handleContext.calls.pending;
+            if (pending != null) {
+                pending.replace(object, Boolean.FALSE);
+            }
+        }
+
+        @TruffleBoundary
+        private void drain(boolean release) {
+            var entries = pending;
+            pending = null;
+            var update = UpdateNativeOwnershipNode.getUncached();
+            for (var entry : entries.entrySet()) {
+                PythonObject object = entry.getKey();
+                if (object.isNative() && object.getNativeObjectReference() == null && object.getRefCount() == MANAGED_REFCNT) {
+                    if (release && entry.getValue()) {
+                        update.onReturnToManaged(null, object, MANAGED_REFCNT);
+                    } else {
+                        update.onRefCountChanged(null, object, MANAGED_REFCNT);
+                    }
+                }
+            }
+        }
     }
 
     private static HandleContext getContext() {
@@ -1570,6 +1657,9 @@ public abstract class CApiTransitions {
                 }
                 pointer = pythonObject.getNativePointer();
             }
+            if (!needsTransfer && CallRelease.enabled(inliningTarget)) {
+                CallRelease.borrowed(context, pythonObject);
+            }
             assert pythonObject.isNative();
             assert NativeCompanions.get().verifyReference(pythonObject, pointer);
             assert !PythonOptions.detailedAssertionsEnabled() || isGcTrackedIfNecessary(pythonObject);
@@ -1654,6 +1744,9 @@ public abstract class CApiTransitions {
                     updateRefNode.onRefCountChanged(inliningTarget, pythonObject, refCnt);
                 }
                 pointer = pythonObject.getNativePointer();
+            }
+            if (!needsTransfer && CallRelease.enabled(inliningTarget)) {
+                CallRelease.borrowed(context, pythonObject);
             }
             assert pythonObject.isNative();
             assert NativeCompanions.get().verifyReference(pythonObject, pointer);

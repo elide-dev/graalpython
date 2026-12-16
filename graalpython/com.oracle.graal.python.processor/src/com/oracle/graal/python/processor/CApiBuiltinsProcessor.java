@@ -1537,6 +1537,9 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("");
                 lines.add("        Object state = BoundaryCallContext.enter(frame, threadState, boundaryCallData);");
                 lines.add("        CApiTiming.enter();");
+                boolean init = sig.name.startsWith("MOD") || sig.name.equals("CAPIINIT");
+                String release = "com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.CallRelease";
+                lines.add("        " + release + ".enter(threadState, " + init + ");");
                 lines.add("        try {");
                 lines.add("            " + returnStmt + "invoke" + sig.name + "(" +
                                 "nativeFunction.getAddress()" +
@@ -1546,6 +1549,7 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
                 lines.add("            GilNode.uncachedAcquire();");
                 lines.add("            throw CompilerDirectives.shouldNotReachHere(exception);");
                 lines.add("        } finally {");
+                lines.add("            " + release + ".exit();");
                 lines.add("            CApiTiming.exit(timing);");
                 lines.add("            if (frame != null && threadState.getCaughtException() != null) {");
                 lines.add("                PArguments.setException(frame, threadState.getCaughtException());");
