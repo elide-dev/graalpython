@@ -60,6 +60,13 @@ BIGINT_JSON_DATA = '''
 
 
 class JsonTest(unittest.TestCase):
+    def test_unpaired_high_surrogates(self):
+        for source, expected in [(r'\ud800', '\ud800'), (r'\ud800a', '\ud800a'),
+                                 (r'\ud800\n', '\ud800\n'), (r'\ud800\ud801\udc00', '\ud800\U00010400'),
+                                 (r'\ud800a\udc00', '\ud800a\udc00')]:
+            self.assertEqual(json.loads('"' + source + '"'), expected)
+
+
     def test_load_duplicate_nested_keys(self):
         text = '{"a": {"old": 0}, "b": [{"x": 1}], "a": {"last": [{"y": 2}]}, "c": {}}'
         result = json.loads(text)
