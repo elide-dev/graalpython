@@ -74,6 +74,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.ProviderException;
 import java.security.SecureRandom;
 import java.text.MessageFormat;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -93,6 +94,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 
 import org.graalvm.options.OptionKey;
+import org.graalvm.polyglot.Context;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.PythonOS;
@@ -854,7 +856,45 @@ public final class PythonContext extends Python3Core {
 
     @CompilationFinal(dimensions = 1) private Object[] optionValues;
 
-    @CompilationFinal private long perfCounterStart = System.nanoTime();
+    private static final ThreadLocal<PythonClock> INITIAL_CLOCK = new ThreadLocal<>();
+    @CompilationFinal private PythonClock clock = INITIAL_CLOCK.get();
+    @CompilationFinal private long perfCounterStart = monotonicNanos();
+
+    static Context createContextWithClock(Context.Builder builder, PythonClock clock) {
+        PythonClock previous = INITIAL_CLOCK.get();
+        INITIAL_CLOCK.set(clock);
+        try {
+            Context context = builder.build();
+            try {
+                context.initialize("python");
+                return context;
+            } catch (RuntimeException | Error e) {
+                context.close();
+                throw e;
+            }
+        } finally {
+            if (previous == null) {
+                INITIAL_CLOCK.remove();
+            } else {
+                INITIAL_CLOCK.set(previous);
+            }
+        }
+    }
+
+    public PythonClock getClock() {
+        return clock;
+    }
+
+    @TruffleBoundary
+    public long monotonicNanos() {
+        return clock == null ? System.nanoTime() : clock.monotonicNanos();
+    }
+
+    @TruffleBoundary
+    public Instant wallTime() {
+        return clock == null ? Instant.now() : Instant.ofEpochSecond(0, clock.epochNanos());
+    }
+
 
     private boolean codecsInitialized;
     private final List<Object> codecSearchPath = new ArrayList<>();
@@ -1272,7 +1312,8 @@ public final class PythonContext extends Python3Core {
     }
 
     public void resetPerfCounter() {
-        perfCounterStart = System.nanoTime();
+        clock = INITIAL_CLOCK.get();
+        perfCounterStart = monotonicNanos();
     }
 
     public void patch(Env newEnv) {

@@ -210,7 +210,13 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
 
     @TruffleBoundary
     public static double timeSeconds() {
-        return System.currentTimeMillis() / 1000.0;
+        var clock = PythonContext.get(null).getClock();
+        return clock == null ? System.currentTimeMillis() / 1000.0 : clock.epochNanos() / 1e9;
+    }
+
+    @TruffleBoundary
+    private static long currentSecond() {
+        return PythonContext.get(null).wallTime().getEpochSecond();
     }
 
     private static final int TM_YEAR = 0; /* year */
@@ -274,7 +280,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @SuppressWarnings("unused")
         @Specialization
         static long doNone(VirtualFrame frame, Node inliningTarget, PNone none) {
-            return (long) timeSeconds();
+            return currentSecond();
         }
 
         @Specialization
@@ -392,13 +398,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static long timeNanoSeconds() {
-            Instant now = Instant.now();
-            // From java we are not able to obtain the nano seconds resolution. It depends on the
-            // jdk
-            // JKD 1.8 the resolution is usually miliseconds (for example 1576081173486000000)
-            // From JDK 9 including JDK 11 the resolution is usually microseconds (for example
-            // 1576082578022393000)
-            // To obtain really nanosecond resulution we have to fake the nanoseconds
+            Instant now = PythonContext.get(null).wallTime();
             return now.getEpochSecond() * 1000_000_000L + now.getNano();
         }
     }
@@ -411,7 +411,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public double time() {
-            return System.nanoTime() / 1000_000_000D;
+            return PythonContext.get(null).monotonicNanos() / 1000_000_000D;
         }
     }
 
@@ -423,7 +423,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         static long time(@SuppressWarnings("unused") Object dummy) {
-            return System.nanoTime();
+            return PythonContext.get(null).monotonicNanos();
         }
     }
 
@@ -433,7 +433,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public double counter() {
-            return (System.nanoTime() - PythonContext.get(this).getPerfCounterStart()) / 1000_000_000.0;
+            return (PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart()) / 1000_000_000.0;
         }
     }
 
@@ -444,7 +444,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public long counter() {
-            return System.nanoTime() - PythonContext.get(this).getPerfCounterStart();
+            return PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart();
         }
     }
 
@@ -455,7 +455,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         Object getProcesTime(PythonModule self) {
             ModuleState moduleState = self.getModuleState(ModuleState.class);
-            return (System.nanoTime() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept) / 1000_000_000.0;
+            return (PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept) / 1000_000_000.0;
         }
     }
 
@@ -466,7 +466,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         Object getProcesNsTime(PythonModule self) {
             ModuleState moduleState = self.getModuleState(ModuleState.class);
-            return (System.nanoTime() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept);
+            return (PythonContext.get(null).monotonicNanos() - PythonContext.get(this).getPerfCounterStart() - moduleState.timeSlept);
         }
     }
 
@@ -493,6 +493,11 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
     @Builtin(name = "sleep", minNumOfPositionalArgs = 2, declaresExplicitSelf = true)
     @GenerateNodeFactory
     abstract static class SleepNode extends PythonBuiltinNode {
+        @TruffleBoundary
+        private static void sleepWithClock(PythonContext context, long timeoutNs) {
+            context.getClock().sleepNanos(timeoutNs);
+        }
+
         @Specialization
         static PNone sleep(VirtualFrame frame, PythonModule self, Object seconds,
                         @Bind Node inliningTarget,
@@ -502,10 +507,13 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             if (timeoutNs < 0) {
                 throw PRaiseNode.raiseStatic(inliningTarget, ValueError, MUST_BE_NON_NEGATIVE, "sleep length");
             }
-            long start = TimeUtils.nanoTime();
+            PythonContext context = PythonContext.get(inliningTarget);
+            long start = context.monotonicNanos();
             gil.release(true);
             try {
-                if (timeoutNs == 0) {
+                if (context.getClock() != null) {
+                    sleepWithClock(context, timeoutNs);
+                } else if (timeoutNs == 0) {
                     yieldThread();
                 } else {
                     TimeUtils.sleepUntil(inliningTarget, start + timeoutNs);
@@ -513,7 +521,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             } finally {
                 gil.acquire();
                 ModuleState moduleState = self.getModuleState(ModuleState.class);
-                moduleState.timeSlept += TimeUtils.nanoTime() - start;
+                moduleState.timeSlept += context.monotonicNanos() - start;
             }
             PythonContext.triggerAsyncActions(inliningTarget);
             return PNone.NONE;
@@ -903,7 +911,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
                         @Shared("js2ts") @Cached TruffleString.FromJavaStringNode fromJavaStringNode,
                         @Exclusive @Cached PRaiseNode raiseNode) {
             ZoneId currentZoneId = context.getCurrentZoneId();
-            return format(toJavaStringNode.execute(format), getIntLocalTimeStruct(currentZoneId, (long) timeSeconds()), getTimeZone(currentZoneId), fromJavaStringNode);
+            return format(toJavaStringNode.execute(format), getIntLocalTimeStruct(currentZoneId, currentSecond()), getTimeZone(currentZoneId), fromJavaStringNode);
         }
 
         @Specialization(guards = "tupleCheckNode.execute(inliningTarget, time)", limit = "1")
@@ -1015,7 +1023,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         static TruffleString localtime(@SuppressWarnings("unused") PythonModule module, @SuppressWarnings("unused") PNone time,
                         @Bind PythonContext context,
                         @Shared("js2ts") @Cached TruffleString.FromJavaStringNode fromJavaStringNode) {
-            return format(getIntLocalTimeStruct(context.getCurrentZoneId(), (long) timeSeconds()), fromJavaStringNode);
+            return format(getIntLocalTimeStruct(context.getCurrentZoneId(), currentSecond()), fromJavaStringNode);
         }
 
         @Specialization(guards = "tupleCheckNode.execute(inliningTarget, time)", limit = "1")
@@ -1064,7 +1072,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         public static final TruffleString T_TIME_IMPL_THREAD_TIME = tsLiteral("thread_time");
         public static final TruffleString T_TIME_IMPL_TIME = tsLiteral("time");
 
-        // cpython gives resolution 1e-9 in some cases, but jdks System.nanoTime() does not
+        // cpython gives resolution 1e-9 in some cases, but jdks PythonContext.get(null).monotonicNanos() does not
         // guarantee that
         public static final double TIME_RESOLUTION = 1e-6;
         public static final TruffleString T_ADJUSTABLE = tsLiteral("adjustable");
