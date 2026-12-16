@@ -4035,7 +4035,7 @@ PyDict_Size(PyObject *mp)
         return -1;
     }
     if (points_to_py_handle_space(mp)) {
-        return GraalPyPrivate_Object_Size(mp);
+        return GraalPyDict_GET_SIZE(mp);
     }
     return ((PyDictObject *)mp)->ma_used;
 }
