@@ -470,13 +470,21 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    private static long threadTimeNanos() {
+        var clock = PythonContext.get(null).getClock();
+        if (clock != null) {
+            return clock.threadTimeNanos();
+        }
+        return TruffleOptions.AOT ? 0 : ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
+    }
+
     @Builtin(name = "thread_time")
     @GenerateNodeFactory
     abstract static class ThreadTimeNode extends PythonBuiltinNode {
         @Specialization
         @TruffleBoundary
         Object getProcesTime() {
-            return !TruffleOptions.AOT ? (ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime()) / 1000_000_000.0 : 0;
+            return threadTimeNanos() / 1000_000_000.0;
         }
     }
 
@@ -486,7 +494,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         Object getProcesNsTime() {
-            return !TruffleOptions.AOT ? ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() : 0;
+            return threadTimeNanos();
         }
     }
 

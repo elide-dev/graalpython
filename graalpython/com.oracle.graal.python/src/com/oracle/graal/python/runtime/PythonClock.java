@@ -38,6 +38,11 @@ public interface PythonClock {
     /** Nondecreasing nanoseconds from an arbitrary origin. */
     long monotonicNanos();
 
+    /** Thread CPU time in nanoseconds. Override to model CPU usage independently. */
+    default long threadTimeNanos() {
+        return monotonicNanos();
+    }
+
     /** Handle time.sleep, for example by advancing virtual time. Called with the GIL released. */
     void sleepNanos(long nanos);
 

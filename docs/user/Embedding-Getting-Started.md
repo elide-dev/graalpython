@@ -283,3 +283,19 @@ GraalPy provides a tool to download the required JAR files directly.
     ```
 
    Make sure your build system includes all JARs from the _lib_ directory in the classpath.
+
+## Control guest time in Elide GraalPy
+
+With Elide GraalPy 25.7.0-elide.7.2, add the Python language JAR to your compile classpath and implement
+`com.oracle.graal.python.runtime.PythonClock`. Call `clock.createContext(Context.newBuilder("python"))`
+to bind the clock during context initialization. Close the returned context when you finish.
+You can reuse the builder or share an engine across contexts with different clocks.
+
+Return Unix epoch nanoseconds from `epochNanos()` and a nondecreasing counter from `monotonicNanos()`.
+Python uses the first value for calendar time and the second for elapsed time.
+The performance counter starts when the context initializes. The process counter subtracts time spent asleep.
+Override `threadTimeNanos()` to model thread CPU usage separately.
+Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler. Python releases the GIL during this callback.
+
+Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, native libraries and external processes
+continue to use their own clocks. Building a context normally retains the standard clock behavior.
