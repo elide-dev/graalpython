@@ -229,6 +229,7 @@ public abstract class CApiTransitions {
         private int depth;
         private PythonThreadState owner;
         private IdentityHashMap<PythonObject, Boolean> pending;
+        private IdentityHashMap<PythonObject, Boolean> spare;
 
         private CallRelease() {
         }
@@ -269,7 +270,8 @@ public abstract class CApiTransitions {
                 return false;
             }
             if (calls.pending == null) {
-                calls.pending = new IdentityHashMap<>();
+                calls.pending = calls.spare == null ? new IdentityHashMap<>() : calls.spare;
+                calls.spare = null;
             } else if (calls.pending.size() >= LIMIT) {
                 return false;
             }
@@ -290,15 +292,19 @@ public abstract class CApiTransitions {
             var entries = pending;
             pending = null;
             var update = UpdateNativeOwnershipNode.getUncached();
-            for (var entry : entries.entrySet()) {
-                PythonObject object = entry.getKey();
+            entries.forEach((object, owned) -> {
                 if (object.isNative() && object.getNativeObjectReference() == null && object.getRefCount() == MANAGED_REFCNT) {
-                    if (release && entry.getValue()) {
+                    if (release && owned) {
                         update.onReturnToManaged(null, object, MANAGED_REFCNT);
                     } else {
                         update.onRefCountChanged(null, object, MANAGED_REFCNT);
                     }
                 }
+            });
+            // Keep one small table for the next call without retaining objects or large buffers.
+            if (entries.size() <= 64) {
+                entries.clear();
+                spare = entries;
             }
         }
     }

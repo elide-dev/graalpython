@@ -172,6 +172,11 @@ import com.oracle.truffle.api.strings.TruffleString.Encoding;
 
 public abstract class CExtNodes {
 
+    @TruffleBoundary
+    private static RuntimeException unexpectedObject(String operation, Object object) {
+        throw CompilerDirectives.shouldNotReachHere("unexpected object for " + operation + ": " + object);
+    }
+
     private static final long SIZEOF_PY_OBJECT_PTR = Long.BYTES;
 
     /**
@@ -856,8 +861,7 @@ public abstract class CExtNodes {
                 isWrapperProfile.enter(inliningTarget);
                 updateRefNode.onRefCountChanged(inliningTarget, pythonObject, pythonObject.decRef());
             } else {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw CompilerDirectives.shouldNotReachHere("unexpected object for decref: " + object);
+                throw unexpectedObject("decref", object);
             }
         }
     }
@@ -1457,8 +1461,7 @@ public abstract class CExtNodes {
                 Object clazz = getClassNode.execute(inliningTarget, profiled);
                 return PFactory.createPythonForeignObject(context.getLanguage(), clazz, profiled);
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            throw CompilerDirectives.shouldNotReachHere("unexpected object for promotion: " + profiled);
+            throw unexpectedObject("promotion", profiled);
         }
 
         @NeverDefault
