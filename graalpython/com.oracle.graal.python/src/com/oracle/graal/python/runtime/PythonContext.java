@@ -1511,10 +1511,16 @@ public final class PythonContext extends Python3Core {
             for (String segment : name.toJavaStringUncached().split("\\.")) {
                 pkgDir = pkgDir.resolve(segment);
             }
-            if (pkgDir.isDirectory()) {
-                TruffleString pkgPath = toTruffleStringUncached(pkgDir.getPath());
-                module.setAttribute(SpecialAttributeNames.T___PATH__, PFactory.createList(lang, new Object[]{pkgPath}));
+            try {
+                if (!pkgDir.isDirectory()) {
+                    continue;
+                }
+            } catch (SecurityException e) {
+                // The embedder may deny access to this package. Leave its path sealed.
+                continue;
             }
+            TruffleString pkgPath = toTruffleStringUncached(pkgDir.getPath());
+            module.setAttribute(SpecialAttributeNames.T___PATH__, PFactory.createList(lang, new Object[]{pkgPath}));
         }
     }
 
