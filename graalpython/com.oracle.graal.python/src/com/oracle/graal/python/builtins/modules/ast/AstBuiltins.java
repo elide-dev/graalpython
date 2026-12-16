@@ -78,6 +78,7 @@ import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.builtins.objects.types.PGenericAlias;
 import com.oracle.graal.python.builtins.objects.types.PUnionType;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectSetAttrO;
@@ -135,6 +136,7 @@ public final class AstBuiltins extends PythonBuiltins {
         protected Object doIt(VirtualFrame frame, Object self, Object[] args, PKeyword[] kwArgs,
                         @Bind Node inliningTarget,
                         @Cached GetClassNode getClassNode,
+                        @Cached PyObjectGetAttr getFields,
                         @Cached PyObjectLookupAttr lookupAttrNode,
                         @Cached PySequenceSizeNode sequenceSizeNode,
                         @Cached PySequenceGetItemNode getItemNode,
@@ -149,7 +151,8 @@ public final class AstBuiltins extends PythonBuiltins {
                         @Cached PyObjectReprAsTruffleStringNode reprNode,
                         @Cached WarningsModuleBuiltins.WarnNode warnNode,
                         @Cached PRaiseNode raiseNode) {
-            Object fieldsObj = lookupAttrNode.execute(frame, inliningTarget, self, T__FIELDS);
+            Object selfType = getClassNode.execute(inliningTarget, self);
+            Object fieldsObj = getFields.execute(frame, inliningTarget, selfType, T__FIELDS);
             int numFields = sequenceSizeNode.execute(frame, inliningTarget, fieldsObj);
             PSet remainingFields = constructSetNode.execute(frame, fieldsObj);
             if (numFields < args.length) {
@@ -161,7 +164,6 @@ public final class AstBuiltins extends PythonBuiltins {
                 discardNode.execute(frame, remainingFields, field);
             }
             LoopNode.reportLoopCount(inliningTarget, args.length);
-            Object selfType = getClassNode.execute(inliningTarget, self);
             for (PKeyword kwArg : kwArgs) {
                 if (containsNode.execute(frame, inliningTarget, fieldsObj, kwArg.getName())) {
                     if (!discardNode.execute(frame, remainingFields, kwArg.getName())) {
@@ -239,6 +241,7 @@ public final class AstBuiltins extends PythonBuiltins {
         static Object doit(VirtualFrame frame, PythonObject self, Object ignored,
                         @Bind Node inliningTarget,
                         @Cached GetClassNode getClassNode,
+                        @Cached PyObjectGetAttr getFields,
                         @Cached PyObjectLookupAttr lookupAttr,
                         @Cached PySequenceSizeNode sequenceSizeNode,
                         @Cached PySequenceGetItemNode getItemNode,
@@ -246,7 +249,7 @@ public final class AstBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language) {
             Object clazz = getClassNode.execute(inliningTarget, self);
             Object dict = lookupAttr.execute(frame, inliningTarget, self, T___DICT__);
-            Object fieldsObj = lookupAttr.execute(frame, inliningTarget, clazz, T__FIELDS);
+            Object fieldsObj = getFields.execute(frame, inliningTarget, clazz, T__FIELDS);
             int numFields = sequenceSizeNode.execute(frame, inliningTarget, fieldsObj);
             PDict selfDict = (PDict) dict;
             int numPositionalArgs = 0;

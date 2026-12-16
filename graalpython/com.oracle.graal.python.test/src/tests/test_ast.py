@@ -54,6 +54,41 @@ class StrSubclass(str):
 
 class AstTest(unittest.TestCase):
 
+    def test_exception_group_feature_version(self):
+        code = "try: pass\nexcept* Exception: pass"
+        with self.assertRaises(SyntaxError):
+            ast.parse(code, feature_version=(3, 10))
+        self.assertIsInstance(ast.parse(code, feature_version=(3, 11)).body[0], ast.TryStar)
+
+    def test_decimal_literal_limit(self):
+        saved = sys.get_int_max_str_digits()
+        try:
+            sys.set_int_max_str_digits(640)
+            ast.literal_eval("1" * 640)
+            with self.assertRaises(SyntaxError):
+                ast.literal_eval("1" * 641)
+            ast.literal_eval("0x" + "1" * 641)
+            sys.set_int_max_str_digits(0)
+            ast.literal_eval("1" * 641)
+        finally:
+            sys.set_int_max_str_digits(saved)
+
+    def test_missing_ast_fields(self):
+        fields = ast.AST._fields
+        node = ast.AST()
+        with self.assertRaises(TypeError):
+            ast.AST.__repr__ = repr
+        try:
+            del ast.AST._fields
+            with self.assertRaises(AttributeError):
+                ast.AST()
+            with self.assertRaises(AttributeError):
+                node.__reduce__()
+        finally:
+            ast.AST._fields = fields
+        self.assertEqual(ast.AST()._fields, fields)
+
+
     def test_init_arg_count(self):
         class Node1(_ast.AST):
             _fields = ('a',)

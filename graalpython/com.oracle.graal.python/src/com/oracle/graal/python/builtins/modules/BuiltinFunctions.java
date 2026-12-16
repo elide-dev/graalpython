@@ -1046,6 +1046,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
                     PythonLanguage.LOGGER.log(Level.FINE, () -> "parse '" + source.getName() + "'");
                 }
                 Parser parser = BytecodeDSLCompiler.createParser(code.toJavaStringUncached(), parserCb, type, parserFlags, featureVersion);
+                parser.setIntMaxStrDigits(context.getIntMaxStrDigits());
                 ModTy mod = (ModTy) parser.parse();
                 parserCb.triggerDeprecationWarnings();
                 int astOptimizationLevel = (flags & PyCF_OPTIMIZED_AST) == PyCF_OPTIMIZED_AST ? resolveOptimizeLevel(context, optimize) : -2;

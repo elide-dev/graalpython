@@ -675,7 +675,7 @@ public final class TypeBuiltins extends PythonBuiltins {
         @Specialization(guards = "isImmutable(object)")
         // No BoundaryCallContext: allowed only on startup and from internal code
         void setBuiltin(Object object, Object key, Object value) {
-            if (PythonContext.get(this).isInitialized()) {
+            if (PythonContext.get(this).isInitialized() && !PythonBuiltinClass.isAstFields(object, key)) {
                 throw PRaiseNode.raiseStatic(this, TypeError, ErrorMessages.CANT_SET_ATTRIBUTE_R_OF_IMMUTABLE_TYPE_N, PyObjectReprAsTruffleStringNode.executeUncached(key), object);
             } else {
                 set(null, object, key, value, null, CastToTruffleStringChecked0Node.getUncached(), ObjectNodes.GenericSetAttrNode.getUncached(), WriteAttributeToObjectNode.getUncached());

@@ -47,6 +47,7 @@ import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.type.MroShape;
 import com.oracle.graal.python.builtins.objects.type.MroShape.MroShapeLookupResult;
 import com.oracle.graal.python.builtins.objects.type.PythonAbstractClass;
+import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
 import com.oracle.graal.python.builtins.objects.type.PythonClass;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes.GetMroStorageNode;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsSameTypeNode;
@@ -255,6 +256,10 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
         }
     }
 
+    static boolean isAstFields(PythonBuiltinClassType klass, TruffleString key) {
+        return PythonBuiltinClass.isAstFields(klass, key);
+    }
+
     final TruffleString key;
 
     public LookupAttributeInMRONode(TruffleString key, boolean skipNonStaticBases) {
@@ -309,7 +314,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
                         value instanceof PNone;
     }
 
-    @Specialization(guards = {"klass == cachedKlass", "isSingleContext() || canCache(cachedValue)"}, limit = "getAttributeAccessInlineCacheMaxDepth()")
+    @Specialization(guards = {"!isAstFields(klass, key)", "klass == cachedKlass", "isSingleContext() || canCache(cachedValue)"}, limit = "getAttributeAccessInlineCacheMaxDepth()")
     static Object lookupPBCTCached(PythonBuiltinClassType klass,
                     @Cached("klass") PythonBuiltinClassType cachedKlass,
                     @Cached("findAttr(getContext(), cachedKlass, key)") Object cachedValue) {
@@ -399,6 +404,9 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
     }
 
     public abstract static class SlowPath extends PNodeWithContext {
+        static boolean isAstFields(PythonBuiltinClassType klass, TruffleString key) {
+            return PythonBuiltinClass.isAstFields(klass, key);
+        }
 
         @Child private GetMroStorageNode getMroNode;
 
@@ -417,7 +425,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
         }
 
         // used to be replaces = lookupPBCTCached
-        @Specialization(guards = "klass == cachedKlass", limit = "getAttributeAccessInlineCacheMaxDepth()")
+        @Specialization(guards = {"!isAstFields(klass, key)", "klass == cachedKlass"}, limit = "getAttributeAccessInlineCacheMaxDepth()")
         Object lookupPBCTCachedOwner(PythonBuiltinClassType klass, TruffleString key, boolean skipNonStaticBases,
                         @Cached("klass") PythonBuiltinClassType cachedKlass,
                         @Cached("findOwnerInMro(getContext(), cachedKlass, key)") PythonBuiltinClassType ownerKlass,

@@ -77,7 +77,7 @@ public final class AstModuleBuiltins extends PythonBuiltins {
     static final String J__AST = "_ast";
     static final TruffleString T__AST = tsLiteral(J__AST);
     static final TruffleString T_AST = tsLiteral("ast");
-    static final TruffleString T__FIELDS = tsLiteral("_fields");
+    public static final TruffleString T__FIELDS = tsLiteral("_fields");
     static final TruffleString T__FIELD_TYPES = tsLiteral("_field_types");
     static final TruffleString T__ATTRIBUTES = tsLiteral("_attributes");
 
