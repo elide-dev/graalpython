@@ -528,6 +528,15 @@ def libpythonvm_build_args():
     ):
         build_args += ['-H:-ProtectionKeys']
 
+    # Opt into the smaller single-isolate standalone, respecting explicit runtime defaults.
+    if (
+            not graalos
+            and get_boolean_env("GRAALPY_COMPILE_IN_MAIN_ISOLATE")
+            and not _is_overridden_native_image_arg("-R:+CompileInIsolates")
+            and not _is_overridden_native_image_arg("-R:-CompileInIsolates")
+    ):
+        build_args += ['-R:-CompileInIsolates']
+
     profile = None
     require_profile = get_boolean_env("GRAALPY_REQUIRE_PGO_PROFILE")
     if (
