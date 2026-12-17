@@ -47,7 +47,6 @@ import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.runtime.AsyncHandler;
-import com.oracle.graal.python.runtime.NativePosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PythonContext;
@@ -204,13 +203,17 @@ public final class PMMap extends PythonObject {
     @ExportMessage
     boolean isNative(
                     @Bind Node inliningTarget) {
-        return PythonContext.get(inliningTarget).getPosixSupport() instanceof NativePosixSupport;
+        return PythonContext.get(inliningTarget).getPosixSupport().getCapabilities().nativeMmap();
     }
 
     @ExportMessage
     long getNativePointer(@Bind Node inliningTarget) {
+        PosixSupport posix = PythonContext.get(inliningTarget).getPosixSupport();
+        if (!posix.getCapabilities().nativeMmap()) {
+            return NULLPTR;
+        }
         try {
-            return PythonContext.get(inliningTarget).getPosixSupport().mmapGetPointer(getPosixSupportHandle());
+            return posix.mmapGetPointer(getPosixSupportHandle());
         } catch (PosixSupport.UnsupportedPosixFeatureException e) {
             return NULLPTR;
         }

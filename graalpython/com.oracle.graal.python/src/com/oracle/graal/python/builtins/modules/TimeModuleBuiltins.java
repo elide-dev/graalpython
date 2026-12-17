@@ -502,8 +502,12 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class SleepNode extends PythonBuiltinNode {
         @TruffleBoundary
-        private static void sleepWithClock(PythonContext context, long timeoutNs) {
-            context.getClock().sleepNanos(timeoutNs);
+        private static void sleepWithHost(PythonContext context, long timeoutNs) {
+            if (context.getClock() != null) {
+                context.getClock().sleepNanos(timeoutNs);
+            } else {
+                context.getHostPosixSupport().sleepNanos(timeoutNs);
+            }
         }
 
         @Specialization
@@ -523,8 +527,8 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             }
             gil.release(true);
             try {
-                if (context.getClock() != null) {
-                    sleepWithClock(context, timeoutNs);
+                if (context.getClock() != null || context.getHostPosixSupport() != null) {
+                    sleepWithHost(context, timeoutNs);
                 } else if (timeoutNs == 0) {
                     yieldThread();
                 } else {

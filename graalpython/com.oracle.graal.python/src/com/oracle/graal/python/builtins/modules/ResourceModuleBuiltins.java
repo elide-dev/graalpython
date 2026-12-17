@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.modules;
 
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -58,6 +59,7 @@ import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
@@ -72,6 +74,7 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(defineModule = "resource")
 public final class ResourceModuleBuiltins extends PythonBuiltins {
@@ -88,6 +91,7 @@ public final class ResourceModuleBuiltins extends PythonBuiltins {
     static int RLIMIT_NOFILE = 8;
 
     static long RLIM_INFINITY = Long.MAX_VALUE;
+    private static final TruffleString INVALID_RESOURCE = tsLiteral("invalid resource specified");
 
     static final StructSequence.BuiltinTypeDescriptor STRUCT_RUSAGE_DESC = new StructSequence.BuiltinTypeDescriptor(
                     PythonBuiltinClassType.PStructRusage,
@@ -179,8 +183,9 @@ public final class ResourceModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class GetPageSizeNode extends PythonBuiltinNode {
         @Specialization
-        static int getPageSize() {
-            return 4096;
+        static int getPageSize(@Bind PythonContext context) {
+            ElidePosixSupport host = context.getHostPosixSupport();
+            return host == null ? 4096 : host.getPageSize();
         }
     }
 
@@ -188,10 +193,25 @@ public final class ResourceModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class GetRLimitNode extends PythonBuiltinNode {
         @Specialization
-        static PTuple getPageSize(@SuppressWarnings("unused") int which,
-                        @Bind PythonLanguage language) {
-            // dummy implementation - report "unrestricted" for everything
-            return PFactory.createTuple(language, new Object[]{RLIM_INFINITY, RLIM_INFINITY});
+        static PTuple getRLimit(VirtualFrame frame, int which,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
+                        @Cached PRaiseNode raiseNode) {
+            ElidePosixSupport host = context.getHostPosixSupport();
+            if (host == null) {
+                return PFactory.createTuple(language, new Object[]{RLIM_INFINITY, RLIM_INFINITY});
+            }
+            try {
+                ElidePosixSupport.ResourceLimit limit = host.getrlimit(which);
+                return PFactory.createTuple(language, new Object[]{limit.soft(), limit.hard()});
+            } catch (PosixException e) {
+                if (e.hasErrno(OSErrorEnum.EINVAL)) {
+                    throw raiseNode.raise(inliningTarget, ValueError, INVALID_RESOURCE);
+                }
+                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            }
         }
     }
 }

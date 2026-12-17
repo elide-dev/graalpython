@@ -78,6 +78,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
@@ -85,6 +86,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
@@ -101,6 +103,7 @@ import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
+import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
@@ -789,6 +792,8 @@ public final class PythonContext extends Python3Core {
 
     /* map of Python threads' IDs to the corresponding 'threadStates' */
     private final Map<Thread, PythonThreadState> threadStateMapping = new WeakHashMap<>();
+    // Virtual threads share the JVM's thread group. Only interrupt ones we created.
+    @CompilationFinal private Set<Thread> virtualPythonThreads;
     private WeakReference<Thread> mainThread;
 
     /* List of non-Python level threads. Those threads will be joined in finalizeContext. */
@@ -856,22 +861,22 @@ public final class PythonContext extends Python3Core {
 
     @CompilationFinal(dimensions = 1) private Object[] optionValues;
 
-    private static final ThreadLocal<ElidePosixBackend> INITIAL_BACKEND = new ThreadLocal<>();
+    // A single slot keeps nested host and compatibility initializers mutually exclusive.
+    private record PosixBinding(ElidePosixSupport host, ElidePosixBackend descriptorAdapter) {
+    }
+
+    private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
+    @CompilationFinal private ElidePosixSupport hostPosix;
     private static final ThreadLocal<PythonClock> INITIAL_CLOCK = new ThreadLocal<>();
     @CompilationFinal private PythonClock clock = INITIAL_CLOCK.get();
     @CompilationFinal private long perfCounterStart = monotonicNanos();
 
     static Context createContextWithBackend(Supplier<Context> create, ElidePosixBackend backend) {
-        return initializeWith(create, INITIAL_BACKEND, backend);
+        return initializeWith(create, INITIAL_BACKEND, new PosixBinding(null, backend));
     }
 
-    static ElidePosixBackend takeInitialBackend() {
-        ElidePosixBackend backend = INITIAL_BACKEND.get();
-        INITIAL_BACKEND.remove();
-        if (backend == null) {
-            throw new IllegalStateException("python.PosixModuleBackend=elide requires ElidePosixBackend.createContext");
-        }
-        return backend;
+    static Context createContextWithHost(Supplier<Context> create, ElidePosixSupport host) {
+        return initializeWith(create, INITIAL_BACKEND, new PosixBinding(host, null));
     }
 
     static Context createContextWithClock(Context.Builder builder, PythonClock clock) {
@@ -885,6 +890,9 @@ public final class PythonContext extends Python3Core {
             Context context = create.get();
             try {
                 context.initialize("python");
+                if (value instanceof PosixBinding && slot.get() != null) {
+                    throw new IllegalStateException("The initializer did not install the supplied POSIX implementation");
+                }
                 return context;
             } catch (RuntimeException | Error e) {
                 context.close();
@@ -897,6 +905,18 @@ public final class PythonContext extends Python3Core {
                 slot.set(previous);
             }
         }
+    }
+
+    public boolean useHostVirtualThreads() {
+        return virtualPythonThreads != null;
+    }
+
+    public ElidePosixSupport getHostPosixSupport() {
+        return hostPosix;
+    }
+
+    public ElidePosixSupport.Identity getPosixIdentity() {
+        return hostPosix == null ? ElidePosixSupport.Identity.DYNAMIC : hostPosix.identity();
     }
 
     public PythonClock getClock() {
@@ -1130,8 +1150,14 @@ public final class PythonContext extends Python3Core {
         out = env.out();
         err = env.err();
         nativeAccessAllowed = newEnv.isNativeAccessAllowed() && !PythonOS.isUnsupported() && NativeAccessSupport.isAvailable();
-        posixSupport.setEnv(env);
         optionValues = PythonOptions.createOptionValuesStorage(newEnv);
+        if (getLanguage().getEngineOption(PythonOptions.PosixModuleBackend).equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING)) {
+            // Bind the live embedder only after restoring the image. No host or native handles
+            // may be captured in a preinitialized context.
+            initializePosixSupport();
+        } else {
+            posixSupport.setEnv(env);
+        }
     }
 
     /**
@@ -1691,6 +1717,39 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    private PosixSupport initializeElidePosixSupport(TruffleString option) {
+        if (env.isPreInitialization()) {
+            return new PreInitPosixSupport(env, null, new EmulatedPosixSupport(this));
+        }
+        PosixBinding binding = INITIAL_BACKEND.get();
+        INITIAL_BACKEND.remove();
+        if (binding == null) {
+            throw new IllegalStateException("python.PosixModuleBackend=elide requires ElidePosixSupport.createContext or ElidePosixBackend.createContext");
+        }
+        if (binding.host() == null) {
+            // The descriptor-only adapter from revision 4 explicitly opts into native delegation.
+            if (PythonImageBuildOptions.WITHOUT_NATIVE_POSIX || !NativeAccessSupport.isAvailable()) {
+                throw new IllegalStateException("The descriptor adapter requires native POSIX support");
+            }
+            return new NativePosixSupport(this, option, binding.descriptorAdapter());
+        }
+        ElidePosixSupport host = binding.host();
+        ElidePosixSupport.Access access = new ElidePosixSupport.Access(env.isNativeAccessAllowed(), env.isFileIOAllowed(), env.isSocketIOAllowed(), env.isCreateProcessAllowed());
+        if (!host.acceptsAccess(access)) {
+            throw new IllegalStateException("The supplied POSIX implementation does not accept the context's access policy");
+        }
+        boolean virtual = host.useVirtualThreads();
+        if (virtual && (getCApiState() == CApiState.INITIALIZED || getCApiState() == CApiState.INITIALIZING)) {
+            throw new IllegalStateException("Python virtual threads cannot be enabled with an active native C API");
+        }
+        hostPosix = host;
+        if (virtual) {
+            virtualPythonThreads = Collections.synchronizedSet(new HashSet<>());
+        }
+        host.setEnv(env);
+        return host;
+    }
+
     private void initializePosixSupport() {
         TruffleString option = getLanguage().getEngineOption(PythonOptions.PosixModuleBackend);
         PosixSupport result;
@@ -1698,11 +1757,10 @@ public final class PythonContext extends Python3Core {
         TruffleString.EqualNode eqNode = TruffleString.EqualNode.getUncached();
         boolean selectedJavaBackend = eqNode.execute(T_JAVA, option, TS_ENCODING);
         boolean selectedElideBackend = eqNode.execute(PythonOptions.T_ELIDE, option, TS_ENCODING);
-        if (selectedElideBackend && (PythonImageBuildOptions.WITHOUT_NATIVE_POSIX || !NativeAccessSupport.isAvailable())) {
-            throw new IllegalStateException("The elide POSIX backend requires native POSIX support");
-        }
-        boolean selectedNativeBackend = selectedElideBackend || eqNode.execute(T_NATIVE, option, TS_ENCODING);
-        if (selectedJavaBackend) {
+        boolean selectedNativeBackend = eqNode.execute(T_NATIVE, option, TS_ENCODING);
+        if (selectedElideBackend) {
+            result = initializeElidePosixSupport(option);
+        } else if (selectedJavaBackend) {
             result = new EmulatedPosixSupport(this);
         } else if (selectedNativeBackend && PythonImageBuildOptions.WITHOUT_NATIVE_POSIX) {
             writeWarning("Native Posix backend selected, but it was excluded from the runtime, " +
@@ -2000,14 +2058,19 @@ public final class PythonContext extends Python3Core {
         boolean cancelling = env.getContext().isCancelling();
         boolean stdioFlushFailed = false;
         try (GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) {
-            if (!cancelling) {
-                // this uses the threading module and runs python code to join the threads
-                shutdownThreads();
-                // run any user code that's registered to shut down now
-                runShutdownHooks();
+            try {
+                if (!cancelling) {
+                    // this uses the threading module and runs python code to join the threads
+                    shutdownThreads();
+                    // run any user code that's registered to shut down now
+                    runShutdownHooks();
+                }
+            } finally {
+                if (hostPosix != null) {
+                    SignalModuleBuiltins.detachHostSignals(this);
+                }
+                handler.shutdown();
             }
-            // shut down async actions threads
-            handler.shutdown();
             finalizing = true;
             // Flushing may execute arbitrary guest code, including C extension code. Do it before
             // finalizeCApi tears down native wrappers and other C API state.
@@ -2204,7 +2267,7 @@ public final class PythonContext extends Python3Core {
                     // that are not running GraalPython code anymore, they will just never receive
                     // PythonThreadKillException and continue as if nothing happened.
                     disposeThread(thread, true);
-                    boolean isOurThread = runViaLauncher || thread.getThreadGroup() == threadGroup;
+                    boolean isOurThread = runViaLauncher || thread.getThreadGroup() == threadGroup || (useHostVirtualThreads() && virtualPythonThreads.contains(thread));
                     // Do not try so hard when running in embedded mode and the thread may not be
                     // running any GraalPython code anymore
                     int tries = isOurThread ? 100 : 5;
@@ -2275,6 +2338,17 @@ public final class PythonContext extends Python3Core {
                 LOGGER.fine("Trying to interrupt our " + thread.getName() + " failed after " + (tries - i) + "ms.");
             }
         }
+    }
+
+    /** Create a guest _thread worker, leaving system and extension threads on platform threads. */
+    @TruffleBoundary
+    public Thread createPythonThread(Runnable task) {
+        var builder = env.newTruffleThreadBuilder(task).context(env.getContext());
+        if (useHostVirtualThreads()) {
+            // Track ownership across Truffle initialization and disposal as well as the guest call.
+            return builder.virtual(true).beforeEnter(() -> virtualPythonThreads.add(Thread.currentThread())).afterLeave(() -> virtualPythonThreads.remove(Thread.currentThread())).build();
+        }
+        return builder.threadGroup(getThreadGroup()).build();
     }
 
     /**

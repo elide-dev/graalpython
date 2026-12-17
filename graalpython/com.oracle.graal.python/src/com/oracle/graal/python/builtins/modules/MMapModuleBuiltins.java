@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.builtins.modules;
 
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
+
 import java.util.Collections;
 import java.util.List;
 
@@ -57,12 +59,19 @@ import com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.mmap.PMMap;
+import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
+import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.truffle.api.dsl.NodeFactory;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(defineModule = "mmap")
 public final class MMapModuleBuiltins extends PythonBuiltins {
+
+    private static final TruffleString T_MMAP = tsLiteral("mmap");
+    private static final TruffleString T_ALLOCATIONGRANULARITY = tsLiteral("ALLOCATIONGRANULARITY");
+    private static final TruffleString T_PAGESIZE = tsLiteral("PAGESIZE");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -88,9 +97,9 @@ public final class MMapModuleBuiltins extends PythonBuiltins {
         // 'MADV_DONTNEED': 4,
         // 'MADV_FREE': 5
 
-        addBuiltinConstant("ALLOCATIONGRANULARITY",
+        addBuiltinConstant(T_ALLOCATIONGRANULARITY,
                         PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32 ? 65536 : 4096);
-        addBuiltinConstant("PAGESIZE", 4096);
+        addBuiltinConstant(T_PAGESIZE, 4096);
 
         for (PosixConstants.IntConstant c : PosixConstants.mmapFlags) {
             if (c.defined) {
@@ -110,6 +119,9 @@ public final class MMapModuleBuiltins extends PythonBuiltins {
     @Override
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
+        if (!core.getContext().getEnv().isPreInitialization()) {
+            patchPostInitialize(core);
+        }
         core.getContext().registerCApiHook(() -> {
             PythonAbstractObject promoted = EnsurePythonObjectNode.executeUncached(core.getContext(), PythonBuiltinClassType.PMMap);
             ExternalFunctionInvoker.invokeMMAP_INIT_BUFFERPROTOCOL(
@@ -117,5 +129,25 @@ public final class MMapModuleBuiltins extends PythonBuiltins {
                             CApiContext.getNativeSymbol(null, NativeCAPISymbol.FUN_MMAP_INIT_BUFFERPROTOCOL),
                             PythonToNativeInternalNode.executeUncached(promoted, false));
         });
+    }
+
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        // The snapshot has no host. Patch the live module without changing shared constants.
+        ElidePosixSupport host = core.getContext().getHostPosixSupport();
+        if (host != null) {
+            int pageSize = host.getPageSize();
+            if (pageSize <= 0) {
+                throw new IllegalStateException("The POSIX host must supply a positive page size");
+            }
+            PythonModule mmap = core.lookupBuiltinModule(T_MMAP);
+            mmap.setAttribute(T_PAGESIZE, pageSize);
+            mmap.setAttribute(T_ALLOCATIONGRANULARITY, pageSize);
+        }
     }
 }

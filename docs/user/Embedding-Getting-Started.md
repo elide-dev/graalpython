@@ -303,7 +303,124 @@ Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler.
 Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, native libraries and external processes
 continue to use their own clocks. Building a context normally retains the standard clock behavior.
 
-## Submit descriptor I/O to Elide
+## Supply the POSIX backend from an embedder
+
+Extend `com.oracle.graal.python.runtime.ElidePosixSupport` in your host. The Python language JAR
+exposes the complete typed [PosixSupport API](../../graalpython/com.oracle.graal.python/src/com/oracle/graal/python/runtime/PosixSupport.java).
+The compiler requires implementations for the entire surface, including the platform-specific
+methods. Report unsupported operations with the errors specified on each method.
+
+```java
+static Context openPython(Context.Builder builder, ElidePosixSupport host) {
+    return ElidePosixSupport.createContext(builder, host);
+}
+```
+
+This selects `python.PosixModuleBackend=elide` and initializes Python on the calling thread.
+Each live context retains its own implementation, including when contexts share an engine.
+During image pre-initialization GraalPy uses temporary emulated resources. Supply the host when
+restoring the context. Keep its resources alive until the context has closed and finalizers have run.
+
+### Implement the host contract
+
+- GraalPy calls the typed methods directly. There is no operation lookup, native POSIX library
+  fallback or required future on the fast path. Apply `@TruffleBoundary` to operation overrides.
+- Return a stable `PosixSupport.Capabilities` describing effective IDs, wait flags, Unix sockets,
+  signals, native descriptors and memory mappings. Expose native descriptors or pointers only if
+  they are valid for use by native extensions. Define descriptors 0, 1 and 2 for your standard streams.
+- Paths preserve filesystem bytes on POSIX, including undecodable filenames. Use
+  `getRawPathData` and `createRawPath` for paths, and `getRawStringData` and `getRawStringLength`
+  for C strings. Windows wide paths use UTF-16LE. Keep embedded NUL checks intact. Use
+  `EncodedPwdResult` for password entries. Respect the logical length of each `Buffer`.
+- Convert OS failures to `PosixErrnoException` using the errno captured by the issuing thread.
+  Preserve short transfers and EOF. Implement `writeSignalWakeupByte` as a nonblocking operation
+  that can run outside the context on the signal dispatcher.
+- The host supplies CPU count, load averages, page size, resource limits and `os.urandom`.
+  Fill the entire requested buffer with cryptographically secure randomness or raise a POSIX error.
+  An explicit `python.CpuCount` option takes precedence. Translate GraalPy's exported
+  `resource.RLIMIT_*` IDs to host values and use `Long.MAX_VALUE` for `resource.RLIM_INFINITY`.
+  GraalPy currently gives `RLIMIT_AS` and `RLIMIT_RSS` the same ID.
+- Python signal dispositions are local to the context. Use `attachSignals` and `detachSignals`
+  to route external signals to the correct `SignalSink`. A host dispatcher thread may call
+  `sink.deliver(signum)`. This can queue a Python handler and write the wakeup byte.
+  The host decides the action for `DEFAULT`. A detached sink returns `CLOSED`.
+- The backend is trusted. By default it requires native, file, socket and process access. Override
+  `acceptsAccess` only with a host that enforces the actual permissions on each operation.
+  A true `fileIO` flag can describe a custom filesystem. Bind the embedder's own policy when
+  constructing the host and honor redirects and restrictions, including on inherited descriptors.
+  The context builder still controls the initial environment and Truffle file access for imports.
+
+### Bind a Myna operation
+
+Generate the platform bindings in your host build. For example, this Myna 0.28.0 seam declares
+a Linux x64 process ID query.
+
+```text
+module host abi=1 target=x86_64-unknown-linux-gnu java_package=demo java_class=ProcessNatives
+import getpid symbol=getpid return=i32 error=no_failure native_leaf=false@explicit_contract
+end
+```
+
+Run `myna generate host.seam --out generated` and compile the generated Java 25 FFM class with
+JSpecify 1.0.1 on the classpath. Resolve the binding once at run time. The following override
+belongs in the host implementation.
+
+```java
+private final ProcessNativesFFM.LibraryBinding libc =
+        new ProcessNativesFFM.LibraryBinding(Linker.nativeLinker().defaultLookup());
+
+@Override
+@TruffleBoundary
+public long getpid() {
+    try {
+        return libc.getpid();
+    } catch (RuntimeException | Error e) {
+        throw e;
+    } catch (Throwable e) {
+        throw new IllegalStateException("getpid downcall failed", e);
+    }
+}
+```
+
+Enable native access for the module performing FFM calls. GraalPy has no build dependency on the
+host's binding generator.
+
+### Reuse a stable process identity
+
+By default, each call to `os.getpid()` queries the host. If the host controls process changes,
+it can publish the current PID once and let GraalPy optimize repeated reads.
+
+```java
+host.setStableIdentity(new ElidePosixSupport.Identity(host.getpid()));
+```
+
+This leaves user and group IDs dynamic. To publish additional stable fields, use
+`Identity(pid, uid, euid, gid, egid)` and pass `-1` for each field that requires a live query.
+Parent PID and supplementary groups always use live queries. All contexts sharing a host share
+its snapshot.
+
+Quiesce guest execution and call `host.invalidateIdentity()` before a fork, checkpoint and
+restore, or any change to a published field. This invalidates optimized reads and restores live
+queries. Publish a fresh snapshot after the transition if the new values will remain stable.
+Leave fields dynamic if native extensions or other code can change them outside your control.
+
+### Integrate a completion queue
+
+Return synchronous results immediately. For pending work, submit once and call
+`ElidePosixSupport.await(slot)` from the entered Python thread. The slot implements
+`ElidePosixSupport.Pending`. GraalPy releases the GIL if held and reacquires it on exit.
+An interruptible wait may run repeatedly on the same submission so Truffle can process safepoints.
+When a wait unwinds, `cancelAndDrain()` must stop all access to borrowed buffers before returning.
+Keep native buffers owned by the queue through completion. Never enter Python from a completion callback.
+
+Override `useVirtualThreads()` to opt Python-created workers into virtual threads. Your embedder
+chooses the thread that enters the context. Native C extensions require platform threads, so
+virtual-thread contexts reject those imports. The default remains platform threads.
+
+Python calls `sleepNanos` with the GIL released. If you also install a Python clock with
+`ElidePosixSupport.createContext(builder, host, clock::createContext)`, the clock handles sleep.
+
+## Submit descriptor I/O with the revision 4 adapter
 
 Starting with Elide GraalPy 25.7.0-elide.7.4, an unrestricted embedder can implement
 `com.oracle.graal.python.runtime.ElidePosixBackend` to queue reads and writes on host file descriptors.

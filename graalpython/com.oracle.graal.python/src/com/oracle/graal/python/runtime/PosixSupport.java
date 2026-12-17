@@ -654,7 +654,7 @@ public abstract class PosixSupport {
 
     public static class ChannelNotSelectableException extends UnsupportedPosixFeatureException {
         private static final long serialVersionUID = -4185480181939639297L;
-        static ChannelNotSelectableException INSTANCE = new ChannelNotSelectableException();
+        public static final ChannelNotSelectableException INSTANCE = new ChannelNotSelectableException();
 
         private ChannelNotSelectableException() {
             super(null);
@@ -982,6 +982,29 @@ public abstract class PosixSupport {
     public abstract void mmapUnmap(Object mmap, long length) throws PosixException;
 
     public abstract long mmapGetPointer(Object mmap) throws UnsupportedPosixFeatureException;
+
+    /**
+     * Features exposed to Python by this backend. These flags describe the implementation, not the
+     * permissions of a particular operation. Backends must enforce policy on each request.
+     *
+     * @param effectiveIds expose geteuid and getegid
+     * @param emulatedWait use the emulated WNOHANG flag even on platforms without a native one
+     * @param unixSockets support AF_UNIX sockets
+     * @param emulatedSignals provide additional signal numbers for emulated kill
+     * @param nativeFileDescriptors file objects can expose host descriptors to C extensions
+     * @param nativeMmap memory mappings can expose native pointers
+     */
+    public record Capabilities(boolean effectiveIds, boolean emulatedWait, boolean unixSockets,
+                    boolean emulatedSignals, boolean nativeFileDescriptors, boolean nativeMmap) {
+        public static final Capabilities EMULATED = new Capabilities(false, true, false, true, false, false);
+        public static final Capabilities NATIVE = new Capabilities(true, false, true, false, true, true);
+    }
+
+    /** Return a stable set of features for the lifetime of the context. */
+    @TruffleBoundary
+    public Capabilities getCapabilities() {
+        return Capabilities.EMULATED;
+    }
 
     @TruffleBoundary
     public abstract TruffleString getBackend();

@@ -107,8 +107,6 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.TruffleLanguage;
-import com.oracle.truffle.api.TruffleThreadBuilder;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -375,7 +373,6 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         if (context.isFinalizing()) {
             throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.PythonFinalizationError, ErrorMessages.CANT_CREATE_NEW_THREAD_AT_INTERPRETER_SHUTDOWN);
         }
-        TruffleLanguage.Env env = context.getEnv();
         PythonModule threadModule = context.lookupBuiltinModule(T__THREAD);
         ModuleState state = threadModule.getModuleState(ModuleState.class);
 
@@ -389,7 +386,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         try {
             // TODO: python thread stack size != java thread stack size
             // ignore setting the stack size for the moment
-            TruffleThreadBuilder threadBuilder = env.newTruffleThreadBuilder(() -> {
+            Thread thread = context.createPythonThread(() -> {
                 try (GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) {
                     // the increment is protected by the gil
                     state.count++;
@@ -417,9 +414,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
                     }
                     handle.notifyThreadExiting();
                 }
-            }).context(env.getContext()).threadGroup(context.getThreadGroup());
-
-            Thread thread = threadBuilder.build();
+            });
             handle.setRunning(thread);
             startThread(thread);
         } catch (Throwable t) {

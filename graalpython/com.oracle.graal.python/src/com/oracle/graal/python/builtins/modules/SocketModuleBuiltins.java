@@ -197,8 +197,7 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
     public void postInitialize(Python3Core core) {
         PythonModule module = core.lookupBuiltinModule(T__SOCKET);
         module.setModuleState(-1L);
-        if (PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32 ||
-                        core.getContext().getPosixSupport().getBackend().toJavaStringUncached().equals("java")) {
+        if (PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32 || !core.getContext().getPosixSupport().getCapabilities().unixSockets()) {
             module.setAttribute(toTruffleStringUncached(PosixConstants.AF_UNIX.name), PNone.NO_VALUE);
         }
     }

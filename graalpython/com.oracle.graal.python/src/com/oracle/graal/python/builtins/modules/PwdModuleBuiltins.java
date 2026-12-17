@@ -43,7 +43,6 @@ package com.oracle.graal.python.builtins.modules;
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
-import java.util.Arrays;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -57,8 +56,7 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.StringOrBytesToOpaquePathNode;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.UidConversionNode;
 import com.oracle.graal.python.builtins.modules.PwdModuleBuiltinsClinicProviders.GetpwnamNodeClinicProviderGen;
-import com.oracle.graal.python.builtins.modules.PwdModuleBuiltinsFactory.GetpwnamNodeFactory;
-import com.oracle.graal.python.builtins.modules.PwdModuleBuiltinsFactory.GetpwuidNodeFactory;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.tuple.StructSequence;
 import com.oracle.graal.python.nodes.ErrorMessages;
@@ -73,8 +71,8 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.nodes.util.PosixSupportNodes;
 import com.oracle.graal.python.nodes.util.PosixSupportNodes.DecodeFilesystemStringNode;
 import com.oracle.graal.python.runtime.EmulatedPosixSupport.EmulatedPwdResult;
+import com.oracle.graal.python.runtime.EncodedPosixSupport.EncodedPwdResult;
 import com.oracle.graal.python.runtime.GilNode;
-import com.oracle.graal.python.runtime.NativePosixSupport.NativePwdResult;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.Buffer;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
@@ -100,6 +98,8 @@ import com.oracle.truffle.api.strings.TruffleString;
 @CoreFunctions(defineModule = "pwd")
 public final class PwdModuleBuiltins extends PythonBuiltins {
 
+    private static final TruffleString T_PWD = tsLiteral("pwd");
+    private static final TruffleString T_GETPWALL = tsLiteral("getpwall");
     private static final TruffleString T_NOT_AVAILABLE = tsLiteral("NOT_AVAILABLE");
     static final StructSequence.BuiltinTypeDescriptor STRUCT_PASSWD_DESC = new StructSequence.BuiltinTypeDescriptor(
                     PythonBuiltinClassType.PStructPasswd,
@@ -113,13 +113,27 @@ public final class PwdModuleBuiltins extends PythonBuiltins {
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
-        boolean hasGetpwentries = PythonContext.get(null).getPosixSupport().hasGetpwentries();
-        if (hasGetpwentries) {
-            return PwdModuleBuiltinsFactory.getFactories();
-        } else {
-            // Do not forget to add new builtins to this list if applicable
-            assert PwdModuleBuiltinsFactory.getFactories().size() == 3;
-            return Arrays.asList(GetpwuidNodeFactory.getInstance(), GetpwnamNodeFactory.getInstance());
+        return PwdModuleBuiltinsFactory.getFactories();
+    }
+
+    @Override
+    public void postInitialize(Python3Core core) {
+        super.postInitialize(core);
+        if (!core.getContext().getEnv().isPreInitialization()) {
+            patchPostInitialize(core);
+        }
+    }
+
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        // An image has no embedder yet. Only the live context can decide which calls to expose.
+        if (!core.getContext().getPosixSupport().hasGetpwentries()) {
+            core.lookupBuiltinModule(T_PWD).setAttribute(T_GETPWALL, PNone.NO_VALUE);
         }
     }
 
@@ -136,7 +150,7 @@ public final class PwdModuleBuiltins extends PythonBuiltins {
         public abstract Object[] execute(Node inliningTarget, PosixSupport posixSupport, PwdResult pwd);
 
         @Specialization
-        static Object[] doNative(Node inliningTarget, PosixSupport posixSupport, NativePwdResult pwd,
+        static Object[] doNative(Node inliningTarget, PosixSupport posixSupport, EncodedPwdResult pwd,
                         @Bind PythonLanguage language,
                         @Exclusive @Cached InlinedConditionProfile unsignedConversionProfile,
                         @Cached DecodeFilesystemStringNode decodeNameNode,

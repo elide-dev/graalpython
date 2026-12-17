@@ -131,17 +131,10 @@ import sun.misc.Unsafe;
  * functions store errno in a C thread-local only when the POSIX return value indicates an error. This
  * avoids unconditional FFM call-state capture on the hot POSIX path.
  */
-public final class NativePosixSupport extends PosixSupport {
-    public static final class NativePwdResult extends PwdResult {
-        public final Buffer name;
-        public final Buffer dir;
-        public final Buffer shell;
-
+public final class NativePosixSupport extends EncodedPosixSupport {
+    public static final class NativePwdResult extends EncodedPwdResult {
         public NativePwdResult(Buffer name, long uid, long gid, Buffer dir, Buffer shell) {
-            super(uid, gid);
-            this.name = name;
-            this.dir = dir;
-            this.shell = shell;
+            super(name, uid, gid, dir, shell);
         }
     }
 
@@ -668,12 +661,19 @@ public final class NativePosixSupport extends PosixSupport {
 
     private final PythonContext context;
     private final TruffleString nativeBackend;
-    private ElidePosixBackend elideBackend;
+    private final ElidePosixBackend elideBackend;
     private final PosixNativeFunctionInvoker posixNativeFunctionInvoker;
     @CompilationFinal(dimensions = 1) private long[] constantValues;
 
     public NativePosixSupport(PythonContext context, TruffleString nativeBackend) {
-        assert nativeBackend.equalsUncached(T_NATIVE, TS_ENCODING) || nativeBackend.equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING);
+        this(context, nativeBackend, null);
+    }
+
+    NativePosixSupport(PythonContext context, TruffleString nativeBackend, ElidePosixBackend elideBackend) {
+        if (!nativeBackend.equalsUncached(elideBackend == null ? T_NATIVE : PythonOptions.T_ELIDE, TS_ENCODING)) {
+            throw new IllegalArgumentException("POSIX backend and descriptor adapter do not match");
+        }
+        this.elideBackend = elideBackend;
         this.context = context;
         this.nativeBackend = nativeBackend;
         this.posixNativeFunctionInvoker = new PosixNativeFunctionInvokerGen(context);
@@ -704,11 +704,8 @@ public final class NativePosixSupport extends PosixSupport {
         if (env.isPreInitialization()) {
             return;
         }
-        if (nativeBackend.equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING)) {
-            if (!context.isNativeAccessAllowed() || !env.isFileIOAllowed() || !env.isSocketIOAllowed() || !env.isCreateProcessAllowed()) {
-                throw new IllegalStateException("The elide POSIX backend requires native, file, socket and process access");
-            }
-            elideBackend = PythonContext.takeInitialBackend();
+        if (elideBackend != null && (!context.isNativeAccessAllowed() || !env.isFileIOAllowed() || !env.isSocketIOAllowed() || !env.isCreateProcessAllowed())) {
+            throw new IllegalStateException("The elide POSIX backend requires native, file, socket and process access");
         }
         if (context.isNativeAccessAllowed()) {
             posixNativeFunctionInvoker.call_initialize();
@@ -733,6 +730,12 @@ public final class NativePosixSupport extends PosixSupport {
     @TruffleBoundary
     public TruffleString getBackend() {
         return nativeBackend;
+    }
+
+    @Override
+    @TruffleBoundary
+    public Capabilities getCapabilities() {
+        return Capabilities.NATIVE;
     }
 
     @Override
@@ -3651,124 +3654,6 @@ public final class NativePosixSupport extends PosixSupport {
             sysConfPwdSizeMax = (int) sysConfMaxLong;
         }
         return sysConfPwdSizeMax;
-    }
-
-    // ------------------
-    // Raw representations used by PosixSupportNodes. These methods deliberately do not create or
-    // decode TruffleStrings.
-
-    @TruffleBoundary
-    public Object createRawPath(byte[] data, boolean wide) {
-        return wide ? checkWidePath(data) : checkNarrowPath(data);
-    }
-
-    @Override
-    @TruffleBoundary
-    public Object createCStringFromBytes(byte[] bytes) {
-        return checkCString(bytes);
-    }
-
-    public Object createRawWideString(byte[] data) {
-        return checkWideString(data);
-    }
-
-    public byte[] getRawPathData(Object path) {
-        return ((NativePath) path).data;
-    }
-
-    public boolean isWidePath(Object path) {
-        return ((NativePath) path) instanceof WidePath;
-    }
-
-    public byte[] getRawStringData(Object string) {
-        return string instanceof WideString ? ((WideString) string).data : ((Buffer) string).data;
-    }
-
-    public boolean isWideString(Object string) {
-        return string instanceof WideString;
-    }
-
-    public int getRawStringLength(Object string) {
-        return string instanceof WideString ? ((WideString) string).data.length : (int) ((Buffer) string).length;
-    }
-
-    private static Buffer checkCString(byte[] path) {
-        for (byte b : path) {
-            if (b == 0) {
-                return null;
-            }
-        }
-        // TODO we keep a byte[] provided by the caller, who can potentially change it, making our
-        // check for embedded nulls pointless. Maybe we should copy it and while on it, might as
-        // well add the terminating null character, avoiding the copy we do later in pathToCString.
-        return Buffer.wrap(path);
-    }
-
-    private static NarrowPath checkNarrowPath(byte[] path) {
-        return checkCString(path) == null ? null : new NarrowPath(path);
-    }
-
-    private static WidePath checkWidePath(byte[] path) {
-        assert (path.length & 1) == 0;
-        for (int i = 0; i < path.length; i += 2) {
-            if (path[i] == 0 && path[i + 1] == 0) {
-                return null;
-            }
-        }
-        return new WidePath(path);
-    }
-
-    private static WideString checkWideString(byte[] string) {
-        assert (string.length & 1) == 0;
-        for (int i = 0; i < string.length; i += 2) {
-            if (string[i] == 0 && string[i + 1] == 0) {
-                return null;
-            }
-        }
-        return new WideString(string);
-    }
-
-    // ------------------
-    // Objects/handles/pointers
-
-    protected abstract static class NativePath {
-        final byte[] data;
-
-        NativePath(byte[] data) {
-            this.data = data;
-        }
-
-        abstract TruffleString.Encoding encoding();
-    }
-
-    private static final class NarrowPath extends NativePath {
-        NarrowPath(byte[] data) {
-            super(data);
-        }
-
-        @Override
-        TruffleString.Encoding encoding() {
-            return UTF_8;
-        }
-    }
-
-    private static final class WidePath extends NativePath {
-        WidePath(byte[] data) {
-            super(data);
-        }
-
-        @Override
-        TruffleString.Encoding encoding() {
-            return UTF_16LE;
-        }
-    }
-
-    private static final class WideString {
-        final byte[] data;
-
-        WideString(byte[] data) {
-            this.data = data;
-        }
     }
 
     protected static class DirEntry {

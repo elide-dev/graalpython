@@ -195,6 +195,8 @@ public final class CApiContext {
     private static final CApiTiming TIMING_INVOKE_GET_FINALIZE_CAPI_POINTER = CApiTiming.create(true, "invokeGetFinalizeCApiPointer");
     private static final TruffleString C_API_UNSUPPORTED = tsLiteral(
                     "The C API is unsupported on this JDK and/or platform, either because JEP 454 is not supported here or native access was expressly forbidden.");
+    private static final TruffleString C_API_VIRTUAL_THREADS = tsLiteral(
+                    "Python native extensions are disabled in virtual-thread contexts. Disable useVirtualThreads() and run Python on platform threads to load native extensions.");
 
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(LOGGER_CAPI_NAME);
     public static final TruffleLogger GC_LOGGER = PythonLanguage.getLogger(CApiContext.LOGGER_CAPI_NAME + ".gc");
@@ -1022,6 +1024,8 @@ public final class CApiContext {
     public static CApiContext ensureCapiWasLoaded(String reason) {
         try {
             return CApiContext.ensureCapiWasLoaded(null, PythonContext.get(null), T_EMPTY_STRING, T_EMPTY_STRING, reason);
+        } catch (ImportException e) {
+            throw e.reraise();
         } catch (Exception e) {
             throw CompilerDirectives.shouldNotReachHere(e);
         }
@@ -1036,6 +1040,11 @@ public final class CApiContext {
     @SuppressWarnings("try")
     public static CApiContext ensureCapiWasLoaded(Node node, PythonContext context, TruffleString name, TruffleString path, String reason) throws IOException, ImportException, ApiInitException {
         assert PythonContext.get(null).ownsGil(); // unsafe lazy initialization
+        // Initialization installs native TLS on every attached thread, including guest workers.
+        // Reject the import even when its caller happens to be a platform thread.
+        if (context.useHostVirtualThreads()) {
+            throw new ImportException(null, name, path, C_API_VIRTUAL_THREADS);
+        }
         // The initialization may run Python code (e.g., module import in
         // GraalPyPrivate_InitBuiltinTypesAndStructs), so just holding the GIL is not enough
         if (context.getCApiState() != PythonContext.CApiState.INITIALIZED) {
