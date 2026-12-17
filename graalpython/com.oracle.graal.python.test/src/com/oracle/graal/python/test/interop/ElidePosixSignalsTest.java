@@ -62,6 +62,7 @@ public class ElidePosixSignalsTest {
         SignalDelivery delivery;
         int wakeup;
         int writes;
+        int closures;
 
         @Override
         @TruffleBoundary
@@ -75,6 +76,13 @@ public class ElidePosixSignalsTest {
         public void detachSignals(SignalSink detached) {
             assertSame(sink, detached);
             sink = null;
+        }
+
+        @Override
+        @TruffleBoundary
+        public void contextClosed() {
+            assertNull(sink);
+            closures++;
         }
 
         @Override
@@ -141,6 +149,8 @@ public class ElidePosixSignalsTest {
         }
         assertNull(first.sink);
         assertNull(second.sink);
+        assertEquals(1, first.closures);
+        assertEquals(1, second.closures);
     }
 
     @Test

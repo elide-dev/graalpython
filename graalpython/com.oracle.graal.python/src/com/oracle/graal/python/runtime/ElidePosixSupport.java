@@ -181,6 +181,15 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
     public void detachSignals(SignalSink sink) {
     }
 
+    /**
+     * Release this context's host resources. Called once on disposal after signal detachment,
+     * including cancellation and initialization failures once {@link #setEnv} has been entered.
+     * Shared hosts must keep resources needed by other contexts alive. Do not throw or enter Python.
+     */
+    @TruffleBoundary
+    public void contextClosed() {
+    }
+
     /** Called on the signal dispatcher outside Python. Must be nonblocking and return 0 or errno. */
     @Override
     @TruffleBoundary

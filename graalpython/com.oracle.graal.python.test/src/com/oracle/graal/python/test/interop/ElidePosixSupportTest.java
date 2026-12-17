@@ -262,6 +262,25 @@ public class ElidePosixSupportTest {
     }
 
     @Test
+    public void failedInitializationClosesInstalledHost() {
+        int[] closures = {0};
+        TestElidePosixSupport host = new TestElidePosixSupport() {
+            @Override
+            public void setEnv(Env env) {
+                throw new IllegalStateException("failed to initialize host resources");
+            }
+
+            @Override
+            @TruffleBoundary
+            public void contextClosed() {
+                closures[0]++;
+            }
+        };
+        assertThrows(PolyglotException.class, () -> ElidePosixSupport.createContext(builder(), host));
+        assertEquals(1, closures[0]);
+    }
+
+    @Test
     public void registrationCannotBeSilentlyDiscarded() {
         TestElidePosixSupport host = new TestElidePosixSupport();
         assertThrows(IllegalStateException.class, () -> ElidePosixSupport.createContext(builder(), host, b -> b.option("python.PosixModuleBackend", "java").build()));
@@ -389,6 +408,13 @@ public class ElidePosixSupportTest {
         int submissions;
         int attempts;
         int cancellations;
+        int closures;
+
+        @Override
+        @TruffleBoundary
+        public void contextClosed() {
+            closures++;
+        }
 
         @Override
         @TruffleBoundary
@@ -458,6 +484,7 @@ public class ElidePosixSupportTest {
         assertTrue(error.get(10, TimeUnit.SECONDS).isCancelled());
         assertEquals(1, host.submissions);
         assertEquals(1, host.cancellations);
+        assertEquals(1, host.closures);
     }
 
     @Test

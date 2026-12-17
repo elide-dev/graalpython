@@ -445,10 +445,18 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
 
     @Override
     protected void disposeContext(PythonContext context) {
-        if (context.getCApiContext() != null) {
-            context.getCApiContext().dispose();
+        try {
+            if (context.getCApiContext() != null) {
+                context.getCApiContext().dispose();
+            }
+            super.disposeContext(context);
+        } finally {
+            if (context.getHostPosixSupport() != null) {
+                // Failed initialization can skip finalizeContext, including signal detachment.
+                SignalModuleBuiltins.detachHostSignals(context);
+                context.getHostPosixSupport().contextClosed();
+            }
         }
-        super.disposeContext(context);
     }
 
     @Override
