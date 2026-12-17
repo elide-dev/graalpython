@@ -66,6 +66,7 @@ import org.graalvm.polyglot.io.IOAccess;
 import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
+import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 
@@ -136,6 +137,48 @@ public class ElidePosixSupportTest {
         }
         try (Context context = ElidePosixSupport.createContext(builder().option("python.CpuCount", "2"), new TestElidePosixSupport())) {
             assertEquals(2, context.eval("python", "__import__('os').cpu_count()").asInt());
+        }
+    }
+
+    @Test
+    public void linkAndDescriptorChownFollowSymlinksByDefault() {
+        assumeFalse(File.separatorChar == '\\');
+        class Host extends TestElidePosixSupport {
+            int linkFlags = -1;
+            int chowns;
+
+            @Override
+            @TruffleBoundary
+            public void linkat(int oldDirFd, Object oldPath, int newDirFd, Object newPath, int flags) {
+                linkFlags = flags;
+            }
+
+            @Override
+            @TruffleBoundary
+            public void fchown(int fd, long owner, long group) {
+                assertEquals(411, fd);
+                assertEquals(-1, owner);
+                assertEquals(-1, group);
+                chowns++;
+            }
+        }
+        Host host = new Host();
+        try (Context context = ElidePosixSupport.createContext(builder(), host)) {
+            context.eval("python", "import os; os.link('symlink', 'hard')");
+            assertEquals(PosixConstants.AT_SYMLINK_FOLLOW.value, host.linkFlags);
+            context.eval("python", "os.link('symlink', 'hard', follow_symlinks=False)");
+            assertEquals(0, host.linkFlags);
+            context.eval("python", """
+                            assert os.chown(411, -1, -1) is None
+                            os.chown(411, -1, -1, follow_symlinks=True)
+                            try:
+                                os.chown(411, -1, -1, follow_symlinks=False)
+                            except ValueError:
+                                pass
+                            else:
+                                raise AssertionError('fd with follow_symlinks=False accepted')
+                            """);
+            assertEquals(2, host.chowns);
         }
     }
 

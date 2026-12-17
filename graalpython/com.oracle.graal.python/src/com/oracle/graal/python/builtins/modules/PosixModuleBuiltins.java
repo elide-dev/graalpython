@@ -1715,7 +1715,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     @ArgumentClinic(name = "dst", conversionClass = PathConversionNode.class, args = {"false", "false"})
     @ArgumentClinic(name = "src_dir_fd", conversionClass = DirFdConversionNode.class)
     @ArgumentClinic(name = "dst_dir_fd", conversionClass = DirFdConversionNode.class)
-    @ArgumentClinic(name = "follow_symlinks", conversion = ClinicConversion.Boolean, defaultValue = "false")
+    @ArgumentClinic(name = "follow_symlinks", conversion = ClinicConversion.Boolean, defaultValue = "true")
     @GenerateNodeFactory
     abstract static class LinkNode extends PythonClinicBuiltinNode {
 
@@ -2585,7 +2585,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             if (dirFd != AT_FDCWD.value) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.CANT_SPECIFY_BOTH_DIR_FD_AND_FD);
             }
-            if (followSymlinks) {
+            if (!followSymlinks) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.CANNOT_USE_FD_AND_FOLLOW_SYMLINKS_TOGETHER, "chown");
             }
             auditNode.audit(frame, inliningTarget, T_OS_CHOWN, fd.originalObject, uid, gid, -1);
