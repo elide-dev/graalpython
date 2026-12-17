@@ -110,6 +110,13 @@ public final class PythonOptions {
         default -> throw new IllegalArgumentException("Expected java or native.");
     });
 
+    static final TruffleString T_ELIDE = tsLiteral("elide");
+    private static final OptionType<TruffleString> POSIX_BACKEND_TYPE = new OptionType<>("PythonPosixBackend", value -> switch (value) {
+        case "java", "native" -> PythonUtils.toTruffleStringUncached(value);
+        case "elide" -> T_ELIDE;
+        default -> throw new IllegalArgumentException("Expected java, native or elide.");
+    });
+
     private PythonOptions() {
         // no instances
     }
@@ -245,8 +252,8 @@ public final class PythonOptions {
                     "or 'fixed:<seed>' for deterministic testing.", usageSyntax = "default|device:<path>|fixed:<seed>", stability = OptionStability.EXPERIMENTAL) //
     public static final OptionKey<String> InitializationEntropySource = new OptionKey<>("default");
 
-    @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the POSIX module.", usageSyntax = MODULE_BACKEND_USAGE, stability = OptionStability.STABLE) //
-    public static final OptionKey<TruffleString> PosixModuleBackend = new OptionKey<>(T_JAVA, MODULE_BACKEND_TYPE);
+    @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the POSIX module. The elide backend requires an embedder adapter.", usageSyntax = "java|native|elide", stability = OptionStability.STABLE) //
+    public static final OptionKey<TruffleString> PosixModuleBackend = new OptionKey<>(T_JAVA, POSIX_BACKEND_TYPE);
 
     @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the Sha3 module.", usageSyntax = MODULE_BACKEND_USAGE, stability = OptionStability.STABLE) //
     public static final OptionKey<TruffleString> Sha3ModuleBackend = new OptionKey<>(T_JAVA, MODULE_BACKEND_TYPE);

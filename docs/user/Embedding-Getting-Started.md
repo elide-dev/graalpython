@@ -302,3 +302,23 @@ Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler.
 
 Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, native libraries and external processes
 continue to use their own clocks. Building a context normally retains the standard clock behavior.
+
+## Submit descriptor I/O to Elide
+
+Starting with Elide GraalPy 25.7.0-elide.7.4, an unrestricted embedder can implement
+`com.oracle.graal.python.runtime.ElidePosixBackend` to queue reads and writes on host file descriptors.
+Call `adapter.createContext(builder)` to select `python.PosixModuleBackend=elide` and initialize Python.
+To combine an adapter and a guest clock, use `adapter.createContext(builder, clock::createContext)`.
+Close the returned context before shutting down the host queue.
+
+Implement `read(fd, target)` and `write(fd, source)` as thread-safe submissions.
+Complete each stage with the transferred byte count or a negative host errno.
+GraalPy releases the GIL and waits for completion, including when the waiting thread is interrupted.
+Return promptly from submission, never reenter Python, and stop accessing the buffer before completing the stage.
+GraalPy supplies a private copy for writes and maps failed stages and invalid counts to `EIO`.
+
+Use this option only with unrestricted native, file, socket, and process access.
+The backend uses real host descriptors, including standard input, output, and error.
+Other POSIX operations, including opening files, networking, and polling, still call the native backend directly.
+The embedder remains responsible for policy and for keeping contexts that load native extensions on platform threads.
+Keep the Java backend for restricted contexts.

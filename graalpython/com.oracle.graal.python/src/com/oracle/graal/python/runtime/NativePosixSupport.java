@@ -89,6 +89,8 @@ import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_16LE;
 import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_8;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.concurrent.CompletionStage;
 import java.util.logging.Level;
 
 import org.graalvm.nativeimage.ImageInfo;
@@ -666,11 +668,12 @@ public final class NativePosixSupport extends PosixSupport {
 
     private final PythonContext context;
     private final TruffleString nativeBackend;
+    private ElidePosixBackend elideBackend;
     private final PosixNativeFunctionInvoker posixNativeFunctionInvoker;
     @CompilationFinal(dimensions = 1) private long[] constantValues;
 
     public NativePosixSupport(PythonContext context, TruffleString nativeBackend) {
-        assert nativeBackend.equalsUncached(T_NATIVE, TS_ENCODING);
+        assert nativeBackend.equalsUncached(T_NATIVE, TS_ENCODING) || nativeBackend.equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING);
         this.context = context;
         this.nativeBackend = nativeBackend;
         this.posixNativeFunctionInvoker = new PosixNativeFunctionInvokerGen(context);
@@ -700,6 +703,12 @@ public final class NativePosixSupport extends PosixSupport {
     public void setEnv(Env env) {
         if (env.isPreInitialization()) {
             return;
+        }
+        if (nativeBackend.equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING)) {
+            if (!context.isNativeAccessAllowed() || !env.isFileIOAllowed() || !env.isSocketIOAllowed() || !env.isCreateProcessAllowed()) {
+                throw new IllegalStateException("The elide POSIX backend requires native, file, socket and process access");
+            }
+            elideBackend = PythonContext.takeInitialBackend();
         }
         if (context.isNativeAccessAllowed()) {
             posixNativeFunctionInvoker.call_initialize();
@@ -805,6 +814,9 @@ public final class NativePosixSupport extends PosixSupport {
     public Buffer read(int fd, long length) throws PosixException {
         long count = Math.min(length, MAX_READ);
         Buffer buffer = Buffer.allocate(count);
+        if (elideBackend != null) {
+            return buffer.withLength(transfer(fd, buffer.data, true));
+        }
         long nativeBuffer = NativeMemory.mallocByteArrayOrNull(count);
         try {
             long n = posixNativeFunctionInvoker.call_read(fd, nativeBuffer, count);
@@ -821,6 +833,9 @@ public final class NativePosixSupport extends PosixSupport {
     @Override
     @TruffleBoundary
     public long write(int fd, Buffer data) throws PosixException {
+        if (elideBackend != null) {
+            return transfer(fd, Arrays.copyOf(data.data, (int) data.length), false);
+        }
         long nativeBuffer = NativeMemory.mallocByteArrayOrNull(data.length);
         try {
             NativeMemory.writeByteArrayElements(nativeBuffer, 0, data.data, 0, (int) data.length);
@@ -831,6 +846,33 @@ public final class NativePosixSupport extends PosixSupport {
             return n;
         } finally {
             NativeMemory.free(nativeBuffer);
+        }
+    }
+
+    private int transfer(int fd, byte[] bytes, boolean read) throws PosixException {
+        // os.read/write and FileIO already release the GIL. Internal callers may still own it.
+        boolean released = GilNode.getUncached().tryRelease();
+        try {
+            Integer result;
+            try {
+                CompletionStage<Integer> stage = read ? elideBackend.read(fd, bytes) : elideBackend.write(fd, bytes);
+                // join parks without a native frame. It waits through interruption and restores the
+                // interrupt flag so the caller cannot reuse the descriptor before completion.
+                result = stage.toCompletableFuture().join();
+            } catch (RuntimeException e) {
+                throw newPosixException(OSErrorEnum.EIO.getNumber(), null);
+            }
+            if (result == null || result > bytes.length || result == Integer.MIN_VALUE) {
+                throw newPosixException(OSErrorEnum.EIO.getNumber(), null);
+            }
+            if (result < 0) {
+                throw newPosixException(-result, null);
+            }
+            return result;
+        } finally {
+            if (released) {
+                GilNode.getUncached().acquire(context);
+            }
         }
     }
 

@@ -856,15 +856,33 @@ public final class PythonContext extends Python3Core {
 
     @CompilationFinal(dimensions = 1) private Object[] optionValues;
 
+    private static final ThreadLocal<ElidePosixBackend> INITIAL_BACKEND = new ThreadLocal<>();
     private static final ThreadLocal<PythonClock> INITIAL_CLOCK = new ThreadLocal<>();
     @CompilationFinal private PythonClock clock = INITIAL_CLOCK.get();
     @CompilationFinal private long perfCounterStart = monotonicNanos();
 
+    static Context createContextWithBackend(Supplier<Context> create, ElidePosixBackend backend) {
+        return initializeWith(create, INITIAL_BACKEND, backend);
+    }
+
+    static ElidePosixBackend takeInitialBackend() {
+        ElidePosixBackend backend = INITIAL_BACKEND.get();
+        INITIAL_BACKEND.remove();
+        if (backend == null) {
+            throw new IllegalStateException("python.PosixModuleBackend=elide requires ElidePosixBackend.createContext");
+        }
+        return backend;
+    }
+
     static Context createContextWithClock(Context.Builder builder, PythonClock clock) {
-        PythonClock previous = INITIAL_CLOCK.get();
-        INITIAL_CLOCK.set(clock);
+        return initializeWith(builder::build, INITIAL_CLOCK, clock);
+    }
+
+    private static <T> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
+        T previous = slot.get();
+        slot.set(value);
         try {
-            Context context = builder.build();
+            Context context = create.get();
             try {
                 context.initialize("python");
                 return context;
@@ -874,9 +892,9 @@ public final class PythonContext extends Python3Core {
             }
         } finally {
             if (previous == null) {
-                INITIAL_CLOCK.remove();
+                slot.remove();
             } else {
-                INITIAL_CLOCK.set(previous);
+                slot.set(previous);
             }
         }
     }
@@ -1679,7 +1697,11 @@ public final class PythonContext extends Python3Core {
         // The resources field will be removed once all posix builtins go through PosixSupport
         TruffleString.EqualNode eqNode = TruffleString.EqualNode.getUncached();
         boolean selectedJavaBackend = eqNode.execute(T_JAVA, option, TS_ENCODING);
-        boolean selectedNativeBackend = eqNode.execute(T_NATIVE, option, TS_ENCODING);
+        boolean selectedElideBackend = eqNode.execute(PythonOptions.T_ELIDE, option, TS_ENCODING);
+        if (selectedElideBackend && (PythonImageBuildOptions.WITHOUT_NATIVE_POSIX || !NativeAccessSupport.isAvailable())) {
+            throw new IllegalStateException("The elide POSIX backend requires native POSIX support");
+        }
+        boolean selectedNativeBackend = selectedElideBackend || eqNode.execute(T_NATIVE, option, TS_ENCODING);
         if (selectedJavaBackend) {
             result = new EmulatedPosixSupport(this);
         } else if (selectedNativeBackend && PythonImageBuildOptions.WITHOUT_NATIVE_POSIX) {
