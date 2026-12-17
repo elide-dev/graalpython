@@ -200,4 +200,89 @@ public class PythonClockTest {
             }
         }
     }
+
+    @Test(timeout = 30000)
+    public void asyncioFactoryAndPolicyAreOptIn() {
+        Clock clock = new Clock(0);
+        try (Engine engine = Engine.create()) {
+            Context.Builder builder = Context.newBuilder("python").engine(engine).allowAllAccess(true).option("python.PosixModuleBackend", "java");
+            try (Context first = clock.createContext(builder); Context other = builder.build()) {
+                first.eval("python", """
+                                import asyncio, graalpy_asyncio
+                                policy = asyncio.get_event_loop_policy()
+                                asyncio.run(asyncio.sleep(0.25), loop_factory=graalpy_asyncio.loop_factory)
+                                assert asyncio.get_event_loop_policy() is policy
+                                graalpy_asyncio.install()
+                                asyncio.run(asyncio.sleep(0.5))
+                                """);
+                assertEquals(750000000, clock.elapsed);
+                other.eval("python", """
+                                import asyncio
+                                assert type(asyncio.get_event_loop_policy()) is asyncio.DefaultEventLoopPolicy
+                                """);
+            }
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void asyncioLazyInstallAndTimerDelivery() {
+        Clock clock = new Clock(0);
+        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true).option("python.PosixModuleBackend", "java");
+        try (Context context = clock.createContext(builder)) {
+            context.eval("python", """
+                            import sys
+                            # Importlib skips legacy entries without find_spec.
+                            legacy = object()
+                            sys.meta_path.insert(0, legacy)
+                            finders = sys.meta_path.copy()
+                            loaded = 'asyncio' in sys.modules
+                            import graalpy_asyncio
+                            graalpy_asyncio.install()
+                            graalpy_asyncio.install()
+                            assert ('asyncio' in sys.modules) == loaded
+                            import asyncio, selectors, socket
+                            assert sys.meta_path == finders
+                            sys.meta_path.remove(legacy)
+                            policy = asyncio.get_event_loop_policy()
+                            graalpy_asyncio.install()
+                            assert asyncio.get_event_loop_policy() is policy
+
+                            async def main():
+                                loop = asyncio.get_running_loop()
+                                trace = []
+                                async def mark(delay):
+                                    await asyncio.sleep(delay)
+                                    trace.append(loop.time())
+                                loop.call_later(0.125, trace.append, 'cancelled').cancel()
+                                await asyncio.gather(mark(10), mark(2), mark(0))
+                                assert trace == [0, 2, 10]
+                                a, b = socket.socketpair()
+                                with a, b, selectors.DefaultSelector() as raw:
+                                    a.setblocking(False)
+                                    raw.register(a, selectors.EVENT_READ)
+                                    assert not raw.select(0.001) and loop.time() == 10
+                                    received = loop.create_future()
+                                    def on_read():
+                                        loop.remove_reader(a)
+                                        received.set_result((a.recv(1), loop.time()))
+                                    # A wait without a timer still handles external readiness.
+                                    loop.add_reader(a, on_read)
+                                    b.send(b'w')
+                                    assert await received == (b'w', 10)
+                                    received = loop.create_future()
+                                    loop.add_reader(a, on_read)
+                                    b.send(b'x')
+                                    await asyncio.sleep(1)
+                                    assert received.result() == (b'x', 10)
+                                    try:
+                                        await asyncio.wait_for(loop.sock_recv(a, 1), 3)
+                                    except TimeoutError:
+                                        assert loop.time() == 14
+                                    else:
+                                        raise AssertionError('expected a virtual timeout')
+                            asyncio.run(main())
+                            """);
+            assertEquals(14000000000L, clock.elapsed);
+        }
+    }
 }

@@ -313,6 +313,27 @@ To share a context with another language initializer, call `clock.createContext(
 Omit `randomSeeds` to retain normal seeding. The initializer must build the supplied builder once on the calling thread.
 Supply the clock and seed source when restoring a preinitialized context.
 
+### Drive asyncio timers with the guest clock
+
+For a development context whose `PythonClock.sleepNanos` advances monotonic time, opt into a selector loop per run.
+
+```python
+import asyncio
+import graalpy_asyncio
+
+asyncio.run(main(), loop_factory=graalpy_asyncio.loop_factory)
+```
+
+For ordinary `asyncio.run(main())` calls, the embedder can run
+`context.eval("python", "__import__('graalpy_asyncio').install()")` once before guest code.
+This sets the policy for future default loops in that Python context, deferring setup until asyncio loads.
+Repeated installation is safe. Existing loops and explicit loop factories keep their behavior.
+
+The loop polls ready I/O first. With no ready events and a finite timer, it calls `time.sleep` to
+advance the guest clock to the next deadline and polls again. **Virtual timers can expire before
+external I/O becomes ready.** Waits without a timer still block on real I/O. Direct socket and
+selector timeout settings retain their host behavior.
+
 ## Supply the POSIX backend from an embedder
 
 Extend `com.oracle.graal.python.runtime.ElidePosixSupport` in your host. The Python language JAR
