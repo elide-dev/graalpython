@@ -41,24 +41,100 @@
 package com.oracle.graal.python.test.advanced;
 
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.PolyglotException;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PythonClock;
 import com.oracle.graal.python.test.interop.TestElidePosixSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleLanguage;
+import com.oracle.truffle.api.TruffleLanguage.Env;
 
 /**
  * Run in a fresh JVM with -Dpolyglot.image-build-time.PreinitializeContexts=python and
  * -Dpolyglot.python.PosixModuleBackend=elide. Exercise both values of -Dpython.PreInitializeBuiltins
  * and both the default and "restricted" modes. Bind the host callbacks only during restoration.
+ * For "fallback", preinitialize python,test-elide-late instead. For "fallback-js", preinitialize
+ * python,js with -Dpolyglot.js.polyglot-builtin=false and include GraalJS on the class path.
+ * Pass "fail" after either fallback mode to reject the replacement during setEnv.
  */
 public final class PreinitializedElidePosix {
+    private static final String LATE = "test-elide-late";
+    private static final String REBIND_FAILURE = "Cannot bind replacement host";
+
+    // Truffle visits language roots alphabetically, visiting dependencies before their root.
+    // A test root after Python that depends on JS reproduces the ordering of a TypeScript host.
+    @TruffleLanguage.Registration(id = LATE, name = "Late patch refusal", dependentLanguages = "js")
+    public static final class LateLanguage extends TruffleLanguage<Object> {
+        @Override
+        protected Object createContext(Env env) {
+            return new Object();
+        }
+
+        @Override
+        protected boolean patchContext(Object context, Env newEnv) {
+            return false;
+        }
+    }
+
     private PreinitializedElidePosix() {
     }
 
     public static void main(String[] args) {
-        boolean restricted = args.length == 1 && args[0].equals("restricted");
-        TestElidePosixSupport host = new TestElidePosixSupport(901) {
+        String mode = args.length == 0 ? "default" : args[0];
+        boolean restricted = mode.equals("restricted");
+        boolean js = mode.equals("fallback-js");
+        boolean fallback = js || mode.equals("fallback");
+        boolean failReplacement = fallback && args.length == 2 && args[1].equals("fail");
+        class Host extends TestElidePosixSupport {
+            int bindings;
+            int attachments;
+            int closures;
+            SignalSink sink;
+
+            Host() {
+                super(901);
+            }
+
+            @Override
+            public void setEnv(Env env) {
+                if (env.isPreInitialization() || closures != 0 || sink != null) {
+                    throw new AssertionError("Unexpected host binding during preinitialization, after close or with a stale sink");
+                }
+                bindings++;
+                if (failReplacement && bindings == 2) {
+                    throw new IllegalStateException(REBIND_FAILURE);
+                }
+            }
+
+            @Override
+            @TruffleBoundary
+            public void attachSignals(SignalSink attached) {
+                if (sink != null || closures != 0) {
+                    throw new AssertionError("Overlapping or closed signal registrations");
+                }
+                sink = attached;
+                attachments++;
+            }
+
+            @Override
+            @TruffleBoundary
+            public void detachSignals(SignalSink detached) {
+                if (sink != detached || detached.deliver(2) != SignalDelivery.CLOSED) {
+                    throw new AssertionError("Wrong or still active signal registration");
+                }
+                sink = null;
+            }
+
+            @Override
+            @TruffleBoundary
+            public void contextClosed() {
+                if (sink != null) {
+                    throw new AssertionError("Host closed with an active signal registration");
+                }
+                closures++;
+            }
+
             @Override
             public boolean acceptsAccess(Access access) {
                 return restricted ? !access.nativeAccess() && !access.fileIO() && !access.socketIO() && !access.createProcess() : super.acceptsAccess(access);
@@ -69,7 +145,8 @@ public final class PreinitializedElidePosix {
             public Capabilities getCapabilities() {
                 return restricted ? Capabilities.EMULATED : Capabilities.NATIVE;
             }
-        };
+        }
+        Host host = new Host();
         PythonClock clock = new PythonClock() {
             @Override
             public long epochNanos() {
@@ -86,8 +163,24 @@ public final class PreinitializedElidePosix {
                 throw new AssertionError("Unexpected sleep");
             }
         };
-        Context.Builder builder = Context.newBuilder("python").allowExperimentalOptions(true).option("engine.RequirePreinitializedContext", "true").allowAllAccess(!restricted);
+        Context.Builder builder = fallback ? Context.newBuilder("python", js ? "js" : LATE) : Context.newBuilder("python").option("engine.RequirePreinitializedContext", "true");
+        builder.allowExperimentalOptions(true).allowAllAccess(!restricted);
+        if (js) {
+            builder.option("js.polyglot-builtin", "true");
+        }
         try (Context context = ElidePosixSupport.createContext(builder, host, b -> clock.createContext(b, () -> 42L))) {
+            if (failReplacement) {
+                throw new AssertionError("Replacement initialization should have failed");
+            }
+            if (host.bindings != (fallback ? 2 : 1) || host.attachments != host.bindings || host.closures != 0) {
+                throw new AssertionError("Unexpected host lifecycle: bindings=" + host.bindings + ", attachments=" + host.attachments + ", closures=" + host.closures);
+            }
+            if (host.sink == null || host.sink.deliver(-1) != ElidePosixSupport.SignalDelivery.INVALID) {
+                throw new AssertionError("Missing live signal registration");
+            }
+            if (js && !context.eval("js", "typeof Polyglot === 'object'").asBoolean()) {
+                throw new AssertionError("Replacement did not honor js.polyglot-builtin");
+            }
             context.eval("python", """
                             import os, __graalpython__, time, _random
                             assert __graalpython__.posix_module_backend() == 'elide'
@@ -106,6 +199,13 @@ public final class PreinitializedElidePosix {
             } else {
                 context.eval("python", "assert not hasattr(os, 'geteuid')");
             }
+        } catch (PolyglotException e) {
+            if (!failReplacement || !e.getMessage().contains(REBIND_FAILURE) || host.bindings != 2 || host.attachments != 1) {
+                throw e;
+            }
+        }
+        if (host.sink != null || host.closures != 1) {
+            throw new AssertionError("Expected detached signals and one host close, observed " + host.closures + " closes");
         }
     }
 }

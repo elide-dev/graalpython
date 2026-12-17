@@ -862,14 +862,35 @@ public final class PythonContext extends Python3Core {
 
     @CompilationFinal(dimensions = 1) private Object[] optionValues;
 
+    // A successful Python patch is provisional until all other languages accept the context.
+    // One initializer can therefore install its facilities twice, but never in two live contexts.
+    private abstract static class InitialBinding {
+        PythonContext owner;
+    }
+
     // A single slot keeps nested host and compatibility initializers mutually exclusive.
-    private record PosixBinding(ElidePosixSupport host, ElidePosixBackend descriptorAdapter) {
+    private static final class PosixBinding extends InitialBinding {
+        final ElidePosixSupport host;
+        final ElidePosixBackend descriptorAdapter;
+        boolean closePending;
+
+        PosixBinding(ElidePosixSupport host, ElidePosixBackend descriptorAdapter) {
+            this.host = host;
+            this.descriptorAdapter = descriptorAdapter;
+        }
     }
 
     private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
     @CompilationFinal private ElidePosixSupport hostPosix;
 
-    private record ClockBinding(PythonClock clock, LongSupplier randomSeeds) {
+    private static final class ClockBinding extends InitialBinding {
+        final PythonClock clock;
+        final LongSupplier randomSeeds;
+
+        ClockBinding(PythonClock clock, LongSupplier randomSeeds) {
+            this.clock = clock;
+            this.randomSeeds = randomSeeds;
+        }
     }
 
     private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
@@ -889,17 +910,17 @@ public final class PythonContext extends Python3Core {
         return initializeWith(create, INITIAL_CLOCK, new ClockBinding(clock, randomSeeds));
     }
 
-    private static <T> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
+    private static <T extends InitialBinding> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
         T previous = slot.get();
         slot.set(value);
         try {
             Context context = create.get();
             try {
                 context.initialize("python");
-                if (value instanceof PosixBinding && slot.get() != null) {
+                if (value instanceof PosixBinding && value.owner == null) {
                     throw new IllegalStateException("The initializer did not install the supplied POSIX implementation");
                 }
-                if (value instanceof ClockBinding && slot.get() != null) {
+                if (value instanceof ClockBinding && value.owner == null) {
                     throw new IllegalStateException("The initializer did not install the supplied Python clock");
                 }
                 return context;
@@ -913,6 +934,31 @@ public final class PythonContext extends Python3Core {
             } else {
                 slot.set(previous);
             }
+            if (value instanceof PosixBinding binding && binding.closePending) {
+                // Initialization failed after setEnv and no replacement took ownership.
+                binding.host.contextClosed();
+            }
+        }
+    }
+
+    public void disposeInitialBindings() {
+        if (clock != null) {
+            ClockBinding binding = INITIAL_CLOCK.get();
+            if (binding != null && binding.owner == this) {
+                binding.owner = null;
+            }
+        }
+        if (hostPosix != null) {
+            // Failed initialization can skip finalizeContext, including signal detachment.
+            SignalModuleBuiltins.detachHostSignals(this);
+        }
+        PosixBinding binding = INITIAL_BACKEND.get();
+        if (binding != null && binding.owner == this) {
+            // Truffle can still discard this patch and initialize a fresh context.
+            binding.owner = null;
+            binding.closePending = hostPosix != null;
+        } else if (hostPosix != null) {
+            hostPosix.contextClosed();
         }
     }
 
@@ -1377,9 +1423,14 @@ public final class PythonContext extends Python3Core {
 
     public void resetPerfCounter() {
         ClockBinding binding = INITIAL_CLOCK.get();
-        INITIAL_CLOCK.remove();
-        clock = binding == null ? null : binding.clock();
-        randomSeeds = binding == null ? null : binding.randomSeeds();
+        if (binding != null && binding.owner == null) {
+            binding.owner = this;
+            clock = binding.clock;
+            randomSeeds = binding.randomSeeds;
+        } else {
+            clock = null;
+            randomSeeds = null;
+        }
         perfCounterStart = monotonicNanos();
     }
 
@@ -1745,18 +1796,18 @@ public final class PythonContext extends Python3Core {
             return new PreInitPosixSupport(env, null, new EmulatedPosixSupport(this));
         }
         PosixBinding binding = INITIAL_BACKEND.get();
-        INITIAL_BACKEND.remove();
-        if (binding == null) {
+        if (binding == null || binding.owner != null) {
             throw new IllegalStateException("python.PosixModuleBackend=elide requires ElidePosixSupport.createContext or ElidePosixBackend.createContext");
         }
-        if (binding.host() == null) {
+        if (binding.host == null) {
             // The descriptor-only adapter from revision 4 explicitly opts into native delegation.
             if (PythonImageBuildOptions.WITHOUT_NATIVE_POSIX || !NativeAccessSupport.isAvailable()) {
                 throw new IllegalStateException("The descriptor adapter requires native POSIX support");
             }
-            return new NativePosixSupport(this, option, binding.descriptorAdapter());
+            binding.owner = this;
+            return new NativePosixSupport(this, option, binding.descriptorAdapter);
         }
-        ElidePosixSupport host = binding.host();
+        ElidePosixSupport host = binding.host;
         ElidePosixSupport.Access access = new ElidePosixSupport.Access(env.isNativeAccessAllowed(), env.isFileIOAllowed(), env.isSocketIOAllowed(), env.isCreateProcessAllowed());
         if (!host.acceptsAccess(access)) {
             throw new IllegalStateException("The supplied POSIX implementation does not accept the context's access policy");
@@ -1765,6 +1816,8 @@ public final class PythonContext extends Python3Core {
         if (virtual && (getCApiState() == CApiState.INITIALIZED || getCApiState() == CApiState.INITIALIZING)) {
             throw new IllegalStateException("Python virtual threads cannot be enabled with an active native C API");
         }
+        binding.owner = this;
+        binding.closePending = false;
         hostPosix = host;
         if (virtual) {
             virtualPythonThreads = Collections.synchronizedSet(new HashSet<>());

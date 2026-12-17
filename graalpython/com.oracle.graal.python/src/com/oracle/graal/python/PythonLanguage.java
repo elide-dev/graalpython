@@ -451,11 +451,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
             }
             super.disposeContext(context);
         } finally {
-            if (context.getHostPosixSupport() != null) {
-                // Failed initialization can skip finalizeContext, including signal detachment.
-                SignalModuleBuiltins.detachHostSignals(context);
-                context.getHostPosixSupport().contextClosed();
-            }
+            context.disposeInitialBindings();
         }
     }
 

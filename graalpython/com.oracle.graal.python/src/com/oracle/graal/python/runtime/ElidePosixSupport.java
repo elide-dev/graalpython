@@ -49,6 +49,11 @@ import com.oracle.truffle.api.utilities.AssumedValue;
  * The embedder owns the implementation and its resources. Use a separate instance for each
  * context unless the implementation explicitly supports sharing. Keep it alive through context
  * close, including finalizers.
+ * <p>
+ * Truffle may discard a patched preinitialized context when another language rejects its patch.
+ * In that case GraalPy detaches the discarded context's signal sink and calls {@link #setEnv}
+ * again for the replacement context. Keep the host usable across this transition. The initializer
+ * delivers one {@link #contextClosed()} call when the replacement closes or initialization fails.
  */
 public abstract class ElidePosixSupport extends EncodedPosixSupport {
     /**
