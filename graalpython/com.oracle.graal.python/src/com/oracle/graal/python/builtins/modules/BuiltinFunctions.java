@@ -1053,7 +1053,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
                 if (astOptimizationLevel >= 0) {
                     AstOptimizer.optimize(mod, astOptimizationLevel, (flags & FutureFeature.ANNOTATIONS.flagValue) != 0);
                 }
-                return AstModuleBuiltins.sst2Obj(getContext(), mod);
+                return AstModuleBuiltins.sst2Obj(context, mod, code.getCodeRangeUncached(TS_ENCODING) == TruffleString.CodeRange.ASCII ? null : parser.getCodePointsInput());
             }
             CallTarget ct;
             Source source = PythonLanguage.newSource(context, code, filename, mayBeFromFile, type, optimize, flags);
@@ -1099,7 +1099,8 @@ public final class BuiltinFunctions extends PythonBuiltins {
                             return wSource;
                         }
                         AstOptimizer.optimize(mod, resolveOptimizeLevel(context, optimize), (flags & FutureFeature.ANNOTATIONS.flagValue) != 0);
-                        return AstModuleBuiltins.sst2Obj(context, mod);
+                        // The supplied AST already uses UTF-8 byte offsets.
+                        return AstModuleBuiltins.sst2Obj(context, mod, null);
                     }
                     Source source = PythonUtils.createFakeSource(filename);
                     RootCallTarget rootCallTarget = context.getLanguage(inliningTarget).compileModule(context, mod, source, false, optimize, null, null, flags);

@@ -64,6 +64,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.pegparser.InputType;
 import com.oracle.graal.python.pegparser.sst.ModTy;
+import com.oracle.graal.python.pegparser.tokenizer.CodePoints;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -115,8 +116,12 @@ public final class AstModuleBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    public static Object sst2Obj(PythonContext context, ModTy mod) {
-        return mod.accept(new Sst2ObjVisitor(getAstState(context)));
+    public static Object sst2Obj(PythonContext context, ModTy mod, CodePoints nonAsciiSource) {
+        Sst2ObjVisitor visitor = new Sst2ObjVisitor(getAstState(context));
+        if (nonAsciiSource != null) {
+            visitor.prepareUtf8Columns(nonAsciiSource);
+        }
+        return mod.accept(visitor);
     }
 
     @TruffleBoundary

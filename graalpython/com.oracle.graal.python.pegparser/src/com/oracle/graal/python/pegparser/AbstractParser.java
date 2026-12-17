@@ -337,6 +337,11 @@ public abstract class AbstractParser {
         return (token != null) == match;
     }
 
+    /** Source in the tokenizer's coordinate system, with the BOM removed and newlines normalized. */
+    public CodePoints getCodePointsInput() {
+        return tokenizer.getCodePointsInput();
+    }
+
     /**
      * Shortcut to Tokenizer.getText(Token)
      */

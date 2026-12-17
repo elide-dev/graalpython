@@ -54,6 +54,43 @@ class StrSubclass(str):
 
 class AstTest(unittest.TestCase):
 
+    def test_utf8_source_columns(self):
+        for text in ('ascii', 'é', '中', '🐍', 'é中🐍'):
+            prefix = f'first = "{text}"; '
+            expr = f'second = "{text}"'
+            source = prefix + expr
+            node = ast.parse(source).body[1]
+            self.assertEqual((node.col_offset, node.end_col_offset), (len(prefix.encode()), len(source.encode())))
+            self.assertEqual(ast.get_source_segment(source, node), expr)
+            self.assertEqual(ast.get_source_segment(source, node, padded=True), expr)
+            self.assertEqual(ast.get_source_segment(source, node.value), f'"{text}"')
+
+    def test_utf8_multiline_source_columns(self):
+        for newline in ('\n', '\r\n', '\r'):
+            for text in ('ascii', 'ЖЖЖЖЖ', 'é中🐍'):
+                line = f'        "{text}"'
+                method = 'def fun(self) -> None:' + newline + line
+                source = 'class C:' + newline + '    ' + method
+                node = ast.parse(source).body[0].body[0]
+                self.assertEqual((node.col_offset, node.end_col_offset), (4, len(line.encode())))
+                self.assertEqual(ast.get_source_segment(source, node), method)
+                self.assertEqual(ast.get_source_segment(source, node, padded=True), '    ' + method)
+
+    def test_utf8_columns_optimized_ast(self):
+        source = 'é = 1; x = "🐍"'
+        flags = ast.PyCF_ONLY_AST | ast.PyCF_OPTIMIZED_AST
+        tree = compile(source, '<test>', 'exec', flags)
+        for node in (tree.body[1], compile(tree, '<test>', 'exec', flags).body[1]):
+            self.assertEqual(ast.get_source_segment(source, node), 'x = "🐍"')
+
+    def test_utf8_columns_tokenize(self):
+        import io
+        import tokenize
+        source = 'é = "🐍"; x = 1'
+        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+        name = next(token for token in tokens if token.string == 'x')
+        self.assertEqual(name.start, (1, source.index('x')))
+
     def test_exception_group_feature_version(self):
         code = "try: pass\nexcept* Exception: pass"
         with self.assertRaises(SyntaxError):

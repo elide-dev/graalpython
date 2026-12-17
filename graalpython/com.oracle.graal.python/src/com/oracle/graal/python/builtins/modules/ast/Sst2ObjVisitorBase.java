@@ -46,6 +46,8 @@ import static com.oracle.graal.python.builtins.modules.ast.AstState.T_F_END_LINE
 import static com.oracle.graal.python.builtins.modules.ast.AstState.T_F_LINENO;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 
+import java.util.ArrayList;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.list.PList;
@@ -55,6 +57,7 @@ import com.oracle.graal.python.pegparser.sst.CmpOpTy;
 import com.oracle.graal.python.pegparser.sst.ConstantValue;
 import com.oracle.graal.python.pegparser.sst.SSTNode;
 import com.oracle.graal.python.pegparser.sst.SSTreeVisitor;
+import com.oracle.graal.python.pegparser.tokenizer.CodePoints;
 import com.oracle.graal.python.pegparser.tokenizer.SourceRange;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
@@ -66,6 +69,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 abstract class Sst2ObjVisitorBase implements SSTreeVisitor<Object> {
 
     final PythonLanguage language;
+    private ArrayList<int[]> utf8Columns;
 
     Sst2ObjVisitorBase() {
         language = PythonLanguage.get(null);
@@ -154,11 +158,48 @@ abstract class Sst2ObjVisitorBase implements SSTreeVisitor<Object> {
         return PFactory.createList(language, objs);
     }
 
-    static void fillSourceRangeAttributes(PythonObject o, SourceRange sourceRange) {
+    /**
+     * Parser columns count code points. Only Python AST attributes count UTF-8 bytes. Index each
+     * non-ASCII line once, so even deeply nested expressions need constant time per endpoint.
+     */
+    final void prepareUtf8Columns(CodePoints source) {
+        utf8Columns = new ArrayList<>();
+        utf8Columns.add(null); // Line numbers start at one.
+        int start = 0;
+        boolean ascii = true;
+        for (int i = 0; i <= source.getLength(); i++) {
+            if (i < source.getLength() && source.get(i) != '\n') {
+                ascii &= source.get(i) < 0x80;
+                continue;
+            }
+            int[] offsets = null;
+            if (!ascii) {
+                offsets = new int[i - start + 1];
+                for (int column = 0; column < i - start; column++) {
+                    int cp = source.get(start + column);
+                    int bytes = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+                    offsets[column + 1] = offsets[column] + bytes;
+                }
+            }
+            utf8Columns.add(offsets);
+            start = i + 1;
+            ascii = true;
+        }
+    }
+
+    private int utf8Column(int line, int column) {
+        if (utf8Columns == null || line < 1 || line >= utf8Columns.size() || column < 0) {
+            return column;
+        }
+        int[] offsets = utf8Columns.get(line);
+        return offsets == null || column >= offsets.length ? column : offsets[column];
+    }
+
+    final void fillSourceRangeAttributes(PythonObject o, SourceRange sourceRange) {
         o.setAttribute(T_F_LINENO, sourceRange.startLine);
-        o.setAttribute(T_F_COL_OFFSET, sourceRange.startColumn);
+        o.setAttribute(T_F_COL_OFFSET, utf8Column(sourceRange.startLine, sourceRange.startColumn));
         o.setAttribute(T_F_END_LINENO, sourceRange.endLine);
-        o.setAttribute(T_F_END_COL_OFFSET, sourceRange.endColumn);
+        o.setAttribute(T_F_END_COL_OFFSET, utf8Column(sourceRange.endLine, sourceRange.endColumn));
     }
 
     protected PythonObject createPythonObject(PythonClass cls) {
