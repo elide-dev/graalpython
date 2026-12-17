@@ -93,6 +93,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 
 import org.graalvm.options.OptionKey;
@@ -867,9 +868,14 @@ public final class PythonContext extends Python3Core {
 
     private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
     @CompilationFinal private ElidePosixSupport hostPosix;
-    private static final ThreadLocal<PythonClock> INITIAL_CLOCK = new ThreadLocal<>();
-    @CompilationFinal private PythonClock clock = INITIAL_CLOCK.get();
-    @CompilationFinal private long perfCounterStart = monotonicNanos();
+
+    private record ClockBinding(PythonClock clock, LongSupplier randomSeeds) {
+    }
+
+    private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
+    @CompilationFinal private PythonClock clock;
+    @CompilationFinal private LongSupplier randomSeeds;
+    @CompilationFinal private long perfCounterStart;
 
     static Context createContextWithBackend(Supplier<Context> create, ElidePosixBackend backend) {
         return initializeWith(create, INITIAL_BACKEND, new PosixBinding(null, backend));
@@ -879,8 +885,8 @@ public final class PythonContext extends Python3Core {
         return initializeWith(create, INITIAL_BACKEND, new PosixBinding(host, null));
     }
 
-    static Context createContextWithClock(Context.Builder builder, PythonClock clock) {
-        return initializeWith(builder::build, INITIAL_CLOCK, clock);
+    static Context createContextWithClock(Supplier<Context> create, PythonClock clock, LongSupplier randomSeeds) {
+        return initializeWith(create, INITIAL_CLOCK, new ClockBinding(clock, randomSeeds));
     }
 
     private static <T> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
@@ -892,6 +898,9 @@ public final class PythonContext extends Python3Core {
                 context.initialize("python");
                 if (value instanceof PosixBinding && slot.get() != null) {
                     throw new IllegalStateException("The initializer did not install the supplied POSIX implementation");
+                }
+                if (value instanceof ClockBinding && slot.get() != null) {
+                    throw new IllegalStateException("The initializer did not install the supplied Python clock");
                 }
                 return context;
             } catch (RuntimeException | Error e) {
@@ -921,6 +930,10 @@ public final class PythonContext extends Python3Core {
 
     public PythonClock getClock() {
         return clock;
+    }
+
+    public LongSupplier getRandomSeeds() {
+        return randomSeeds;
     }
 
     @TruffleBoundary
@@ -1062,6 +1075,13 @@ public final class PythonContext extends Python3Core {
     public PythonContext(PythonLanguage language, TruffleLanguage.Env env) {
         super(language, env);
         this.env = env;
+        if (env.isPreInitialization()) {
+            // Context.Builder.build() can preinitialize and then patch on the same thread. Bind only when
+            // PythonLanguage.patchContext restores the context for this embedder.
+            perfCounterStart = monotonicNanos();
+        } else {
+            resetPerfCounter();
+        }
         this.handler = new AsyncHandler(this);
         this.sharedFinalizer = new AsyncHandler.SharedFinalizer(this);
         this.optionValues = PythonOptions.createOptionValuesStorage(env);
@@ -1356,7 +1376,10 @@ public final class PythonContext extends Python3Core {
     }
 
     public void resetPerfCounter() {
-        clock = INITIAL_CLOCK.get();
+        ClockBinding binding = INITIAL_CLOCK.get();
+        INITIAL_CLOCK.remove();
+        clock = binding == null ? null : binding.clock();
+        randomSeeds = binding == null ? null : binding.randomSeeds();
         perfCounterStart = monotonicNanos();
     }
 

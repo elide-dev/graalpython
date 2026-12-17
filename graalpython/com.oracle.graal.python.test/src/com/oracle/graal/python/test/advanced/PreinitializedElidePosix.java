@@ -43,13 +43,14 @@ package com.oracle.graal.python.test.advanced;
 import org.graalvm.polyglot.Context;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
+import com.oracle.graal.python.runtime.PythonClock;
 import com.oracle.graal.python.test.interop.TestElidePosixSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 /**
  * Run in a fresh JVM with -Dpolyglot.image-build-time.PreinitializeContexts=python and
  * -Dpolyglot.python.PosixModuleBackend=elide. Exercise both values of -Dpython.PreInitializeBuiltins
- * and both the default and "restricted" modes. The backend must be bound only during restoration.
+ * and both the default and "restricted" modes. Bind the host callbacks only during restoration.
  */
 public final class PreinitializedElidePosix {
     private PreinitializedElidePosix() {
@@ -69,12 +70,30 @@ public final class PreinitializedElidePosix {
                 return restricted ? Capabilities.EMULATED : Capabilities.NATIVE;
             }
         };
+        PythonClock clock = new PythonClock() {
+            @Override
+            public long epochNanos() {
+                return 1234;
+            }
+
+            @Override
+            public long monotonicNanos() {
+                return 5678;
+            }
+
+            @Override
+            public void sleepNanos(long nanos) {
+                throw new AssertionError("Unexpected sleep");
+            }
+        };
         Context.Builder builder = Context.newBuilder("python").allowExperimentalOptions(true).option("engine.RequirePreinitializedContext", "true").allowAllAccess(!restricted);
-        try (Context context = ElidePosixSupport.createContext(builder, host)) {
+        try (Context context = ElidePosixSupport.createContext(builder, host, b -> clock.createContext(b, () -> 42L))) {
             context.eval("python", """
-                            import os, __graalpython__
+                            import os, __graalpython__, time, _random
                             assert __graalpython__.posix_module_backend() == 'elide'
                             assert os.getpid() == 901
+                            assert time.time_ns() == 1234 and time.perf_counter_ns() == 0
+                            assert _random.Random().getstate() == _random.Random(42).getstate()
                             if os.name == 'posix':
                                 import mmap, resource, pwd
                                 assert mmap.PAGESIZE == resource.getpagesize() == 8192

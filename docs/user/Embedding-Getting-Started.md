@@ -303,6 +303,16 @@ Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler.
 Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, native libraries and external processes
 continue to use their own clocks. Building a context normally retains the standard clock behavior.
 
+For deterministic development runs, pass a `java.util.function.LongSupplier` to `clock.createContext(builder, randomSeeds)`.
+GraalPy uses one supplied Python integer seed when the `random` module initializes its generator,
+when constructing `random.Random()`, or when calling `seed()` or `seed(None)`.
+Explicit seeds, draws, and state restoration leave the supplier untouched.
+System randomness, hash initialization, and TLS retain their existing sources.
+
+To share a context with another language initializer, call `clock.createContext(builder, randomSeeds, jsClock::createContext)`.
+Omit `randomSeeds` to retain normal seeding. The initializer must build the supplied builder once on the calling thread.
+Supply the clock and seed source when restoring a preinitialized context.
+
 ## Supply the POSIX backend from an embedder
 
 Extend `com.oracle.graal.python.runtime.ElidePosixSupport` in your host. The Python language JAR

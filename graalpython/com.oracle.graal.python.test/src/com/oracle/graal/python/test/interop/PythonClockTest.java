@@ -41,14 +41,17 @@
 package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.time.ZoneId;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.junit.Test;
 
+import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PythonClock;
 
 public class PythonClockTest {
@@ -113,6 +116,87 @@ public class PythonClockTest {
                 assertEquals(b.cpu, second.eval("python", "time.process_time_ns()").asLong());
                 a.epoch = 123;
                 assertEquals(123L, first.eval("python", "time.time_ns()").asLong());
+            }
+        }
+    }
+
+    @Test
+    public void implicitSeedsOnly() {
+        AtomicLong seeds = new AtomicLong(41);
+        try (Context context = new Clock(1).createContext(Context.newBuilder("python").allowAllAccess(true), seeds::getAndIncrement)) {
+            context.eval("python", """
+                            import random, _random
+                            assert random.getstate() == random.Random(41).getstate()
+                            random.seed()
+                            assert random.getstate() == random.Random(x=42).getstate()
+                            r = random.Random()
+                            assert r.getstate() == random.Random(43).getstate()
+                            r.seed(None)
+                            assert r.getstate() == random.Random(44).getstate()
+                            r.seed(100)
+                            state = r.getstate()
+                            draws = [r.random(), r.getrandbits(63)]
+                            r.setstate(state)
+                            assert draws == [r.random(), r.getrandbits(63)]
+                            raw = _random.Random()
+                            assert raw.getstate() == _random.Random(45).getstate()
+                            raw.seed(None)
+                            assert raw.getstate() == _random.Random(46).getstate()
+                            class Inherited(_random.Random):
+                                pass
+                            assert Inherited().getstate() == _random.Random(47).getstate()
+                            class Custom(_random.Random):
+                                def __init__(self):
+                                    pass
+                            # As in CPython, the initializer owns seeding.
+                            assert Custom().getstate() == (0,) * 625
+                            random.SystemRandom().random()
+                            """);
+            assertEquals(48, seeds.get());
+        }
+    }
+
+    @Test
+    public void composeWithPosix() {
+        TestElidePosixSupport host = new TestElidePosixSupport(123);
+        Clock clock = new Clock(700);
+        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true);
+        try (Context context = clock.createContext(builder, () -> 17L, b -> ElidePosixSupport.createContext(b, host))) {
+            context.eval("python", """
+                            import _random, posix, time
+                            assert posix.getpid() == 123
+                            assert time.time_ns() == 700
+                            time.sleep(0.5)
+                            assert time.time_ns() == 500000700
+                            assert _random.Random().getstate() == _random.Random(17).getstate()
+                            """);
+            assertEquals(0, host.slept);
+        }
+    }
+
+    @Test
+    public void restoreBindingsAfterNestedInitializationAndFailure() {
+        Clock outer = new Clock(101);
+        Clock nested = new Clock(202);
+        try (Engine engine = Engine.create()) {
+            Context.Builder builder = Context.newBuilder("python").engine(engine).allowAllAccess(true);
+            try (Context context = outer.createContext(builder, () -> -12345678901L, b -> {
+                try (Context inner = nested.createContext(b, Context.Builder::build)) {
+                    assertEquals(202, inner.eval("python", "__import__('time').time_ns()").asLong());
+                }
+                assertThrows(IllegalStateException.class, () -> nested.createContext(b, () -> 23L, ignored -> {
+                    throw new IllegalStateException("build failed");
+                }));
+                return b.build();
+            })) {
+                context.eval("python", """
+                                import _random, time
+                                assert time.time_ns() == 101
+                                assert _random.Random().getstate() == _random.Random(-12345678901).getstate()
+                                """);
+            }
+            try (Context normal = builder.build()) {
+                assertTrue(normal.eval("python", "__import__('time').time_ns()").asLong() > 1000000000L);
             }
         }
     }
