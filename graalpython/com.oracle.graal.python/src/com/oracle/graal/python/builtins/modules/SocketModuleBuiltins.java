@@ -42,7 +42,6 @@ package com.oracle.graal.python.builtins.modules;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.OSError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.OverflowError;
-import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SocketGAIError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SocketHError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
@@ -313,11 +312,17 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                         cursor.release();
                     }
                 } catch (GetAddrInfoException e1) {
+                    if (e1.hasSystemErrno()) {
+                        throw e1;
+                    }
                     // Ignore failing forward lookup and return at least the hostname
                 }
                 PythonLanguage language = context.getLanguage(inliningTarget);
                 return PFactory.createTuple(language, new Object[]{hostname, PFactory.createList(language), PFactory.createList(language, storage)});
             } catch (GetAddrInfoException e) {
+                if (e.hasSystemErrno()) {
+                    throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
+                }
                 // TODO convert error code from gaierror to herror
                 throw constructAndRaiseNode.get(inliningTarget).executeWithArgsOnly(frame, SocketHError, new Object[]{1, e.getMessageAsTruffleString()});
             } catch (PosixException e) {
@@ -396,7 +401,7 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                     cursor.release();
                 }
             } catch (GetAddrInfoException e) {
-                throw constructAndRaiseNode.get(inliningTarget).executeWithArgsOnly(frame, SocketGAIError, new Object[]{e.getErrorCode(), e.getMessageAsTruffleString()});
+                throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
@@ -460,6 +465,9 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                     cursor.release();
                 }
             } catch (GetAddrInfoException e) {
+                if (e.hasSystemErrno()) {
+                    throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
+                }
                 throw raiseNode.raise(inliningTarget, OSError, ErrorMessages.SERVICE_PROTO_NOT_FOUND);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
@@ -524,6 +532,9 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                 checkName(name);
                 return name;
             } catch (GetAddrInfoException e) {
+                if (e.hasSystemErrno()) {
+                    throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
+                }
                 throw raiseNode.raise(inliningTarget, OSError, ErrorMessages.SERVICE_PROTO_NOT_FOUND);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
@@ -631,7 +642,7 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                 TruffleString service = getCStringAsStringNode.execute(inliningTarget, posixSupport, getnameinfo[1]);
                 return PFactory.createTuple(context.getLanguage(inliningTarget), new Object[]{host, service});
             } catch (GetAddrInfoException e) {
-                throw constructAndRaiseNode.get(inliningTarget).executeWithArgsOnly(frame, SocketGAIError, new Object[]{e.getErrorCode(), e.getMessageAsTruffleString()});
+                throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
@@ -707,7 +718,7 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                     gil.acquire();
                 }
             } catch (GetAddrInfoException e) {
-                throw constructAndRaiseNode.get(inliningTarget).executeWithArgsOnly(frame, SocketGAIError, new Object[]{e.getErrorCode(), e.getMessageAsTruffleString()});
+                throw SocketNodes.raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }

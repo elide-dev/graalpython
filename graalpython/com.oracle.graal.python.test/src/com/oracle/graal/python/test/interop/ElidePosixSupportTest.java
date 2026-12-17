@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.test.interop;
 
+import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -215,6 +216,59 @@ public class ElidePosixSupportTest {
             assertArrayEquals(new byte[]{'@', -1}, host.lastPath);
             assertArrayEquals(new byte[]{'x', 'y', 'z'}, host.written);
             assertEquals(411, host.closed);
+        }
+    }
+
+    @Test
+    public void resolverSystemErrorsUseHostErrno() {
+        assumeFalse(File.separatorChar == '\\');
+        class Host extends TestElidePosixSupport {
+            int code = PosixConstants.EAI_SYSTEM.value;
+            int errno = 13;
+
+            @Override
+            @TruffleBoundary
+            public byte[] inet_pton(int family, Object src) throws InvalidAddressException {
+                throw new InvalidAddressException();
+            }
+
+            @Override
+            @TruffleBoundary
+            public AddrInfoCursor getaddrinfo(Object node, Object service, int family, int sockType, int protocol, int flags) throws GetAddrInfoException {
+                if (errno == 0) {
+                    throw new GetAddrInfoException(code, toTruffleStringUncached("unknown failure"));
+                }
+                throw new GetAddrInfoException(code, errno, toTruffleStringUncached("lookup denied"));
+            }
+        }
+        Host host = new Host();
+        try (Context context = ElidePosixSupport.createContext(builder(), host)) {
+            context.eval("python", """
+                            import _socket as s, errno
+                            for lookup, args in [(s.getaddrinfo, ('example.invalid', 80)),
+                                                 (s.getnameinfo, (('127.0.0.1', 80), 0)),
+                                                 (s.gethostbyname, ('example.invalid',)),
+                                                 (s.gethostbyname_ex, ('example.invalid',)),
+                                                 (s.getservbyname, ('http',))]:
+                                try:
+                                    lookup(*args)
+                                except PermissionError as e:
+                                    assert e.errno == errno.EACCES and e.strerror == 'lookup denied'
+                                else:
+                                    raise AssertionError(lookup)
+                            def check_gaierror(code):
+                                try:
+                                    s.getaddrinfo('example.invalid', 80)
+                                except s.gaierror as e:
+                                    assert e.errno == code
+                                else:
+                                    raise AssertionError(code)
+                            """);
+            host.code = PosixConstants.EAI_NONAME.value;
+            context.eval("python", "check_gaierror(s.EAI_NONAME)");
+            host.code = PosixConstants.EAI_SYSTEM.value;
+            host.errno = 0;
+            context.eval("python", "check_gaierror(s.EAI_SYSTEM)");
         }
     }
 

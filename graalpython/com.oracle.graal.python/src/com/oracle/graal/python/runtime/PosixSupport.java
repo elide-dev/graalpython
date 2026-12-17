@@ -363,24 +363,38 @@ public abstract class PosixSupport {
     }
 
     /**
-     * Exception that indicates and error while executing
-     * {@link PosixSupport#getaddrinfo(Object, Object, int, int, int, int)}.
+     * A resolver failure from {@link PosixSupport#getaddrinfo} or {@link PosixSupport#getnameinfo}.
      */
     public static final class GetAddrInfoException extends Exception {
 
         private static final long serialVersionUID = 3013253817849329391L;
 
         private final int errorCode;
+        private final int errno;
         private final transient TruffleString msg;
 
         public GetAddrInfoException(int errorCode, TruffleString message) {
+            this(errorCode, 0, message);
+        }
+
+        /** Supply the underlying errno and its message for EAI_SYSTEM, or zero if unknown. */
+        public GetAddrInfoException(int errorCode, int errno, TruffleString message) {
             super(message.toJavaStringUncached());
             this.errorCode = errorCode;
+            this.errno = errno;
             msg = message;
         }
 
         public int getErrorCode() {
             return errorCode;
+        }
+
+        public int getErrno() {
+            return errno;
+        }
+
+        public boolean hasSystemErrno() {
+            return errorCode == PosixConstants.EAI_SYSTEM.value && errno != 0;
         }
 
         public final TruffleString getMessageAsTruffleString() {

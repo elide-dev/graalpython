@@ -117,6 +117,14 @@ import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleString.Encoding;
 
 public abstract class SocketNodes {
+    /** Equivalent of CPython's {@code socketmodule.c:set_gaierror}. */
+    public static PException raiseGAIError(VirtualFrame frame, PConstructAndRaiseNode raiseNode, GetAddrInfoException e) {
+        if (e.hasSystemErrno()) {
+            throw raiseNode.raiseOSError(frame, e.getErrno(), e.getMessageAsTruffleString());
+        }
+        throw raiseNode.executeWithArgsOnly(frame, SocketGAIError, new Object[]{e.getErrorCode(), e.getMessageAsTruffleString()});
+    }
+
     /**
      * Equivalent of CPython's {@code socketmodule.c:getsockaddrarg}.
      */
@@ -340,7 +348,7 @@ public abstract class SocketNodes {
                     gil.acquire();
                 }
             } catch (GetAddrInfoException e) {
-                throw constructAndRaiseNode.get(inliningTarget).executeWithArgsOnly(frame, SocketGAIError, new Object[]{e.getErrorCode(), e.getMessage()});
+                throw raiseGAIError(frame, constructAndRaiseNode.get(inliningTarget), e);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
