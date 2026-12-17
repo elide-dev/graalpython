@@ -313,6 +313,11 @@ To share a context with another language initializer, call `clock.createContext(
 Omit `randomSeeds` to retain normal seeding. The initializer must build the supplied builder once on the calling thread.
 Supply the clock and seed source when restoring a preinitialized context.
 
+For a live context, keep the clock and seed supplier objects stable. If their host state needs
+replacement, pause guest execution and drain outstanding callbacks first. Preserve the monotonic
+origin and elapsed time so pending timers and performance counters stay aligned. Existing Python
+generators keep their state. The new seed source applies to future implicit seeds.
+
 ### Drive asyncio timers with the guest clock
 
 For a development context whose `PythonClock.sleepNanos` advances monotonic time, opt into a selector loop per run.
@@ -380,6 +385,24 @@ restoring the context. Keep its resources alive until the context has closed and
   A true `fileIO` flag can describe a custom filesystem. Bind the embedder's own policy when
   constructing the host and honor redirects and restrictions, including on inherited descriptors.
   The context builder still controls the initial environment and Truffle file access for imports.
+
+### Bind redirected standard streams
+
+Use a separate `ElidePosixSupport` instance for each context with redirected streams.
+Override the inherited `setEnv(TruffleLanguage.Env env)` method. GraalPy calls it after checking
+the host access policy, including when restoring a preinitialized context. Bind descriptors 0, 1
+and 2 to `env.in()`, `env.out()` and `env.err()` in the host's descriptor table. These streams
+belong to the embedder. Closing a descriptor should release its binding and preserve other aliases.
+
+Resolve reads, writes, status queries, polling and child-process inheritance through that table.
+For example, after `saved = os.dup(1)` and `os.dup2(2, 1)`, writes to `saved` still reach the
+original output while writes to 1 reach the error stream. A child process needs host-provided
+descriptors or pipes. Drain captured child output before reporting completion to the guest.
+
+The [stream binding test](../../graalpython/com.oracle.graal.python.test/src/com/oracle/graal/python/test/interop/ElidePosixSupportTest.java)
+exercises descriptor replacement, close and reuse across two contexts on one engine.
+The revision 4 `ElidePosixBackend` adapter only intercepts reads and writes. Its native backend
+still uses process descriptors for duplication, status queries and child processes.
 
 ### Bind a Myna operation
 

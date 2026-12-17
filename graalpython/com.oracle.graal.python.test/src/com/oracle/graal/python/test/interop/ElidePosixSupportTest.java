@@ -47,7 +47,13 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -61,6 +67,7 @@ import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleLanguage.Env;
 
 public class ElidePosixSupportTest {
     private static Context.Builder builder() {
@@ -218,6 +225,91 @@ public class ElidePosixSupportTest {
         try (Context context = ElidePosixSupport.createContext(builder(), host)) {
             assertEquals(112233L, context.eval("python", "__import__('os').getpid()").asLong());
         }
+    }
+
+    // A single-threaded test host with three standard streams and one spare descriptor.
+    private static final class RedirectedHost extends TestElidePosixSupport {
+        private InputStream input;
+        private final OutputStream[] outputs = new OutputStream[4];
+
+        @Override
+        public void setEnv(Env env) {
+            assertFalse(env.isPreInitialization());
+            input = env.in();
+            outputs[1] = env.out();
+            outputs[2] = env.err();
+        }
+
+        @Override
+        @TruffleBoundary
+        public Buffer read(int fd, long length) {
+            assertEquals(0, fd);
+            try {
+                return Buffer.wrap(input.readNBytes(Math.toIntExact(length)));
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        @TruffleBoundary
+        public long write(int fd, Buffer data) {
+            try {
+                outputs[fd].write(data.data, 0, Math.toIntExact(data.length));
+                return data.length;
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        @TruffleBoundary
+        public int dup(int fd) {
+            return dup2(fd, 3, false);
+        }
+
+        @Override
+        @TruffleBoundary
+        public int dup2(int fd, int fd2, boolean inheritable) {
+            outputs[fd2] = outputs[fd];
+            return fd2;
+        }
+
+        @Override
+        @TruffleBoundary
+        public int close(int fd) {
+            outputs[fd] = null;
+            return 0;
+        }
+    }
+
+    @Test
+    public void redirectedStreamsFollowDescriptorBindingsPerContext() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        ByteArrayOutputStream other = new ByteArrayOutputStream();
+        ByteArrayInputStream in = new ByteArrayInputStream(new byte[]{65});
+        try (Engine engine = Engine.create();
+                        Context a = ElidePosixSupport.createContext(builder().engine(engine).in(in).out(out).err(err), new RedirectedHost());
+                        Context b = ElidePosixSupport.createContext(builder().engine(engine).out(other), new RedirectedHost())) {
+            a.eval("python", """
+                            import os, sys
+                            assert os.read(0, 1) == b'A'
+                            assert not sys.stdout.isatty()
+                            saved = os.dup(1)
+                            os.dup2(2, 1)
+                            print('redirected', end='', flush=True)
+                            os.write(saved, b'original')
+                            os.close(1)
+                            os.dup2(saved, 1)
+                            os.close(saved)
+                            """);
+            b.eval("python", "print('other', end='', flush=True)");
+            a.eval("python", "print(' restored', end='', flush=True)");
+        }
+        assertEquals("original restored", out.toString(StandardCharsets.UTF_8));
+        assertEquals("redirected", err.toString(StandardCharsets.UTF_8));
+        assertEquals("other", other.toString(StandardCharsets.UTF_8));
     }
 
     @Test
