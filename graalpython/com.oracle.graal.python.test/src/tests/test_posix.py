@@ -604,6 +604,17 @@ class WithTempFilesTests(unittest.TestCase):
     def test_unlink_dirfd(self):
         os.unlink(TEST_FILENAME1, dir_fd=self.tmp_fd)
 
+    def test_link_follows_source_symlink(self):
+        with tempfile.TemporaryDirectory(dir=TEMP_DIR) as directory:
+            link = os.path.join(directory, 'hard')
+            os.link(TEST_FILENAME2, link, src_dir_fd=self.tmp_fd)
+            self.assertEqual(os.lstat(link).st_ino, os.stat(TEST_FULL_PATH1).st_ino)
+            with self.assertRaises(FileExistsError):
+                os.link(TEST_FULL_PATH1, link)
+            os.unlink(link)
+            os.link(TEST_FULL_PATH2, link, follow_symlinks=False)
+            self.assertEqual(os.lstat(link).st_ino, os.lstat(TEST_FULL_PATH2).st_ino)
+
     def test_unlink_remove_err_msg(self):
         with self.assertRaisesRegex(TypeError, 'unlink'):
             os.unlink(3.14)
