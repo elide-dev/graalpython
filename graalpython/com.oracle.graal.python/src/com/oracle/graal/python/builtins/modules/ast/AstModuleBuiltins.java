@@ -105,14 +105,21 @@ public final class AstModuleBuiltins extends PythonBuiltins {
     @Override
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
-        PythonModule astModule = core.lookupBuiltinModule(T__AST);
-        AstTypeFactory astTypeFactory = new AstTypeFactory(core.getLanguage(), astModule);
-        AstState state = new AstState(astTypeFactory, core.lookupType(PythonBuiltinClassType.AST));
-        astModule.setModuleState(state);
+        getAstState(core);
     }
 
-    static AstState getAstState(PythonContext context) {
-        return context.lookupBuiltinModule(T__AST).getModuleState(AstState.class);
+    @TruffleBoundary
+    static AstState getAstState(Python3Core core) {
+        // compile(..., PyCF_ONLY_AST) can precede the first import of _ast. Both paths
+        // must use the same classes without publishing the module in sys.modules early.
+        PythonModule astModule = core.lookupBuiltinModule(T__AST);
+        AstState state = astModule.getModuleState(AstState.class);
+        if (state == null) {
+            AstTypeFactory astTypeFactory = new AstTypeFactory(core.getLanguage(), astModule);
+            state = new AstState(astTypeFactory, core.lookupType(PythonBuiltinClassType.AST));
+            astModule.setModuleState(state);
+        }
+        return state;
     }
 
     @TruffleBoundary
