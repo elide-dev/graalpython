@@ -676,6 +676,58 @@ class DefaultErrorHandlerTest(unittest.TestCase):
         self.assertRaisesRegex(TypeError, "don't know how to handle UnicodeTranslateError in error callback", handler, UnicodeTranslateError('', 1, 1, ''))
 
 
+class Utf8SurrogateTests(unittest.TestCase):
+    def test_strict_spans(self):
+        for text, start, end in [
+            ('\ud803\ude6d', 0, 2),
+            ('\U0001f600\ud800', 1, 2),
+            ('\ud800\ud801x', 0, 2),
+            ('\ud800\udc00\ud801', 0, 3),
+            ('\u20ac\udfff\U0001f600', 1, 2),
+            ('\U0001f600a\ud800\udc00\U0001f600\udc80', 2, 4),
+        ]:
+            with self.subTest(text=text):
+                with self.assertRaises(UnicodeEncodeError) as cm:
+                    text.encode()
+                self.assertEqual(cm.exception.args, ('utf-8', text, start, end, 'surrogates not allowed'))
+
+    def test_error_modes(self):
+        text = '\U0001f600\ud800\udc00\u20ac'
+        prefix = b'\xf0\x9f\x98\x80'
+        suffix = b'\xe2\x82\xac'
+        for mode, replacement in [
+            ('ignore', b''),
+            ('replace', b'??'),
+            ('backslashreplace', b'\\ud800\\udc00'),
+            ('namereplace', b'\\ud800\\udc00'),
+            ('xmlcharrefreplace', b'&#55296;&#56320;'),
+            ('surrogatepass', b'\xed\xa0\x80\xed\xb0\x80'),
+        ]:
+            with self.subTest(mode=mode):
+                self.assertEqual(codecs.utf_8_encode(text, mode), (prefix + replacement + suffix, 4))
+        self.assertEqual('\U00010000'.encode(), b'\xf0\x90\x80\x80')
+        self.assertEqual('\udc80\udcff'.encode('utf8', 'surrogateescape'), b'\x80\xff')
+        with self.assertRaises(UnicodeEncodeError) as cm:
+            '\udc80\udcff\udc7f\udc91'.encode('utf8', 'surrogateescape')
+        self.assertEqual((cm.exception.start, cm.exception.end), (2, 4))
+
+    def test_custom_handler(self):
+        spans = []
+
+        def handler(exc):
+            spans.append((exc.start, exc.end))
+            return (b'\xff', exc.end + 1) if exc.start == 1 else ('!', -1)
+
+        codecs.register_error('test_utf8_runs', handler)
+        text = '\U0001f600\ud800\udc00abc\ud900\u20ac'
+        self.assertEqual(text.encode('UTF-8', 'test_utf8_runs'), b'\xf0\x9f\x98\x80\xffbc!\xe2\x82\xac')
+        self.assertEqual(spans, [(1, 3), (6, 7)])
+        codecs.register_error('test_utf8_nonascii', lambda exc: ('\u20ac', exc.end))
+        with self.assertRaises(UnicodeEncodeError) as cm:
+            text.encode('utf8', 'test_utf8_nonascii')
+        self.assertEqual(cm.exception.args, ('utf-8', text, 1, 3, 'surrogates not allowed'))
+
+
 class CharmapDecodeLatin1Test(unittest.TestCase):
     def test_wrong_type(self):
         self.assertRaises(TypeError, codecs.charmap_decode, '')

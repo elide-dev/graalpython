@@ -857,6 +857,7 @@ public abstract class ErrorMessages {
     public static final TruffleString UNSUPPORTED_FORMAT_STRING_PASSED_TO_P_FORMAT = tsLiteral("unsupported format string passed to %p.__format__");
     public static final TruffleString SLICE_INDICES_TYPE_ERROR = tsLiteral("slice indices must be integers or have an __index__ method");
     public static final TruffleString UNMAPPABLE_CHARACTER = tsLiteral("unmappable character");
+    public static final TruffleString SURROGATES_NOT_ALLOWED = tsLiteral("surrogates not allowed");
     public static final TruffleString MALFORMED_INPUT = tsLiteral("malformed input");
     public static final TruffleString SHOULD_HAVE_RETURNED_EXCEPTION = tsLiteral("calling %N should have returned an instance of BaseException, not %p");
     public static final TruffleString STRING_KEYS_MUST_BE_LENGTH_1 = tsLiteral("string keys in translate table must be of length 1");

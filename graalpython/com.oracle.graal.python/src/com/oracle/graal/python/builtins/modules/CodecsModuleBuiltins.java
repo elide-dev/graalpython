@@ -44,6 +44,8 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.NotImpleme
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.RuntimeWarning;
 import static com.oracle.graal.python.builtins.objects.bytes.BytesUtils.HEXDIGITS;
 import static com.oracle.graal.python.builtins.objects.bytes.BytesUtils.digitValue;
+import static com.oracle.graal.python.builtins.objects.str.StringUtils.byteIndexToCodepointIndex;
+import static com.oracle.graal.python.builtins.objects.str.StringUtils.codepointIndexToByteIndex;
 import static com.oracle.graal.python.nodes.BuiltinNames.J_ENCODE;
 import static com.oracle.graal.python.nodes.BuiltinNames.J__CODECS;
 import static com.oracle.graal.python.nodes.BuiltinNames.T_ASCII;
@@ -62,15 +64,18 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_IGNORE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NAMEREPLACE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_REPLACE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_STRICT;
+import static com.oracle.graal.python.nodes.StringLiterals.T_SURROGATEESCAPE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_UTF8;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.LookupError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.MemoryError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
+import static com.oracle.graal.python.util.PythonUtils.SURROGATE_CODE_POINT_SET;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.CharBuffer;
@@ -96,6 +101,7 @@ import com.oracle.graal.python.builtins.modules.codecs.CodecsRegistry.PyCodecLoo
 import com.oracle.graal.python.builtins.modules.codecs.CodecsRegistry.PyCodecRegisterErrorNode;
 import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlers;
 import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlersFactory.CallDecodingErrorHandlerNodeGen;
+import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlersFactory.CallEncodingErrorHandlerNodeGen;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.bytes.ByteArrayBuffer;
@@ -111,6 +117,7 @@ import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.lib.PyObjectTypeCheck;
 import com.oracle.graal.python.nodes.ErrorMessages;
+import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
@@ -153,6 +160,7 @@ import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
+import com.oracle.truffle.api.strings.InternalByteArray;
 import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(defineModule = J__CODECS)
@@ -246,6 +254,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                         @Cached CastToJavaStringNode castToJavaStringNode,
                         @Cached PRaiseNode raiseNode,
+                        @Cached EncodeUtf8WithSurrogatesNode encodeSurrogates,
                         @Cached(inline = true) CharsetLookupNode charsetLookupNode) {
             TruffleString input = castTruffleStr.castKnownString(inliningTarget, self);
             CharsetMapping.CharsetWrapper charsetWrapper = charsetLookupNode.execute(inliningTarget, encoding);
@@ -258,6 +267,9 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 if (ret != null) {
                     return ret;
                 }
+            }
+            if (targetTStringEncoding == TruffleString.Encoding.UTF_8) {
+                return encodeSurrogates.execute(frame, inliningTarget, input, errors);
             }
             return slowPath(frame, encoding, errors, inliningTarget, toJavaStringNode, equalNode, errorHandler, getBuffer, releaseBuffer, bufferLib, castToJavaStringNode, raiseNode, input,
                             charsetWrapper);
@@ -332,6 +344,89 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, MemoryError);
             }
             return encoder.getBytes();
+        }
+    }
+
+    @GenerateInline
+    @GenerateCached(false)
+    @GenerateUncached
+    abstract static class EncodeUtf8WithSurrogatesNode extends Node {
+        abstract byte[] execute(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors);
+
+        @Specialization
+        static byte[] encode(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PRaiseNode raiseNode) {
+            Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                return encodeUtf8WithSurrogates(inliningTarget, input, errors);
+            } catch (OutOfMemoryError e) {
+                throw raiseNode.raise(inliningTarget, MemoryError);
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+            }
+        }
+
+        // Python strings retain each surrogate as its own code point. Converting the input to
+        // UTF-16 before looking for errors would silently join adjacent high and low surrogates.
+        @TruffleBoundary
+        private static byte[] encodeUtf8WithSurrogates(Node node, TruffleString input, TruffleString errors) {
+            int length = input.codePointLengthUncached(TS_ENCODING);
+            boolean escape = errors.equals(T_SURROGATEESCAPE);
+            var cache = new ErrorHandlers.ErrorHandlerCache();
+            var output = new ByteArrayOutputStream();
+            int pos = 0;
+            while (pos < length) {
+                int byteIndex = TruffleString.ByteIndexOfCodePointSetNode.getUncached().execute(input, codepointIndexToByteIndex(pos), input.byteLength(TS_ENCODING), SURROGATE_CODE_POINT_SET);
+                int start = byteIndex < 0 ? length : byteIndexToCodepointIndex(byteIndex);
+                if (pos < start) {
+                    appendUtf8(output, input.substringUncached(pos, start - pos, TS_ENCODING, true));
+                }
+                if (start == length) {
+                    break;
+                }
+                int end = start;
+                while (end < length) {
+                    int cp = input.codePointAtIndexUncached(end, TS_ENCODING);
+                    if (cp < Character.MIN_SURROGATE || cp > Character.MAX_SURROGATE) {
+                        break;
+                    }
+                    // surrogateescape consumes a prefix of escaped bytes before reporting an error.
+                    if (escape && start == end && cp >= 0xdc80 && cp <= 0xdcff) {
+                        output.write(cp - 0xdc00);
+                        start++;
+                    }
+                    end++;
+                }
+                if (start == end) {
+                    pos = end;
+                    continue;
+                }
+                ErrorHandlers.EncodingErrorHandlerResult result = CallEncodingErrorHandlerNodeGen.getUncached().execute(null, node, cache, errors, T_UTF8, input,
+                                start, end, ErrorMessages.SURROGATES_NOT_ALLOWED);
+                if (result.isUnicode) {
+                    TruffleString replacement = CastToTruffleStringNode.getUncached().castKnownString(null, result.replacement);
+                    if (replacement.getCodeRangeUncached(TS_ENCODING) != TruffleString.CodeRange.ASCII) {
+                        throw PConstructAndRaiseNode.getUncached().raiseUnicodeEncodeError(null, "utf-8", input, start, end, "surrogates not allowed");
+                    }
+                    appendUtf8(output, replacement);
+                } else {
+                    Object buffer = PyObjectGetBuffer.getUncached().executeReadonly(null, result.replacement);
+                    try {
+                        PythonBufferAccessLibrary lib = PythonBufferAccessLibrary.getUncached();
+                        output.write(lib.getInternalOrCopiedByteArray(buffer), 0, lib.getBufferLength(buffer));
+                    } finally {
+                        PyBufferRelease.getUncached().execute(null, buffer);
+                    }
+                }
+                pos = result.newPos;
+            }
+            return output.toByteArray();
+        }
+
+        private static void appendUtf8(ByteArrayOutputStream output, TruffleString text) {
+            InternalByteArray bytes = text.switchEncodingUncached(TruffleString.Encoding.UTF_8).getInternalByteArrayUncached(TruffleString.Encoding.UTF_8);
+            output.write(bytes.getArray(), bytes.getOffset(), bytes.getLength());
         }
     }
 
