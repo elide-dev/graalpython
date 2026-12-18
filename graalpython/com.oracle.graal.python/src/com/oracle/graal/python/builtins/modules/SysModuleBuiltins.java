@@ -636,17 +636,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
         sys.setAttribute(tsInternedLiteral("platlibdir"), tsInternedLiteral("lib"));
 
-        TruffleString strWarnoption = context.getOption(PythonOptions.WarnOptions);
-        Object[] warnoptions;
-        if (!strWarnoption.isEmpty()) {
-            TruffleString[] strWarnoptions = StringUtils.split(strWarnoption, T_COMMA, TruffleString.CodePointLengthNode.getUncached(), TruffleString.IndexOfStringNode.getUncached(),
-                            TruffleString.SubstringNode.getUncached(), TruffleString.EqualNode.getUncached());
-            warnoptions = PythonUtils.convertToObjectArray(strWarnoptions);
-        } else {
-            warnoptions = PythonUtils.EMPTY_OBJECT_ARRAY;
-        }
-        sys.setAttribute(tsInternedLiteral("warnoptions"), PFactory.createList(language, warnoptions));
-
         initializeFlags(core);
         sys.setAttribute(T___EXCEPTHOOK__, sys.getAttribute(T_EXCEPTHOOK));
         sys.setAttribute(T___UNRAISABLEHOOK__, sys.getAttribute(T_UNRAISABLEHOOK));
@@ -666,6 +655,17 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         PythonModule sys = core.getSysModule();
         PythonContext context = core.getContext();
         PythonLanguage language = core.getLanguage();
+        TruffleString strWarnoption = context.getOption(PythonOptions.WarnOptions);
+        Object[] warnoptions;
+        if (!strWarnoption.isEmpty()) {
+            TruffleString[] strWarnoptions = StringUtils.split(strWarnoption, T_COMMA, TruffleString.CodePointLengthNode.getUncached(), TruffleString.IndexOfStringNode.getUncached(),
+                            TruffleString.SubstringNode.getUncached(), TruffleString.EqualNode.getUncached());
+            warnoptions = PythonUtils.convertToObjectArray(strWarnoptions);
+        } else {
+            warnoptions = PythonUtils.EMPTY_OBJECT_ARRAY;
+        }
+        sys.setAttribute(tsInternedLiteral("warnoptions"), PFactory.createList(language, warnoptions));
+
         sys.setAttribute(tsInternedLiteral("dont_write_bytecode"), context.getOption(PythonOptions.DontWriteBytecodeFlag));
         sys.setAttribute(tsInternedLiteral("flags"), PFactory.createStructSeq(language, SysModuleBuiltins.FLAGS_DESC,
                         0, // debug

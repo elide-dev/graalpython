@@ -66,12 +66,18 @@ public final class PreinitializedSysFlags {
                         .option("python.IgnoreEnvironmentFlag", flag) //
                         .option("python.NoSiteFlag", flag) //
                         .option("python.ForceImportSite", Boolean.toString(!isolated)) //
+                        .option("python.Executable", "test-python") //
+                        .option("python.VenvlauncherCommand", "test-launcher") //
+                        .option("python.WarnOptions", "ignore::UserWarning") //
                         .option("python.DontWriteBytecodeFlag", "true").build()) {
             context.eval("python", """
                             import __graalpython__, subprocess, sys
                             assert not __graalpython__.in_preinitialization
                             f = sys.flags
                             opts = subprocess._args_from_interpreter_flags()
+                            assert __graalpython__.executable_list == [sys.executable] == ['test-python']
+                            assert __graalpython__.venvlauncher_command == 'test-launcher'
+                            assert "ignore::UserWarning" in sys.warnoptions and "-Wignore::UserWarning" in opts
                             assert sys.dont_write_bytecode and f.dont_write_bytecode and '-B' in opts
                             """);
             context.eval("python", isolated ? """

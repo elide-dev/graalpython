@@ -271,14 +271,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         PythonContext context = core.getContext();
         PythonModule mod = core.lookupBuiltinModule(T___GRAALPYTHON__);
         PythonLanguage language = context.getLanguage();
-        initializePaths(mod, context);
+        initializePathsAndLauncher(mod, context);
         mod.setAttribute(tsLiteral("jython_emulation_enabled"), language.getEngineOption(PythonOptions.EmulateJython));
         mod.setAttribute(tsLiteral("host_import_enabled"), context.getEnv().isHostLookupAllowed());
         mod.setAttribute(tsLiteral("abi3t_enabled"), context.getOption(PythonOptions.EnableAbi3t));
-        Object[] arr = convertToObjectArray(PythonOptions.getExecutableList(context));
-        PList executableList = PFactory.createList(language, arr);
-        mod.setAttribute(tsLiteral("executable_list"), executableList);
-        mod.setAttribute(tsLiteral("venvlauncher_command"), context.getOption(PythonOptions.VenvlauncherCommand));
         mod.setAttribute(tsLiteral("ForeignType"), core.lookupType(PythonBuiltinClassType.ForeignObject));
 
         if (!context.getOption(PythonOptions.EnableDebuggingBuiltins)) {
@@ -315,10 +311,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     @Override
     public void patchPostInitialize(Python3Core core) {
         // site reads __graalpython__.home when the runtime enables site initialization.
-        initializePaths(core.lookupBuiltinModule(T___GRAALPYTHON__), core.getContext());
+        initializePathsAndLauncher(core.lookupBuiltinModule(T___GRAALPYTHON__), core.getContext());
     }
 
-    private static void initializePaths(PythonModule mod, PythonContext context) {
+    private static void initializePathsAndLauncher(PythonModule mod, PythonContext context) {
         if (!context.getEnv().isPreInitialization()) {
             mod.setAttribute(tsLiteral("home"), context.getLanguageHome());
         }
@@ -329,6 +325,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         mod.setAttribute(tsLiteral("core_home"), coreHome);
         mod.setAttribute(tsLiteral("stdlib_home"), stdlibHome);
         mod.setAttribute(tsLiteral("capi_home"), capiHome);
+        Object[] arr = convertToObjectArray(PythonOptions.getExecutableList(context));
+        PList executableList = PFactory.createList(context.getLanguage(), arr);
+        mod.setAttribute(tsLiteral("executable_list"), executableList);
+        mod.setAttribute(tsLiteral("venvlauncher_command"), context.getOption(PythonOptions.VenvlauncherCommand));
     }
 
     @ExportLibrary(InteropLibrary.class)
