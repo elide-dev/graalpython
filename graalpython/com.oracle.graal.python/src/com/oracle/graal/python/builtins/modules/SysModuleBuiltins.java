@@ -635,7 +635,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         }
 
         sys.setAttribute(tsInternedLiteral("platlibdir"), tsInternedLiteral("lib"));
-        sys.setAttribute(tsInternedLiteral("dont_write_bytecode"), context.getOption(PythonOptions.DontWriteBytecodeFlag));
 
         TruffleString strWarnoption = context.getOption(PythonOptions.WarnOptions);
         Object[] warnoptions;
@@ -648,6 +647,26 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         }
         sys.setAttribute(tsInternedLiteral("warnoptions"), PFactory.createList(language, warnoptions));
 
+        initializeFlags(core);
+        sys.setAttribute(T___EXCEPTHOOK__, sys.getAttribute(T_EXCEPTHOOK));
+        sys.setAttribute(T___UNRAISABLEHOOK__, sys.getAttribute(T_UNRAISABLEHOOK));
+        sys.setAttribute(T___DISPLAYHOOK__, sys.getAttribute(T_DISPLAYHOOK));
+        sys.setAttribute(T___BREAKPOINTHOOK__, sys.getAttribute(T_BREAKPOINTHOOK));
+
+        if (!context.isNativeAccessAllowed()) {
+            sys.setAttribute(tsInternedLiteral("getrefcount"), PNone.NO_VALUE);
+        }
+
+        if (!context.getEnv().isPreInitialization()) {
+            patchRuntimeSysState(core);
+        }
+    }
+
+    private static void initializeFlags(Python3Core core) {
+        PythonModule sys = core.getSysModule();
+        PythonContext context = core.getContext();
+        PythonLanguage language = core.getLanguage();
+        sys.setAttribute(tsInternedLiteral("dont_write_bytecode"), context.getOption(PythonOptions.DontWriteBytecodeFlag));
         sys.setAttribute(tsInternedLiteral("flags"), PFactory.createStructSeq(language, SysModuleBuiltins.FLAGS_DESC,
                         0, // debug
                         PInt.intValue(context.getOption(PythonOptions.InspectFlag)), // inspect
@@ -668,18 +687,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                         context.getOption(PythonOptions.SafePathFlag), // safe_path
                         context.getOption(PythonOptions.IntMaxStrDigits) // int_max_str_digits
         ));
-        sys.setAttribute(T___EXCEPTHOOK__, sys.getAttribute(T_EXCEPTHOOK));
-        sys.setAttribute(T___UNRAISABLEHOOK__, sys.getAttribute(T_UNRAISABLEHOOK));
-        sys.setAttribute(T___DISPLAYHOOK__, sys.getAttribute(T_DISPLAYHOOK));
-        sys.setAttribute(T___BREAKPOINTHOOK__, sys.getAttribute(T_BREAKPOINTHOOK));
-
-        if (!context.isNativeAccessAllowed()) {
-            sys.setAttribute(tsInternedLiteral("getrefcount"), PNone.NO_VALUE);
-        }
-
-        if (!context.getEnv().isPreInitialization()) {
-            patchRuntimeSysState(core);
-        }
     }
 
     private static void patchRuntimeSysState(Python3Core core) {
@@ -806,6 +813,8 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
     @Override
     public void patchPostInitialize(Python3Core core) {
+        // The image builder's options may differ from the ones subprocess must propagate.
+        initializeFlags(core);
         patchRuntimeSysState(core);
         if (!PythonImageBuildOptions.PRE_INIT_STDIO) {
             initStd(core);

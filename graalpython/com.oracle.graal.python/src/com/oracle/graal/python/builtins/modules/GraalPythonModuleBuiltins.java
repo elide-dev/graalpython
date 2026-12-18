@@ -271,18 +271,9 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         PythonContext context = core.getContext();
         PythonModule mod = core.lookupBuiltinModule(T___GRAALPYTHON__);
         PythonLanguage language = context.getLanguage();
-        if (!context.getEnv().isPreInitialization()) {
-            mod.setAttribute(tsLiteral("home"), context.getLanguageHome());
-        }
-        mod.setAttribute(tsLiteral("in_preinitialization"), context.getEnv().isPreInitialization());
-        TruffleString coreHome = context.getCoreHome();
-        TruffleString stdlibHome = context.getStdlibHome();
-        TruffleString capiHome = context.getCAPIHome();
+        initializePaths(mod, context);
         mod.setAttribute(tsLiteral("jython_emulation_enabled"), language.getEngineOption(PythonOptions.EmulateJython));
         mod.setAttribute(tsLiteral("host_import_enabled"), context.getEnv().isHostLookupAllowed());
-        mod.setAttribute(tsLiteral("core_home"), coreHome);
-        mod.setAttribute(tsLiteral("stdlib_home"), stdlibHome);
-        mod.setAttribute(tsLiteral("capi_home"), capiHome);
         mod.setAttribute(tsLiteral("abi3t_enabled"), context.getOption(PythonOptions.EnableAbi3t));
         Object[] arr = convertToObjectArray(PythonOptions.getExecutableList(context));
         PList executableList = PFactory.createList(language, arr);
@@ -314,6 +305,30 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         if (PythonImageBuildOptions.WITHOUT_PLATFORM_ACCESS || !context.getOption(PythonOptions.RunViaLauncher)) {
             mod.setAttribute(tsLiteral("list_files"), PNone.NO_VALUE);
         }
+    }
+
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        // site reads __graalpython__.home when the runtime enables site initialization.
+        initializePaths(core.lookupBuiltinModule(T___GRAALPYTHON__), core.getContext());
+    }
+
+    private static void initializePaths(PythonModule mod, PythonContext context) {
+        if (!context.getEnv().isPreInitialization()) {
+            mod.setAttribute(tsLiteral("home"), context.getLanguageHome());
+        }
+        mod.setAttribute(tsLiteral("in_preinitialization"), context.getEnv().isPreInitialization());
+        TruffleString coreHome = context.getCoreHome();
+        TruffleString stdlibHome = context.getStdlibHome();
+        TruffleString capiHome = context.getCAPIHome();
+        mod.setAttribute(tsLiteral("core_home"), coreHome);
+        mod.setAttribute(tsLiteral("stdlib_home"), stdlibHome);
+        mod.setAttribute(tsLiteral("capi_home"), capiHome);
     }
 
     @ExportLibrary(InteropLibrary.class)
