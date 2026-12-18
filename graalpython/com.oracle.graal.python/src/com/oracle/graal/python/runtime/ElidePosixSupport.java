@@ -181,6 +181,18 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
     public void attachSignals(SignalSink sink) {
     }
 
+    /**
+     * Report a change in the signals to route to this sink. A Python callable or SIG_IGN
+     * requests delivery ({@code handled == true}). Restoring SIG_DFL releases it. Replacing
+     * one non-default disposition with another does not change routing.
+     * <p>
+     * Called after {@link #attachSignals} for initial handlers and before {@link #detachSignals}
+     * to release remaining signals. Track each sink by identity. Do not throw or enter Python.
+     */
+    @TruffleBoundary
+    public void handlerChanged(SignalSink sink, int signum, boolean handled) {
+    }
+
     /** Unregister this context's signal sink. Do not throw or enter Python. */
     @TruffleBoundary
     public void detachSignals(SignalSink sink) {

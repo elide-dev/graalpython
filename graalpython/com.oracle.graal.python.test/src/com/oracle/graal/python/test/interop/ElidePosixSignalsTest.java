@@ -45,6 +45,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.graalvm.polyglot.Context;
@@ -63,12 +65,20 @@ public class ElidePosixSignalsTest {
         int wakeup;
         int writes;
         int closures;
+        final List<Integer> changes = new ArrayList<>();
 
         @Override
         @TruffleBoundary
         public void attachSignals(SignalSink attached) {
             assertNull(sink);
             sink = attached;
+        }
+
+        @Override
+        @TruffleBoundary
+        public void handlerChanged(SignalSink source, int signum, boolean handled) {
+            assertSame(sink, source);
+            changes.add(handled ? signum : -signum);
         }
 
         @Override
@@ -116,14 +126,18 @@ public class ElidePosixSignalsTest {
     public void contextsKeepIndependentDispositions() {
         Host first = new Host();
         Host second = new Host();
+        int interrupt;
         try (Engine engine = Engine.create();
                         Context a = ElidePosixSupport.createContext(builder().engine(engine).option("python.InstallSignalHandlers", "true"), first);
                         Context b = ElidePosixSupport.createContext(builder().engine(engine), second)) {
+            interrupt = a.eval("python", "import _signal as s; s.SIGINT").asInt();
+            assertEquals(List.of(interrupt), first.changes);
             a.eval("python", """
-                            import _signal as s
                             assert s.getsignal(s.SIGINT) is s.default_int_handler
                             assert s.signal(s.SIGINT, s.SIG_IGN) is s.default_int_handler
                             """);
+            assertEquals(List.of(interrupt), first.changes);
+            assertEquals(List.of(), second.changes);
             b.eval("python", """
                             import _signal as s
                             assert s.getsignal(s.SIGINT) == s.SIG_DFL
@@ -137,6 +151,7 @@ public class ElidePosixSignalsTest {
                             assert delivered == [s.SIGINT]
                             assert s.set_wakeup_fd(-1) == 411
                             """);
+            assertEquals(List.of(interrupt), second.changes);
             assertEquals(SignalDelivery.QUEUED, second.delivery);
             assertEquals(1, second.writes);
             assertEquals(b.eval("python", "s.SIGINT").asInt(), second.wakeup);
@@ -144,13 +159,47 @@ public class ElidePosixSignalsTest {
             assertEquals(SignalDelivery.IGNORED, first.delivery);
             assertEquals(0, first.writes);
             b.eval("python", "assert s.signal(s.SIGINT, s.SIG_DFL) is handler; s.raise_signal(s.SIGINT)");
+            assertEquals(List.of(interrupt, -interrupt), second.changes);
             assertEquals(SignalDelivery.DEFAULT, second.delivery);
             assertEquals(SignalDelivery.INVALID, second.sink.deliver(-1));
         }
+        assertEquals(List.of(interrupt, -interrupt), first.changes);
+        assertEquals(List.of(interrupt, -interrupt), second.changes);
         assertNull(first.sink);
         assertNull(second.sink);
         assertEquals(1, first.closures);
         assertEquals(1, second.closures);
+    }
+
+    @Test
+    public void hostTracksOnlyNonDefaultDispositions() {
+        Host host = new Host();
+        int interrupt;
+        try (Context context = ElidePosixSupport.createContext(builder(), host)) {
+            interrupt = context.eval("python", "import _signal as s; s.SIGINT").asInt();
+            context.eval("python", """
+                            s.set_wakeup_fd(411)
+                            s.signal(s.SIGINT, s.SIG_DFL)
+                            try:
+                                s.signal(s.SIGINT, object())
+                            except TypeError:
+                                pass
+                            else:
+                                raise AssertionError("invalid handler accepted")
+                            """);
+            assertEquals(List.of(), host.changes);
+            context.eval("python", """
+                            s.signal(s.SIGINT, s.SIG_IGN)
+                            s.signal(s.SIGINT, s.SIG_IGN)
+                            s.signal(s.SIGINT, lambda *_: None)
+                            s.signal(s.SIGINT, lambda *_: None)
+                            s.set_wakeup_fd(-1)
+                            """);
+            assertEquals(List.of(interrupt), host.changes);
+            context.eval("python", "s.signal(s.SIGINT, s.SIG_DFL); s.signal(s.SIGINT, s.SIG_IGN)");
+            assertEquals(List.of(interrupt, -interrupt, interrupt), host.changes);
+        }
+        assertEquals(List.of(interrupt, -interrupt, interrupt, -interrupt), host.changes);
     }
 
     @Test
@@ -171,6 +220,7 @@ public class ElidePosixSignalsTest {
                                 raise AssertionError("unexpected registration")
                             """);
         }
+        assertEquals(List.of(), host.changes);
         assertNull(host.sink);
         assertEquals(SignalDelivery.CLOSED, retained.deliver(2));
     }

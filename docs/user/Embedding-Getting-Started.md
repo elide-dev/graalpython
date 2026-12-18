@@ -377,7 +377,13 @@ restoring the context. Keep its resources alive until the context has closed and
   `resource.RLIMIT_*` IDs to host values and use `Long.MAX_VALUE` for `resource.RLIM_INFINITY`.
   GraalPy currently gives `RLIMIT_AS` and `RLIMIT_RSS` the same ID.
 - Python signal dispositions are local to the context. Use `attachSignals` and `detachSignals`
-  to route external signals to the correct `SignalSink`. A host dispatcher thread may call
+  to route external signals to the correct `SignalSink`. Override
+  `handlerChanged(sink, signum, handled)` to subscribe on the first interested sink and
+  restore the previous process disposition when the last one releases the signal.
+  Callables and `SIG_IGN` both request routing. Switching between them or changing the
+  wakeup descriptor leaves the subscription unchanged. GraalPy reports initial handlers
+  after attachment and releases outstanding subscriptions before detachment.
+  A host dispatcher thread may call
   `sink.deliver(signum)`. This can queue a Python handler and write the wakeup byte.
   The host decides the action for `DEFAULT`. A detached sink returns `CLOSED`.
 - The backend is trusted. By default it requires native, file, socket and process access. Override

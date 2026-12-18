@@ -240,6 +240,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
             }
             moduleData.hostSignals = new HostSignals(context, moduleData);
             host.attachSignals(moduleData.hostSignals);
+            moduleData.reportHostHandlers(host, true);
         }
     }
 
@@ -249,7 +250,9 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         PythonModule module = context.lookupBuiltinModule(T__SIGNAL);
         ModuleData data = module == null ? null : module.getModuleState(ModuleData.class);
         if (data != null && data.hostSignals != null && data.hostSignals.close()) {
-            context.getHostPosixSupport().detachSignals(data.hostSignals);
+            ElidePosixSupport host = context.getHostPosixSupport();
+            data.reportHostHandlers(host, false);
+            host.detachSignals(data.hostSignals);
         }
     }
 
@@ -811,8 +814,21 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         /** Python handlers queued but not yet run on the main thread. */
         final AtomicInteger pendingHandlers = new AtomicInteger();
 
+        void reportHostHandlers(ElidePosixSupport host, boolean handled) {
+            if (!signalHandlers.isEmpty()) {
+                for (int signum : signalHandlers.keySet()) {
+                    host.handlerChanged(hostSignals, signum, handled);
+                }
+            }
+        }
+
         Object setHostHandler(int signum, Object handler) {
             Object previous = handler == null ? signalHandlers.remove(signum) : signalHandlers.put(signum, handler);
+            // Finalizers may still change dispositions after the sink has been closed.
+            PythonContext context = hostSignals.context;
+            if (context != null && (previous == null) != (handler == null)) {
+                context.getHostPosixSupport().handlerChanged(hostSignals, signum, handler != null);
+            }
             return previous == null ? Signals.SIG_DFL : previous;
         }
 

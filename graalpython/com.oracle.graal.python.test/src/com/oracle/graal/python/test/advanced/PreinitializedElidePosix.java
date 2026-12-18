@@ -89,6 +89,8 @@ public final class PreinitializedElidePosix {
         class Host extends TestElidePosixSupport {
             int bindings;
             int attachments;
+            int subscriptions;
+            int activeSignal;
             int closures;
             SignalSink sink;
 
@@ -119,8 +121,20 @@ public final class PreinitializedElidePosix {
 
             @Override
             @TruffleBoundary
+            public void handlerChanged(SignalSink source, int signum, boolean handled) {
+                if (source != sink || activeSignal != (handled ? 0 : signum)) {
+                    throw new AssertionError("Unbalanced signal notifications");
+                }
+                activeSignal = handled ? signum : 0;
+                if (handled) {
+                    subscriptions++;
+                }
+            }
+
+            @Override
+            @TruffleBoundary
             public void detachSignals(SignalSink detached) {
-                if (sink != detached || detached.deliver(2) != SignalDelivery.CLOSED) {
+                if (sink != detached || activeSignal != 0 || subscriptions != attachments || detached.deliver(2) != SignalDelivery.CLOSED) {
                     throw new AssertionError("Wrong or still active signal registration");
                 }
                 sink = null;
@@ -165,6 +179,7 @@ public final class PreinitializedElidePosix {
         };
         Context.Builder builder = fallback ? Context.newBuilder("python", js ? "js" : LATE) : Context.newBuilder("python").option("engine.RequirePreinitializedContext", "true");
         builder.allowExperimentalOptions(true).allowAllAccess(!restricted);
+        builder.option("python.AllowSignalHandlers", "true").option("python.InstallSignalHandlers", "true");
         if (js) {
             builder.option("js.polyglot-builtin", "true");
         }
