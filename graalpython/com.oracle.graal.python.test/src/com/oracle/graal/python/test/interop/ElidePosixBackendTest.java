@@ -44,7 +44,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
@@ -62,6 +64,26 @@ public class ElidePosixBackendTest {
         private int readAttempts;
         private int writeFd;
         private byte[] written;
+        private final Set<Integer> redirected = ConcurrentHashMap.newKeySet();
+
+        @Override
+        public boolean isRedirectedStream(int fd) {
+            return redirected.contains(fd);
+        }
+
+        @Override
+        public void onDup(int source, int target) {
+            if (redirected.contains(source)) {
+                redirected.add(target);
+            } else {
+                redirected.remove(target);
+            }
+        }
+
+        @Override
+        public void onClose(int fd) {
+            redirected.remove(fd);
+        }
 
         @Override
         public CompletionStage<Integer> read(int fd, byte[] target) {
@@ -91,6 +113,33 @@ public class ElidePosixBackendTest {
 
     private static Context.Builder builder() {
         return Context.newBuilder("python").allowAllAccess(true);
+    }
+
+    @Test
+    public void redirectedStreamFollowsCopiesAndReplacement() {
+        Adapter adapter = new Adapter();
+        try (Context context = adapter.createContext(builder())) {
+            adapter.redirected.add(1);
+            context.eval("python", """
+                            import os, errno, stat
+                            fd = os.dup(1)
+                            assert stat.S_ISFIFO(os.fstat(fd).st_mode)
+                            assert not os.isatty(fd) and os.get_blocking(fd)
+                            try:
+                                os.get_terminal_size(fd)
+                                assert False
+                            except OSError as e:
+                                assert e.errno == errno.ENOTTY
+                            """);
+            int fd = context.eval("python", "fd").asInt();
+            assertTrue(adapter.redirected.contains(fd));
+            context.eval("python", "os.dup2(0, fd)");
+            assertEquals(Set.of(1), adapter.redirected);
+            context.eval("python", "os.dup2(1, fd)");
+            assertTrue(adapter.redirected.contains(fd));
+            context.eval("python", "os.close(fd)");
+            assertEquals(Set.of(1), adapter.redirected);
+        }
     }
 
     @Test

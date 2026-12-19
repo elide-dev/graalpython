@@ -809,6 +809,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         if (rv < 0) {
             throw getErrnoAndThrowPosixException();
         }
+        if (elideBackend != null) {
+            elideBackend.onClose(fd);
+        }
         return rv;
     }
 
@@ -908,6 +911,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         if (newFd < 0) {
             throw getErrnoAndThrowPosixException();
         }
+        if (elideBackend != null && newFd != fd) {
+            elideBackend.onDup(fd, newFd);
+        }
         return newFd;
     }
 
@@ -917,6 +923,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         int newFd = posixNativeFunctionInvoker.call_dup2(fd, fd2, inheritable ? 1 : 0);
         if (newFd < 0) {
             throw getErrnoAndThrowPosixException();
+        }
+        if (elideBackend != null && newFd != fd) {
+            elideBackend.onDup(fd, newFd);
         }
         return newFd;
     }
@@ -1175,6 +1184,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public boolean getBlocking(int fd) throws PosixException {
+        if (elideBackend != null && elideBackend.isRedirectedStream(fd)) {
+            return true;
+        }
         int result = posixNativeFunctionInvoker.get_blocking(fd);
         if (result < 0) {
             throw getErrnoAndThrowPosixException();
@@ -1193,6 +1205,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public int[] getTerminalSize(int fd) throws PosixException {
+        if (elideBackend != null && elideBackend.isRedirectedStream(fd)) {
+            throw newPosixException(OSErrorEnum.ENOTTY.getNumber());
+        }
         int[] size = new int[2];
         long nativeSize = NativeMemory.mallocIntArray(size.length);
         try {
@@ -1241,6 +1256,11 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @TruffleBoundary
     public long[] fstat(int fd) throws PosixException {
         long[] out = new long[13];
+        if (elideBackend != null && elideBackend.isRedirectedStream(fd)) {
+            out[0] = PosixConstants.S_IFIFO.value | 0600;
+            out[3] = 1; // st_nlink
+            return out;
+        }
         long nativeOut = NativeMemory.mallocLongArray(out.length);
         try {
             int res = posixNativeFunctionInvoker.call_fstat(fd, nativeOut);
@@ -1464,6 +1484,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public boolean isatty(int fd) {
+        if (elideBackend != null && elideBackend.isRedirectedStream(fd)) {
+            return false;
+        }
         return posixNativeFunctionInvoker.call_isatty(fd) != 0;
     }
 
@@ -3590,6 +3613,10 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         int result = posixNativeFunctionInvoker.call_fcntl_int(fd, cmd, arg);
         if (result == -1) {
             throw getErrnoAndThrowPosixException();
+        }
+        if (elideBackend != null && ((PosixConstants.F_DUPFD.defined && cmd == PosixConstants.F_DUPFD.getValueIfDefined()) ||
+                        (PosixConstants.F_DUPFD_CLOEXEC.defined && cmd == PosixConstants.F_DUPFD_CLOEXEC.getValueIfDefined()))) {
+            elideBackend.onDup(fd, result);
         }
         return result;
     }

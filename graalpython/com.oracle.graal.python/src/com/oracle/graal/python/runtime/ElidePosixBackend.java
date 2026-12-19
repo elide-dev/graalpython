@@ -40,6 +40,23 @@ import org.graalvm.polyglot.Context;
  * on cancellation. A failed submission or exceptional completion is reported as EIO.
  */
 public interface ElidePosixBackend {
+    /**
+     * Called after a successful dup, dup2, or F_DUPFD operation. Replace any existing target
+     * binding with the source binding, including when the source has no binding. Implementations
+     * must be thread-safe, must not throw, and must not enter Python.
+     */
+    default void onDup(int source, int target) {
+    }
+
+    /** Drop a binding after close succeeds. Same callback requirements as {@link #onDup}. */
+    default void onClose(int fd) {
+    }
+
+    /** True for a host stream that should report pipe status instead of process terminal status. */
+    default boolean isRedirectedStream(int fd) {
+        return false;
+    }
+
     /** Read up to target.length bytes from the host descriptor. Zero indicates EOF. */
     CompletionStage<Integer> read(int fd, byte[] target);
 
