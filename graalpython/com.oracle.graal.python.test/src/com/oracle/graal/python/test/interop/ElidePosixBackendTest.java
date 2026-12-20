@@ -347,6 +347,60 @@ public class ElidePosixBackendTest {
     }
 
     @Test
+    public void redirectedOutputPreservesBackingFlags() {
+        Adapter adapter = new Adapter();
+        try (Context context = adapter.createContext(builder())) {
+            // Keep a real duplicate of the same open file description before redirecting it.
+            context.eval("python", """
+                            import errno, os
+                            real, writer = os.pipe()
+                            os.close(writer)
+                            captured = os.dup(real)
+                            if os.name != 'nt':
+                                import fcntl
+                                os.set_blocking(real, False)
+                            """);
+            adapter.redirected.add(context.eval("python", "captured").asInt());
+            context.eval("python", """
+                            def invalid(fn, *args):
+                                try:
+                                    fn(*args)
+                                    assert False
+                                except OSError as exc:
+                                    assert exc.errno == errno.EINVAL, exc
+
+                            alias = os.dup(captured)
+                            try:
+                                assert os.get_blocking(alias)
+                                os.set_blocking(captured, True)
+                                invalid(os.set_blocking, alias, False)
+                                assert os.write(alias, b'ok') == 2
+                                if os.name != 'nt':
+                                    assert not os.get_blocking(real)
+                                    flags = fcntl.fcntl(alias, fcntl.F_GETFL)
+                                    assert flags == os.O_WRONLY
+                                    assert fcntl.fcntl(captured, fcntl.F_GETFL, b'x') == b'x'
+                                    assert fcntl.fcntl(alias, fcntl.F_SETFL, flags) == 0
+                                    assert fcntl.fcntl(captured, fcntl.F_SETFL, 0) == 0
+                                    invalid(fcntl.fcntl, alias, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+                                    invalid(fcntl.fcntl, captured, fcntl.F_SETFL, b'x')
+                                    assert not os.get_blocking(real)
+                                    os.dup2(real, alias)
+                                    assert not os.get_blocking(alias)
+                                    real_flags = fcntl.fcntl(alias, fcntl.F_GETFL)
+                                    assert real_flags & os.O_NONBLOCK
+                                    fcntl.fcntl(alias, fcntl.F_SETFL, real_flags & ~os.O_NONBLOCK)
+                                    assert os.get_blocking(real)
+                            finally:
+                                os.close(alias)
+                                os.close(captured)
+                                os.close(real)
+                            """);
+            assertTrue(adapter.redirected.isEmpty());
+        }
+    }
+
+    @Test
     public void redirectedOutputReadinessFollowsBindings() {
         Adapter adapter = new Adapter();
         try (Context context = adapter.createContext(builder())) {

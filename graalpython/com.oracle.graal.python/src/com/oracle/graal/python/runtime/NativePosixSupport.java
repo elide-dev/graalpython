@@ -1295,6 +1295,12 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public void setBlocking(int fd, boolean blocking) throws PosixException {
+        if (elideBackend != null && elideBackend.isRedirectedStream(fd)) {
+            if (!blocking) {
+                throw newPosixException(OSErrorEnum.EINVAL.getNumber(), null);
+            }
+            return;
+        }
         if (posixNativeFunctionInvoker.set_blocking(fd, blocking ? 1 : 0) < 0) {
             throw getErrnoAndThrowPosixException();
         }
@@ -3886,9 +3892,29 @@ public final class NativePosixSupport extends EncodedPosixSupport {
                         Buffer.wrap(extractZeroTerminatedBytes(data, output[4])));
     }
 
+    private boolean isRedirectedStatusCommand(int fd, int cmd) {
+        return elideBackend != null && !WINDOWS && (cmd == PosixConstants.F_GETFL.getValueIfDefined() || cmd == PosixConstants.F_SETFL.getValueIfDefined()) && elideBackend.isRedirectedStream(fd);
+    }
+
+    // The capture is a blocking output stream. Changing status on its backing descriptor would
+    // also change every real duplicate sharing that open file description.
+    private int redirectedStatus(int cmd, Integer flags) throws PosixException {
+        if (cmd == PosixConstants.F_GETFL.getValueIfDefined()) {
+            return PosixConstants.O_WRONLY.value;
+        }
+        // F_SETFL ignores access mode bits. Accept a no-op, but never treat a buffer as flags.
+        if (flags != null && (flags & ~PosixConstants.O_ACCMODE.getValueIfDefined()) == 0) {
+            return 0;
+        }
+        throw newPosixException(OSErrorEnum.EINVAL.getNumber(), null);
+    }
+
     @Override
     @TruffleBoundary
     public int fcntlBytes(int fd, int cmd, byte[] arg) throws PosixException {
+        if (isRedirectedStatusCommand(fd, cmd)) {
+            return redirectedStatus(cmd, null);
+        }
         long buffer = NativeMemory.mallocByteArray(arg.length);
         try {
             NativeMemory.writeByteArrayElements(buffer, 0, arg, 0, arg.length);
@@ -3906,6 +3932,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public int fcntlInt(int fd, int cmd, int arg) throws PosixException {
+        if (isRedirectedStatusCommand(fd, cmd)) {
+            return redirectedStatus(cmd, arg);
+        }
         int result = posixNativeFunctionInvoker.call_fcntl_int(fd, cmd, arg);
         if (result == -1) {
             throw getErrnoAndThrowPosixException();
