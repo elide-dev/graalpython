@@ -942,6 +942,10 @@ public final class PythonContext extends Python3Core {
     }
 
     public void disposeInitialBindings() {
+        PosixSupport support = posixSupport instanceof LoggingPosixSupport logging ? logging.getDelegate() : posixSupport;
+        if (support instanceof NativePosixSupport nativeSupport) {
+            nativeSupport.disposeChildPipes();
+        }
         if (clock != null) {
             ClockBinding binding = INITIAL_CLOCK.get();
             if (binding != null && binding.owner == this) {

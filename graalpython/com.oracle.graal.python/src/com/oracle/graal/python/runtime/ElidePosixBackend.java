@@ -52,9 +52,50 @@ public interface ElidePosixBackend {
     default void onClose(int fd) {
     }
 
-    /** True for a host stream that should report pipe status instead of process terminal status. */
+    /**
+     * True for a redirected host output stream, including its duplicates. It reports a blocking
+     * pipe and is always writable. Its underlying process descriptor is ignored by select and poll.
+     * Same callback requirements as {@link #onDup}.
+     */
     default boolean isRedirectedStream(int fd) {
         return false;
+    }
+
+    /**
+     * Opt into capturing child output for redirected streams. Called once when the backend is
+     * attached. Returning null preserves native child descriptor inheritance.
+     */
+    default ChildProcesses childProcesses() {
+        return null;
+    }
+
+    /** Host operations for a redirected child. Callbacks must be thread-safe and never enter Python. */
+    interface ChildProcesses {
+        /**
+         * Start draining a POSIX child pipe into the current binding of sourceFd. Duplicate the
+         * borrowed reader to a descriptor above 2 with close-on-exec before returning. The host
+         * owns the duplicate and a snapshot of the binding, even if the guest later closes or
+         * replaces sourceFd. Drain concurrently and release resources on EOF or host shutdown.
+         * Clean up before throwing if submission fails. A failed submission aborts the launch
+         * with EIO.
+         * <p>
+         * Return a non-null completion callback. GraalPy invokes it once after reaping the child
+         * or abandoning the launch, or when disposing a context with outstanding captures. Before
+         * returning, flush any pending output and close the duplicate. Do not wait for a running
+         * child or descendants that hold the pipe open. This also applies to successful nonblocking
+         * waits. Report sink errors in the host and keep draining or close the reader so the
+         * child cannot block. The completion callback must not throw.
+         */
+        Runnable capture(int sourceFd, int reader);
+
+        /**
+         * Execute a redirected os.system command. The private copy contains the original bytes
+         * without a terminator (UTF-16LE on Windows). Snapshot the indicated bindings, preserve
+         * other descriptor inheritance and use the platform shell and environment. Complete after
+         * reaping and draining with the native system result (raw wait status on POSIX), or -1 on
+         * failure. GraalPy waits through interruption. The host owns cancellation and cleanup.
+         */
+        CompletionStage<Integer> system(byte[] command, boolean captureStdout, boolean captureStderr);
     }
 
     /** Read up to target.length bytes from the host descriptor. Zero indicates EOF. */

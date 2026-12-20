@@ -42,13 +42,73 @@ package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
 import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
+import com.oracle.graal.python.runtime.PythonContext;
 
 public class ElidePosixThreadsTest {
+
+    @Test
+    public void virtualEmbedderPreventsNativeInitializationWhileAlive() throws Exception {
+        // The host creates ordinary platform workers. The embedder can still enter on a virtual
+        // thread, whose native TLS would belong to a carrier that can change at any time.
+        try (Context context = ElidePosixSupport.createContext(Context.newBuilder("python").allowAllAccess(true), new TestElidePosixSupport())) {
+            context.eval("python", """
+                            import _imp
+                            class Spec:
+                                name = 'virtual_embedder_probe'
+                                origin = 'virtual_embedder_probe.so'
+                            """);
+            CompletableFuture<Void> attached = new CompletableFuture<>();
+            CompletableFuture<Void> release = new CompletableFuture<>();
+            Thread embedder = Thread.startVirtualThread(() -> {
+                try {
+                    context.eval("python", """
+                                    try:
+                                        _imp.create_dynamic(Spec())
+                                    except SystemError as e:
+                                        assert 'Java virtual threads' in str(e), str(e)
+                                    else:
+                                        raise AssertionError('native import on a virtual thread succeeded')
+                                    """);
+                    attached.complete(null);
+                    release.join();
+                } catch (Throwable t) {
+                    attached.completeExceptionally(t);
+                }
+            });
+            try {
+                attached.get(30, TimeUnit.SECONDS);
+                // Leaving a context does not detach a live thread. Even a platform caller must
+                // reject initialization while the virtual embedder can re-enter.
+                context.eval("python", """
+                                try:
+                                    _imp.create_dynamic(Spec())
+                                except ImportError as e:
+                                    assert 'virtual thread is attached' in str(e), str(e)
+                                else:
+                                    raise AssertionError('native import with a live virtual embedder succeeded')
+                                """);
+            } finally {
+                release.complete(null);
+                embedder.join();
+            }
+            // Preserve the process-wide native library slot for other tests. A subsequent
+            // platform-thread import must still be able to start initialization.
+            context.enter();
+            try {
+                assertEquals(PythonContext.CApiState.UNINITIALIZED, PythonContext.get(null).getCApiState());
+            } finally {
+                context.leave();
+            }
+        }
+    }
 
     @Test
     public void guestThreadsOptInPerContext() {
