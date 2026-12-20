@@ -43,7 +43,15 @@ package com.oracle.graal.python.test.interop;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,13 +66,13 @@ import org.junit.Test;
 import com.oracle.graal.python.runtime.ElidePosixBackend;
 
 public class ElidePosixBackendTest {
-    private static final class Adapter implements ElidePosixBackend {
+    private static class Adapter implements ElidePosixBackend {
         private final CompletableFuture<Integer> pending = new CompletableFuture<>();
         private final CompletableFuture<Integer> submitted = new CompletableFuture<>();
         private int readAttempts;
         private int writeFd;
         private byte[] written;
-        private final Set<Integer> redirected = ConcurrentHashMap.newKeySet();
+        final Set<Integer> redirected = ConcurrentHashMap.newKeySet();
 
         @Override
         public boolean isRedirectedStream(int fd) {
@@ -111,8 +119,185 @@ public class ElidePosixBackendTest {
         }
     }
 
+    private static final class ChildAdapter extends Adapter implements ElidePosixBackend.ChildProcesses {
+        private final Map<Integer, byte[]> drained = new ConcurrentHashMap<>();
+        private volatile boolean rejectStderr;
+        private volatile String command;
+
+        @Override
+        public ChildProcesses childProcesses() {
+            return this;
+        }
+
+        private static InputStream duplicate(int fd) {
+            try {
+                return Files.newInputStream(Path.of("/dev/fd/" + fd));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        @Override
+        public CompletionStage<Integer> read(int fd, byte[] target) {
+            // subprocess reads the exec error pipe and any explicit stdout=PIPE this way.
+            return CompletableFuture.supplyAsync(() -> {
+                try (InputStream in = duplicate(fd)) {
+                    return Math.max(0, in.read(target));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }, task -> Thread.ofPlatform().daemon().start(task));
+        }
+
+        @Override
+        public Runnable capture(int sourceFd, int reader) {
+            if (rejectStderr && sourceFd == 2) {
+                throw new IllegalStateException("queue rejected stderr");
+            }
+            InputStream in = duplicate(reader);
+            CompletableFuture<byte[]> pump = CompletableFuture.supplyAsync(() -> {
+                try (in) {
+                    return in.readAllBytes();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }, task -> Thread.ofPlatform().daemon().start(task));
+            // Publish only at the reap barrier so the test detects missing or early drains.
+            return () -> drained.put(sourceFd, pump.orTimeout(10, TimeUnit.SECONDS).join());
+        }
+
+        @Override
+        public CompletionStage<Integer> system(byte[] bytes, boolean stdout, boolean stderr) {
+            assertTrue(stdout && !stderr);
+            command = new String(bytes, StandardCharsets.UTF_8);
+            return command.equals("exit 9") ? CompletableFuture.completedFuture(9 << 8) : CompletableFuture.failedFuture(new IOException());
+        }
+    }
+
     private static Context.Builder builder() {
         return Context.newBuilder("python").allowAllAccess(true);
+    }
+
+    @Test
+    public void captureInheritedChildOutput() {
+        assumeTrue(Files.isDirectory(Path.of("/dev/fd")) && Files.isExecutable(Path.of("/bin/sh")));
+        ChildAdapter adapter = new ChildAdapter();
+        try (Context context = adapter.createContext(builder())) {
+            adapter.redirected.addAll(Set.of(1, 2));
+            context.eval("python", """
+                            import os, subprocess as sp
+                            child = sp.Popen(['/bin/sh', '-c', 'read line; printf out; printf err >&2; exit 7'], stdin=sp.PIPE)
+                            assert child.poll() is None
+                            """);
+            assertTrue(adapter.drained.isEmpty());
+            context.eval("python", "child.stdin.close(); assert child.wait() == 7");
+            assertEquals("out", new String(adapter.drained.get(1), StandardCharsets.UTF_8));
+            assertEquals("err", new String(adapter.drained.get(2), StandardCharsets.UTF_8));
+            adapter.drained.clear();
+            context.eval("python", """
+                            sp.run(['/bin/sh', '-c', 'printf one; printf two >&2'], stderr=sp.STDOUT, check=True)
+                            """);
+            assertEquals(Set.of(1), adapter.drained.keySet());
+            assertEquals("onetwo", new String(adapter.drained.get(1), StandardCharsets.UTF_8));
+            adapter.drained.clear();
+            context.eval("python", """
+                            result = sp.run(['/bin/sh', '-c', 'printf explicit'], stdout=sp.PIPE, stderr=sp.DEVNULL, check=True)
+                            assert result.stdout == b'explicit'
+                            """);
+            assertTrue(adapter.drained.isEmpty());
+            int alias = context.eval("python", """
+                            saved = os.dup(1)
+                            child = sp.Popen(['/bin/sh', '-c', 'dd if=/dev/zero bs=1024 count=256'], stdout=saved, stderr=sp.DEVNULL)
+                            os.close(saved)
+                            assert child.wait(timeout=15) == 0
+                            saved
+                            """).asInt();
+            assertEquals(Set.of(alias), adapter.drained.keySet());
+            assertEquals(256 * 1024, adapter.drained.get(alias).length);
+        }
+    }
+
+    @Test
+    public void failedChildLaunchReleasesPipes() {
+        assumeTrue(Files.isDirectory(Path.of("/dev/fd")) && Files.isExecutable(Path.of("/bin/sh")));
+        ChildAdapter adapter = new ChildAdapter();
+        try (Context context = adapter.createContext(builder())) {
+            adapter.redirected.addAll(Set.of(1, 2));
+            adapter.rejectStderr = true;
+            context.eval("python", """
+                            import errno, subprocess as sp
+                            try:
+                                sp.Popen(['/bin/sh', '-c', 'exit 0'])
+                                assert False
+                            except OSError as e:
+                                assert e.errno == errno.EIO
+                            """);
+            assertEquals(Set.of(1), adapter.drained.keySet());
+            assertEquals(0, adapter.drained.get(1).length);
+            adapter.drained.clear();
+            adapter.rejectStderr = false;
+            context.eval("python", """
+                            try:
+                                sp.Popen(['/bin/sh', '-c', 'exit 0'], stdout=2147483647)
+                                assert False
+                            except OSError as e:
+                                assert e.errno == errno.EBADF
+                            """);
+            assertTrue(adapter.drained.isEmpty());
+            context.eval("python", """
+                            try:
+                                sp.Popen(['/nonexistent/graalpy-child'])
+                                assert False
+                            except FileNotFoundError:
+                                pass
+                            """);
+            assertEquals(Set.of(1, 2), adapter.drained.keySet());
+        }
+    }
+
+    @Test
+    public void disposalFinishesExternallyReapedChild() {
+        externallyReapedChild(false);
+    }
+
+    @Test
+    public void popenWaitFinishesExternallyReapedChild() {
+        externallyReapedChild(true);
+    }
+
+    private static void externallyReapedChild(boolean wait) {
+        assumeTrue(Files.isDirectory(Path.of("/dev/fd")) && Files.isExecutable(Path.of("/bin/sh")));
+        ChildAdapter adapter = new ChildAdapter();
+        try (Context context = adapter.createContext(builder()); Context reaper = new ChildAdapter().createContext(builder())) {
+            adapter.redirected.add(1);
+            int pid = context.eval("python", """
+                            import subprocess
+                            child = subprocess.Popen(['/bin/sh', '-c', 'printf external'])
+                            child.pid
+                            """).asInt();
+            reaper.eval("python", "import os; assert os.waitpid(" + pid + ", 0)[1] == 0");
+            assertTrue(adapter.drained.isEmpty());
+            if (wait) {
+                context.eval("python", "assert child.wait() == 0");
+                assertTrue(adapter.drained.containsKey(1));
+                assertEquals("external", new String(adapter.drained.get(1), StandardCharsets.UTF_8));
+            }
+        }
+        assertEquals("external", new String(adapter.drained.get(1), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void redirectedSystemUsesHostWaitStatus() {
+        assumeTrue(Files.isExecutable(Path.of("/bin/sh")));
+        ChildAdapter adapter = new ChildAdapter();
+        try (Context context = adapter.createContext(builder())) {
+            context.eval("python", "import os; assert os.system('exit 3') == 3 << 8");
+            adapter.redirected.add(1);
+            context.eval("python", "assert os.system('exit 9') == 9 << 8");
+            assertEquals("exit 9", adapter.command);
+            context.eval("python", "assert os.system('exit 8') == -1");
+            assertEquals("exit 8", adapter.command);
+        }
     }
 
     @Test
@@ -137,7 +322,26 @@ public class ElidePosixBackendTest {
             assertEquals(Set.of(1), adapter.redirected);
             context.eval("python", "os.dup2(1, fd)");
             assertTrue(adapter.redirected.contains(fd));
-            context.eval("python", "os.close(fd)");
+            context.eval("python", """
+                            os.set_inheritable(fd, False)
+                            assert not os.get_inheritable(fd) and stat.S_ISFIFO(os.fstat(fd).st_mode)
+                            os.set_inheritable(fd, True)
+                            assert os.get_inheritable(fd) and stat.S_ISFIFO(os.fstat(fd).st_mode)
+                            if os.name != 'nt':
+                                import fcntl
+                                if hasattr(fcntl, 'F_DUPFD_CLOEXEC'):
+                                    alias = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+                                    assert not os.get_inheritable(alias)
+                                    assert stat.S_ISFIFO(os.fstat(alias).st_mode)
+                                    os.close(alias)
+                                    try:
+                                        os.dup2(alias, fd)
+                                        assert False
+                                    except OSError as exc:
+                                        assert exc.errno == errno.EBADF
+                                    assert stat.S_ISFIFO(os.fstat(fd).st_mode)
+                            os.close(fd)
+                            """);
             assertEquals(Set.of(1), adapter.redirected);
         }
     }

@@ -407,8 +407,8 @@ descriptors or pipes. Drain captured child output before reporting completion to
 
 The [stream binding test](../../graalpython/com.oracle.graal.python.test/src/com/oracle/graal/python/test/interop/ElidePosixSupportTest.java)
 exercises descriptor replacement, close and reuse across two contexts on one engine.
-The revision 4 `ElidePosixBackend` adapter only intercepts reads and writes. Its native backend
-still uses process descriptors for duplication, status queries and child processes.
+The [descriptor adapter](#submit-descriptor-io-with-the-revision-4-adapter) also supports
+per-context output redirection. It continues to use real process descriptors.
 
 ### Bind a Myna operation
 
@@ -496,6 +496,28 @@ GraalPy supplies a private copy for writes and maps failed stages and invalid co
 
 Use this option only with unrestricted native, file, socket, and process access.
 The backend uses real host descriptors, including standard input, output, and error.
-Other POSIX operations, including opening files, networking, and polling, still call the native backend directly.
+File opening and networking still call the native backend directly.
 The embedder remains responsible for policy and for keeping contexts that load native extensions on platform threads.
 Keep the Java backend for restricted contexts.
+
+### Capture redirected output in the descriptor adapter
+
+Use a separate adapter for each context. Implement `isRedirectedStream(fd)` for each captured output binding.
+When `onDup(source, target)` runs, copy the source binding to the target.
+Remove any previous target binding if the source has none. Drop a binding on `onClose(fd)`.
+GraalPy reports a captured output as a blocking, writable pipe for status queries, `select`, and POSIX `poll`.
+It still checks the readiness of ordinary descriptors in the same operation.
+
+By default, children inherit process descriptors. To capture their output, return a
+`ChildProcesses` implementation from `childProcesses()`. Keep its callbacks thread-safe and outside Python.
+
+* For POSIX subprocesses, `capture(sourceFd, reader)` receives a borrowed pipe reader. Duplicate it onto
+  a descriptor above 2 with close-on-exec before returning, snapshot the current output binding,
+  and start draining concurrently. Return a callback that flushes pending output and closes your
+  duplicate when GraalPy observes child exit, abandons the launch or disposes of the context.
+  Bound the wait even when the child or its descendants still hold a writer.
+  Release outstanding resources on host shutdown. This hook does not intercept the Windows `_winapi` process launcher.
+* For `os.system`, `system(command, captureStdout, captureStderr)` receives the command bytes without
+  a terminator. Preserve the platform shell and environment and redirect only the indicated streams.
+  Complete the stage after draining output and reaping the child. Return the native result, including
+  the raw wait status on POSIX, or `-1` on failure.

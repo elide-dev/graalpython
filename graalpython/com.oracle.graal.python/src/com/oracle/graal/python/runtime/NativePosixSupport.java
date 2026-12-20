@@ -90,8 +90,11 @@ import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_8;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 
 import org.graalvm.nativeimage.ImageInfo;
@@ -664,6 +667,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     private final PythonContext context;
     private final TruffleString nativeBackend;
     private final ElidePosixBackend elideBackend;
+    private final ElidePosixBackend.ChildProcesses childProcesses;
+    private final ReentrantLock childLock;
+    private final Map<Long, ChildPipes> childPipes;
     private final PosixNativeFunctionInvoker posixNativeFunctionInvoker;
     @CompilationFinal(dimensions = 1) private long[] constantValues;
 
@@ -680,6 +686,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         this.nativeBackend = nativeBackend;
         this.posixNativeFunctionInvoker = new PosixNativeFunctionInvokerGen(context);
         setEnv(context.getEnv());
+        this.childProcesses = elideBackend == null ? null : elideBackend.childProcesses();
+        this.childLock = childProcesses == null ? null : new ReentrantLock();
+        this.childPipes = childProcesses == null ? null : new HashMap<>();
     }
 
     long getConstant(NativePosixConstants constant) {
@@ -2039,12 +2048,12 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         int subOptions = options | WNOHANG.getValueIfDefined();
         long nativeStatus = NativeMemory.callocIntArray(1);
         try {
-            long res = posixNativeFunctionInvoker.call_waitpid(pid, nativeStatus, subOptions);
+            long res = waitNoHang(pid, nativeStatus, subOptions);
             while (res == 0 && !hasNohang) {
                 TruffleSafepoint.setBlockedThreadInterruptible(node, (ignored) -> {
                     Thread.sleep(20);
                 }, null);
-                res = posixNativeFunctionInvoker.call_waitpid(pid, nativeStatus, subOptions);
+                res = waitNoHang(pid, nativeStatus, subOptions);
             }
             if (res < 0) {
                 throw getErrnoAndThrowPosixException();
@@ -2052,6 +2061,57 @@ public final class NativePosixSupport extends EncodedPosixSupport {
             return new long[]{res, NativeMemory.readInt(nativeStatus)};
         } finally {
             NativeMemory.free(nativeStatus);
+        }
+    }
+
+    private long waitNoHang(long pid, long nativeStatus, int options) throws PosixException {
+        if (childProcesses == null || WINDOWS) {
+            return posixNativeFunctionInvoker.call_waitpid(pid, nativeStatus, options);
+        }
+        // A concurrent waitpid(-1, ...) can reap a child before forkExec returns to Python.
+        // Serialize the nonblocking syscall with registration, never the host's drain.
+        long result;
+        int errno = 0;
+        ChildPipes pipes = null;
+        childLock.lock();
+        try {
+            result = posixNativeFunctionInvoker.call_waitpid(pid, nativeStatus, options);
+            if (result < 0) {
+                errno = getErrno();
+                // subprocess treats ECHILD as completion if another waiter reaped this child.
+                if (pid > 0 && errno == OSErrorEnum.ECHILD.getNumber()) {
+                    pipes = childPipes.get(pid);
+                }
+            } else if (result > 0 && !childPipes.isEmpty()) {
+                int status = NativeMemory.readInt(nativeStatus);
+                if (wifexited(status) || wifsignaled(status)) {
+                    pipes = childPipes.get(result);
+                }
+            }
+        } finally {
+            childLock.unlock();
+        }
+        if (pipes != null) {
+            pipes.finish();
+            childLock.lock();
+            try {
+                childPipes.remove(result > 0 ? result : pid, pipes);
+            } finally {
+                childLock.unlock();
+            }
+        }
+        if (result < 0) {
+            throw newPosixException(errno, null);
+        }
+        return result;
+    }
+
+    void disposeChildPipes() {
+        // Guest execution has stopped and native libraries may be unloaded. Release only the
+        // host's captures, including those whose child was reaped outside this context.
+        if (childPipes != null) {
+            childPipes.values().forEach(ChildPipes::finish);
+            childPipes.clear();
         }
     }
 
@@ -2300,6 +2360,110 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         }
     }
 
+    private int redirectedSource(int source, int target, int[] fdsToKeep) throws PosixException {
+        if (source != -1) {
+            // A source named explicitly is duplicated by the child even if it is close-on-exec.
+            return elideBackend.isRedirectedStream(source) ? source : -1;
+        }
+        return elideBackend.isRedirectedStream(target) && (Arrays.binarySearch(fdsToKeep, target) >= 0 || getInheritable(target)) ? target : -1;
+    }
+
+    private void checkChildFds(int[] fds) throws PosixException {
+        // An invalid explicit descriptor must not accidentally refer to a newly allocated pipe
+        // end or the host's duplicate. F_GETFD checks validity without changing inheritance.
+        for (int fd : fds) {
+            if (fd >= 0) {
+                getInheritable(fd);
+            }
+        }
+    }
+
+    private record ChildPipe(int writer, Runnable drain) {
+        void finish() {
+            try {
+                drain.run();
+            } catch (RuntimeException e) {
+                // The child is already reaped. Preserve its status even if the host misbehaves.
+                LOGGER.log(Level.WARNING, "Unable to finish draining redirected child output", e);
+            }
+        }
+    }
+
+    private final class ChildPipes implements AutoCloseable {
+        private ChildPipe stdout;
+        private ChildPipe stderr;
+        private boolean locked;
+        private boolean registered;
+        private boolean finished;
+
+        private ChildPipe capture(int source) throws PosixException {
+            int[] ends = pipe();
+            int writer = ends[1];
+            Runnable drain = null;
+            try {
+                // If the parent closed standard descriptors, dup2 in the child could overwrite
+                // our pipe while setting up a different standard descriptor.
+                if (writer <= 2) {
+                    if (!PosixConstants.F_DUPFD_CLOEXEC.defined) {
+                        throw newPosixException(OSErrorEnum.ENOTSUP.getNumber());
+                    }
+                    int high = posixNativeFunctionInvoker.call_fcntl_int(writer, PosixConstants.F_DUPFD_CLOEXEC.getValueIfDefined(), 3);
+                    if (high < 0) {
+                        throw getErrnoAndThrowPosixException();
+                    }
+                    posixNativeFunctionInvoker.call_close(writer);
+                    writer = high;
+                }
+                drain = childProcesses.capture(source, ends[0]);
+                if (drain == null) {
+                    throw newPosixException(OSErrorEnum.EIO.getNumber(), null);
+                }
+                return new ChildPipe(writer, drain);
+            } catch (RuntimeException e) {
+                // Host submission failed. Do not fall back to the process's own output.
+                throw newPosixException(OSErrorEnum.EIO.getNumber(), null);
+            } finally {
+                posixNativeFunctionInvoker.call_close(ends[0]);
+                if (drain == null) {
+                    posixNativeFunctionInvoker.call_close(writer);
+                }
+            }
+        }
+
+        // The reaper and a concurrent waiter observing ECHILD share the same drain barrier.
+        synchronized void finish() {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            if (stdout != null) {
+                stdout.finish();
+            }
+            if (stderr != null && stderr != stdout) {
+                stderr.finish();
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                if (stdout != null) {
+                    posixNativeFunctionInvoker.call_close(stdout.writer());
+                }
+                if (stderr != null && stderr != stdout) {
+                    posixNativeFunctionInvoker.call_close(stderr.writer());
+                }
+            } finally {
+                if (locked) {
+                    childLock.unlock();
+                }
+            }
+            if (!registered) {
+                finish();
+            }
+        }
+    }
+
     @Override
     @TruffleBoundary
     public int forkExec(Object[] executables, Object[] args, Object cwd, Object[] env, int stdinReadFd, int stdinWriteFd, int stdoutReadFd, int stdoutWriteFd, int stderrReadFd, int stderrWriteFd,
@@ -2389,14 +2553,32 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         long nativeData = NULLPTR;
         long nativeOffsets = NULLPTR;
         long nativeFdsToKeep = NULLPTR;
-        try {
+        ChildPipes pipes = childProcesses == null || WINDOWS ? null : new ChildPipes();
+        ChildPipes reapedElsewhere = null;
+        try (pipes) {
             nativeData = NativeMemory.copyToNativeByteArray(data);
             nativeOffsets = NativeMemory.copyToNativeLongArray(offsets);
             nativeFdsToKeep = NativeMemory.copyToNativeIntArrayOrNull(fdsToKeep);
+            if (pipes != null) {
+                int out = redirectedSource(stdoutWriteFd, 1, fdsToKeep);
+                int err = redirectedSource(stderrWriteFd, 2, fdsToKeep);
+                if (out != -1 || err != -1) {
+                    checkChildFds(fdsToKeep);
+                    checkChildFds(new int[]{stdinReadFd, stdinWriteFd, stdoutReadFd, stdoutWriteFd, stderrReadFd, stderrWriteFd, errPipeReadFd, errPipeWriteFd});
+                }
+                if (out != -1) {
+                    pipes.stdout = pipes.capture(out);
+                }
+                if (err != -1) {
+                    pipes.stderr = err == out ? pipes.stdout : pipes.capture(err);
+                }
+                childLock.lock();
+                pipes.locked = true;
+            }
             int res = posixNativeFunctionInvoker.fork_exec(nativeData, nativeOffsets, offsets.length, argsPos, envPos, cwdPos,
                             stdinReadFd, stdinWriteFd,
-                            stdoutReadFd, stdoutWriteFd,
-                            stderrReadFd, stderrWriteFd,
+                            stdoutReadFd, pipes != null && pipes.stdout != null ? pipes.stdout.writer() : stdoutWriteFd,
+                            stderrReadFd, pipes != null && pipes.stderr != null ? pipes.stderr.writer() : stderrWriteFd,
                             errPipeReadFd, errPipeWriteFd,
                             closeFds ? 1 : 0,
                             restoreSignals ? 1 : 0,
@@ -2407,11 +2589,24 @@ public final class NativePosixSupport extends EncodedPosixSupport {
             if (res == -1) {
                 throw getErrnoAndThrowPosixException();
             }
+            if (pipes != null) {
+                // Another context may have reaped a child and the OS reused its process ID.
+                if (pipes.stdout != null || pipes.stderr != null) {
+                    reapedElsewhere = childPipes.put((long) res, pipes);
+                    pipes.registered = true;
+                } else {
+                    reapedElsewhere = childPipes.remove((long) res);
+                }
+            }
             return res;
         } finally {
             NativeMemory.free(nativeFdsToKeep);
             NativeMemory.free(nativeOffsets);
             NativeMemory.free(nativeData);
+            if (reapedElsewhere != null) {
+                // ChildPipes.close() has already released childLock.
+                reapedElsewhere.finish();
+            }
         }
     }
 
@@ -2480,6 +2675,18 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public int system(Object command) {
+        if (childProcesses != null) {
+            try {
+                boolean stdout = elideBackend.isRedirectedStream(1) && getInheritable(1);
+                boolean stderr = elideBackend.isRedirectedStream(2) && getInheritable(2);
+                if (stdout || stderr) {
+                    byte[] bytes = Arrays.copyOf(getRawStringData(command), getRawStringLength(command));
+                    return childProcesses.system(bytes, stdout, stderr).toCompletableFuture().join();
+                }
+            } catch (PosixException | RuntimeException e) {
+                return -1;
+            }
+        }
         long commandPtr = opaqueStringToNative(command);
         try {
             return posixNativeFunctionInvoker.call_system(commandPtr);
