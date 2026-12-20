@@ -91,6 +91,7 @@ import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_8;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 import org.graalvm.nativeimage.ImageInfo;
@@ -108,6 +109,7 @@ import com.oracle.graal.python.runtime.nativeaccess.NativeLibraryLoadException;
 import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.graal.python.util.TimeUtils;
 import com.oracle.truffle.api.ArrayUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -1025,6 +1027,77 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public SelectResult select(int[] readfds, int[] writefds, int[] errorfds, Timeval timeout) throws PosixException {
+        if (elideBackend == null) {
+            return selectNative(readfds, writefds, errorfds, timeout);
+        }
+        SelectFds reads = selectFds(readfds);
+        SelectFds writes = selectFds(writefds);
+        SelectFds errors = selectFds(errorfds);
+        if (reads.redirected == null && writes.redirected == null && errors.redirected == null) {
+            return selectNative(readfds, writefds, errorfds, timeout);
+        }
+        if (writes.redirected != null) {
+            // Capture is immediately writable. Still query real descriptors for readiness and EBADF.
+            timeout = Timeval.SELECT_TIMEOUT_NOW;
+        }
+        if (reads.fds.length == 0 && writes.fds.length == 0 && errors.fds.length == 0) {
+            if (writes.redirected != null) {
+                return new SelectResult(new boolean[readfds.length], writes.redirected, new boolean[errorfds.length]);
+            }
+            if (WINDOWS) {
+                // Winsock rejects select with no sockets. Only the timeout can make progress.
+                long waitNs = timeout == null ? Long.MAX_VALUE : TimeUnit.MICROSECONDS.toNanos(timeout.getSeconds() * TimeUtils.SEC_TO_US + timeout.getMicroseconds());
+                if (waitNs > 0) {
+                    TimeUtils.sleepUntil(context.getLanguage().unavailableSafepointLocation, TimeUtils.nanoTime() + waitNs);
+                }
+                return new SelectResult(new boolean[readfds.length], new boolean[0], new boolean[errorfds.length]);
+            }
+        }
+        SelectResult selected = selectNative(reads.fds, writes.fds, errors.fds, timeout);
+        return new SelectResult(reads.restore(selected.getReadFds(), false), writes.restore(selected.getWriteFds(), true), errors.restore(selected.getErrorFds(), false));
+    }
+
+    /** Snapshot the binding once per entry. Preserve duplicate descriptors and their positions. */
+    private record SelectFds(int[] fds, boolean[] redirected) {
+        boolean[] restore(boolean[] selected, boolean writable) {
+            if (redirected == null) {
+                return selected;
+            }
+            boolean[] result = new boolean[redirected.length];
+            int next = 0;
+            for (int i = 0; i < result.length; i++) {
+                result[i] = redirected[i] ? writable : selected[next++];
+            }
+            return result;
+        }
+    }
+
+    private SelectFds selectFds(int[] fds) {
+        boolean[] redirected = null;
+        int count = 0;
+        for (int i = 0; i < fds.length; i++) {
+            if (elideBackend.isRedirectedStream(fds[i])) {
+                if (redirected == null) {
+                    redirected = new boolean[fds.length];
+                }
+                redirected[i] = true;
+                count++;
+            }
+        }
+        if (redirected == null) {
+            return new SelectFds(fds, null);
+        }
+        int[] nativeFds = new int[fds.length - count];
+        int next = 0;
+        for (int i = 0; i < fds.length; i++) {
+            if (!redirected[i]) {
+                nativeFds[next++] = fds[i];
+            }
+        }
+        return new SelectFds(nativeFds, redirected);
+    }
+
+    private SelectResult selectNative(int[] readfds, int[] writefds, int[] errorfds, Timeval timeout) throws PosixException {
         int largestFD = findMax(readfds, -1);
         largestFD = findMax(writefds, largestFD);
         largestFD = findMax(errorfds, largestFD);
@@ -1094,6 +1167,7 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     public void poll(int[] fds, int[] events, int[] revents, int timeout) throws PosixException {
         assert fds.length == events.length && fds.length == revents.length;
         int count = fds.length;
+        int[] redirectedEvents = null;
         long nativePollData = NULLPTR;
         try {
             long pollfdSize = getConstant(SIZEOF_STRUCT_POLLFD);
@@ -1104,7 +1178,19 @@ public final class NativePosixSupport extends EncodedPosixSupport {
                 nativePollData = NativeMemory.malloc(pollfdSize * count);
                 for (int i = 0; i < count; i++) {
                     long pollfd = nativePollData + pollfdSize * i;
-                    NativeMemory.writeInt(pollfd + fdOffset, fds[i]);
+                    int fd = fds[i];
+                    if (!WINDOWS && elideBackend != null && fd >= 0 && elideBackend.isRedirectedStream(fd)) {
+                        fd = -1; // poll ignores negative descriptors, including native errors and hangups.
+                        int writable = events[i] & (PosixConstants.POLLOUT.getValueIfDefined() | PosixConstants.POLLWRNORM.getValueIfDefined());
+                        if (writable != 0) {
+                            if (redirectedEvents == null) {
+                                redirectedEvents = new int[count];
+                            }
+                            redirectedEvents[i] = writable;
+                            timeout = 0;
+                        }
+                    }
+                    NativeMemory.writeInt(pollfd + fdOffset, fd);
                     NativeMemory.writeShort(pollfd + eventsOffset, (short) events[i]);
                     NativeMemory.writeShort(pollfd + reventsOffset, (short) 0);
                 }
@@ -1115,6 +1201,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
             }
             for (int i = 0; i < count; i++) {
                 revents[i] = Short.toUnsignedInt(NativeMemory.readShort(nativePollData + pollfdSize * i + reventsOffset));
+                if (redirectedEvents != null) {
+                    revents[i] |= redirectedEvents[i];
+                }
             }
         } finally {
             NativeMemory.free(nativePollData);

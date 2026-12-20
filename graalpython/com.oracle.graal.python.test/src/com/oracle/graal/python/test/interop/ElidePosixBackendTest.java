@@ -143,6 +143,54 @@ public class ElidePosixBackendTest {
     }
 
     @Test
+    public void redirectedOutputReadinessFollowsBindings() {
+        Adapter adapter = new Adapter();
+        try (Context context = adapter.createContext(builder())) {
+            // Use a real pipe's read end at EOF so leaking its readiness is observable.
+            context.eval("python", """
+                            import os, select
+                            captured, writer = os.pipe()
+                            os.close(writer)
+                            """);
+            adapter.redirected.add(context.eval("python", "captured").asInt());
+            context.eval("python", """
+                            try:
+                                assert select.select([captured], [captured, captured], [captured], 0) == ([], [captured, captured], [])
+                                assert select.select([captured], [], [captured], 0.001) == ([], [], [])
+                                if os.name != 'nt':
+                                    import errno, fcntl
+                                    alias = fcntl.fcntl(captured, fcntl.F_DUPFD, 3)
+                                    reader, writer = os.pipe()
+                                    try:
+                                        assert select.select([captured, reader], [alias, writer, captured], [], 0) == ([], [alias, writer, captured], [])
+                                        closed = os.dup(reader)
+                                        os.close(closed)
+                                        try:
+                                            select.select([closed], [captured], [], 0)
+                                            assert False
+                                        except OSError as exc:
+                                            assert exc.errno == errno.EBADF
+                                        if hasattr(select, 'poll'):
+                                            poller = select.poll()
+                                            writable = select.POLLOUT | getattr(select, 'POLLWRNORM', 0)
+                                            poller.register(alias, writable | select.POLLIN)
+                                            poller.register(captured, select.POLLIN)
+                                            poller.register(writer, select.POLLOUT)
+                                            assert dict(poller.poll(0)) == {alias: writable, writer: select.POLLOUT}
+                                        os.dup2(reader, alias)
+                                        assert select.select([alias], [captured], [], 0) == ([], [captured], [])
+                                    finally:
+                                        os.close(alias)
+                                        os.close(reader)
+                                        os.close(writer)
+                            finally:
+                                os.close(captured)
+                            """);
+            assertTrue(adapter.redirected.isEmpty());
+        }
+    }
+
+    @Test
     public void realDescriptorsReleaseGilAndKeepBuffersPrivate() throws Exception {
         Adapter adapter = new Adapter();
         try (Context context = adapter.createContext(builder(), Context.Builder::build)) {

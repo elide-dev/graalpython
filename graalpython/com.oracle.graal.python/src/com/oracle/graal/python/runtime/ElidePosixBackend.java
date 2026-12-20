@@ -52,7 +52,11 @@ public interface ElidePosixBackend {
     default void onClose(int fd) {
     }
 
-    /** True for a host stream that should report pipe status instead of process terminal status. */
+    /**
+     * True for a redirected host output stream, including its duplicates. It reports a blocking
+     * pipe and is always writable. Its underlying process descriptor is ignored by select and poll.
+     * Same callback requirements as {@link #onDup}.
+     */
     default boolean isRedirectedStream(int fd) {
         return false;
     }
