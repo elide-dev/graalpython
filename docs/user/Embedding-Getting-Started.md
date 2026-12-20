@@ -480,6 +480,43 @@ virtual-thread contexts reject those imports. The default remains platform threa
 Python calls `sleepNanos` with the GIL released. If you also install a Python clock with
 `ElidePosixSupport.createContext(builder, host, clock::createContext)`, the clock handles sleep.
 
+## Keep Native Extensions on a Session Owner
+
+Starting with Elide GraalPy 25.7.0-elide.11, an embedder running on a virtual thread can use
+`com.oracle.graal.python.runtime.ElidePythonSession` from the Python language JAR.
+Each session creates a dedicated platform thread for its context, including initialization, guest turns and shutdown.
+Pass a factory that builds a fresh context on that thread.
+Keep `useVirtualThreads()` disabled for Python-created workers.
+
+```java
+var access = org.graalvm.polyglot.PolyglotAccess.newBuilder().allowEval("python", "js").build();
+try (var session = ElidePythonSession.open(() -> Context.newBuilder("python", "js")
+        .allowPolyglotAccess(access).build())) {
+    int answer = session.call(python -> {
+        var child = session.javaScript();
+        var source = com.oracle.truffle.api.source.Source.newBuilder("js", "40 + 2", "answer.js").build();
+        return python.asValue(child.evalPublic(null, source)).asInt();
+    });
+}
+```
+
+Configure the factory with the permissions and POSIX implementation your application requires.
+The [native extension requirements](Embedding-Native-Extensions.md) still apply.
+A Python-only session can omit `"js"`.
+For nested JavaScript, include GraalJS, permit JS on the parent builder, and initialize JS only in the lazily created child.
+The child inherits the parent’s language evaluation policy and keeps the default inner-context settings for other privileges.
+Install the child's realm configuration and dispatch timers and Promise jobs on the owner.
+The session closes its child before closing Python.
+Finish any work that needs both languages before closing the session.
+
+Calls from the owner run inline so a callback from C can reenter Python or JS.
+Pass detached results to callers and keep guest handles on the owner.
+A Python worker holding the GIL cannot wait for a turn on its own session.
+A close request inside a callback stops new submissions and defers shutdown until accepted calls finish.
+Close from outside the session to wait for shutdown and observe any cleanup failure.
+Interrupting a waiter preserves its interrupt status after completion.
+It cannot force a native call to return.
+
 ## Submit descriptor I/O with the revision 4 adapter
 
 Starting with Elide GraalPy 25.7.0-elide.7.4, an unrestricted embedder can implement
@@ -507,6 +544,9 @@ When `onDup(source, target)` runs, copy the source binding to the target.
 Remove any previous target binding if the source has none. Drop a binding on `onClose(fd)`.
 GraalPy reports a captured output as a blocking, writable pipe for status queries, `select`, and POSIX `poll`.
 It still checks the readiness of ordinary descriptors in the same operation.
+Captured output behaves as a blocking write-only stream.
+On POSIX, `F_GETFL` reports `O_WRONLY`.
+Attempts to enable nonblocking mode or set unsupported flags fail with `EINVAL` and leave the underlying descriptor and its real aliases unchanged.
 
 By default, children inherit process descriptors. To capture their output, return a
 `ChildProcesses` implementation from `childProcesses()`. Keep its callbacks thread-safe and outside Python.
