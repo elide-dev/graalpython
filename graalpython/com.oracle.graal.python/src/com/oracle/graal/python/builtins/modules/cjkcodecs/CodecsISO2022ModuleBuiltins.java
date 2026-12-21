@@ -48,6 +48,8 @@ import static com.oracle.graal.python.nodes.ErrorMessages.ENCODING_NAME_MUST_BE_
 import static com.oracle.graal.python.nodes.ErrorMessages.NO_SUCH_CODEC_IS_SUPPORTED;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.LookupError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -56,6 +58,8 @@ import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteCodec.CodecType;
+import com.oracle.graal.python.lib.PyImportImport;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -66,6 +70,7 @@ import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -113,8 +118,16 @@ public final class CodecsISO2022ModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class GetCodecNode extends PythonUnaryBuiltinNode {
 
+        private static final TruffleString T_JIS = tsLiteral("encodings._jis");
+        private static final TruffleString T_ISO2022_JP_1 = tsLiteral("iso2022_jp_1");
+        private static final TruffleString T_ISO2022_JP_EXT = tsLiteral("iso2022_jp_ext");
+        private static final TruffleString T_ISO2022_JP_3 = tsLiteral("iso2022_jp_3");
+        private static final TruffleString T_ISO2022_JP_2004 = tsLiteral("iso2022_jp_2004");
+
         @Specialization
-        static Object getcodec(Object encoding,
+        static Object getcodec(VirtualFrame frame, Object encoding,
+                        @Cached PyImportImport importModule,
+                        @Cached PyObjectGetAttr getAttr,
                         @Bind Node inliningTarget,
                         @Cached TruffleString.EqualNode isEqual,
                         @Cached PyUnicodeCheckNode unicodeCheckNode,
@@ -125,7 +138,16 @@ public final class CodecsISO2022ModuleBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, TypeError, ENCODING_NAME_MUST_BE_A_STRING);
             }
 
-            MultibyteCodec codec = findCodec(CODEC_LIST, asUTF8Node.execute(inliningTarget, encoding), isEqual);
+            TruffleString name = asUTF8Node.execute(inliningTarget, encoding);
+            // No equivalent JDK charset. Keep the JIS tables and shift state in the Python codec.
+            if (isEqual.execute(name, T_ISO2022_JP_1, TS_ENCODING) ||
+                            isEqual.execute(name, T_ISO2022_JP_EXT, TS_ENCODING) ||
+                            isEqual.execute(name, T_ISO2022_JP_3, TS_ENCODING) ||
+                            isEqual.execute(name, T_ISO2022_JP_2004, TS_ENCODING)) {
+                return getAttr.execute(frame, inliningTarget, importModule.execute(frame, inliningTarget, T_JIS), name);
+            }
+
+            MultibyteCodec codec = findCodec(CODEC_LIST, name, isEqual);
             if (codec == null) {
                 throw raiseNode.raise(inliningTarget, LookupError, NO_SUCH_CODEC_IS_SUPPORTED);
             }

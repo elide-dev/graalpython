@@ -5,7 +5,8 @@
 #
 
 import _codecs_iso2022, codecs
-import _multibytecodec as mbc
+# GraalPy change: use the managed JIS state machines.
+from . import _jis as mbc
 
 try:
     codec = _codecs_iso2022.getcodec('iso2022_jp_3')
@@ -24,10 +25,10 @@ class IncrementalDecoder(mbc.MultibyteIncrementalDecoder,
                          codecs.IncrementalDecoder):
     codec = codec
 
-class StreamReader(Codec, mbc.MultibyteStreamReader, codecs.StreamReader):
+class StreamReader(mbc.MultibyteStreamReader, Codec, codecs.StreamReader):
     codec = codec
 
-class StreamWriter(Codec, mbc.MultibyteStreamWriter, codecs.StreamWriter):
+class StreamWriter(mbc.MultibyteStreamWriter, Codec, codecs.StreamWriter):
     codec = codec
 
 def getregentry():
