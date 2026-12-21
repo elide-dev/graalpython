@@ -1,0 +1,19 @@
+name: Sync upstream master
+
+on:
+  schedule:
+    - cron: '37 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.repository == 'elide-dev/graalpython'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync master from Oracle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=master
