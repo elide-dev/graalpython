@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Check the Bazel launcher
         run: python3 ci/elide/test-bazel-launcher.py
-      - uses: ./.github/actions/setup-bazel
+      - uses: $/.github/actions/setup-bazel
       - name: Build and test GraalPy
         shell: bash
         env:
