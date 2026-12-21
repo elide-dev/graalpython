@@ -229,7 +229,7 @@ jobs:
           sudo rmdir /opt/oracle/instantclient_*
           echo "LD_LIBRARY_PATH=$ORACLE_CLIENT_DIR" >> "$GITHUB_ENV"
       - name: Run downstream test
-        uses: ./.github/actions/downstream-test
+        uses: $/.github/actions/downstream-test
         with:
           package: ${{ inputs.package }}
           needs_cmake: ${{ inputs.needs_cmake }}
