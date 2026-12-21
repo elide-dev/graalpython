@@ -115,7 +115,7 @@ public class JavaDecompress extends JavaZlibCompObject {
     private static class DecompressStream {
 
         Inflater inflater;
-        final boolean gzip;
+        boolean gzip;
         int inputOffset;
         final byte[] gzipTrailer;
         final CRC32 gzipCrc;
@@ -123,17 +123,17 @@ public class JavaDecompress extends JavaZlibCompObject {
         int gzipUnusedLength;
         boolean gzipTrailerComplete;
 
-        protected final ZLibByteInputStream in;
+        private ZLibByteInputStream in;
 
         DecompressStream(Inflater inflater, boolean gzip) {
             this.inflater = inflater;
             this.gzip = gzip;
             this.inputOffset = 0;
-            this.gzipTrailer = gzip ? new byte[8] : null;
-            this.gzipCrc = gzip ? new CRC32() : null;
+            this.gzipTrailer = inflater == null ? new byte[8] : null;
+            this.gzipCrc = inflater == null ? new CRC32() : null;
             this.gzipTrailerLength = 0;
             this.gzipUnusedLength = 0;
-            this.gzipTrailerComplete = !gzip;
+            this.gzipTrailerComplete = inflater != null;
             if (inflater == null) {
                 this.in = new ZLibByteInputStream(new byte[HEADER_TRAILER_SIZE + 1], 0, 0);
             } else {
@@ -142,15 +142,19 @@ public class JavaDecompress extends JavaZlibCompObject {
         }
     }
 
-    private static boolean isGZIP(int wbits) {
-        return wbits > (MAX_WBITS + 9) && wbits <= (MAX_WBITS + 16);
+    static boolean isGZIP(int wbits) {
+        return wbits >= 24 && wbits <= 16 + MAX_WBITS;
+    }
+
+    static boolean isAutoDetect(int wbits) {
+        return wbits >= 40 && wbits <= 32 + MAX_WBITS;
     }
 
     @TruffleBoundary
     private static DecompressStream createStream(int wbits) {
-        if (isGZIP(wbits)) {
-            // Delay creating the raw inflater until the gzip header is complete.
-            return new DecompressStream(null, true);
+        if (isGZIP(wbits) || isAutoDetect(wbits)) {
+            // In automatic mode the first two bytes determine which inflater to create.
+            return new DecompressStream(null, isGZIP(wbits));
         } else {
             Inflater inf = new Inflater(wbits < 0);
             return new DecompressStream(inf, false);
@@ -232,12 +236,39 @@ public class JavaDecompress extends JavaZlibCompObject {
         }
     }
 
-    private static boolean isGZIPStreamReady(DecompressStream stream, byte[] data, int length, boolean force, Node node) {
+    private static boolean prepareWrappedStream(DecompressStream stream, byte[] data, int length, boolean force, Node node) {
         assert !isReady(stream);
         int oldCount = stream.in.count();
+        if (!stream.gzip) {
+            if (length < 2 - oldCount) {
+                stream.in.append(data, 0, length);
+                if (force) {
+                    throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
+                }
+                return false;
+            }
+            int first = oldCount == 0 ? data[0] & 0xff : stream.in.byteAt(0);
+            int second = data[1 - oldCount] & 0xff;
+            if (first != 0x1f || second != 0x8b) {
+                // Inflater needs the complete zlib header, including any buffered first byte.
+                if (oldCount != 0) {
+                    byte[] joined = new byte[length + 1];
+                    joined[0] = (byte) first;
+                    PythonUtils.arraycopy(data, 0, joined, 1, length);
+                    data = joined;
+                    length++;
+                }
+                stream.inflater = new Inflater();
+                stream.inflater.setInput(data, 0, length);
+                stream.in = null;
+                return true;
+            }
+            stream.gzip = true;
+        }
         stream.in.append(data, 0, length);
         int headerLength = gzipHeaderLength(stream.in, force, node);
         if (headerLength >= 0) {
+            stream.in = null;
             stream.inflater = new Inflater(true);
             stream.inputOffset = Math.max(0, headerLength - oldCount);
             stream.inflater.setInput(data, stream.inputOffset, length - stream.inputOffset);
@@ -302,7 +333,7 @@ public class JavaDecompress extends JavaZlibCompObject {
         inputData = data;
         inputLen = length;
         if (!isReady()) {
-            return isGZIPStreamReady(stream, data, length, false, node);
+            return prepareWrappedStream(stream, data, length, false, node);
         } else {
             if (isGZIPStreamFinishing(stream, data, length, node)) {
                 return false;
@@ -346,6 +377,9 @@ public class JavaDecompress extends JavaZlibCompObject {
         if (isRAW) {
             obj.setDictionary();
         }
+        obj.setUnconsumedTail(getUnconsumedTail());
+        obj.setUnusedData(getUnusedData());
+        obj.setEof(isEof());
         if (inputData != null) {
             try {
                 if (!obj.setInflaterInput(inputData, inputLen, node)) {
@@ -362,9 +396,6 @@ public class JavaDecompress extends JavaZlibCompObject {
                 // pass
             }
         }
-        obj.setUnconsumedTail(getUnconsumedTail());
-        obj.setUnusedData(getUnusedData());
-        obj.setEof(isEof());
         return obj;
     }
 
@@ -431,12 +462,15 @@ public class JavaDecompress extends JavaZlibCompObject {
         DecompressStream stream = createStream(wbits);
         try {
             if (!isReady(stream)) {
-                isGZIPStreamReady(stream, bytes, length, true, node);
+                prepareWrappedStream(stream, bytes, length, true, node);
             } else {
                 stream.inflater.setInput(bytes, 0, length);
             }
             while (!stream.inflater.finished()) {
                 int howmany = stream.inflater.inflate(resultArray);
+                if (stream.inflater.needsDictionary()) {
+                    throw PRaiseNode.raiseStatic(node, ZLibError, WHILE_SETTING_ZDICT);
+                }
                 if (howmany == 0 && stream.inflater.needsInput() && !stream.inflater.finished()) {
                     throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
                 }
@@ -451,9 +485,12 @@ public class JavaDecompress extends JavaZlibCompObject {
                     throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
                 }
             }
-            stream.inflater.end();
         } catch (DataFormatException e) {
             throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.WHILE_PREPARING_TO_S_DATA, "decompress");
+        } finally {
+            if (isReady(stream)) {
+                stream.inflater.end();
+            }
         }
 
         return baos.toByteArray();
