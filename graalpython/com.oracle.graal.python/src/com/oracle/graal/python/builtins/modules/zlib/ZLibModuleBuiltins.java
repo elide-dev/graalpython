@@ -682,7 +682,7 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
         }
 
         protected static boolean isValidWBitRange(int wbits) {
-            return wbits < -7 || (wbits > 7 && wbits <= MAX_WBITS) || (wbits > (MAX_WBITS + 9) && wbits <= (MAX_WBITS + 16));
+            return wbits < -7 || (wbits > 7 && wbits <= MAX_WBITS) || JavaDecompress.isGZIP(wbits) || JavaDecompress.isAutoDetect(wbits);
         }
 
         @Specialization(guards = {"useNative()"})
@@ -709,7 +709,7 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
         @Specialization(guards = {"!useNative()", "isValidWBitRange(wbits)"})
         static Object doJava(int wbits, byte[] zdict) {
             // wbits < 0: generate a RAW stream, i.e., no wrapping
-            // wbits 25..31: gzip container, i.e., no wrapping
+            // wbits 24..31: gzip container, 40..47: automatic zlib or gzip detection
             // Otherwise: wrap stream with zlib header and trailer
             boolean isRAW = wbits < 0;
             PythonLanguage language = PythonLanguage.get(null);

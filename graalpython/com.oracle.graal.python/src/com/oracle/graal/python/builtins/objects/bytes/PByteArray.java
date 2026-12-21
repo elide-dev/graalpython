@@ -29,6 +29,7 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.BufferErro
 import static com.oracle.graal.python.util.PythonUtils.builtinClassToType;
 
 import java.nio.ByteOrder;
+import java.util.WeakHashMap;
 
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.common.IndexNodes;
@@ -62,6 +63,7 @@ import com.oracle.truffle.api.object.Shape;
 public final class PByteArray extends PBytesLike {
 
     private volatile long exports;
+    private WeakHashMap<Object, Boolean> managedExports;
 
     public PByteArray(Object cls, Shape instanceShape, byte[] bytes) {
         super(builtinClassToType(cls), instanceShape, bytes);
@@ -94,8 +96,37 @@ public final class PByteArray extends PBytesLike {
         this.exports = exports;
     }
 
+    // Managed consumers can be abandoned without an explicit release. Keep their lifetimes
+    // independent of the native buffer export counter and do not retain them from the bytearray.
+    @TruffleBoundary
+    public void acquireManagedExport(Object owner) {
+        if (managedExports == null) {
+            managedExports = new WeakHashMap<>(2);
+        }
+        managedExports.put(owner, Boolean.TRUE);
+    }
+
+    @TruffleBoundary
+    public void releaseManagedExport(Object owner) {
+        if (managedExports != null) {
+            managedExports.remove(owner);
+            if (managedExports.isEmpty()) {
+                managedExports = null;
+            }
+        }
+    }
+
+    @TruffleBoundary
+    private boolean hasManagedExports() {
+        if (managedExports.isEmpty()) {
+            managedExports = null;
+            return false;
+        }
+        return true;
+    }
+
     public void checkCanResize(Node inliningTarget, PRaiseNode raiseNode) {
-        if (exports != 0) {
+        if (exports != 0 || (managedExports != null && hasManagedExports())) {
             throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.EXPORTS_CANNOT_RESIZE);
         }
     }

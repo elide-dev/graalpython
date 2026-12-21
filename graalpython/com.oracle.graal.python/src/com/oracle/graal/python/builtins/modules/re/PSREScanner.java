@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.builtins.modules.re;
 
+import com.oracle.graal.python.builtins.objects.bytes.PByteArray;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.truffle.api.object.Shape;
 
@@ -50,9 +51,26 @@ public class PSREScanner extends PythonBuiltinObject {
     public final int endPos;
     public boolean mustAdvance;
 
-    PSREScanner(Object cls, Shape instanceShape, PPattern pattern, Object string, int pos, int endPos) {
+    private final boolean iterator;
+
+    static PSREScanner create(Object cls, Shape instanceShape, PPattern pattern, Object string, int pos, int endPos, boolean iterator) {
+        PSREScanner scanner = new PSREScanner(cls, instanceShape, pattern, string, pos, endPos, iterator);
+        if (string instanceof PByteArray byteArray) {
+            byteArray.acquireManagedExport(scanner);
+        }
+        return scanner;
+    }
+
+    void onExhausted() {
+        if (iterator && string instanceof PByteArray byteArray) {
+            byteArray.releaseManagedExport(this);
+        }
+    }
+
+    private PSREScanner(Object cls, Shape instanceShape, PPattern pattern, Object string, int pos, int endPos, boolean iterator) {
         super(cls, instanceShape);
 
+        this.iterator = iterator;
         this.pattern = pattern;
         this.string = string;
         this.pos = pos;

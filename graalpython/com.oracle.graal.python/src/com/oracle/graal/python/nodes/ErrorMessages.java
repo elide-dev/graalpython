@@ -339,6 +339,7 @@ public abstract class ErrorMessages {
     public static final TruffleString EXPECTED_S_NODE_GOT_P = tsLiteral("expected %s node, got %p");
     public static final TruffleString EXPECTED_SOME_SORT_OF_S_BUT_GOT_S = tsLiteral("expected some sort of %s, but got %s");
     public static final TruffleString EXPECTED_STR_BYTE_OSPATHLIKE_OBJ = tsLiteral("expected str, bytes or os.PathLike object, not %P");
+    public static final TruffleString EXPECTED_STR_OR_BYTESLIKE_OBJ_GOT_P = tsLiteral("expected string or bytes-like object, got '%p'");
     public static final TruffleString EXPECTED_STR_OR_BYTESLIKE_OBJ = tsLiteral("expected string or bytes-like object");
     public static final TruffleString S_EXPECTED_STRING_OF_LEN_BUT_P = tsLiteral("%s expected string of length %s, but %p found");
     public static final TruffleString EXPECTED_INT_AS_R = tsLiteral("Expected int as r");

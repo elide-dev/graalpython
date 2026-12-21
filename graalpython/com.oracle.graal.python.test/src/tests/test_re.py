@@ -150,6 +150,66 @@ class B(bytes):
 
 
 class ReTests(unittest.TestCase):
+    def test_finditer_bytearray_exports(self):
+        from test.support import gc_collect
+
+        data = bytearray(b'abc')
+        first = re.finditer(b'.', data)
+        second = re.finditer(b'.', data)
+        with self.assertRaises(BufferError):
+            data.extend(b'extra')
+        data[0] = ord('z')
+        match = next(first)
+        self.assertIs(match.string, data)
+        self.assertEqual(match.group(), b'z')
+        list(first)
+        with self.assertRaises(BufferError):
+            data.append(0)
+        list(second)
+        data.append(0)
+
+        abandoned = re.finditer(b'.', data)
+        next(abandoned)
+        del abandoned
+        gc_collect()
+        data.extend(b'extra')
+
+    def test_finditer_input_type(self):
+        with self.assertRaisesRegex(TypeError, "expected string or bytes-like object, got 'int'"):
+            re.finditer('a', 1)
+
+    def test_pattern_validation(self):
+        import warnings
+
+        with self.assertWarnsRegex(FutureWarning, 'Possible set difference at position 2') as warning:
+            with self.assertRaises(re.error):
+                re.compile('[a--b]')
+        self.assertEqual(warning.filename, __file__)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', FutureWarning)
+            self.assertTrue(re.fullmatch(r'[a\-\-b]', '-'))
+            self.assertTrue(re.fullmatch(r'\{4294967295\}', '{4294967295}'))
+            self.assertTrue(re.fullmatch(rb'(?P<a>\xff)', b'\xff'))
+        with self.assertRaises(re.error) as invalid:
+            re.compile(b'(?P<\xff>x)')
+        self.assertEqual(invalid.exception.pos, 4)
+        for pattern in ('x{4294967295}', b'x{1,4294967295}', 'x{4294967296,}'):
+            with self.assertRaisesRegex(OverflowError, 'repetition number is too large'):
+                re.compile(pattern)
+
+    def test_match_uses_current_ctype(self):
+        import locale
+
+        original = locale.setlocale(locale.LC_CTYPE)
+        self.addCleanup(locale.setlocale, locale.LC_CTYPE, original)
+        pattern = re.compile(b'(?Li)\xc5')
+        for codeset, expected in (('iso88591', True), ('utf8', False), ('iso88591', True)):
+            try:
+                locale.setlocale(locale.LC_CTYPE, 'en_US.' + codeset)
+            except locale.Error:
+                self.skipTest('requires en_US.' + codeset)
+            self.assertEqual(bool(pattern.match(b'\xe5')), expected)
+
     def assertTypedEqual(self, actual, expect, msg=None):
         self.assertEqual(actual, expect, msg)
         def recurse(actual, expect):

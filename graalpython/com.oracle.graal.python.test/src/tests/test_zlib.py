@@ -270,6 +270,59 @@ def test_zlib_decompress_gzip():
     assert data == GZ_DATA
 
 
+def test_zlib_decompress_autodetect():
+    import gzip
+
+    # A 256-byte window and matching header checksum keep this short stream valid even at wbits=40.
+    wrapped = b"\x08\x1d" + zlib.compress(GZ_DATA)[2:]
+    gzipped = gzip.compress(GZ_DATA)
+    assert zlib.decompress(gzipped, 24) == GZ_DATA
+    for bits in range(40, 48):
+        for data in gzipped, wrapped:
+            assert zlib.decompress(data, bits) == GZ_DATA
+            for split in (0, 1, 2):
+                d = zlib.decompressobj(bits)
+                assert d.decompress(data[:split]) == b""
+                assert d.decompress(b"") == b""
+                assert not d.eof
+                assert d.decompress(data[split:] + b"tail") + d.flush() == GZ_DATA
+                assert d.eof and d.unused_data == b"tail"
+                assert not d.unconsumed_tail
+
+            d = zlib.decompressobj(bits)
+            assert d.decompress(data[:1]) == b""
+            assert d.decompress(data[1:], 3) == GZ_DATA[:3]
+            assert d.decompress(d.unconsumed_tail) + d.flush() == GZ_DATA[3:]
+            assert d.eof
+
+
+def test_zlib_decompress_autodetect_dictionary():
+    dictionary = b"repeated words"
+    compressor = zlib.compressobj(zdict=dictionary)
+    data = compressor.compress(dictionary * 3) + compressor.flush()
+    assert_raises(zlib.error, zlib.decompress, data, 47)
+    d = zlib.decompressobj(47, zdict=dictionary)
+    assert d.decompress(data[:1]) == b""
+    assert d.decompress(data[1:]) + d.flush() == dictionary * 3
+    assert d.eof
+
+
+def test_zlib_decompress_autodetect_gzip():
+    data = gzip_bytes_with_header_crc(GZ_DATA)
+    d = zlib.decompressobj(47)
+    assert d.decompress(data[:1]) == b""
+    copied = d.copy()
+    assert copied.decompress(data[1:]) + copied.flush() == GZ_DATA
+    assert b"".join(d.decompress(bytes([byte])) for byte in data[1:]) == GZ_DATA
+    assert d.eof
+    assert_raises(zlib.error, zlib.decompress, data[:1], 47)
+    assert_raises(zlib.error, zlib.decompress, gzip_bytes_with_header_crc(GZ_DATA, 0), 47)
+    broken = bytearray(data)
+    broken[-8] ^= 1
+    assert_raises(zlib.error, zlib.decompress, broken, 47)
+    assert_raises(zlib.error, zlib.decompressobj(47).decompress, broken)
+
+
 def test_zlib_decompress_gzip_bad_trailer():
     import gzip
 

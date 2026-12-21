@@ -95,16 +95,28 @@ public final class LocaleUtils {
         String language = m.group(1);
         String country = m.group(3);
 
-        String codeset = m.group(5);
-        if (codeset != null && !codeset.isEmpty() && //
-                        !codeset.toUpperCase(Locale.ROOT).equals("UTF-8")) {
-            LOGGER.fine("Non UTF-8 encoding in: " + posixLocaleId);
-        }
-
         return country == null ? Locale.of(language) : Locale.of(language, country);
     }
 
+    static Charset codeset(String posixLocaleId) {
+        CompilerAsserts.neverPartOfCompilation();
+        Matcher m = LOCALE_PATTERN.matcher(posixLocaleId);
+        if (m.matches() && m.group(5) != null) {
+            String name = m.group(5);
+            // POSIX also accepts compact ISO 8859 names, such as iso88591.
+            if (name.regionMatches(true, 0, "iso8859", 0, 7) && name.length() > 7 && Character.isDigit(name.charAt(7))) {
+                name = "ISO-8859-" + name.substring(7);
+            }
+            return Charset.forName(name, Charset.defaultCharset());
+        }
+        return Charset.defaultCharset();
+    }
+
     public static String toPosix(Locale locale) {
+        return toPosix(locale, Charset.defaultCharset());
+    }
+
+    static String toPosix(Locale locale, Charset charset) {
         CompilerAsserts.neverPartOfCompilation();
         if (locale == null) {
             return null;
@@ -131,7 +143,6 @@ public final class LocaleUtils {
                 builder.append('_');
                 builder.append(country.toUpperCase());
 
-                Charset charset = Charset.defaultCharset();
                 builder.append('.');
                 builder.append(charset.name());
             }
