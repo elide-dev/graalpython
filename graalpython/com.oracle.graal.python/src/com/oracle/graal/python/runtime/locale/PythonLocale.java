@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.runtime.locale;
 
+import java.nio.charset.Charset;
 import java.util.Locale;
 import java.util.Locale.Category;
 
@@ -104,12 +105,19 @@ public final class PythonLocale {
 
     private final Locale displayLocale;
     private final Locale formatLocale;
+    // Java Locale does not retain the codeset needed for LC_CTYPE byte classifications.
+    private final Charset ctypeCharset;
 
     public PythonLocale(Locale displayLocale, Locale formatLocale) {
+        this(displayLocale, formatLocale, Charset.defaultCharset());
+    }
+
+    private PythonLocale(Locale displayLocale, Locale formatLocale, Charset ctypeCharset) {
         assert displayLocale != null;
         assert formatLocale != null;
         this.displayLocale = displayLocale;
         this.formatLocale = formatLocale;
+        this.ctypeCharset = ctypeCharset;
     }
 
     public Locale category(int category) {
@@ -119,11 +127,19 @@ public final class PythonLocale {
         };
     }
 
-    public PythonLocale withCategory(int category, Locale locale) {
+    public String toPosix(int category) {
         return switch (category) {
-            case LC_COLLATE, LC_CTYPE, LC_MESSAGES -> new PythonLocale(displayLocale, locale);
-            case LC_MONETARY, LC_NUMERIC, LC_TIME -> new PythonLocale(locale, formatLocale);
-            default -> new PythonLocale(locale, locale);
+            case LC_CTYPE, LC_ALL -> LocaleUtils.toPosix(category(category), ctypeCharset);
+            default -> LocaleUtils.toPosix(category(category));
+        };
+    }
+
+    public PythonLocale withCategory(int category, Locale locale, String posixLocaleId) {
+        return switch (category) {
+            case LC_CTYPE -> new PythonLocale(displayLocale, locale, LocaleUtils.codeset(posixLocaleId));
+            case LC_COLLATE, LC_MESSAGES -> new PythonLocale(displayLocale, locale, ctypeCharset);
+            case LC_MONETARY, LC_NUMERIC, LC_TIME -> new PythonLocale(locale, formatLocale, ctypeCharset);
+            default -> new PythonLocale(locale, locale, LocaleUtils.codeset(posixLocaleId));
         };
     }
 
@@ -133,7 +149,7 @@ public final class PythonLocale {
             Locale locale = LocaleUtils.fromPosix(defaultLangOption, null);
             if (locale != null) {
                 LOGGER.fine(() -> "Selected locale: " + locale);
-                return new PythonLocale(locale, locale);
+                return new PythonLocale(locale, locale, LocaleUtils.codeset(defaultLangOption));
             }
             LOGGER.warning(() -> "Could not parse the value of --python.InitialLocale='" + defaultLangOption + '\'');
         }

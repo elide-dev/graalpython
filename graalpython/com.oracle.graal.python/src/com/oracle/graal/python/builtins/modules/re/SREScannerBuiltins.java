@@ -125,6 +125,7 @@ public final class SREScannerBuiltins extends PythonBuiltins {
             Object matchObject = searchNode.execute(frame, inliningTarget, self.pattern, self.string, self.pos, self.endPos, PythonMethod.Search, self.mustAdvance);
 
             if (matchObject == PNone.NONE) {
+                self.onExhausted();
                 return PNone.NONE;
             } else if (matchObject instanceof PMatch match) {
                 int groupIndex = 0; // points at the whole matching substring

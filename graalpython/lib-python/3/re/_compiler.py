@@ -768,4 +768,10 @@ def compile(p, flags=0):
         )
 
 
-compile = _sre.setup(compile, error)
+# GraalPy change: keep the parser call in a visible Python frame so the stack
+# level used by re._parser points warnings at the caller, as it does in compile().
+def _validate_pattern(pattern, flags):
+    _parser.parse(pattern, flags)
+
+
+compile = _sre.setup(compile, error, _validate_pattern)
