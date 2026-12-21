@@ -151,14 +151,14 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
         @Specialization(guards = "self.getRootNode() == generatorRoot", limit = "getCallSiteInlineCacheMaxDepth()")
         static Object cachedGenerator(VirtualFrame frame, @SuppressWarnings("unused") Node inliningTarget, PGenerator self, Object sendValue,
                         @SuppressWarnings("unused") @Cached(value = "self.getRootNode()", adopt = false) RootNode generatorRoot,
-                        @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
+                        @Exclusive @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
             return resumeContinuationNode.execute(frame, self, sendValue);
         }
 
         @Specialization(replaces = "cachedGenerator")
         @Megamorphic
         static Object genericGenerator(VirtualFrame frame, @SuppressWarnings("unused") Node inliningTarget, PGenerator self, Object sendValue,
-                        @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
+                        @Exclusive @Cached(inline = false) ResumeContinuationNode resumeContinuationNode) {
             return resumeContinuationNode.execute(frame, self, sendValue);
         }
     }
