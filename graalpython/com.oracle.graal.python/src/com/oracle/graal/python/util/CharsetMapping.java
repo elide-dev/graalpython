@@ -256,6 +256,8 @@ public class CharsetMapping {
         addMapping("cp932", "windows-31j");
         addMapping("cp949", "x-windows-949");
         addMapping("cp950", "x-IBM950");
+        // Keep the JIS X 0213 EUC and ISO-2022 variants below without an equivalent
+        // Java charset on the encodings._jis path, including for incremental lookups.
         addMapping("euc_jis_2004", null);
         addMapping("euc_jisx0213", null);
         addMapping("euc_jp", "EUC-JP");
@@ -438,6 +440,10 @@ public class CharsetMapping {
         addAlias("uhc", "cp949");
         addAlias("950", "cp950");
         addAlias("ms950", "cp950");
+        addAlias("jisx0213", "euc_jis_2004");
+        addAlias("eucjis2004", "euc_jis_2004");
+        addAlias("euc_jis2004", "euc_jis_2004");
+        addAlias("eucjisx0213", "euc_jisx0213");
         addAlias("eucjp", "euc_jp");
         addAlias("ujis", "euc_jp");
         addAlias("u_jis", "euc_jp");
