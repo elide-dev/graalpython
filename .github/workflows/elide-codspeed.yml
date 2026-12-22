@@ -84,7 +84,7 @@ on:
 
 env:
   # graalpy or cpython, see the top of the file.
-  DEFAULT_INTERPRETER: graalpy
+  DEFAULT_INTERPRETER: cpython
   # The CPython of interpreter cpython: a python-build-standalone build (PGO and LTO) of the version
   # GraalPy implements, installed by this version of uv, which pins the build and checks its hash.
   CPYTHON_BUILD: cpython-3.13.17-linux-x86_64-gnu
