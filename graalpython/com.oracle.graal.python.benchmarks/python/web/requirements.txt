@@ -1,0 +1,39 @@
+# Packages of the suite "web" (.github/elide/web-bench) with all their dependencies, pinned, for
+# GraalPy and CPython alike. Resolved for CPython 3.13 on linux-x86_64 with
+#   uv pip compile --python-version 3.13 --python-platform x86_64-unknown-linux-gnu
+# from the frameworks, servers and libraries the applications use. waitress is only for diagnosis
+# (web-bench --wsgi-server waitress, see .github/elide/README.md). pydantic and pydantic-core are those
+# of packages/requirements.txt: the job web-prepare of elide-codspeed.yml takes GraalPy's pydantic-core
+# wheel from the suite "packages" and fails when the pins differ.
+#
+# For GraalPy every package comes from what GraalPy's pip makes of PyPI, as for a user (built from
+# source with GraalPy's patches, or the pure Python wheel); for CPython from PyPI's wheels.
+a2wsgi==1.10.10
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+asgiref==3.13.0
+blinker==1.9.0
+click==8.5.1
+django==5.2.19
+fastapi==0.165.0
+flask==3.1.3
+h11==0.16.0
+httptools==0.9.0
+idna==3.20
+itsdangerous==2.2.0
+jinja2==3.1.6
+markupsafe==3.0.4
+marshmallow==4.4.0
+opentelemetry-api==1.45.3
+pydantic==2.14.3
+pydantic-core==2.50.4
+sqlalchemy==2.1.9
+sqlparse==0.6.1
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.55.0
+uvloop==0.23.0
+waitress==3.0.2
+werkzeug==3.1.9
