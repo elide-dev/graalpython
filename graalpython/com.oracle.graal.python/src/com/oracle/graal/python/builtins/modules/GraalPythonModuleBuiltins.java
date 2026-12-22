@@ -1525,7 +1525,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         Object doClear() {
-            getContext().interopTypeRegistry.clear();
+            getContext().interopTypeRegistry.setDictStorage(EmptyStorage.INSTANCE);
             PolyglotModuleBuiltins.clearInteropTypeRegistryCache(getContext());
             return PNone.NONE;
         }
