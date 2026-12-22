@@ -2326,7 +2326,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @ForceQuickening
-        @Specialization(guards = {"method != null", "cachedShape.check(obj)"}, assumptions = "typeStableAssumption", rewriteOn = FastPathBailoutException.class, limit = "3", excludeForUncached = true)
+        @Specialization(guards = {"method != null",
+                        "obj.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = FastPathBailoutException.class, limit = "3", excludeForUncached = true)
         static Object doStaticMethod(TruffleString name, PythonObject obj,
                         @Cached("obj.getShape()") Shape cachedShape,
                         @Cached(value = "getStaticMethod(cachedShape, name)", weak = true) PDecoratedMethod method,
@@ -2864,7 +2865,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @Specialization(guards = {"value != null",
-                        "cachedShape.check(receiver)"}, assumptions = "typeStableAssumption", rewriteOn = UnexpectedResultException.class, limit = "5", excludeForUncached = true)
+                        "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = UnexpectedResultException.class, limit = "5", excludeForUncached = true)
         static int doClassValueInt(TruffleString key, PythonObject receiver,
                         @Cached("receiver.getShape()") Shape cachedShape,
                         @Cached("getClassValue(cachedShape, key)") Object value,
@@ -2878,7 +2879,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @ForceQuickening
-        @Specialization(guards = {"value != null", "cachedShape.check(receiver)"}, assumptions = "typeStableAssumption", replaces = "doClassValueInt", limit = "5", excludeForUncached = true)
+        @Specialization(guards = {"value != null", "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", replaces = "doClassValueInt", limit = "5", excludeForUncached = true)
         static Object doClassValue(TruffleString key, PythonObject receiver,
                         @Cached("receiver.getShape()") Shape cachedShape,
                         @Cached("getClassValue(cachedShape, key)") Object value,
