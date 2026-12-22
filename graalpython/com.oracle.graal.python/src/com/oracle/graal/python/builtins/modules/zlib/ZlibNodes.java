@@ -190,6 +190,9 @@ public class ZlibNodes {
                 errorHandling.execute(inliningTarget, self.getZst(), ret, zlibSupport, false);
             }
             self.setNeedsInput(ret == 1);
+            if (ret == 0) {
+                self.setEof(zlibSupport.getEOF(self.getZst()) == 1);
+            }
             return getBuffer.getOutputBuffer(inliningTarget, self.getZst(), context);
         }
     }
@@ -264,7 +267,7 @@ public class ZlibNodes {
                         zmsg = INCOMPLETE_OR_TRUNCATED_STREAM;
                         break;
                     case Z_STREAM_ERROR:
-                        zmsg = INCONSISTENT_STREAM_STATE;
+                        zmsg = ErrorMessages.INCONSISTENT_STREAM_STATE_DETAIL;
                         break;
                     case Z_DATA_ERROR:
                         zmsg = INVALID_INPUT_DATA;

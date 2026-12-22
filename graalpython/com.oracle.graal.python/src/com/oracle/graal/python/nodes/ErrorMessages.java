@@ -1129,7 +1129,7 @@ public abstract class ErrorMessages {
     public static final TruffleString CANT_ALLOCATE_MEMORY_FOR_S_OBJECT = tsLiteral("Can't allocate memory for %s object");
     public static final TruffleString OUT_OF_MEMORY_WHILE_S_DATA = tsLiteral("Out of memory while %s data");
     public static final TruffleString WHILE_PREPARING_TO_S_DATA = tsLiteral("while preparing to %s data");
-    public static final TruffleString INVALID_DECOMPRESS_STREAM = tsLiteral("Error -2 while preparing to decompress data: inconsistent stream state");
+    public static final TruffleString INCONSISTENT_STREAM_STATE_DETAIL = tsLiteral("inconsistent stream state");
     public static final TruffleString INVALID_DICTIONARY = tsLiteral("Invalid dictionary");
     public static final TruffleString WHILE_COPYING_S_OBJECT = tsLiteral("while copying %s object");
     public static final TruffleString INCONSISTENT_STREAM_STATE = tsLiteral("Inconsistent stream state");

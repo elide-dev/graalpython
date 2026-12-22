@@ -317,7 +317,22 @@ def test_zlib_decompress_window_options():
     for bits in (-16, -7, 1, 7, 17, 23, 33, 39, 48):
         assert_raises(ValueError, zlib.decompressobj, bits)
         assert_raises(ValueError, zlib._ZlibDecompressor, bits)
-        assert_raises(zlib.error, zlib.decompress, wrapped, bits)
+        assert_raises(zlib.error, zlib.decompress, wrapped, bits, err_check="inconsistent stream state")
+
+
+def test_zlib_decompressor_zero_limit_and_eof():
+    packed = zlib.compress(GZ_DATA)
+    d = zlib._ZlibDecompressor()
+    assert d.decompress(packed + b"tail", 0) == b""
+    assert not d.eof and not d.needs_input
+    assert d.decompress(b"") == GZ_DATA
+    assert d.eof and d.unused_data == b"tail"
+    assert_raises(EOFError, d.decompress, b"", err_check="End of stream already reached")
+
+    d = zlib._ZlibDecompressor()
+    assert d.decompress(zlib.compress(b""), 0) == b""
+    assert_raises(EOFError, d.decompress, b"more")
+    assert zlib.decompressobj().decompress(packed, 0) == GZ_DATA
 
 
 def test_zlib_decompress_autodetect_dictionary():

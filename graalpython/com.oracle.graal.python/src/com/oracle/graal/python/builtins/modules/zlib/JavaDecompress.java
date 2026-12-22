@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.modules.zlib;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.EMPTY_BYTE_ARRAY;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.MAX_WBITS;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_DATA_ERROR;
+import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_STREAM_ERROR;
 import static com.oracle.graal.python.nodes.ErrorMessages.ERROR_D_S_S;
 import static com.oracle.graal.python.nodes.ErrorMessages.WHILE_SETTING_ZDICT;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ZLibError;
@@ -357,12 +358,13 @@ public class JavaDecompress extends JavaZlibCompObject {
             return EMPTY_BYTE_ARRAY;
         }
 
-        int maxLen = maxLength <= 0 ? Integer.MAX_VALUE : maxLength;
+        int maxLen = maxLength < 0 ? Integer.MAX_VALUE : maxLength;
         byte[] result = new byte[Math.min(maxLen, bufSize)];
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         boolean zdictIsSet = false;
-        while (baos.size() < maxLen && !stream.inflater.finished()) {
+        // Even with max_length=0, inflate can consume a header or finish an empty member.
+        while (!stream.inflater.finished()) {
             int bytesWritten;
             try {
                 int len = Math.min(maxLen - baos.size(), result.length);
@@ -382,7 +384,7 @@ public class JavaDecompress extends JavaZlibCompObject {
             updateGZIPCrc(stream, result, bytesWritten);
             baos.write(result, 0, bytesWritten);
             // Even with no input, inflate must run to report a previous stream error.
-            if (bytesWritten == 0 && stream.inflater.needsInput()) {
+            if (baos.size() == maxLen || (bytesWritten == 0 && stream.inflater.needsInput())) {
                 break;
             }
         }
@@ -410,7 +412,7 @@ public class JavaDecompress extends JavaZlibCompObject {
     protected static byte[] decompress(byte[] bytes, int length, int wbits, int bufsize, Node node) {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         if (!isValidWBits(wbits)) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.INVALID_DECOMPRESS_STREAM);
+            throw PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_STREAM_ERROR, "while preparing to decompress data", ErrorMessages.INCONSISTENT_STREAM_STATE_DETAIL);
         }
         byte[] resultArray = new byte[bufsize];
         DecompressStream stream = createStream(wbits);

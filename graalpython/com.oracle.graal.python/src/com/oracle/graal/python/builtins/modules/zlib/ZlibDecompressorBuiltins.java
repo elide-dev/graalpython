@@ -40,10 +40,12 @@
  */
 package com.oracle.graal.python.builtins.modules.zlib;
 
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.EOFError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ZlibDecompressor;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.DEF_BUF_SIZE;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_OK;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_STREAM_ERROR;
+import static com.oracle.graal.python.nodes.ErrorMessages.END_OF_STREAM_ALREADY_REACHED;
 import static com.oracle.graal.python.nodes.ErrorMessages.ERROR_D_S_S;
 import static com.oracle.graal.python.nodes.ErrorMessages.INVALID_INITIALIZATION_OPTION;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
@@ -181,6 +183,9 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
                         @Cached PRaiseNode raiseNode,
                         @Cached PyBufferRelease releaseBuffer) {
             try {
+                if (self.isEof()) {
+                    throw raiseNode.raise(inliningTarget, EOFError, END_OF_STREAM_ALREADY_REACHED);
+                }
                 if (!self.isInitialized()) {
                     throw raiseNode.raise(inliningTarget, ZLibError, ERROR_D_S_S, Z_STREAM_ERROR, "while decompressing data", "inconsistent stream state");
                 }
