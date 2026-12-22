@@ -160,6 +160,13 @@ class CompressTests(BaseCompressTestCase, unittest.TestCase):
         compressed = zlib.compress(data, 1)
         self.assertEqual(zlib.decompress(compressed, 15, MyIndexObject(100)), data)
 
+    def test_error_details(self):
+        with self.assertRaisesRegex(zlib.error, "^Error -2 while flushing: inconsistent stream state$"):
+            zlib.compressobj().flush(7)
+        for decompress in (zlib.decompress, zlib._ZlibDecompressor().decompress):
+            with self.assertRaisesRegex(zlib.error, "^Error -3 while decompressing data: incorrect header check$"):
+                decompress(b"xxxxxxx")
+
     def test_zero_bufsize(self):
         data = HAMLET_SCENE * 3
         self.assertEqual(zlib.decompress(zlib.compress(data), bufsize=0), data)
@@ -340,10 +347,13 @@ def test_zlib_decompress_autodetect_dictionary():
     compressor = zlib.compressobj(zdict=dictionary)
     data = compressor.compress(dictionary * 3) + compressor.flush()
     assert_raises(zlib.error, zlib.decompress, data, 47)
-    d = zlib.decompressobj(47, zdict=dictionary)
-    assert d.decompress(data[:1]) == b""
-    assert d.decompress(data[1:]) + d.flush() == dictionary * 3
-    assert d.eof
+    for bits in (0, 32, 47):
+        d = zlib.decompressobj(bits, zdict=dictionary)
+        assert d.decompress(data[:1]) == b""
+        assert d.decompress(data[1:]) + d.flush() == dictionary * 3
+        assert d.eof
+        bad = zlib.decompressobj(bits, zdict=b"wrong")
+        assert_raises(zlib.error, bad.decompress, data)
 
 
 def test_zlib_decompress_autodetect_gzip():

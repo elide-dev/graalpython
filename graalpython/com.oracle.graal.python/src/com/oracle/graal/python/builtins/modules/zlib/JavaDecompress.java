@@ -57,6 +57,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.bytes.BytesNodes;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -351,6 +352,11 @@ public class JavaDecompress extends JavaZlibCompObject {
         return obj;
     }
 
+    private static PException invalidData(Node node, DataFormatException error) {
+        String message = error.getMessage();
+        return PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_DATA_ERROR, "while decompressing data", message == null ? ErrorMessages.INVALID_INPUT_DATA : message);
+    }
+
     @TruffleBoundary
     private byte[] createByteArray(byte[] bytes, int length, int maxLength, int bufSize, Node nodeForRaise) {
 
@@ -371,7 +377,11 @@ public class JavaDecompress extends JavaZlibCompObject {
                 bytesWritten = stream.inflater.inflate(result, 0, len);
                 if (bytesWritten == 0 && !zdictIsSet && stream.inflater.needsDictionary()) {
                     if (getZdict().length > 0) {
-                        setDictionary();
+                        try {
+                            setDictionary();
+                        } catch (IllegalArgumentException e) {
+                            throw PRaiseNode.raiseStatic(nodeForRaise, ZLibError, ERROR_D_S_S, Z_DATA_ERROR, WHILE_SETTING_ZDICT, ErrorMessages.INVALID_INPUT_DATA);
+                        }
                         zdictIsSet = true;
                         continue;
                     } else {
@@ -379,7 +389,7 @@ public class JavaDecompress extends JavaZlibCompObject {
                     }
                 }
             } catch (DataFormatException e) {
-                throw PRaiseNode.raiseStatic(nodeForRaise, ZLibError, e);
+                throw invalidData(nodeForRaise, e);
             }
             updateGZIPCrc(stream, result, bytesWritten);
             baos.write(result, 0, bytesWritten);
@@ -442,7 +452,7 @@ public class JavaDecompress extends JavaZlibCompObject {
                 }
             }
         } catch (DataFormatException e) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.WHILE_PREPARING_TO_S_DATA, "decompress");
+            throw invalidData(node, e);
         } finally {
             if (isReady(stream)) {
                 stream.inflater.end();
