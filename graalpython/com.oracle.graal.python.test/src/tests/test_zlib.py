@@ -160,6 +160,10 @@ class CompressTests(BaseCompressTestCase, unittest.TestCase):
         compressed = zlib.compress(data, 1)
         self.assertEqual(zlib.decompress(compressed, 15, MyIndexObject(100)), data)
 
+    def test_zero_bufsize(self):
+        data = HAMLET_SCENE * 3
+        self.assertEqual(zlib.decompress(zlib.compress(data), bufsize=0), data)
+
     def test_decoding_flush_error(self):
         d = zlib.decompressobj()
         self.assertRaises(zlib.error, d.decompress, b"asdf")
@@ -296,6 +300,26 @@ def test_zlib_decompress_autodetect():
             assert d.eof
 
 
+def test_zlib_decompress_window_options():
+    import gzip
+
+    wrapped = zlib.compress(GZ_DATA)
+    gzipped = gzip.compress(GZ_DATA)
+    for bits, data in ((0, wrapped), (16, gzipped), (32, wrapped), (32, gzipped), (47, gzipped)):
+        assert zlib.decompress(data, bits) == GZ_DATA
+        for factory in (zlib.decompressobj, zlib._ZlibDecompressor):
+            d = factory(bits)
+            assert d.decompress(data[:1]) == b""
+            assert d.decompress(b"") == b""
+            assert d.decompress(data[1:] + b"tail") == GZ_DATA
+            assert d.eof and d.unused_data == b"tail"
+
+    for bits in (-16, -7, 1, 7, 17, 23, 33, 39, 48):
+        assert_raises(ValueError, zlib.decompressobj, bits)
+        assert_raises(ValueError, zlib._ZlibDecompressor, bits)
+        assert_raises(zlib.error, zlib.decompress, wrapped, bits)
+
+
 def test_zlib_decompress_autodetect_dictionary():
     dictionary = b"repeated words"
     compressor = zlib.compressobj(zdict=dictionary)
@@ -368,6 +392,26 @@ def test_zlib_decompress_gzip_header_crc():
 
     bad_header_crc = gzip_bytes_with_header_crc(GZ_DATA, 0)
     assert_raises(zlib.error, zlib.decompress, bad_header_crc, 16 + zlib.MAX_WBITS)
+
+
+def test_zlib_decompress_gzip_split_optional_header():
+    import struct
+
+    # Split inside the extra field, the two strings and the header CRC. Mutating an
+    # already consumed chunk must not affect the next call.
+    extra = b"abc" * 20
+    optional = struct.pack("<H", len(extra)) + extra + b"file.gz\x00comment\x00"
+    data = gzip_bytes_with_optional_header(GZ_DATA, 0x1e, optional)
+    offset = 10 + len(optional)
+    checksum = struct.pack("<H", zlib.crc32(data[:offset]) & 0xffff)
+    data = data[:offset] + checksum + data[offset:]
+    for split in range(1, offset + 3):
+        d = zlib.decompressobj(47)
+        chunk = bytearray(data[:split])
+        assert d.decompress(chunk) == b""
+        chunk[:] = b"\x00" * split
+        assert d.decompress(data[split:]) + d.flush() == GZ_DATA
+        assert d.eof
 
 
 def test_zlib_decompress_gzip_truncated_optional_header():

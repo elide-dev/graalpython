@@ -42,10 +42,11 @@ package com.oracle.graal.python.builtins.modules.zlib;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ZlibDecompressor;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.DEF_BUF_SIZE;
-import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.MAX_WBITS;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_OK;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_STREAM_ERROR;
 import static com.oracle.graal.python.nodes.ErrorMessages.ERROR_D_S_S;
+import static com.oracle.graal.python.nodes.ErrorMessages.INVALID_INITIALIZATION_OPTION;
+import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ZLibError;
 
 import java.util.List;
@@ -117,7 +118,7 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
         }
 
         protected static boolean isValidWBitRange(int wbits) {
-            return wbits < -7 || (wbits > 7 && wbits <= MAX_WBITS) || (wbits > (MAX_WBITS + 9) && wbits <= (MAX_WBITS + 16));
+            return JavaDecompress.isValidWBits(wbits);
         }
 
         @Specialization(guards = {"useNative()"})
@@ -150,6 +151,13 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
             obj.setUnusedData(PFactory.createEmptyBytes(language));
             obj.setUnconsumedTail(PFactory.createEmptyBytes(language));
             return obj;
+        }
+
+        @SuppressWarnings("unused")
+        @Specialization(guards = {"!useNative()", "!isValidWBitRange(wbits)"})
+        static Object invalid(Object type, int wbits, byte[] zdict,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, ValueError, INVALID_INITIALIZATION_OPTION);
         }
     }
 
