@@ -294,6 +294,42 @@ static MUST_INLINE int GraalPyPrivate_ListSetItemMaterializes() {
     return Py_Truffle_Options & GRAALPY_LIST_SETITEM_MATERIALIZES;
 }
 
+/*
+ * Reads of Java-owned state that C answers itself.
+ *
+ * A cell (a handle stub of the collector's registry, see HandleStubs.java) has two kind-specific words
+ * after its handle word, the ob_size and ob_item words of GraalPyVarObject. For bytes and capsules Java
+ * keeps values there (CellMirror.java): bytes: the length and the address of the native storage (or
+ * GRAALPY_BYTES_NOT_NATIVE while the storage is managed; 0: not written, ask Java); capsule: the pointer
+ * and the name (a NULL pointer: ask Java). A stub of the handle table (non-negative handle word, the JVM)
+ * has no such words and is never read here.
+ */
+#define GRAALPY_BYTES_NOT_NATIVE 1
+
+static inline GraalPyVarObject *
+graalpy_cell_of_type(PyObject *op, PyTypeObject *type)
+{
+    /* only a real stub (top bits 0b100) has memory; tagged ints and floats are immediates */
+    if (((uint64_t)(uintptr_t) op >> 61) == 4) {
+        GraalPyVarObject *s = (GraalPyVarObject *) pointer_to_stub(op);
+        if (((PyObject *) s)->ob_type == type && ((const int64_t *) s)[2] < 0) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * The "Java ran" epoch (CApiEpoch.java): Java bumps it on entry of every downcall, on exit of every
+ * upcall and whenever a thread acquires the GIL. Java-owned state that C caches stamped with it stays
+ * valid while it is unchanged. NULL until C API initialization asked Java for its address (dictobject.c);
+ * nothing is cached before.
+ */
+extern Py_LOCAL_SYMBOL uint64_t *graalpy_java_epoch;
+
+/* dictobject.c: the length of an exact dict in handle space, cached in C while no Java code ran */
+Py_LOCAL_SYMBOL Py_ssize_t GraalPyPrivate_Dict_SizeCached(PyObject *op);
+
 static inline void
 GraalPyPrivate_Log(int level, const char *format, ...)
 {

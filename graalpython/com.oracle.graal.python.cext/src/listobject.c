@@ -184,15 +184,17 @@ PyList_SetItem(PyObject *op, Py_ssize_t i,
         PyErr_BadInternalCall();
         return -1;
     }
+    // GraalPy change: avoid direct struct access. A store that goes to Java is bounds-checked there
+    // (IndexError, and the stolen reference is dropped, as below), so C does not ask Java for the size
+    // first.
+    if (graalpy_list_store_in_java(op, newitem)) {
+        return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
+    }
     if (!valid_index(i, Py_SIZE(op))) {
         Py_XDECREF(newitem);
         PyErr_SetString(PyExc_IndexError,
                         "list assignment index out of range");
         return -1;
-    }
-    // GraalPy change: avoid direct struct access
-    if (graalpy_list_store_in_java(op, newitem)) {
-        return GraalPyPrivate_List_SetItemSteal(op, i, newitem, 0);
     }
     p = GraalPyList_ITEMS(op) + i;
     Py_XSETREF(*p, newitem);

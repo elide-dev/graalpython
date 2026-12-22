@@ -1197,7 +1197,19 @@ public final class PythonCextUnicodeBuiltins {
         Object doUnicode(Object s, TruffleString errors,
                         @Shared("encodeNode") @Cached EncodeNativeStringNode encodeNativeStringNode,
                         @Shared("copyNode") @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
-            return PFactory.createBytes(PythonLanguage.get(this), copyToByteArrayNode.execute(encodeNativeStringNode.execute(encoding, s, errors), encoding));
+            PBytes bytes = PFactory.createBytes(PythonLanguage.get(this), copyToByteArrayNode.execute(encodeNativeStringNode.execute(encoding, s, errors), encoding));
+            toNative(bytes);
+            return bytes;
+        }
+
+        /*
+         * C asks for an encoded form to read it: the storage is native from the start, so the
+         * stub created for the result holds the address and PyBytes_AsString stays in C (see
+         * CellMirror).
+         */
+        @TruffleBoundary
+        private static void toNative(PBytes bytes) {
+            PySequenceArrayWrapper.ensureNativeSequence(bytes);
         }
 
         @Fallback

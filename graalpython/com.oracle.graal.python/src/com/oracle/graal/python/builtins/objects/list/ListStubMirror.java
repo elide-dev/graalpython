@@ -43,6 +43,8 @@ package com.oracle.graal.python.builtins.objects.list;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
+import com.oracle.graal.python.builtins.objects.bytes.PBytes;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CellMirror;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
@@ -101,6 +103,12 @@ public final class ListStubMirror {
 
     /** Attached native storage changed its length. */
     public static void writeSize(PythonObject owner, SequenceStorage storage, long length) {
+        if (owner instanceof PBytes bytes) {
+            if (bytes.getSequenceStorage() == storage) {
+                CellMirror.syncBytes(bytes);
+            }
+            return;
+        }
         long p = owner.getNativePointer();
         if (p != PythonAbstractObject.UNINITIALIZED && ((PList) owner).getSequenceStorage() == storage) {
             CStructAccess.writeLongField(HandlePointerConverter.pointerToStub(p), CFields.GraalPyVarObject__ob_size, length);
@@ -109,6 +117,12 @@ public final class ListStubMirror {
 
     /** Attached native storage moved its element array. */
     public static void writeItems(PythonObject owner, SequenceStorage storage, long ptr) {
+        if (owner instanceof PBytes bytes) {
+            if (bytes.getSequenceStorage() == storage) {
+                CellMirror.syncBytes(bytes);
+            }
+            return;
+        }
         long p = owner.getNativePointer();
         if (p != PythonAbstractObject.UNINITIALIZED && ((PList) owner).getSequenceStorage() == storage) {
             CStructAccess.writePtrField(HandlePointerConverter.pointerToStub(p), CFields.GraalPyVarObject__ob_item, ptr);

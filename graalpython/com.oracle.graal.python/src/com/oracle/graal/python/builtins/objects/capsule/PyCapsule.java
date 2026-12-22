@@ -46,6 +46,7 @@ import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.FromCharPointerNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CellMirror;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.nodes.util.CastToJavaStringNode;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -100,6 +101,10 @@ public final class PyCapsule extends PythonBuiltinObject {
 
     public void setPointer(long pointer) {
         data.pointer = pointer;
+        if (getNativePointer() != UNINITIALIZED) {
+            // C reads the pointer and name from the stub (CellMirror)
+            CellMirror.syncCapsule(this);
+        }
     }
 
     public long getNamePtr() {
@@ -108,6 +113,9 @@ public final class PyCapsule extends PythonBuiltinObject {
 
     public void setNamePtr(long name) {
         data.namePtr = name;
+        if (getNativePointer() != UNINITIALIZED) {
+            CellMirror.syncCapsule(this);
+        }
     }
 
     public long getContext() {

@@ -2887,14 +2887,29 @@ typedef struct {
     uint64_t epoch;                     /* valid iff equal to *graalpy_dict_epoch */
     Py_ssize_t n;                       /* index slots */
     GraalPyDictMirrorEntry *entries;
-} GraalPyDictMirror;                    /* 32 bytes; capacity in graalpy_dict_mirror_cap */
+    Py_ssize_t used;                    /* entries (keys that are not NULL) */
+} GraalPyDictMirror;                    /* capacity in graalpy_dict_mirror_cap */
+
+/*
+ * The length of a dict, read once while no Java code ran: a direct-mapped cache keyed by the dict
+ * pointer and stamped with the epoch, like the mirrors. A dict can only change while Java runs.
+ * A dict whose length C read in this epoch and that C then starts to iterate gets its mirror at
+ * position 0 already (see graalpy_dict_next_slow).
+ */
+typedef struct {
+    PyObject *op;
+    uint64_t epoch;
+    Py_ssize_t size;
+} GraalPyDictSize;
 
 #define GRAALPY_DICT_MIRRORS 8          /* power of two */
 #define GRAALPY_DICT_MIRROR_MAX (1 << 20) /* larger dicts keep the upcall path (16 MB of mirror) */
 
 static uint64_t graalpy_dict_epoch_dummy = 1;
 static uint64_t *graalpy_dict_epoch = &graalpy_dict_epoch_dummy;
+Py_LOCAL_SYMBOL uint64_t *graalpy_java_epoch = NULL;
 static GraalPyDictMirror graalpy_dict_mirrors[GRAALPY_DICT_MIRRORS];
+static GraalPyDictSize graalpy_dict_sizes[GRAALPY_DICT_MIRRORS];
 static Py_ssize_t graalpy_dict_mirror_cap[GRAALPY_DICT_MIRRORS];
 /* candidate: the last pass that started at position 0 in Java */
 static PyObject *graalpy_dict_cand_op;
@@ -2919,6 +2934,11 @@ Py_LOCAL_SYMBOL void
 graalpy_init_dict_mirror(void)
 {
     graalpy_dict_epoch = (uint64_t *) GraalPyPrivate_Dict_EpochPtr();
+    if (graalpy_dict_epoch != NULL) {
+        graalpy_java_epoch = graalpy_dict_epoch;
+    } else {
+        graalpy_dict_epoch = &graalpy_dict_epoch_dummy;
+    }
     const char *m = getenv("GRAALPY_DICT_MIRROR");
     if (m != NULL) {
         graalpy_dict_mirror_mode = atoi(m);
@@ -3024,6 +3044,11 @@ graalpy_dict_build_mirror_unguarded(PyObject *op, GraalPyDictMirror *m)
         }
     }
     m->n = n;
+    Py_ssize_t used = 0;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        used += m->entries[i].key != NULL;
+    }
+    m->used = used;
     m->op = op;
     /* stamped after the filling upcall returned (its exit bumped the epoch); no Java code ran since */
     if (graalpy_dict_mirror_mode == 2) {
@@ -3064,6 +3089,27 @@ graalpy_dict_next_slow(PyObject *op, Py_ssize_t *ppos, PyObject **pkey, PyObject
             }
             return graalpy_dict_verify(m, op, pos, r, *ppos, k, v);
         }
+    }
+    GraalPyDictSize *sz = &graalpy_dict_sizes[((uintptr_t) op >> 4) & (GRAALPY_DICT_MIRRORS - 1)];
+    if (graalpy_dict_mirror_mode != 0 && pos == 0 && graalpy_java_epoch != NULL && sz->op == op &&
+                    sz->epoch == *graalpy_dict_epoch) {
+        /* C read the length and starts a pass, nothing ran in Java since: mirror the dict at once */
+        sz->op = NULL;
+        GraalPyDictMirror *m = graalpy_dict_mirror_slot(op);
+        if (graalpy_dict_build_mirror(op, m)) {
+            graalpy_dict_stat_builds += graalpy_dict_mirror_mode == 2;
+            if (graalpy_dict_mirror_mode == 2) {
+                PyObject *k = NULL, *v = NULL;
+                int r = graalpy_dict_mirror_next(m, ppos, &k, &v);
+                if (r) {
+                    if (pkey) *pkey = k;
+                    if (pvalue) *pvalue = v;
+                }
+                return graalpy_dict_verify(m, op, pos, r, *ppos, k, v);
+            }
+            return graalpy_dict_mirror_next(m, ppos, pkey, pvalue);
+        }
+        graalpy_dict_stat_refused += graalpy_dict_mirror_mode == 2;
     }
     if (graalpy_dict_mirror_mode != 0 && pos != 0 && op == graalpy_dict_cand_op && pos == graalpy_dict_cand_pos &&
                     graalpy_dict_cand_epoch == *graalpy_dict_epoch) {
@@ -4252,9 +4298,52 @@ PyDict_Size(PyObject *mp)
         return -1;
     }
     if (points_to_py_handle_space(mp)) {
+        // GraalPy change: an exact dict's length is cached while no Java code ran
+        if (Py_TYPE(mp) == &PyDict_Type) {
+            return GraalPyPrivate_Dict_SizeCached(mp);
+        }
         return GraalPyPrivate_Object_Size(mp);
     }
     return ((PyDictObject *)mp)->ma_used;
+}
+
+Py_ssize_t
+GraalPyDict_GET_SIZE(PyObject *op)
+{
+    if (points_to_py_handle_space(op) && Py_TYPE(op) == &PyDict_Type) {
+        return GraalPyPrivate_Dict_SizeCached(op);
+    }
+    return GraalPyPrivate_Dict_GetSize(op);
+}
+
+Py_LOCAL_SYMBOL Py_ssize_t
+GraalPyPrivate_Dict_SizeCached(PyObject *op)
+{
+    uint64_t epoch = *graalpy_dict_epoch;
+    GraalPyDictSize *s = &graalpy_dict_sizes[((uintptr_t) op >> 4) & (GRAALPY_DICT_MIRRORS - 1)];
+    if (graalpy_dict_mirror_mode == 1 && graalpy_java_epoch != NULL) {
+        if (s->op == op && s->epoch == epoch) {
+            return s->size;
+        }
+        GraalPyDictMirror *m = graalpy_dict_mirror_slot(op);
+        if (m->op == op && m->epoch == epoch) {
+            return m->used;
+        }
+    }
+    /* verify mode (2): always ask Java, and the cache must agree wherever it would have answered */
+    int would_hit = graalpy_dict_mirror_mode == 2 && graalpy_java_epoch != NULL && s->op == op && s->epoch == epoch;
+    Py_ssize_t n = GraalPyPrivate_Dict_GetSize(op);
+    if (would_hit && s->size != n) {
+        fprintf(stderr, "GRAALPY_DICT_MIRROR verify mismatch: dict %p length: cached %zd java %zd\n", (void *) op, s->size, n);
+        abort();
+    }
+    if (n >= 0 && graalpy_dict_mirror_mode != 0 && graalpy_java_epoch != NULL) {
+        /* stamped after the upcall returned (its exit bumped the epoch); no Java code ran since */
+        s->op = op;
+        s->epoch = *graalpy_dict_epoch;
+        s->size = n;
+    }
+    return n;
 }
 
 #if 0 // GraalPy change

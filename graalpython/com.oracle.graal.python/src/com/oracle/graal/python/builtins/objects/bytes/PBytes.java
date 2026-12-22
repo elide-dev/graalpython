@@ -27,6 +27,7 @@ package com.oracle.graal.python.builtins.objects.bytes;
 
 import static com.oracle.graal.python.util.PythonUtils.builtinClassToType;
 
+import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CellMirror;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerAsserts;
@@ -47,6 +48,15 @@ public final class PBytes extends PBytesLike {
 
     public PBytes(Object cls, Shape instanceShape, SequenceStorage store) {
         super(builtinClassToType(cls), instanceShape, store);
+    }
+
+    @Override
+    public void setSequenceStorage(SequenceStorage newStorage) {
+        super.setSequenceStorage(newStorage);
+        if (getNativePointer() != UNINITIALIZED) {
+            // C reads the length and address from the stub (CellMirror)
+            CellMirror.syncBytes(this);
+        }
     }
 
     @Override

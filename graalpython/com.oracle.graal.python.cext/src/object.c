@@ -3417,6 +3417,15 @@ Py_ssize_t GraalPy_SIZE(PyObject *ob) {
                 res = GraalPyPrivate_List_Size(ob);
             }
         }
+        else if (ptr->ob_type == &PyBytes_Type && ((const int64_t *) ptr)[2] < 0 && ((GraalPyVarObject *) ptr)->ob_item != NULL)
+        {
+            /* a cell of an exact bytes object holds its length (CellMirror.java) */
+            res = ((GraalPyVarObject *) ptr)->ob_size;
+        }
+        else if (ptr->ob_type == &PyDict_Type)
+        {
+            res = GraalPyPrivate_Dict_SizeCached(ob);
+        }
         else
         {
             res = GraalPyPrivate_Get_PyVarObject_ob_size(a);

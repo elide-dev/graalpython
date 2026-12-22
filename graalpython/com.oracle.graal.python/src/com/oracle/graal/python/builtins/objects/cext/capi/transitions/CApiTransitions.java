@@ -78,6 +78,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.modules.CodecsModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
+import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.capsule.PyCapsule;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
@@ -1612,7 +1613,12 @@ public abstract class CApiTransitions {
             long taggedPointer = allocateNativeObjectStubNode.execute(inliningTarget, pythonObject, type, ctype, initialRefCount, gc, 0);
 
             // allocate a native stub object (C type: GraalPy*Object)
-            if (ctype == CStructs.GraalPyVarObject && pythonObject instanceof PList list) {
+            if (pythonObject instanceof PBytes bytes) {
+                // C reads the length and address from the stub (CellMirror)
+                CellMirror.writeBytes(bytes, HandlePointerConverter.pointerToStub(taggedPointer));
+            } else if (pythonObject instanceof PyCapsule capsule) {
+                CellMirror.writeCapsule(capsule, HandlePointerConverter.pointerToStub(taggedPointer));
+            } else if (ctype == CStructs.GraalPyVarObject && pythonObject instanceof PList list) {
                 // List stubs carry ob_size/ob_item, valid for empty or native storage
                 ListStubMirror.sync(list, HandlePointerConverter.pointerToStub(taggedPointer));
             } else if (ctype == CStructs.GraalPyVarObject) {
