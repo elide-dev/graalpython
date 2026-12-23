@@ -76,6 +76,7 @@ import com.oracle.graal.python.builtins.objects.common.ObjectHashMap.PutNode;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMapFactory.GetNodeGen;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMapFactory.PopNodeGen;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMapFactory.RemoveNodeGen;
+import com.oracle.graal.python.builtins.objects.common.PHashingCollection.StorageChangedException;
 import com.oracle.graal.python.builtins.objects.set.PSet;
 import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.runtime.GilNode;
@@ -198,6 +199,37 @@ public class ObjectHashMapTests {
         assertEquals(1L, map.getKey(1));
         assertEquals(3, map.size());
         assertEquals(4, replacement.size());
+    }
+
+    @Test
+    public void testPopDetectsRebuildDuringCollisionProbe() throws StorageChangedException {
+        PSet owner = (PSet) unwrap(context.eval("python", "set()"));
+        ObjectHashMap replacement = EconomicMapStorage.create(12);
+        ObjectHashMap original = new ObjectHashMap(8) {
+            private int tailReads;
+
+            @Override
+            public Object getKey(int index) {
+                // Simulate a callback publishing a larger table between collision probes.
+                if (index == 2 && ++tailReads == 2) {
+                    owner.setDictStorage(replacement);
+                }
+                return super.getKey(index);
+            }
+        };
+        for (long key = 0; key < 3; key++) {
+            Assert.assertSame(original, PutNode.putUncachedAssumingStableStorage(original, key, 0, key));
+            Assert.assertSame(replacement, PutNode.putUncachedAssumingStableStorage(replacement, key, 0, key));
+        }
+        Assert.assertSame(replacement, PutNode.putUncachedAssumingStableStorage(replacement, 3L, 0, 3L));
+        owner.setDictStorage(original);
+        var pop = PopNodeGen.getUncached();
+        Assert.assertThrows(StorageChangedException.class, () -> pop.executeChecked(null, original, owner));
+        assertEquals(3, original.size());
+        Assert.assertSame(replacement, owner.getDictStorage());
+        assertArrayEquals(new Object[]{3L, 3L}, pop.executeChecked(null, replacement, owner));
+        assertEquals(3, replacement.size());
+        assertNull(GetNodeGen.getUncached().executeAssumingStableStorage(null, null, replacement, 3L, 0));
     }
 
     @Test

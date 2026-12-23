@@ -1211,12 +1211,23 @@ public class HashingStorageNodes {
         /**
          * Returns {@code null} if there is nothing to pop, otherwise popped [key, value].
          */
-        public abstract Object[] execute(Node inliningTarget, HashingStorage storage, Object toUpdate);
+        public final Object[] execute(Node inliningTarget, HashingStorage storage, Object toUpdate) {
+            HashingStorage current = storage;
+            while (true) {
+                try {
+                    return executeImpl(inliningTarget, current, toUpdate);
+                } catch (StorageChangedException e) {
+                    current = ((PHashingCollection) toUpdate).getDictStorage();
+                }
+            }
+        }
+
+        abstract Object[] executeImpl(Node inliningTarget, HashingStorage storage, Object toUpdate) throws StorageChangedException;
 
         @Specialization
-        static Object[] economicMap(Node inliningTarget, EconomicMapStorage self, @SuppressWarnings("unused") Object toUpdate,
-                        @Cached ObjectHashMap.PopNode popNode) {
-            return popNode.execute(inliningTarget, self);
+        static Object[] economicMap(Node inliningTarget, EconomicMapStorage self, PHashingCollection toUpdate,
+                        @Cached ObjectHashMap.PopNode popNode) throws StorageChangedException {
+            return popNode.executeChecked(inliningTarget, self, toUpdate);
         }
 
         // Other storages should not have any side effects, it's OK if they call __eq__

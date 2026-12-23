@@ -489,19 +489,27 @@ public class ObjectHashMap extends HashingStorage {
     @GenerateCached(false)
     @ImportStatic(ObjectHashMap.class)
     public abstract static class PopNode extends Node {
-        public abstract Object[] execute(Node inliningTarget, ObjectHashMap map);
+        public final Object[] execute(Node inliningTarget, ObjectHashMap map) {
+            try {
+                return executeChecked(inliningTarget, map, null);
+            } catch (StorageChangedException e) {
+                throw CompilerDirectives.shouldNotReachHere(e);
+            }
+        }
+
+        public abstract Object[] executeChecked(Node inliningTarget, ObjectHashMap map, PHashingCollection owner) throws StorageChangedException;
 
         @Specialization(guards = "indexByteSize == getIndexByteSize(entryCapacity)", limit = "INDEX_BYTE_SIZE_CACHE_LIMIT")
-        static Object[] doPopWithRestart(Node inliningTarget, ObjectHashMap map,
+        static Object[] doPopWithRestart(Node inliningTarget, ObjectHashMap map, PHashingCollection owner,
                         @Bind("map.getEntryCapacity()") int entryCapacity,
                         @Cached(value = "getIndexByteSize(entryCapacity)", allowUncached = true) int indexByteSize,
                         @Cached InlinedConditionProfile emptyMapProfile,
                         @Cached InlinedCountingConditionProfile hasValueProfile,
                         @Cached InlinedCountingConditionProfile hasCollisionProfile,
-                        @Cached InlinedBranchProfile lookupRestart) {
+                        @Cached InlinedBranchProfile lookupRestart) throws StorageChangedException {
             while (true) {
                 try {
-                    return doPop(inliningTarget, map, map.metadata, entryCapacity, indexByteSize, emptyMapProfile, hasValueProfile, hasCollisionProfile);
+                    return doPop(inliningTarget, map, owner, map.metadata, entryCapacity, indexByteSize, emptyMapProfile, hasValueProfile, hasCollisionProfile);
                 } catch (RestartLookupException ignore) {
                     lookupRestart.enter(inliningTarget);
                     entryCapacity = map.getEntryCapacity();
@@ -514,10 +522,11 @@ public class ObjectHashMap extends HashingStorage {
             return indexInIndices != DUMMY_INDEX && indexInIndices != EMPTY_INDEX && indexToFind == unwrapIndex(indexInIndices);
         }
 
-        private static Object[] doPop(Node inliningTarget, ObjectHashMap map, byte[] metadata, int entryCapacity, int indexByteSize,
+        private static Object[] doPop(Node inliningTarget, ObjectHashMap map, PHashingCollection owner, byte[] metadata, int entryCapacity, int indexByteSize,
                         @Cached InlinedConditionProfile emptyMapProfile,
                         @Cached InlinedCountingConditionProfile hasValueProfile,
-                        @Cached InlinedCountingConditionProfile hasCollisionProfile) throws RestartLookupException {
+                        @Cached InlinedCountingConditionProfile hasCollisionProfile) throws RestartLookupException, StorageChangedException {
+            checkStorage(owner, map);
             if (emptyMapProfile.profile(inliningTarget, map.size() == 0)) {
                 return null;
             }
@@ -538,7 +547,7 @@ public class ObjectHashMap extends HashingStorage {
                     if (hasCollisionProfile.profile(inliningTarget, isIndex(index, i))) {
                         setIndex(metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, DUMMY_INDEX);
                     } else {
-                        removeBucketWithIndex(map, metadata, indicesOffset, indexByteSize, physicalCollisionMask, indicesLen, hash, compactIndex, i, result);
+                        removeBucketWithIndex(map, owner, metadata, indicesOffset, indexByteSize, physicalCollisionMask, indicesLen, hash, compactIndex, i, result);
                     }
                     // Only remove the slot now, removeBucketWithIndex can restart the search
                     map.setValue(i, null);
@@ -549,19 +558,21 @@ public class ObjectHashMap extends HashingStorage {
                 }
                 // The sparse bucket is already a dummy. Trim this hole so the next pop skips it.
                 map.entryEnd = i;
+                TruffleSafepoint.poll(inliningTarget);
+                checkStorage(owner, map);
             }
             assert map.size == 0;
             return null;
         }
 
-        private static void removeBucketWithIndex(ObjectHashMap map, byte[] metadata, int indicesOffset, int indexByteSize, int physicalCollisionMask, int indicesLen, long hash,
-                        int initialCompactIndex, int indexToFind, Object[] entry)
-                        throws RestartLookupException {
+        private static void removeBucketWithIndex(ObjectHashMap map, PHashingCollection owner, byte[] metadata, int indicesOffset, int indexByteSize, int physicalCollisionMask, int indicesLen,
+                        long hash, int initialCompactIndex, int indexToFind, Object[] entry) throws RestartLookupException, StorageChangedException {
             int searchLimit = indicesLen + PERTURB_SHIFTS_COUT;
             long perturb = hash;
             int compactIndex = initialCompactIndex;
             for (int i = 0; i < searchLimit; i++) {
-                // A safepoint can change the tail or replace this entry without reallocating.
+                // A rebuild leaves the old tail intact. Validate the owner as well as the entry.
+                checkStorage(owner, map);
                 if (map.entryEnd != indexToFind + 1 ||
                                 map.getKey(indexToFind) != entry[0] || map.getValue(indexToFind) != entry[1] || map.getHash(indexToFind) != hash) {
                     throw RestartLookupException.INSTANCE;
@@ -822,6 +833,8 @@ public class ObjectHashMap extends HashingStorage {
             markCollision(metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex);
             boolean canReuseDummy = !FREE_THREADING;
             int firstDummy = canReuseDummy && index == DUMMY_INDEX ? compactIndex : -1;
+            int initialInsertions = map.insertions;
+            int initialSize = map.size;
             long perturb = keyHash;
             int searchLimit = indicesLen + PERTURB_SHIFTS_COUT;
             int i = 0;
@@ -833,8 +846,11 @@ public class ObjectHashMap extends HashingStorage {
                     index = getIndex(metadata, indicesOffset, indexByteSize, compactIndex);
                     if (collisionFoundNoValue.profile(inliningTarget, index == EMPTY_INDEX)) {
                         boolean reuseDummy = firstDummy >= 0;
-                        if (reuseDummy && getIndex(metadata, indicesOffset, indexByteSize, firstDummy) != DUMMY_INDEX) {
-                            // A comparison may have inserted the sought key into this bucket.
+                        // A comparison can delete a previously occupied bucket and insert the
+                        // sought key there, even when the size and storage identity stay the same.
+                        int added = map.insertions - initialInsertions;
+                        if ((reuseDummy && getIndex(metadata, indicesOffset, indexByteSize, firstDummy) != DUMMY_INDEX) ||
+                                        (canReuseDummy && added != 0 && added != map.size - initialSize)) {
                             throw RestartLookupException.INSTANCE;
                         }
                         return putNew(map, metadata, indicesOffset, indexByteSize, physicalCollisionMask, entryCapacity, indicesLen, inliningTarget, rehash2Profile, key, keyHash, value,

@@ -186,6 +186,60 @@ def test_dict_retries_after_equality_replaces_storage():
     assert len(d) == 33
 
 
+@graalpy_only
+def test_equality_reuses_bucket_deleted_during_insertion():
+    class Key:
+        on_eq = None
+        hash_calls = 0
+
+        def __hash__(self):
+            self.hash_calls += 1
+            return 1
+
+        def __eq__(self, other):
+            callback = self.on_eq
+            if callback is not None:
+                self.on_eq = None
+                callback()
+            return self is other
+
+    for operation in ("assign", "setdefault", "add"):
+        first, second, key = Key(), Key(), Key()
+        # Keep room for the new entry without replacing the table. The outer probe passes
+        # first's bucket while it is still occupied, then second's comparison reuses it.
+        if operation == "add":
+            target = set(range(100, 150))
+            target.add(first)
+            target.add(second)
+
+            def insert():
+                target.remove(first)
+                target.add(key)
+
+            second.on_eq = insert
+            target.add(key)
+        else:
+            target = dict.fromkeys(range(100, 150))
+            target[first] = 1
+            target[second] = 2
+
+            def insert():
+                del target[first]
+                target[key] = "inner"
+
+            second.on_eq = insert
+            if operation == "assign":
+                target[key] = "outer"
+            else:
+                assert target.setdefault(key, "outer") == "inner"
+
+        assert key.hash_calls == 2
+        assert len(target) == 52
+        assert sum(k is key for k in target) == 1
+        if operation != "add":
+            assert target[key] == ("outer" if operation == "assign" else "inner")
+
+
 def test_dict_probe_after_popitem_during_key_comparison():
     class Colliding:
         def __hash__(self):
@@ -2640,6 +2694,26 @@ def test_dict_iterator_size_error_is_sticky():
         assert length_hint(iterator) == 0
         assert_raises(RuntimeError, next, iterator)
         assert_raises(RuntimeError, pickle.dumps, iterator)
+
+
+def test_idle_iterators_release_cleared_entries():
+    class Entry:
+        pass
+
+    def clear_with_iterators():
+        entry = Entry()
+        mapping = {0: entry}
+        elements = {entry}
+        iterators = [iter(mapping), reversed(mapping.values()), iter(elements)]
+        mapping.clear()
+        elements.clear()
+        return weakref.ref(entry), iterators
+
+    ref, iterators = clear_with_iterators()
+    gc_collect(lambda: ref() is not None)
+    assert ref() is None
+    for iterator in iterators:
+        assert_raises(RuntimeError, next, iterator)
 
 
 def test_invalidated_dict_iterator_releases_cleared_values():
