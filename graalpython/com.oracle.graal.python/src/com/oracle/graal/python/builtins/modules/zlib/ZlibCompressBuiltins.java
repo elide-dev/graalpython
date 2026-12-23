@@ -267,7 +267,12 @@ public final class ZlibCompressBuiltins extends PythonBuiltins {
 
         @Specialization(guards = {"mode != Z_NO_FLUSH", "self.isInitialized()"})
         static PBytes doit(JavaCompress self, int mode,
-                        @Bind PythonLanguage language) {
+                        @Bind PythonLanguage language,
+                        @Bind Node inliningTarget,
+                        @Cached PRaiseNode raiseNode) {
+            if (mode != ZLibModuleBuiltins.Z_SYNC_FLUSH && mode != ZLibModuleBuiltins.Z_FULL_FLUSH && mode != ZLibModuleBuiltins.Z_FINISH) {
+                throw raiseNode.raise(inliningTarget, ZLibError, ERROR_D_S_S, Z_STREAM_ERROR, ErrorMessages.WHILE_FLUSHING, ErrorMessages.INCONSISTENT_STREAM_STATE_DETAIL);
+            }
             return PFactory.createBytes(language, self.compress(mode));
         }
 

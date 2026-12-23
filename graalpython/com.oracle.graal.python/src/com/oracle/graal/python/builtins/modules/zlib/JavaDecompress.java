@@ -43,11 +43,11 @@ package com.oracle.graal.python.builtins.modules.zlib;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.EMPTY_BYTE_ARRAY;
 import static com.oracle.graal.python.builtins.modules.zlib.ZLibModuleBuiltins.MAX_WBITS;
 import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_DATA_ERROR;
+import static com.oracle.graal.python.builtins.modules.zlib.ZlibNodes.Z_STREAM_ERROR;
 import static com.oracle.graal.python.nodes.ErrorMessages.ERROR_D_S_S;
 import static com.oracle.graal.python.nodes.ErrorMessages.WHILE_SETTING_ZDICT;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ZLibError;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -57,6 +57,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.bytes.BytesNodes;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -66,49 +67,83 @@ import com.oracle.truffle.api.object.Shape;
 
 public class JavaDecompress extends JavaZlibCompObject {
 
-    private static final int HEADER_TRAILER_SIZE = 10;
+    // Consume optional fields once, even when a long filename or comment arrives byte by byte.
+    // Only the fixed fields and the length of the extra field need buffering.
+    private static final class GZIPHeader {
+        private static final int FHCRC = 2;
+        private static final int FEXTRA = 4;
+        private static final int FNAME = 8;
+        private static final int FCOMMENT = 16;
 
-    private static class ZLibByteInputStream extends ByteArrayInputStream {
+        private final byte[] fixed = new byte[12];
+        private int count;
+        private int flags;
+        private int extraRemaining;
+        private int crcLowByte = -1;
 
-        public ZLibByteInputStream(byte[] buf, int offset, int length) {
-            super(buf, offset, length);
-        }
-
-        public void setBuffer(byte[] bytes, int off, int length) {
-            this.buf = bytes;
-            this.pos = off;
-            this.mark = off;
-            this.count = length;
-        }
-
-        public void append(byte[] bytes, int off, int length) {
-            if (buf.length == 0) {
-                setBuffer(bytes, off, length);
-                return;
+        // Return the payload offset in this chunk, or -1 if we need more input.
+        int consume(byte[] data, int length, CRC32 crc, Node node) {
+            int offset = 0;
+            if (count < 10) {
+                while (offset < length && count < 10) {
+                    fixed[count++] = data[offset++];
+                }
+                if ((count >= 2 && (fixed[0] != 0x1f || (fixed[1] & 0xff) != 0x8b)) ||
+                                (count >= 4 && (fixed[2] != 8 || (fixed[3] & 0xe0) != 0))) {
+                    throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.WHILE_PREPARING_TO_S_DATA, "decompress");
+                }
+                if (count < 10) {
+                    return -1;
+                }
+                flags = fixed[3];
+                if ((flags & FHCRC) != 0) {
+                    crc.update(fixed, 0, 10);
+                }
             }
-            if ((buf.length - count) < length) {
-                buf = PythonUtils.arrayCopyOf(buf, buf.length + length);
+            if ((flags & FEXTRA) != 0) {
+                while (offset < length && count < 12) {
+                    fixed[count++] = data[offset++];
+                }
+                if (count < 12) {
+                    return -1;
+                }
+                extraRemaining = (fixed[10] & 0xff) | ((fixed[11] & 0xff) << 8);
+                flags &= ~FEXTRA;
+                if ((flags & FHCRC) != 0) {
+                    crc.update(fixed, 10, 2);
+                }
             }
-            if (length >= 0) {
-                PythonUtils.arraycopy(bytes, off, buf, count, length);
+            int start = offset;
+            int skipped = Math.min(length - offset, extraRemaining);
+            offset += skipped;
+            extraRemaining -= skipped;
+            while (offset < length && (flags & (FNAME | FCOMMENT)) != 0) {
+                if (data[offset++] == 0) {
+                    flags &= (flags & FNAME) != 0 ? ~FNAME : ~FCOMMENT;
+                }
             }
-            count += length;
-        }
-
-        public int length() {
-            return count - pos;
-        }
-
-        public int count() {
-            return count;
-        }
-
-        public int byteAt(int index) {
-            return buf[index] & 0xff;
-        }
-
-        public void updateCrc(CRC32 crc, int offset, int length) {
-            crc.update(buf, offset, length);
+            if ((flags & FHCRC) != 0) {
+                crc.update(data, start, offset - start);
+            }
+            if (extraRemaining > 0 || (flags & (FNAME | FCOMMENT)) != 0) {
+                return -1;
+            }
+            if ((flags & FHCRC) != 0) {
+                if (crcLowByte < 0 && offset < length) {
+                    crcLowByte = data[offset++] & 0xff;
+                }
+                if (offset == length) {
+                    return -1;
+                }
+                int expected = crcLowByte | ((data[offset++] & 0xff) << 8);
+                if (((int) crc.getValue() & 0xffff) != expected) {
+                    throw PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_DATA_ERROR,
+                                    "while decompressing data", "header crc mismatch");
+                }
+                // The stream uses the same CRC32 for the uncompressed payload.
+                crc.reset();
+            }
+            return offset;
         }
     }
 
@@ -123,7 +158,7 @@ public class JavaDecompress extends JavaZlibCompObject {
         int gzipUnusedLength;
         boolean gzipTrailerComplete;
 
-        private ZLibByteInputStream in;
+        private GZIPHeader header;
 
         DecompressStream(Inflater inflater, boolean gzip) {
             this.inflater = inflater;
@@ -134,26 +169,26 @@ public class JavaDecompress extends JavaZlibCompObject {
             this.gzipTrailerLength = 0;
             this.gzipUnusedLength = 0;
             this.gzipTrailerComplete = inflater != null;
-            if (inflater == null) {
-                this.in = new ZLibByteInputStream(new byte[HEADER_TRAILER_SIZE + 1], 0, 0);
-            } else {
-                this.in = null;
-            }
+            this.header = inflater == null ? new GZIPHeader() : null;
         }
     }
 
-    static boolean isGZIP(int wbits) {
-        return wbits >= 24 && wbits <= 16 + MAX_WBITS;
+    static boolean isValidWBits(int wbits) {
+        return (wbits >= -MAX_WBITS && wbits <= -8) || wbits == 0 || (wbits >= 8 && wbits <= MAX_WBITS) || isGZIP(wbits) || isAutoDetect(wbits);
     }
 
-    static boolean isAutoDetect(int wbits) {
-        return wbits >= 40 && wbits <= 32 + MAX_WBITS;
+    private static boolean isGZIP(int wbits) {
+        return wbits == 16 || (wbits >= 24 && wbits <= 16 + MAX_WBITS);
+    }
+
+    private static boolean isAutoDetect(int wbits) {
+        return wbits == 32 || (wbits >= 40 && wbits <= 32 + MAX_WBITS);
     }
 
     @TruffleBoundary
     private static DecompressStream createStream(int wbits) {
         if (isGZIP(wbits) || isAutoDetect(wbits)) {
-            // In automatic mode the first two bytes determine which inflater to create.
+            // Automatic mode defers the choice of inflater until the first input byte.
             return new DecompressStream(null, isGZIP(wbits));
         } else {
             Inflater inf = new Inflater(wbits < 0);
@@ -168,111 +203,29 @@ public class JavaDecompress extends JavaZlibCompObject {
         this.stream = createStream(wbits);
     }
 
-    private static int gzipHeaderLength(ZLibByteInputStream in, boolean force, Node node) {
-        if (in.count() < HEADER_TRAILER_SIZE) {
-            return incompleteGZIPHeader(force, node);
-        }
-        if (in.byteAt(0) != 0x1f || in.byteAt(1) != 0x8b || in.byteAt(2) != 8 || (in.byteAt(3) & 0xe0) != 0) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.WHILE_PREPARING_TO_S_DATA, "decompress");
-        }
-        int flags = in.byteAt(3);
-        int offset = HEADER_TRAILER_SIZE;
-        if ((flags & 0x04) != 0) {
-            if (in.count() < offset + 2) {
-                return incompleteGZIPHeader(force, node);
-            }
-            int extraLength = in.byteAt(offset) | (in.byteAt(offset + 1) << 8);
-            offset += 2 + extraLength;
-            if (in.count() < offset) {
-                return incompleteGZIPHeader(force, node);
-            }
-        }
-        if ((flags & 0x08) != 0) {
-            offset = skipGZIPHeaderString(in, offset, force, node);
-            if (offset < 0) {
-                return offset;
-            }
-        }
-        if ((flags & 0x10) != 0) {
-            offset = skipGZIPHeaderString(in, offset, force, node);
-            if (offset < 0) {
-                return offset;
-            }
-        }
-        if ((flags & 0x02) != 0) {
-            int crcOffset = offset;
-            offset += 2;
-            if (in.count() < offset) {
-                return incompleteGZIPHeader(force, node);
-            }
-            validateGZIPHeaderCrc(in, crcOffset, node);
-        }
-        return offset;
-    }
-
-    private static int skipGZIPHeaderString(ZLibByteInputStream in, int offset, boolean force, Node node) {
-        while (offset < in.count()) {
-            if (in.byteAt(offset++) == 0) {
-                return offset;
-            }
-        }
-        return incompleteGZIPHeader(force, node);
-    }
-
-    private static int incompleteGZIPHeader(boolean force, Node node) {
-        if (force) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
-        }
-        return -1;
-    }
-
-    private static void validateGZIPHeaderCrc(ZLibByteInputStream in, int crcOffset, Node node) {
-        CRC32 crc = new CRC32();
-        in.updateCrc(crc, 0, crcOffset);
-        int expectedCrc = in.byteAt(crcOffset) | (in.byteAt(crcOffset + 1) << 8);
-        if (((int) crc.getValue() & 0xffff) != expectedCrc) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_DATA_ERROR,
-                            "while decompressing data", "header crc mismatch");
-        }
-    }
-
     private static boolean prepareWrappedStream(DecompressStream stream, byte[] data, int length, boolean force, Node node) {
         assert !isReady(stream);
-        int oldCount = stream.in.count();
-        if (!stream.gzip) {
-            if (length < 2 - oldCount) {
-                stream.in.append(data, 0, length);
-                if (force) {
-                    throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
-                }
-                return false;
-            }
-            int first = oldCount == 0 ? data[0] & 0xff : stream.in.byteAt(0);
-            int second = data[1 - oldCount] & 0xff;
-            if (first != 0x1f || second != 0x8b) {
-                // Inflater needs the complete zlib header, including any buffered first byte.
-                if (oldCount != 0) {
-                    byte[] joined = new byte[length + 1];
-                    joined[0] = (byte) first;
-                    PythonUtils.arraycopy(data, 0, joined, 1, length);
-                    data = joined;
-                    length++;
-                }
+        if (length > 0) {
+            // A zlib header has compression method 8 in the low nibble, so 0x1f can only
+            // start a gzip stream. The header parser validates the full signature.
+            if (!stream.gzip && data[0] != 0x1f) {
                 stream.inflater = new Inflater();
                 stream.inflater.setInput(data, 0, length);
-                stream.in = null;
+                stream.header = null;
                 return true;
             }
             stream.gzip = true;
+            int offset = stream.header.consume(data, length, stream.gzipCrc, node);
+            if (offset >= 0) {
+                stream.header = null;
+                stream.inflater = new Inflater(true);
+                stream.inputOffset = offset;
+                stream.inflater.setInput(data, offset, length - offset);
+                return true;
+            }
         }
-        stream.in.append(data, 0, length);
-        int headerLength = gzipHeaderLength(stream.in, force, node);
-        if (headerLength >= 0) {
-            stream.in = null;
-            stream.inflater = new Inflater(true);
-            stream.inputOffset = Math.max(0, headerLength - oldCount);
-            stream.inflater.setInput(data, stream.inputOffset, length - stream.inputOffset);
-            return true;
+        if (force) {
+            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.ERROR_5_WHILE_DECOMPRESSING);
         }
         return false;
     }
@@ -399,6 +352,11 @@ public class JavaDecompress extends JavaZlibCompObject {
         return obj;
     }
 
+    private static PException invalidData(Node node, DataFormatException error) {
+        String message = error.getMessage();
+        return PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_DATA_ERROR, "while decompressing data", message == null ? ErrorMessages.INVALID_INPUT_DATA : message);
+    }
+
     @TruffleBoundary
     private byte[] createByteArray(byte[] bytes, int length, int maxLength, int bufSize, Node nodeForRaise) {
 
@@ -406,19 +364,24 @@ public class JavaDecompress extends JavaZlibCompObject {
             return EMPTY_BYTE_ARRAY;
         }
 
-        int maxLen = maxLength <= 0 ? Integer.MAX_VALUE : maxLength;
+        int maxLen = maxLength < 0 ? Integer.MAX_VALUE : maxLength;
         byte[] result = new byte[Math.min(maxLen, bufSize)];
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         boolean zdictIsSet = false;
-        while (baos.size() < maxLen && !stream.inflater.finished()) {
+        // Even with max_length=0, inflate can consume a header or finish an empty member.
+        while (!stream.inflater.finished()) {
             int bytesWritten;
             try {
                 int len = Math.min(maxLen - baos.size(), result.length);
                 bytesWritten = stream.inflater.inflate(result, 0, len);
                 if (bytesWritten == 0 && !zdictIsSet && stream.inflater.needsDictionary()) {
                     if (getZdict().length > 0) {
-                        setDictionary();
+                        try {
+                            setDictionary();
+                        } catch (IllegalArgumentException e) {
+                            throw PRaiseNode.raiseStatic(nodeForRaise, ZLibError, ERROR_D_S_S, Z_DATA_ERROR, WHILE_SETTING_ZDICT, ErrorMessages.INVALID_INPUT_DATA);
+                        }
                         zdictIsSet = true;
                         continue;
                     } else {
@@ -426,12 +389,12 @@ public class JavaDecompress extends JavaZlibCompObject {
                     }
                 }
             } catch (DataFormatException e) {
-                throw PRaiseNode.raiseStatic(nodeForRaise, ZLibError, e);
+                throw invalidData(nodeForRaise, e);
             }
             updateGZIPCrc(stream, result, bytesWritten);
             baos.write(result, 0, bytesWritten);
             // Even with no input, inflate must run to report a previous stream error.
-            if (bytesWritten == 0 && stream.inflater.needsInput()) {
+            if (baos.size() == maxLen || (bytesWritten == 0 && stream.inflater.needsInput())) {
                 break;
             }
         }
@@ -458,6 +421,9 @@ public class JavaDecompress extends JavaZlibCompObject {
 
     protected static byte[] decompress(byte[] bytes, int length, int wbits, int bufsize, Node node) {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        if (!isValidWBits(wbits)) {
+            throw PRaiseNode.raiseStatic(node, ZLibError, ERROR_D_S_S, Z_STREAM_ERROR, "while preparing to decompress data", ErrorMessages.INCONSISTENT_STREAM_STATE_DETAIL);
+        }
         byte[] resultArray = new byte[bufsize];
         DecompressStream stream = createStream(wbits);
         try {
@@ -486,7 +452,7 @@ public class JavaDecompress extends JavaZlibCompObject {
                 }
             }
         } catch (DataFormatException e) {
-            throw PRaiseNode.raiseStatic(node, ZLibError, ErrorMessages.WHILE_PREPARING_TO_S_DATA, "decompress");
+            throw invalidData(node, e);
         } finally {
             if (isReady(stream)) {
                 stream.inflater.end();

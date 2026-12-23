@@ -557,7 +557,8 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
                 }
                 byte[] bytes = bufferLib.getInternalOrCopiedByteArray(buffer);
                 int len = bufferLib.getBufferLength(buffer);
-                byte[] resultArray = innerNode.execute(inliningTarget, bytes, len, wbits, bufsize);
+                // Both backends must have room to make progress even when bufsize is zero.
+                byte[] resultArray = innerNode.execute(inliningTarget, bytes, len, wbits, Math.max(1, bufsize));
                 return PFactory.createBytes(language, resultArray);
             } finally {
                 releaseBuffer.execute(frame, buffer);
@@ -583,7 +584,7 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
             @Specialization(guards = "!useNative()")
             @TruffleBoundary
             static byte[] doJava(Node inliningTarget, byte[] bytes, int length, int wbits, int bufsize) {
-                return JavaDecompress.decompress(bytes, length, wbits, bufsize == 0 ? 1 : bufsize, inliningTarget);
+                return JavaDecompress.decompress(bytes, length, wbits, bufsize, inliningTarget);
             }
         }
     }
@@ -682,7 +683,7 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
         }
 
         protected static boolean isValidWBitRange(int wbits) {
-            return wbits < -7 || (wbits > 7 && wbits <= MAX_WBITS) || JavaDecompress.isGZIP(wbits) || JavaDecompress.isAutoDetect(wbits);
+            return JavaDecompress.isValidWBits(wbits);
         }
 
         @Specialization(guards = {"useNative()"})
@@ -709,7 +710,7 @@ public final class ZLibModuleBuiltins extends PythonBuiltins {
         @Specialization(guards = {"!useNative()", "isValidWBitRange(wbits)"})
         static Object doJava(int wbits, byte[] zdict) {
             // wbits < 0: generate a RAW stream, i.e., no wrapping
-            // wbits 24..31: gzip container, 40..47: automatic zlib or gzip detection
+            // wbits 16 and 24..31: gzip container, 32 and 40..47: automatic zlib or gzip detection
             // Otherwise: wrap stream with zlib header and trailer
             boolean isRAW = wbits < 0;
             PythonLanguage language = PythonLanguage.get(null);

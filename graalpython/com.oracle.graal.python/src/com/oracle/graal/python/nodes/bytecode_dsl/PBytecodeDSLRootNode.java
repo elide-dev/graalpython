@@ -84,8 +84,8 @@ import com.oracle.graal.python.builtins.objects.cell.PCell;
 import com.oracle.graal.python.builtins.objects.code.PCode;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.SetItemNode;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageSetItem;
 import com.oracle.graal.python.builtins.objects.common.IndexNodes.NormalizeIndexWithBoundsCheckNode;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMap;
 import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
@@ -2163,7 +2163,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             } else {
                 objectType = getClassNode.execute(inliningTarget, object);
             }
-            Object result = lookupNode.execute(type, objectType, key);
+            Object result = lookupNode.execute(frame, type, objectType, key);
             if (result == PNone.NO_VALUE || result == LookupAttributeInMRONode.Super.NO_MRO_SUFFIX) {
                 /*
                  * Search only attributes of the proxy itself. Re-entering super.__getattribute__
@@ -2326,7 +2326,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @ForceQuickening
-        @Specialization(guards = {"method != null", "cachedShape.check(obj)"}, assumptions = "typeStableAssumption", rewriteOn = FastPathBailoutException.class, limit = "3", excludeForUncached = true)
+        @Specialization(guards = {"method != null",
+                        "obj.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = FastPathBailoutException.class, limit = "3", excludeForUncached = true)
         static Object doStaticMethod(TruffleString name, PythonObject obj,
                         @Cached("obj.getShape()") Shape cachedShape,
                         @Cached(value = "getStaticMethod(cachedShape, name)", weak = true) PDecoratedMethod method,
@@ -2864,7 +2865,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @Specialization(guards = {"value != null",
-                        "cachedShape.check(receiver)"}, assumptions = "typeStableAssumption", rewriteOn = UnexpectedResultException.class, limit = "5", excludeForUncached = true)
+                        "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = UnexpectedResultException.class, limit = "5", excludeForUncached = true)
         static int doClassValueInt(TruffleString key, PythonObject receiver,
                         @Cached("receiver.getShape()") Shape cachedShape,
                         @Cached("getClassValue(cachedShape, key)") Object value,
@@ -2878,7 +2879,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         @ForceQuickening
-        @Specialization(guards = {"value != null", "cachedShape.check(receiver)"}, assumptions = "typeStableAssumption", replaces = "doClassValueInt", limit = "5", excludeForUncached = true)
+        @Specialization(guards = {"value != null", "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", replaces = "doClassValueInt", limit = "5", excludeForUncached = true)
         static Object doClassValue(TruffleString key, PythonObject receiver,
                         @Cached("receiver.getShape()") Shape cachedShape,
                         @Cached("getClassValue(cachedShape, key)") Object value,
@@ -3154,7 +3155,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @InliningCutoff
         public static Object perform(VirtualFrame frame,
                         @Cached ReadBuiltinNode readNode) {
-            return readNode.execute(NAME);
+            return readNode.execute(frame, NAME);
         }
     }
 
@@ -3436,10 +3437,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 // Each entry represents either a k: v pair or a **splats. splats have no key.
                 if (key == PNone.NO_VALUE) {
                     updateNode.execute(frame, dict, value);
-                    assert dict.getDictStorage() == map;
+                    map = (EconomicMapStorage) dict.getDictStorage();
                 } else {
                     long hash = hashNode.execute(frame, inliningTarget, key);
-                    putNode.put(frame, inliningTarget, map, key, hash, value);
+                    map = (EconomicMapStorage) putNode.putAssumingStableStorage(frame, inliningTarget, map, key, hash, value);
+                    dict.setDictStorage(map);
                 }
             }
             return dict;
@@ -3451,8 +3453,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @Specialization
         public static void perform(VirtualFrame frame, PDict item, Object key, Object value,
                         @Bind Node inliningTarget,
-                        @Cached HashingStorageSetItem setItem) {
-            item.setDictStorage(setItem.execute(frame, inliningTarget, item.getDictStorage(), key, value));
+                        @Cached SetItemNode setItem) {
+            setItem.execute(frame, inliningTarget, item, key, value);
         }
     }
 

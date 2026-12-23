@@ -184,6 +184,7 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemStringKeyNode;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMap;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.exception.ExceptionNodes;
@@ -208,7 +209,6 @@ import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.tuple.StructSequence;
 import com.oracle.graal.python.builtins.objects.tuple.TupleBuiltins;
 import com.oracle.graal.python.lib.OsEnvironGetNode;
-import com.oracle.graal.python.lib.PyDictGetItem;
 import com.oracle.graal.python.lib.PyExceptionGroupInstanceCheckNode;
 import com.oracle.graal.python.lib.PyExceptionInstanceCheckNode;
 import com.oracle.graal.python.lib.PyFloatAsDoubleNode;
@@ -624,15 +624,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
         sys.setAttribute(tsInternedLiteral("stdlib_module_names"), createStdLibModulesSet(language));
 
-        TruffleString prefix = context.getSysPrefix();
-        for (TruffleString name : SysModuleBuiltins.SYS_PREFIX_ATTRIBUTES) {
-            sys.setAttribute(name, prefix);
-        }
-
-        TruffleString base_prefix = context.getSysBasePrefix();
-        for (TruffleString name : SysModuleBuiltins.BASE_PREFIX_ATTRIBUTES) {
-            sys.setAttribute(name, base_prefix);
-        }
+        initializePrefixes(core);
 
         sys.setAttribute(tsInternedLiteral("platlibdir"), tsInternedLiteral("lib"));
 
@@ -648,6 +640,20 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
         if (!context.getEnv().isPreInitialization()) {
             patchRuntimeSysState(core);
+        }
+    }
+
+    private static void initializePrefixes(Python3Core core) {
+        PythonModule sys = core.getSysModule();
+        PythonContext context = core.getContext();
+        TruffleString prefix = context.getSysPrefix();
+        for (TruffleString name : SysModuleBuiltins.SYS_PREFIX_ATTRIBUTES) {
+            sys.setAttribute(name, prefix);
+        }
+
+        TruffleString basePrefix = context.getSysBasePrefix();
+        for (TruffleString name : SysModuleBuiltins.BASE_PREFIX_ATTRIBUTES) {
+            sys.setAttribute(name, basePrefix);
         }
     }
 
@@ -747,7 +753,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
     private static PFrozenSet createStdLibModulesSet(PythonLanguage language) {
         EconomicMapStorage storage = EconomicMapStorage.create(STDLIB_MODULE_NAMES.length);
         for (String s : STDLIB_MODULE_NAMES) {
-            storage.putUncached(s, PNone.NONE);
+            storage = storage.putUncachedAssumingStableStorage(s, PNone.NONE);
         }
         return PFactory.createFrozenSet(language, storage);
     }
@@ -759,9 +765,9 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             String javaOption = option.toJavaStringUncached();
             int equals = javaOption.indexOf('=');
             if (equals < 0) {
-                storage.putUncached(option, true);
+                storage = storage.putUncachedAssumingStableStorage(option, true);
             } else {
-                storage.putUncached(toTruffleStringUncached(javaOption.substring(0, equals)), toTruffleStringUncached(javaOption.substring(equals + 1)));
+                storage = storage.putUncachedAssumingStableStorage(toTruffleStringUncached(javaOption.substring(0, equals)), toTruffleStringUncached(javaOption.substring(equals + 1)));
             }
         }
         return PFactory.createDict(language, storage);
@@ -813,6 +819,8 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
     @Override
     public void patchPostInitialize(Python3Core core) {
+        // Preinitialization uses "." until the runtime Python home is known.
+        initializePrefixes(core);
         // The image builder's options may differ from the ones subprocess must propagate.
         initializeFlags(core);
         patchRuntimeSysState(core);
@@ -999,7 +1007,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                         @Cached AuditNode auditNode,
                         @Cached ReadFrameNode readFrameNode,
                         @Cached PyObjectLookupAttr lookupAttrNode,
-                        @Cached PyDictGetItem getItem) {
+                        @Cached GetItemStringKeyNode getItem) {
             auditNode.audit(frame, inliningTarget, T_SYS_GET_FRAME_MODULE_NAME, depth);
             int frameDepth = Math.max(depth, 0);
             PFrame pFrame = readFrameNode.getFrameForReference(frame, PArguments.getFrameInfo(frame), ReadFrameNode.AllPythonFramesSelector.INSTANCE, frameDepth, 0);
@@ -1098,7 +1106,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             for (Thread thread : targetThreads) {
                 long key = thread.threadId();
                 long hash = PyObjectHashNode.hash(key);
-                ObjectHashMap.PutNode.putUncached(storage, key, hash, frames.getOrDefault(thread, PNone.NONE));
+                storage = (EconomicMapStorage) ObjectHashMap.PutNode.putUncachedAssumingStableStorage(storage, key, hash, frames.getOrDefault(thread, PNone.NONE));
             }
             return storage;
         }

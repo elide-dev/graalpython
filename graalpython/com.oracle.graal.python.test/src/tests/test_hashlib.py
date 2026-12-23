@@ -44,6 +44,26 @@ import unittest
 
 class HashlibTest(unittest.TestCase):
 
+    def test_digest_constructor_registry(self):
+        import _hashlib
+
+        # The read-only view is created before the registry grows to hold all aliases.
+        constructors = _hashlib._constructors
+        for name, constructor in vars(_hashlib).items():
+            if name.startswith('openssl_') and callable(constructor):
+                self.assertEqual(constructors[constructor], name.removeprefix('openssl_'))
+        with self.assertRaises(TypeError):
+            constructors[_hashlib.openssl_sha256] = 'sha256'
+
+        # Exercise the module lookup directly so hmac's Python fallback cannot mask a miss.
+        for name in ('sha256', 'sha512'):
+            constructor = getattr(_hashlib, 'openssl_' + name)
+            expected = _hashlib.hmac_digest(b'key', b'data', name)
+            self.assertEqual(_hashlib.hmac_digest(b'key', b'data', constructor), expected)
+            self.assertEqual(_hashlib.hmac_new(b'key', b'data', constructor).digest(), expected)
+        with self.assertRaises(_hashlib.UnsupportedDigestmodError):
+            _hashlib.hmac_digest(b'key', b'data', object())
+
     def test_new_validates_type(self):
         self.assertRaises(TypeError, hashlib.sha3_224.__new__)
         self.assertRaises(TypeError, hashlib.sha3_224.__new__, '')
