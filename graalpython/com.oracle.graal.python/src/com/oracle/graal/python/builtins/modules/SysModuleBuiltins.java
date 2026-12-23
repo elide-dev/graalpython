@@ -624,15 +624,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
         sys.setAttribute(tsInternedLiteral("stdlib_module_names"), createStdLibModulesSet(language));
 
-        TruffleString prefix = context.getSysPrefix();
-        for (TruffleString name : SysModuleBuiltins.SYS_PREFIX_ATTRIBUTES) {
-            sys.setAttribute(name, prefix);
-        }
-
-        TruffleString base_prefix = context.getSysBasePrefix();
-        for (TruffleString name : SysModuleBuiltins.BASE_PREFIX_ATTRIBUTES) {
-            sys.setAttribute(name, base_prefix);
-        }
+        initializePrefixes(core);
 
         sys.setAttribute(tsInternedLiteral("platlibdir"), tsInternedLiteral("lib"));
 
@@ -648,6 +640,20 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
         if (!context.getEnv().isPreInitialization()) {
             patchRuntimeSysState(core);
+        }
+    }
+
+    private static void initializePrefixes(Python3Core core) {
+        PythonModule sys = core.getSysModule();
+        PythonContext context = core.getContext();
+        TruffleString prefix = context.getSysPrefix();
+        for (TruffleString name : SysModuleBuiltins.SYS_PREFIX_ATTRIBUTES) {
+            sys.setAttribute(name, prefix);
+        }
+
+        TruffleString basePrefix = context.getSysBasePrefix();
+        for (TruffleString name : SysModuleBuiltins.BASE_PREFIX_ATTRIBUTES) {
+            sys.setAttribute(name, basePrefix);
         }
     }
 
@@ -813,6 +819,8 @@ public final class SysModuleBuiltins extends PythonBuiltins {
 
     @Override
     public void patchPostInitialize(Python3Core core) {
+        // Preinitialization uses "." until the runtime Python home is known.
+        initializePrefixes(core);
         // The image builder's options may differ from the ones subprocess must propagate.
         initializeFlags(core);
         patchRuntimeSysState(core);

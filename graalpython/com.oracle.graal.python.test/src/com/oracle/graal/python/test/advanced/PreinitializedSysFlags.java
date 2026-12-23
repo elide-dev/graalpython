@@ -71,8 +71,11 @@ public final class PreinitializedSysFlags {
                         .option("python.WarnOptions", "ignore::UserWarning") //
                         .option("python.DontWriteBytecodeFlag", "true").build()) {
             context.eval("python", """
-                            import __graalpython__, subprocess, sys
+                            import __graalpython__, os, subprocess, sys
                             assert not __graalpython__.in_preinitialization
+                            for name in ('prefix', 'exec_prefix', 'base_prefix', 'base_exec_prefix'):
+                                path = getattr(sys, name)
+                                assert os.path.isabs(path), (name, path)
                             f = sys.flags
                             opts = subprocess._args_from_interpreter_flags()
                             assert __graalpython__.executable_list == [sys.executable] == ['test-python']
