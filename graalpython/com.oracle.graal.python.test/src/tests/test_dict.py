@@ -186,6 +186,50 @@ def test_dict_retries_after_equality_replaces_storage():
     assert len(d) == 33
 
 
+def test_collision_equality_moves_an_unrelated_key():
+    class Key:
+        calls = 0
+
+        def __hash__(self):
+            return 0
+
+        def __eq__(self, other):
+            if self is second and other is key:
+                self.calls += 1
+                # Bound the failure if an insertion keeps restarting the same comparison.
+                assert self.calls < 4
+                if operation == "set":
+                    target.remove(7)
+                    target.add(7)
+                elif operation == "append_pop":
+                    # The new entry disappears again and second is back at the dense tail.
+                    target[7] = True
+                    assert target.popitem() == (7, True)
+                else:
+                    if operation == "popitem":
+                        assert target.popitem() == (7, True)
+                    else:
+                        del target[7]
+                    target[7] = True
+            return self is other
+
+    for operation in ("dict", "popitem", "append_pop", "set"):
+        first, second, key = Key(), Key(), Key()
+        entries = (first, second, key) if operation == "append_pop" else (first, second, 7, key)
+        if operation == "set":
+            target = set(range(8, 24))
+            for item in entries:
+                target.add(item)
+        else:
+            target = dict.fromkeys(range(8, 24))
+            for item in entries:
+                target[item] = True
+        assert second.calls > 0
+        assert len(target) == 16 + len(entries)
+        assert (7 in target) == (operation != "append_pop")
+        assert any(k is key for k in target)
+
+
 @graalpy_only
 def test_equality_reuses_bucket_deleted_during_insertion():
     class Key:
