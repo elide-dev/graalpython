@@ -833,6 +833,8 @@ public class ObjectHashMap extends HashingStorage {
             markCollision(metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex);
             boolean canReuseDummy = !FREE_THREADING;
             int firstDummy = canReuseDummy && index == DUMMY_INDEX ? compactIndex : -1;
+            Object firstKey = index == DUMMY_INDEX ? null : map.getKey(unwrapIndex(index));
+            ArrayBuilder<Object> compared = null;
             int observedInsertions = map.insertions;
             int afterComparison = observedInsertions;
             long perturb = keyHash;
@@ -842,15 +844,25 @@ public class ObjectHashMap extends HashingStorage {
                 for (; i < searchLimit; i++) {
                     checkStorage(owner, expectedStorage);
                     if (canReuseDummy && map.insertions != observedInsertions) {
-                        // Equality can refill a bucket already passed. KeysEqualNode validated
-                        // the current bucket, unless another insertion happened at the safepoint.
-                        int checkedBucket = afterComparison == map.insertions ? compactIndex : -1;
-                        int inserted = findInsertedKey(frame, inliningTarget, map, key, keyHash, owner, expectedStorage, eqNode, indicesOffset, indexByteSize, indicesLen,
-                                        map.insertions - observedInsertions, i + 1, checkedBucket);
-                        if (inserted != EMPTY_INDEX) {
-                            return putExisting(map, inserted, value, keepExisting);
+                        // Only reentrant insertions need a record of the keys already compared.
+                        // A second callback may itself move unrelated keys while we recheck them.
+                        if (compared == null) {
+                            compared = new ArrayBuilder<>();
+                            compared.add(firstKey);
                         }
-                        observedInsertions = map.insertions;
+                        if (afterComparison == map.insertions && index != DUMMY_INDEX) {
+                            // KeysEqualNode validated this entry before the safepoint.
+                            compared.add(map.getKey(unwrapIndex(index)));
+                        }
+                        do {
+                            int added = map.insertions - observedInsertions;
+                            observedInsertions = map.insertions;
+                            int inserted = findInsertedKey(frame, inliningTarget, map, key, keyHash, owner, expectedStorage, eqNode, indicesOffset, indexByteSize, indicesLen,
+                                            added, i + 1, compared);
+                            if (inserted != EMPTY_INDEX) {
+                                return putExisting(map, inserted, value, keepExisting);
+                            }
+                        } while (map.insertions != observedInsertions);
                     }
                     perturb >>>= PERTURB_SHIFT;
                     compactIndex = nextIndex(indicesLen, compactIndex, perturb);
@@ -881,28 +893,31 @@ public class ObjectHashMap extends HashingStorage {
 
         @InliningCutoff
         private static int findInsertedKey(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long hash, PHashingCollection owner, HashingStorage expectedStorage,
-                        KeysEqualNode eqNode, int indicesOffset, int indexByteSize, int indicesLen, int added, int probes, int checkedBucket) throws RestartLookupException, StorageChangedException {
+                        KeysEqualNode eqNode, int indicesOffset, int indexByteSize, int indicesLen, int added, int probes, ArrayBuilder<Object> compared) throws RestartLookupException,
+                        StorageChangedException {
             // New entries are in the last "added" dense slots. A pop can leave old entries
             // there too, so never repeat the comparison that just caused this mutation.
             int firstNew = Math.max(0, map.entryEnd - added);
-            int insertions = map.insertions;
             int bucket = getIndex(indicesLen, hash);
             long perturb = hash;
             for (int i = 0; i < probes; i++) {
                 checkStorage(owner, expectedStorage);
                 int index = getIndex(map.metadata, indicesOffset, indexByteSize, bucket);
-                if (bucket != checkedBucket && index != DUMMY_INDEX && unwrapIndex(index) >= firstNew &&
-                                eqNode.execute(frame, inliningTarget, map, unwrapIndex(index), key, hash, owner, expectedStorage, indicesOffset, indexByteSize, bucket)) {
-                    return index;
+                int entry = unwrapIndex(index);
+                if (entry >= firstNew && map.getHash(entry) == hash) {
+                    Object candidate = map.getKey(entry);
+                    if (!compared.containsIdentical(candidate)) {
+                        if (eqNode.execute(frame, inliningTarget, map, entry, key, hash, owner, expectedStorage, indicesOffset, indexByteSize, bucket)) {
+                            return index;
+                        }
+                        compared.add(candidate);
+                    }
                 }
                 perturb >>>= PERTURB_SHIFT;
                 bucket = nextIndex(indicesLen, bucket, perturb);
                 TruffleSafepoint.poll(inliningTarget);
             }
             checkStorage(owner, expectedStorage);
-            if (insertions != map.insertions) {
-                throw RestartLookupException.INSTANCE;
-            }
             return EMPTY_INDEX;
         }
     }

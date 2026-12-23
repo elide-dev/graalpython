@@ -230,6 +230,31 @@ def test_collision_equality_moves_an_unrelated_key():
         assert any(k is key for k in target)
 
 
+def test_colliding_keys_both_move_the_dense_tail():
+    class Key:
+        calls = 0
+
+        def __hash__(self):
+            return 0
+
+        def __eq__(self, other):
+            if other is key:
+                self.calls += 1
+                assert self.calls < 6
+                for _ in range(2):
+                    target[7] = True
+                    assert target.popitem() == (7, True)
+            return self is other
+
+    first, second, key = Key(), Key(), Key()
+    target = dict.fromkeys(range(100, 150))
+    target[first] = target[second] = True
+    target[key] = True
+    assert first.calls == second.calls == 1
+    assert len(target) == 53
+    assert list(target)[-1] is key
+
+
 @graalpy_only
 def test_equality_reuses_bucket_deleted_during_insertion():
     class Key:
