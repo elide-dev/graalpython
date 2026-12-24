@@ -783,6 +783,16 @@ class InteropTests(unittest.TestCase):
 
         assert MyFunction().apply(23) == 23
 
+    def test_json_foreign_null(self):
+        import json
+        from java.lang import Integer, Object
+        null = Integer.getInteger("something_that_does_not_exists")
+        self.assertIs(type(null), polyglot.ForeignNone)
+        for indent in (None, 2):
+            for value, expected in ((null, None), ([null], [None]), ({"a": null}, {"a": None})):
+                self.assertEqual(json.dumps(value, default=self.fail, indent=indent), json.dumps(expected, indent=indent))
+            self.assertEqual(json.dumps(Object(), default=lambda _: 42, indent=indent), "42")
+
     def test_java_null_is_none(self):
         import java.lang.Integer as Integer
         x = Integer.getInteger("something_that_does_not_exists")

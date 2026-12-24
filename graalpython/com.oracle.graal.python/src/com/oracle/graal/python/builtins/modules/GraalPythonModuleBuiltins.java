@@ -756,6 +756,16 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "flush_open_writers", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    public abstract static class FlushOpenWriters extends PythonBuiltinNode {
+        @Specialization
+        PNone doIt() {
+            getContext().flushOpenWriters();
+            return PNone.NONE;
+        }
+    }
+
     @Builtin(name = "current_import", minNumOfPositionalArgs = 0)
     @GenerateNodeFactory
     public abstract static class CurrentImport extends PythonBuiltinNode {

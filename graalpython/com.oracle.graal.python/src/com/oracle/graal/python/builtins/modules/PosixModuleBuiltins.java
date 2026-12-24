@@ -2672,6 +2672,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             if (context.getHostPosixSupport() == null && context.getOption(PythonOptions.RunViaLauncher)) {
                 Runtime.getRuntime().halt(status);
             }
+            // Embedded os._exit unwinds to the host, which can still finalize the context.
+            context.discardPendingWriters();
             List<Thread> otherThreads = new ArrayList<>(Arrays.asList(context.getThreads()));
             otherThreads.remove(context.getMainThread());
             otherThreads.remove(Thread.currentThread());

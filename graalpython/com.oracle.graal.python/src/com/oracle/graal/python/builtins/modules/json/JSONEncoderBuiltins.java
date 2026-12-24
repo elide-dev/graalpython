@@ -91,6 +91,8 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -204,6 +206,7 @@ public final class JSONEncoderBuiltins extends PythonBuiltins {
                         @Cached PyListCheckExactNode pyListCheckExactNode,
                         @Cached ConstructListNode constructListNode,
                         @Cached PyIterNextNode pyIterNextNode,
+                        @CachedLibrary(limit = "3") InteropLibrary interop,
                         @Cached CallUnaryMethodNode callDefaultFn,
                         @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarNode,
                         @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarCustomNode,
@@ -406,7 +409,7 @@ public final class JSONEncoderBuiltins extends PythonBuiltins {
                         }
                         case STATE_DEFAULT_FN -> {
                             if (stack.peek().index == 0) {
-                                value = callDefaultFn.executeObject(self.defaultFn, parent);
+                                value = interop.isNull(parent) ? PNone.NONE : callDefaultFn.executeObject(self.defaultFn, parent);
                                 stack.peek().index = 1;
                                 continue outer;
                             }

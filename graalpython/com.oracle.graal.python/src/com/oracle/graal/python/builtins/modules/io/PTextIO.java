@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.objects.ints.IntBuiltins;
 import com.oracle.graal.python.builtins.objects.ints.IntNodes;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.memory.ByteArraySupport;
@@ -119,9 +120,9 @@ public final class PTextIO extends PTextIOBase {
         encoding = null;
         encoder = null;
         errors = null;
+        clearPendingBytes();
         raw = null;
         clearDecodedChars();
-        clearPendingBytes();
         clearSnapshot();
         encodefunc = null;
         b2cratio = 0.0;
@@ -320,6 +321,9 @@ public final class PTextIO extends PTextIOBase {
     }
 
     public void clearPendingBytes() {
+        if (hasPendingBytes() && isFileIO()) {
+            PythonContext.get(null).forgetPendingWriter(this);
+        }
         pendingBytes = new PendingBytesOutputStream();
     }
 
@@ -334,7 +338,11 @@ public final class PTextIO extends PTextIOBase {
     }
 
     public void appendPendingBytes(byte[] bytes, int len) {
+        boolean firstWrite = !hasPendingBytes() && len > 0;
         append(pendingBytes, bytes, len);
+        if (firstWrite && isFileIO() && raw.isCloseFD()) {
+            PythonContext.get(null).trackPendingWriter(this);
+        }
     }
 
     public int getPendingBytesCount() {

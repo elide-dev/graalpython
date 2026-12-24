@@ -49,6 +49,44 @@ class IOBaseTests(unittest.TestCase):
     def run_in_subprocess(code):
         return subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    def test_unclosed_file_writes(self):
+        with tempfile.TemporaryDirectory() as root:
+            for collect in (False, True):
+                code = f"""if 1:
+                    import csv, gc, os
+                    os.chdir({root!r})
+                    print("hello", file=open("print", "w"))
+                    csv.writer(open("csv", "w", newline="")).writerow(["a", "b"])
+                    open("binary", "wb").write(b"abc")
+                    saved = open("global", "w")
+                    saved.write("still open")
+                    if {collect}:
+                        gc.collect()
+                """
+                proc = self.run_in_subprocess(code)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                for name, expected in (("print", b"hello" + os.linesep.encode()), ("csv", b"a,b\r\n"),
+                                       ("binary", b"abc"), ("global", b"still open")):
+                    with open(os.path.join(root, name), "rb") as reader:
+                        self.assertEqual(reader.read(), expected)
+
+    @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy embedding API")
+    def test_flush_open_writers(self):
+        import __graalpython__
+        with tempfile.TemporaryDirectory() as root:
+            for i in range(600):
+                open(os.path.join(root, str(i)), "w").write("x")
+            __graalpython__.flush_open_writers()
+            for i in range(600):
+                self.assertEqual(os.path.getsize(os.path.join(root, str(i))), 1)
+
+    def test_immediate_exit_discards_pending_writes(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "file")
+            proc = self.run_in_subprocess(f"import os; f = open({path!r}, 'w'); f.write('pending'); os._exit(0)")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(os.path.getsize(path), 0)
+
     def test_iobase_ctor_accepts_anything(self):
         _io._IOBase()
         with self.assertRaises(TypeError):
