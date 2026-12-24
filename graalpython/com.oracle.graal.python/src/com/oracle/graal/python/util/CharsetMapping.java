@@ -208,10 +208,12 @@ public class CharsetMapping {
         JAVA_CHARSETS.put("UTF-32LE", UTF_32LE);
         JAVA_CHARSETS.put("UTF-32", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_32LE_BOM : UTF_32BE_BOM);
 
-        // Retain the JDK tables for HZ, ISO-2022-JP-2 and the Japanese and Korean codecs
-        // registered at startup. A reduced JDK may not include all charset providers.
+        // Retain the JDK tables used by the CJK codec modules, including the backing
+        // charsets of HZ and ISO-2022-JP-2. Reduced JDKs may lack some providers.
         if (ImageInfo.inImageBuildtimeCode()) {
-            for (String name : List.of("GB2312", "EUC-KR", "ISO-8859-7", "ISO-2022-JP", "EUC-JP", "Shift_JIS", "x-SJIS_0213", "windows-31j", "ISO-2022-KR", "x-windows-949")) {
+            for (String name : List.of("GB2312", "GBK", "GB18030", "Big5", "Big5-HKSCS", "x-IBM950",
+                            "EUC-KR", "ISO-2022-KR", "x-windows-949", "x-Johab",
+                            "ISO-2022-JP", "EUC-JP", "Shift_JIS", "x-SJIS_0213", "windows-31j", "ISO-8859-7")) {
                 CharsetWrapper wrapper = getJavaCharset(name);
                 if (wrapper != null) {
                     wrapper.charset().newDecoder();
