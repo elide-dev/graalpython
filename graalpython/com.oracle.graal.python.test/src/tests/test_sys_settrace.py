@@ -284,6 +284,80 @@ class TracingEventsUnitTest(unittest.TestCase):
         sys.settrace(None)
         return offset_func.__code__.co_firstlineno - self.first_line
 
+
+class TraceComprehensionTests(TracingEventsUnitTest):
+    def test_filter_and_back_edge(self):
+        def func():
+            return [i for i in range(3)
+                    if i]
+
+        self.trace_function(func)
+        lines = [1, 2, 1, 1, 2, 1, 1, 2, 1, 1]
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(line, 'func', 'line') for line in lines] + [(1, 'func', 'return')])
+
+    def test_nested_iteration(self):
+        def func():
+            return {(i, j)
+                    for i in range(2)
+                    for j in range(2)
+                    if j}
+
+        self.trace_function(func)
+        lines = [2, 1, 2, 3, 4, 1, 3, 4, 1, 3, 1, 2, 3, 4, 1, 3, 4, 1, 3, 1, 2, 1]
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(line, 'func', 'line') for line in lines] + [(1, 'func', 'return')])
+
+    def test_nested_comprehensions(self):
+        def func():
+            return [[i * j for j in range(2)] for i in range(2)]
+
+        self.trace_function(func)
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(1, 'func', 'line')] * 7 + [(1, 'func', 'return')])
+
+    def test_local_trace_and_frame_identity(self):
+        def func():
+            return {i: i for i in range(2)}
+
+        calls, events = [], []
+
+        def local_trace(frame, event, arg):
+            events.append((frame is calls[0], event))
+            return local_trace
+
+        def global_trace(frame, event, arg):
+            calls.append(frame)
+            return local_trace
+
+        sys.settrace(global_trace)
+        try:
+            func()
+        finally:
+            sys.settrace(None)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(events, [(True, 'line')] * 3 + [(True, 'return')])
+
+    def test_skip_lines(self):
+        def func():
+            return [i for i in range(3)
+                    if i]
+
+        events = []
+
+        def trace(frame, event, arg):
+            frame.f_trace_lines = False
+            events.append(event)
+            return trace
+
+        sys.settrace(trace)
+        try:
+            func()
+        finally:
+            sys.settrace(None)
+        self.assertEqual(events, ['call', 'return'])
+
+
 class TraceTestsStmtFor(TracingEventsUnitTest):
     def test_multiline_slice_iterable(self):
         def func():

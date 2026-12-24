@@ -1417,8 +1417,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             b.beginBlock();
             if (type == ComprehensionType.GENEXPR) {
                 b.emitTraceLineAtLoopHeader(currentLocation.startLine);
-            } else {
+            } else if (scope.isCoroutine()) {
                 b.emitClearTraceLine();
+            } else {
+                lastTracedLine = comp.iter.getSourceRange().startLine;
+                b.emitTraceLine(lastTracedLine);
             }
             boolean tagged = beginDirectVariableWrite(comp.target, localValue, b);
             b.beginForIterate(localValue);
@@ -1429,8 +1432,16 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
             b.beginBlock();
 
+            if (tracesInEnclosingFrame(type)) {
+                emitTraceLineChecked(comp.target, b);
+            }
             statementCompiler.storeTemporaryLocalToTarget(localValue, comp.target, b, false);
             emitComprehensionBody(generators, index, type, collection, accumulateProducer, statementCompiler);
+            if (tracesInEnclosingFrame(type)) {
+                // The back edge belongs to the output expression, even if a filter skipped it.
+                b.emitTraceLine(comprehensionElement().getSourceRange().startLine);
+                b.emitClearTraceLine();
+            }
 
             b.endBlock();
             b.endWhile();
@@ -1440,6 +1451,20 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         }
 
         endSourceSection(b);
+    }
+
+    private boolean tracesInEnclosingFrame(ComprehensionType type) {
+        return type != ComprehensionType.GENEXPR && !scope.isCoroutine();
+    }
+
+    private ExprTy comprehensionElement() {
+        if (startNode instanceof ExprTy.ListComp list) {
+            return list.element;
+        } else if (startNode instanceof ExprTy.SetComp set) {
+            return set.element;
+        } else {
+            return ((ExprTy.DictComp) startNode).key;
+        }
     }
 
     private void emitComprehensionBody(ComprehensionTy[] generators, int index,
@@ -1452,6 +1477,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 b.beginIfThen();
                 statementCompiler.visitCondition(comp.ifs[i]);
                 b.beginBlock();
+                if (tracesInEnclosingFrame(type)) {
+                    emitTraceLineChecked(comprehensionElement(), b);
+                }
             }
         }
 
@@ -1513,6 +1541,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             }
 
             emitComprehension(generators, 0, b, type, initialIterator, collection, accumulateProducer);
+            if (tracesInEnclosingFrame(type)) {
+                b.emitTraceLine(node.getSourceRange().startLine);
+            }
 
             beginReturn(b);
             if (scope.isGenerator()) {
@@ -3206,7 +3237,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 // @formatter:off
                 b.beginCallComprehension();
                     emitMakeFunction(node, type.name, COMPREHENSION_ARGS);
+                    if (type != ComprehensionType.GENEXPR) {
+                        beginTraceLineChecked(b);
+                    }
                     emitGetIter(generators);
+                    if (type != ComprehensionType.GENEXPR) {
+                        endTraceLineChecked(node, b);
+                    }
                 b.endCallComprehension();
                 // @formatter:on
             }
