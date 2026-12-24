@@ -76,6 +76,19 @@ public final class PreinitializedSysFlags {
                             for name in ('prefix', 'exec_prefix', 'base_prefix', 'base_exec_prefix'):
                                 path = getattr(sys, name)
                                 assert os.path.isabs(path), (name, path)
+                            import gc, time, weakref
+                            class Target: pass
+                            target = Target()
+                            events = []
+                            ref = weakref.ref(target, lambda _: events.append('callback'))
+                            finalizer = weakref.finalize(target, events.append, 'finalize')
+                            del target
+                            for _ in range(50):
+                                gc.collect()
+                                time.sleep(0.02)
+                                if len(events) == 2:
+                                    break
+                            assert sorted(events) == ['callback', 'finalize'], events
                             f = sys.flags
                             opts = subprocess._args_from_interpreter_flags()
                             assert __graalpython__.executable_list == [sys.executable] == ['test-python']

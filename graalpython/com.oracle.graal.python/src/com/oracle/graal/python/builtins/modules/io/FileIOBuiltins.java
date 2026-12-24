@@ -104,6 +104,7 @@ import com.oracle.graal.python.annotations.Slot.SlotSignature;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.modules.GcModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.FtruncateNode;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.LseekNode;
@@ -245,6 +246,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
             if (path == null) {
                 throw raiseNode.raise(inliningTarget, ValueError, EMBEDDED_NULL_BYTE);
             }
+            boolean collected = false;
             while (true) {
                 try {
                     gil.release(true);
@@ -256,6 +258,13 @@ public final class FileIOBuiltins extends PythonBuiltins {
                 } catch (PosixException e) {
                     errorProfile.enter(inliningTarget);
                     if (e.hasErrno(OSErrorEnum.EINTR)) {
+                        PythonContext.triggerAsyncActions(inliningTarget);
+                    } else if (!collected && e.hasErrno(OSErrorEnum.EMFILE)) {
+                        // The OS can run out of descriptors before the heap needs a collection.
+                        // Give unreachable FileIO objects one chance to release their descriptors.
+                        collected = true;
+                        GcModuleBuiltins.javaCollect(inliningTarget, gil);
+                        ctxt.pollAsyncActions();
                         PythonContext.triggerAsyncActions(inliningTarget);
                     } else {
                         throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e, name);

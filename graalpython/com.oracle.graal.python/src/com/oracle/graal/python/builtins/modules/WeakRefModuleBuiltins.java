@@ -132,8 +132,22 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
         PythonBuiltinClass refType = core.lookupType(PythonBuiltinClassType.PReferenceType);
         weakrefModule.setAttribute(T_REF, refType);
         HiddenAttr.WriteNode.executeUncached(refType, WEAK_REF_QUEUE, weakRefQueue);
-        final PythonContext ctx = core.getContext();
-        core.getContext().registerAsyncAction(() -> {
+        registerCallbackAction(core.getContext());
+    }
+
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        // Async actions are skipped during preinitialization. Keep the queue used by existing refs.
+        registerCallbackAction(core.getContext());
+    }
+
+    private void registerCallbackAction(PythonContext ctx) {
+        ctx.registerAsyncAction(() -> {
             if (!ctx.getGcState().isEnabled()) {
                 return null;
             }

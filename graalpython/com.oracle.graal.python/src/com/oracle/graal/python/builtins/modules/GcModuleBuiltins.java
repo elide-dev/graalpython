@@ -114,6 +114,32 @@ public final class GcModuleBuiltins extends PythonBuiltins {
         super.initialize(core);
     }
 
+    @TruffleBoundary
+    public static long javaCollect(Node inliningTarget, GilNode gil) {
+        gil.release(true);
+        Runtime runtime = Runtime.getRuntime();
+        long freeMemory = runtime.freeMemory();
+        try {
+            PythonUtils.forceFullGC();
+            try {
+                Thread.sleep(15);
+            } catch (InterruptedException e) {
+                // doesn't matter, just trying to give the GC more time
+            }
+        } finally {
+            gil.acquire();
+        }
+        // collect some weak references now
+        PythonContext.triggerAsyncActions(inliningTarget);
+        CApiTransitions.pollReferenceQueueIfPending(PythonContext.get(null));
+        /*
+         * CPython's GC returns the number of collected cycles. This is not something we can
+         * determine, but to return some useful info to the Python program, we return the amount
+         * of memory gained.
+         */
+        return Math.max(0, runtime.freeMemory() - freeMemory);
+    }
+
     @Builtin(name = "collect", parameterNames = {"$self", "generation"}, declaresExplicitSelf = true)
     @ArgumentClinic(name = "generation", conversion = ClinicConversion.Int, defaultValue = "2")
     @GenerateNodeFactory
@@ -192,32 +218,6 @@ public final class GcModuleBuiltins extends PythonBuiltins {
                 }
             }
             return res;
-        }
-
-        @TruffleBoundary
-        static long javaCollect(Node inliningTarget, GilNode gil) {
-            gil.release(true);
-            Runtime runtime = Runtime.getRuntime();
-            long freeMemory = runtime.freeMemory();
-            try {
-                PythonUtils.forceFullGC();
-                try {
-                    Thread.sleep(15);
-                } catch (InterruptedException e) {
-                    // doesn't matter, just trying to give the GC more time
-                }
-            } finally {
-                gil.acquire();
-            }
-            // collect some weak references now
-            PythonContext.triggerAsyncActions(inliningTarget);
-            CApiTransitions.pollReferenceQueueIfPending(PythonContext.get(null));
-            /*
-             * CPython's GC returns the number of collected cycles. This is not something we can
-             * determine, but to return some useful info to the Python program, we return the amount
-             * of memory gained.
-             */
-            return Math.max(0, runtime.freeMemory() - freeMemory);
         }
     }
 

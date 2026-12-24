@@ -81,6 +81,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +106,7 @@ import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
 import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
+import com.oracle.graal.python.builtins.modules.io.PTextIO;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
@@ -2145,6 +2147,7 @@ public final class PythonContext extends Python3Core {
                     shutdownThreads();
                     // run any user code that's registered to shut down now
                     runShutdownHooks();
+                    flushOpenWriters();
                 }
             } finally {
                 if (hostPosix != null) {
@@ -2179,6 +2182,49 @@ public final class PythonContext extends Python3Core {
         mainThread = null;
         if (stdioFlushFailed) {
             throw new PythonExitException(null, 120);
+        }
+    }
+
+    // Keep file-backed wrappers alive while they own unwritten data. The raw descriptor's
+    // finalizer cannot recover these buffers. Bound retention even if callers never close files.
+    private static final int MAX_PENDING_WRITERS = 256;
+    private final LinkedHashSet<Object> pendingWriters = new LinkedHashSet<>();
+    private boolean flushingPendingWriters;
+
+    @TruffleBoundary
+    public void trackPendingWriter(Object writer) {
+        if (pendingWriters.add(writer) && !flushingPendingWriters && pendingWriters.size() > MAX_PENDING_WRITERS) {
+            // A text flush can register a binary writer. Drain iteratively, never recursively.
+            flushingPendingWriters = true;
+            try {
+                while (pendingWriters.size() > MAX_PENDING_WRITERS) {
+                    flushFile(pendingWriters.removeFirst(), null, false);
+                }
+            } finally {
+                flushingPendingWriters = false;
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void forgetPendingWriter(Object writer) {
+        pendingWriters.remove(writer);
+    }
+
+    @TruffleBoundary
+    public void discardPendingWriters() {
+        pendingWriters.clear();
+    }
+
+    @TruffleBoundary
+    public void flushOpenWriters() {
+        // Flush text before taking the binary snapshot. Never iterate a live set across a call.
+        for (boolean text : new boolean[]{true, false}) {
+            for (Object writer : pendingWriters.toArray()) {
+                if ((writer instanceof PTextIO) == text && pendingWriters.remove(writer)) {
+                    flushFile(writer, null, false);
+                }
+            }
         }
     }
 

@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.modules.io;
 import com.oracle.graal.python.builtins.modules.ThreadModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.thread.PLock;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.object.Shape;
 
@@ -109,6 +110,9 @@ public final class PBuffered extends PythonBuiltinObject {
     }
 
     public void setBuffer(byte[] buffer) {
+        if (buffer == null) {
+            resetWrite();
+        }
         this.buffer = buffer;
     }
 
@@ -240,16 +244,24 @@ public final class PBuffered extends PythonBuiltinObject {
     }
 
     public void setWriteEnd(int n) {
+        boolean wasPending = writeEnd > 0;
         this.writeEnd = n;
+        if (wasPending != (n > 0) && hasFileIORaw() && fileioRaw.isCloseFD()) {
+            if (n > 0) {
+                PythonContext.get(null).trackPendingWriter(this);
+            } else {
+                PythonContext.get(null).forgetPendingWriter(this);
+            }
+        }
     }
 
     public void incWriteEnd(int n) {
-        this.writeEnd += n;
+        setWriteEnd(writeEnd + n);
     }
 
     public void resetWrite() {
         this.writePos = 0;
-        this.writeEnd = -1;
+        setWriteEnd(-1);
     }
 
     public int getBufferSize() {

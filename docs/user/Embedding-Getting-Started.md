@@ -284,6 +284,16 @@ GraalPy provides a tool to download the required JAR files directly.
 
    Make sure your build system includes all JARs from the _lib_ directory in the classpath.
 
+## Flush pending file writes before cancellation
+
+Use a Python `with` statement to close files and handle write errors in your application.
+During normal shutdown, Elide GraalPy also attempts to flush pending writes to files it owns after running exit handlers.
+It can flush older buffers earlier to limit the number of files it keeps alive.
+
+If your embedder runs exit handlers manually and then cancels the context, call `__graalpython__.flush_open_writers()` after those handlers and before cancellation.
+This function leaves files open and ignores flush errors.
+Cancellation and `os._exit()` skip the normal file flush.
+
 ## Control guest time in Elide GraalPy
 
 With Elide GraalPy 25.7.0-elide.7.2, add the Python language JAR to your compile classpath and implement
