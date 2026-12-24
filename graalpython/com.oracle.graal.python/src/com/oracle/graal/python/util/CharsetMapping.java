@@ -266,10 +266,12 @@ public class CharsetMapping {
         addMapping("gb2312", "GB2312");
         addMapping("gbk", "GBK");
         addMapping("hp_roman8", null);
-        addMapping("hz", "HZ");
+        // ICU HZ emits a spurious initial shift. Use the managed HZ codec.
+        addMapping("hz", null);
         addMapping("iso2022_jp_1", null);
         addMapping("iso2022_jp_2004", null);
-        addMapping("iso2022_jp_2", "ISO-2022-JP-2");
+        // The JDK variant omits the Korean and Chinese character sets.
+        addMapping("iso2022_jp_2", null);
         addMapping("iso2022_jp_3", null);
         addMapping("iso2022_jp_ext", null);
         addMapping("iso2022_jp", "ISO-2022-JP");
