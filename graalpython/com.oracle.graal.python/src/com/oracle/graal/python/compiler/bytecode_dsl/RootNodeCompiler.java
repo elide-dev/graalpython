@@ -1274,9 +1274,17 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             for (; i < body.length; i++) {
                 body[i].accept(statementCompiler);
             }
+            // Associate the implicit return with the final statement.
+            boolean implicitReturn = body.length > 0 && !(body[body.length - 1] instanceof StmtTy.Return);
+            if (implicitReturn) {
+                beginSourceSection(body[body.length - 1], b);
+            }
             beginReturn(b);
             emitPythonConstant(PNone.NONE, b);
             endReturn(b);
+            if (implicitReturn) {
+                endSourceSection(b);
+            }
         }
 
         endRootNode(b);
@@ -1352,6 +1360,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 emitNameOperation("__classdictcell__", NameOperation.EndWrite, b);
             }
 
+            if (node.body.length > 0) {
+                beginSourceSection(node.body[node.body.length - 1], b);
+            }
             if (scope.needsClassClosure()) {
                 beginStoreLocal("__classcell__", b);
                 b.emitLoadLocal(cellLocals.get("__class__"));
@@ -1364,6 +1375,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 beginReturn(b);
                 b.emitLoadConstant(PNone.NONE);
                 endReturn(b);
+            }
+            if (node.body.length > 0) {
+                endSourceSection(b);
             }
 
             endRootNode(b);
@@ -4779,6 +4793,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 node.value.accept(this);
             }
             emitTraceLineChecked(node, b);
+            if (!isInteractive && node.value instanceof ExprTy.Constant) {
+                b.emitStatementNop();
+            }
             endStatement(b);
 
             return null;
@@ -6346,6 +6363,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         public Void visit(StmtTy.Try node) {
             beginStatement(node, b);
             emitTraceLineChecked(node, b);
+            b.emitStatementNop();
             if (node.finalBody != null && node.finalBody.length != 0) {
                 /**
                  * In Python, an uncaught exception becomes the "current" exception inside a finally
@@ -6986,6 +7004,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         public Void visit(StmtTy.TryStar node) {
             beginStatement(node, b);
             emitTraceLineChecked(node, b);
+            b.emitStatementNop();
             if (node.finalBody != null && node.finalBody.length != 0) {
                 /**
                  * In Python, an uncaught exception becomes the "current" exception inside a finally
@@ -7441,6 +7460,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         public Void visit(StmtTy.Pass node) {
             beginStatement(node, b);
             emitTraceLineChecked(node, b);
+            b.emitStatementNop();
             endStatement(b);
             return null;
         }

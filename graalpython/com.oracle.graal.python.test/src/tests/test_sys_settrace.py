@@ -313,6 +313,50 @@ class TraceCallLocationTests(unittest.TestCase):
             self.assertEqual(lineno, code.co_firstlineno)
             self.assertEqual([line for start, end, line in code.co_lines() if start <= lasti < end], [lineno])
 
+    def test_statement_and_implicit_return_offsets(self):
+        def simple():
+            pass
+            pass
+            123
+            try:
+                x = 1
+            finally:
+                x += 2
+            x += 3
+
+        code = simple.__code__
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is code:
+                events.append((event, frame.f_lineno, frame.f_lasti))
+                return trace
+
+        sys.settrace(trace)
+        try:
+            simple()
+        finally:
+            sys.settrace(None)
+
+        first = code.co_firstlineno
+        self.assertEqual([(event, lineno - first) for event, lineno, _ in events],
+                         [('call', 0)] + [('line', i) for i in (1, 2, 3, 4, 5, 7, 8)] + [('return', 8)])
+        lines = list(code.co_lines())
+        positions = list(code.co_positions())
+        for _, lineno, lasti in events:
+            self.assertEqual([line for start, end, line in lines if start <= lasti < end], [lineno])
+            self.assertEqual(positions[lasti // 2][0], lineno)
+
+    def test_unreachable_tail_positions(self):
+        def func():
+            return 1
+            pass
+
+        lines = list(func.__code__.co_lines())
+        positions = list(func.__code__.co_positions())
+        self.assertEqual([line for start, end, line in lines for _ in range(start, end, 2)],
+                         [position[0] for position in positions])
+
 
 class TraceComprehensionTests(TracingEventsUnitTest):
     def test_filter_and_back_edge(self):

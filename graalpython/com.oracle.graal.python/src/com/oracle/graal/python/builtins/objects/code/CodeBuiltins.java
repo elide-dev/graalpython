@@ -400,8 +400,17 @@ public final class CodeBuiltins extends PythonBuiltins {
             BytecodeNode bytecodeNode = root.getBytecodeNode().ensureSourceInformation();
             List<int[]> triples = new ArrayList<>();
             SourceInformationTree sourceInformationTree = bytecodeNode.getSourceInformationTree();
-            assert sourceInformationTree.getSourceSection() != null;
-            traverseSourceInformationTree(sourceInformationTree, triples);
+            if (sourceInformationTree.getSourceSection() == null) {
+                // Unreachable statements can produce a synthetic root with overlapping children.
+                // Use the same instruction locations as co_positions in this case.
+                for (Instruction instruction : bytecodeNode.getInstructions()) {
+                    SourceSection section = root.getSourceSectionForLocation(instruction.getLocation());
+                    int line = section != null ? section.getStartLine() : root.getFirstLineno();
+                    triples.add(new int[]{instruction.getBytecodeIndex(), instruction.getNextBytecodeIndex(), line});
+                }
+            } else {
+                traverseSourceInformationTree(sourceInformationTree, triples);
+            }
             return convertTripleBcisToInstructionIndices(bytecodeNode, root.getLanguage(), triples);
         }
 

@@ -5857,6 +5857,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
     }
 
+    @Operation(storeBytecodeIndex = false)
+    public static final class StatementNop {
+        @Specialization
+        public static void doNop() {
+            // Keep a stable instruction offset for statements with no executable bytecode.
+        }
+    }
+
     public static final class FastPathBailoutException extends SlowPathException {
         private static final long serialVersionUID = 8275772171120097556L;
         private static final FastPathBailoutException INSTANCE = new FastPathBailoutException();
