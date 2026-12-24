@@ -945,6 +945,9 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                 fixedFlags |= O_CLOEXEC.getValueIfDefined();
             }
             auditNode.audit(frame, inliningTarget, T_OPEN, path.originalObject, PNone.NONE, fixedFlags);
+            if ((fixedFlags & (PosixConstants.O_TRUNC.value | PosixConstants.O_APPEND.value)) != 0) {
+                context.flushBeforeFileChange(dirFd, path.value);
+            }
             gil.release(true);
             try {
                 while (true) {
@@ -982,6 +985,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Cached GilNode gil,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
+            context.flushBorrowedWriters(fd);
             try {
                 gil.release(true);
                 try {
@@ -1156,6 +1160,9 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, error, context.getPosixSupport().strerror(error));
             }
 
+            if (fd != fd2) {
+                context.flushBorrowedWriters(fd2);
+            }
             try {
                 return context.getPosixSupport().dup2(fd, fd2, inheritable);
             } catch (PosixException e) {
@@ -1296,6 +1303,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Cached InlinedBranchProfile errorProfile,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_OS_TRUNCATE, fd, length);
+            context.flushBeforeFileChange(fd, null);
             while (true) {
                 try {
                     gil.release(true);
@@ -1336,6 +1344,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Exclusive @Cached GilNode gil,
                         @Exclusive @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_OS_TRUNCATE, path.originalObject, length);
+            context.flushBeforeFileChange(AT_FDCWD.value, path.value);
             try {
                 gil.release(true);
                 try {

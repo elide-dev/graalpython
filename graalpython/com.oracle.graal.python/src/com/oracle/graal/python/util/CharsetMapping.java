@@ -49,10 +49,12 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.charset.CharsetICU;
 
 import com.oracle.graal.python.charset.PythonRawUnicodeEscapeCharset;
@@ -206,6 +208,20 @@ public class CharsetMapping {
         JAVA_CHARSETS.put("UTF-32LE", UTF_32LE);
         JAVA_CHARSETS.put("UTF-32", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_32LE_BOM : UTF_32BE_BOM);
 
+        // Retain the JDK tables used by the CJK codec modules, including the backing
+        // charsets of HZ and ISO-2022-JP-2. Reduced JDKs may lack some providers.
+        if (ImageInfo.inImageBuildtimeCode()) {
+            for (String name : List.of("GB2312", "GBK", "GB18030", "Big5", "Big5-HKSCS", "x-IBM950",
+                            "EUC-KR", "ISO-2022-KR", "x-windows-949", "x-Johab",
+                            "ISO-2022-JP", "EUC-JP", "Shift_JIS", "x-SJIS_0213", "windows-31j", "ISO-8859-7")) {
+                CharsetWrapper wrapper = getJavaCharset(name);
+                if (wrapper != null) {
+                    wrapper.charset().newDecoder();
+                    wrapper.charset().newEncoder();
+                }
+            }
+        }
+
         // Add our custom charsets
         addMapping("raw_unicode_escape", "x-python-raw-unicode-escape");
         addMapping("unicode-escape", "x-python-unicode-escape");
@@ -266,10 +282,12 @@ public class CharsetMapping {
         addMapping("gb2312", "GB2312");
         addMapping("gbk", "GBK");
         addMapping("hp_roman8", null);
-        addMapping("hz", "HZ");
+        // ICU HZ emits a spurious initial shift. Use the managed HZ codec.
+        addMapping("hz", null);
         addMapping("iso2022_jp_1", null);
         addMapping("iso2022_jp_2004", null);
-        addMapping("iso2022_jp_2", "ISO-2022-JP-2");
+        // The JDK variant omits the Korean and Chinese character sets.
+        addMapping("iso2022_jp_2", null);
         addMapping("iso2022_jp_3", null);
         addMapping("iso2022_jp_ext", null);
         addMapping("iso2022_jp", "ISO-2022-JP");

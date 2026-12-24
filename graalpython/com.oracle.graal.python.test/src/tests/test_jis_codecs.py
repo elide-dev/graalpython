@@ -6,11 +6,12 @@ import unittest
 
 
 class JISCodecTests(unittest.TestCase):
-    # Independent CPython vectors. The chosen characters distinguish all six variants.
+    # Independent CPython vectors. The chosen characters distinguish the variants.
     samples = {
         'euc_jis_2004': ('あ俱丂ｱ', b'\xa4\xa2\xae\xa1\x8f\xa1\xa2\x8e\xb1'),
         'euc_jisx0213': ('あ鬝丂ｱ', b'\xa4\xa2\x8f\xfd\xbb\x8f\xa1\xa2\x8e\xb1'),
         'iso2022_jp_1': ('あ丂¥‾', b'\x1b$B$"\x1b$(D0!\x1b(J\\~\x1b(B'),
+        'iso2022_jp_2': ('あ\xad韩\u3000', b'\x1b$B$"\x1b$(C!)\x1b$(A:+\x1b$B!!\x1b(B'),
         'iso2022_jp_ext': ('あｱ丂', b'\x1b$B$"\x1b(I1\x1b$(D0!\x1b(B'),
         'iso2022_jp_3': ('あ𠀋㐆', b'\x1b$B$"\x1b$(O."\x1b$(P!-\x1b(B'),
         'iso2022_jp_2004': ('あ俱㐆', b'\x1b$B$"\x1b$(Q.!\x1b$(P!-\x1b(B'),
@@ -19,8 +20,12 @@ class JISCodecTests(unittest.TestCase):
     def test_lookup(self):
         import _codecs_jp
         import _codecs_iso2022
-        for name in ('iso2022_jp', 'iso2022_jp_2', 'euc_jp', 'shift_jis_2004'):
-            codecs.lookup(name)
+        # Exercise the JDK tables as well as codec registration in Native Image.
+        for name in ('iso2022_jp', 'euc_jp', 'shift_jis_2004', 'shift_jisx0213', 'shift_jis', 'cp932',
+                     'iso2022_kr', 'cp949', 'euc_kr', 'johab', 'gb2312', 'gbk', 'gb18030', 'hz',
+                     'big5', 'big5hkscs', 'cp950'):
+            with self.subTest(name=name):
+                self.assertEqual('a中b'.encode(name).decode(name), 'a中b')
         for name, (text, data) in self.samples.items():
             with self.subTest(name=name):
                 self.assertEqual(codecs.lookup(name.replace('_', '-')).name, name)
@@ -50,6 +55,61 @@ class JISCodecTests(unittest.TestCase):
                     resumed = codecs.getincrementalencoder(name)()
                     resumed.setstate(writer.getstate())
                     self.assertEqual(prefix + resumed.encode(text[i:], True), data)
+
+    def test_jp2_character_sets(self):
+        self.assertEqual('\xad'.encode('iso-2022-jp-2'), b'\x1b$(C!)\x1b(B')
+        self.assertRaises(UnicodeEncodeError, '\xad'.encode, 'iso2022_jp_1')
+        self.assertEqual(b'\x1b$(C$T'.decode('iso2022_jp_2'), '\u3164')
+        self.assertRaises(UnicodeEncodeError, '\u327e'.encode, 'iso2022_jp_2')
+        self.assertRaises(UnicodeDecodeError, b'\x1b$(C"h'.decode, 'iso2022_jp_2')
+
+    def test_jp2_single_shift(self):
+        data = b'\x1b.A\x1bNi \x1b.F\x1bNA\x1b$B$"\x1bNB$"'
+        for i in range(len(data) + 1):
+            decoder = codecs.getincrementaldecoder('iso2022_jp_2')()
+            prefix = decoder.decode(data[:i])
+            resumed = codecs.getincrementaldecoder('iso2022_jp_2')()
+            resumed.setstate(decoder.getstate())
+            self.assertEqual(prefix + resumed.decode(data[i:], True), 'é ΑあΒあ')
+        self.assertRaises(UnicodeDecodeError, b'\x1b.F\x1bN$'.decode, 'iso2022_jp_2')
+
+    def test_jp2_unsupported_single_shift(self):
+        name = 'iso2022_jp_2'
+        designation = b'\x1b.J'
+        self.assertEqual((designation + b'x').decode(name), 'x')
+        self.assertEqual((designation + b'\x1b.A\x1bNx').decode(name), 'ø')
+        self.assertEqual((designation + b'\x1bN').decode(name, 'replace'), '\ufffd')
+        for errors in ('strict', 'replace', 'ignore'):
+            data = designation + b'\x1bNx'
+            with self.assertRaisesRegex(RuntimeError, 'internal codec error'):
+                data.decode(name, errors)
+            for split in range(len(data)):
+                with self.subTest(errors=errors, split=split):
+                    decoder = codecs.getincrementaldecoder(name)(errors)
+                    self.assertEqual(decoder.decode(data[:split]), '')
+                    with self.assertRaisesRegex(RuntimeError, 'internal codec error'):
+                        decoder.decode(data[split:], True)
+                    self.assertEqual(decoder.getstate(), (b'', 0x4a4242))
+                    self.assertEqual(decoder.decode(b'\x1b.B\x1bNx', True), 'x')
+
+    def test_jp2_single_shift_error_state(self):
+        decoder = codecs.getincrementaldecoder('iso2022_jp_2')()
+        self.assertEqual(decoder.decode(b'\x1b.F\x1bN'), '')
+        self.assertRaises(UnicodeDecodeError, decoder.decode, b'', True)
+        self.assertEqual(decoder.getstate(), (b'\x1bN', 0x464242))
+        self.assertRaises(UnicodeDecodeError, decoder.decode, b'$', True)
+        self.assertEqual(decoder.getstate(), (b'', 0x464242))
+        self.assertEqual(decoder.decode(b'\x1bNA', True), 'Α')
+
+    def test_revision_announcement(self):
+        for name in self.samples:
+            if not name.startswith('iso2022'):
+                continue
+            with self.subTest(name=name):
+                decoder = codecs.getincrementaldecoder(name)('replace')
+                self.assertEqual(decoder.decode(b'\x1b&@X'), '')
+                self.assertEqual(decoder.decode(b'Y!', True), '\ufffd!')
+                self.assertEqual(b'\x1b&@\x1b$B$"'.decode(name), 'あ')
 
     def test_combining_pairs(self):
         for name in ('euc_jis_2004', 'euc_jisx0213', 'iso2022_jp_2004', 'iso2022_jp_3'):

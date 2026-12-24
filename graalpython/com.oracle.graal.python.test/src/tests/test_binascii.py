@@ -1,4 +1,4 @@
-# Copyright (c) 2019, 2025, Oracle and/or its affiliates.
+# Copyright (c) 2019, 2026, Oracle and/or its affiliates.
 # Copyright (C) 1996-2017 Python Software Foundation
 #
 # Licensed under the PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
@@ -89,6 +89,67 @@ class BytearrayBinASCIITest(BinASCIITest):
 
 class MemoryviewBinASCIITest(BinASCIITest):
     type2test = memoryview
+
+
+class BinASCIICodecTests(unittest.TestCase):
+    def test_base64_padding_messages(self):
+        for data, message in (
+            (b'ab=c', 'Discontinuous padding not allowed'),
+            (b'=abc', 'Leading padding not allowed'),
+            (b'YQ==extra', 'Excess data after padding'),
+            (b'abc==', 'Excess padding not allowed'),
+            (b'abc=\n', 'Only base64 data is allowed'),
+            (b'ab=', 'Incorrect padding'),
+            (b'abcde', 'Invalid base64-encoded string: number of data characters (5) '
+                       'cannot be 1 more than a multiple of 4'),
+        ):
+            with self.subTest(data=data):
+                with self.assertRaises(binascii.Error) as caught:
+                    binascii.a2b_base64(data, strict_mode=True)
+                self.assertEqual(str(caught.exception), message)
+        self.assertEqual(binascii.a2b_base64('ab==cd'), b'i\xb7\x1d')
+
+    def test_hex_separators(self):
+        for convert in (binascii.b2a_hex, binascii.hexlify):
+            with self.subTest(name=convert.__name__):
+                data = bytearray(b'\x01\x23\x45\x67\x89')
+                self.assertEqual(convert(data, '.', 2), b'01.2345.6789')
+                self.assertEqual(convert(data, sep=b':', bytes_per_sep=-2), b'0123:4567:89')
+                self.assertEqual(convert(data, b'\xff', 4), b'01\xff23456789')
+                self.assertEqual(convert(data, ':', 0), b'0123456789')
+                self.assertEqual(convert(data, bytes_per_sep=2), b'0123456789')
+                self.assertEqual(convert(data, ':', -2147483648), b'0123456789')
+                self.assertEqual(convert(b'', ':'), b'')
+                self.assertRaises(ValueError, convert, data, '::')
+                self.assertRaises(ValueError, convert, data, '\u0100')
+                self.assertRaises(TypeError, convert, data, bytearray(b':'))
+                data.clear()  # Even failed conversions must release their input buffer.
+
+    def test_quoted_printable(self):
+        text = memoryview(b'!a b_\t\r\n.\n!')[1:-1]
+        encoded = binascii.b2a_qp(text, False, True, True)
+        self.assertEqual(encoded, b'a_b=5F=09\r\n=2E\r\n')
+        self.assertEqual(binascii.a2b_qp(data=encoded.decode(), header=True), b'a b_\t\r\n.\r\n')
+        self.assertEqual(binascii.b2a_qp(data=b'abc= \n', quotetabs=True, istext=False), b'abc=3D=20=0A')
+        self.assertEqual(binascii.b2a_qp(b'x' * 74 + b'=\r\n'), b'x' * 74 + b'=\r\n=3D\r\n')
+        self.assertEqual(binascii.a2b_qp(b'==A=ff=QZ=\rignored\nend='), b'=A\xff=QZend')
+
+    def test_uu_lines(self):
+        for size in range(46):
+            data = bytes(range(size))
+            for backtick in (True, False):
+                encoded = binascii.b2a_uu(data, backtick=backtick)
+                self.assertEqual(binascii.a2b_uu(encoded.decode()), data)
+                self.assertEqual(encoded[-1:], b'\n')
+                if backtick:
+                    self.assertNotIn(b' ', encoded)
+        self.assertEqual(binascii.a2b_uu(b'!'), b'\0')
+        self.assertRaisesRegex(binascii.Error, 'Missing length byte', binascii.a2b_uu, b'')
+        self.assertRaisesRegex(binascii.Error, 'Illegal char', binascii.a2b_uu, b'!\0')
+        self.assertRaisesRegex(binascii.Error, 'Trailing garbage', binascii.a2b_uu, b'!!!!')
+        self.assertRaisesRegex(binascii.Error, 'At most 45 bytes', binascii.b2a_uu, b'x' * 46)
+        self.assertRaises(TypeError, binascii.b2a_uu, b'', True)
+
 
 class IndependetTest(unittest.TestCase):
 

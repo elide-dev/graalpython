@@ -41,9 +41,13 @@
 package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assume.assumeFalse;
 
+import java.io.File;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
@@ -51,8 +55,47 @@ import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 public class ElidePosixThreadsTest {
+
+    @Test
+    public void daemonShutdownBypassesPythonHandlers() {
+        assumeFalse(File.separatorChar == '\\');
+        for (String catchAll : new String[]{"false", "true"}) {
+            // A host query records entry even after shutdown has made Python output unavailable.
+            AtomicBoolean entered = new AtomicBoolean();
+            TestElidePosixSupport host = new TestElidePosixSupport() {
+                @Override
+                @TruffleBoundary
+                public ResourceLimit getrlimit(int resource) {
+                    entered.set(true);
+                    return new ResourceLimit(0, 0);
+                }
+            };
+            Context.Builder builder = Context.newBuilder("python").allowAllAccess(true).allowExperimentalOptions(true).option("python.CatchAllExceptions", catchAll);
+            try (Context context = ElidePosixSupport.createContext(builder, host)) {
+                context.eval("python", """
+                                import _thread, resource
+                                ready = _thread.allocate_lock()
+                                ready.acquire()
+                                blocker = _thread.allocate_lock()
+                                blocker.acquire()
+                                def wait():
+                                    try:
+                                        ready.release()
+                                        blocker.acquire()
+                                    except BaseException:
+                                        resource.getrlimit(1)
+                                    finally:
+                                        resource.getrlimit(2)
+                                _thread.start_new_thread(wait, ())
+                                assert ready.acquire(timeout=10)
+                                """);
+            }
+            assertFalse("Python handler ran with CatchAllExceptions=" + catchAll, entered.get());
+        }
+    }
 
     @Test
     public void virtualEmbedderPreventsNativeInitializationWhileAlive() throws Exception {

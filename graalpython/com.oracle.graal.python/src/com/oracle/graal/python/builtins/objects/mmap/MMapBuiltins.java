@@ -1102,7 +1102,7 @@ public final class MMapBuiltins extends PythonBuiltins {
             }
 
             try {
-                context.getPosixSupport().mmapFlush(self.getPosixSupportHandle(), offset, self.getLength());
+                context.getPosixSupport().mmapFlush(self.getPosixSupportHandle(), offset, size);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }

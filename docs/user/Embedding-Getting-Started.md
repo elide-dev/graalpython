@@ -287,12 +287,26 @@ GraalPy provides a tool to download the required JAR files directly.
 ## Flush pending file writes before cancellation
 
 Use a Python `with` statement to close files and handle write errors in your application.
-During normal shutdown, Elide GraalPy also attempts to flush pending writes to files it owns after running exit handlers.
-It can flush older buffers earlier to limit the number of files it keeps alive.
+Elide GraalPy attempts to flush pending writes when it collects a file wrapper and after exit handlers run during normal shutdown.
+This includes writes through `open(fd, ..., closefd=False)` while the descriptor is still valid.
+The caller remains responsible for closing that descriptor.
+GraalPy can flush earlier when the program truncates the file, opens it for append, or replaces a borrowed descriptor.
+It also limits the number of pending writers.
 
 If your embedder runs exit handlers manually and then cancels the context, call `__graalpython__.flush_open_writers()` after those handlers and before cancellation.
 This function leaves files open and ignores flush errors.
 Cancellation and `os._exit()` skip the normal file flush.
+
+## Defer collection effects during replay
+
+For replay, use `Context.newBuilder("python").allowExperimentalOptions(true).option("python.HoldCollectorActions", "true")` before building the context.
+The option defaults to `false` and can differ between contexts on the same engine.
+
+Collection still clears weak references, but it does not invoke their callbacks, flush pending file writes, or release resources tracked by GraalPy's shared finalizer.
+During normal shutdown, `weakref.finalize` still runs its exit handlers and GraalPy flushes pending writes.
+The context releases deferred resources when it closes.
+Explicit flushes and closes still work, as do the file ordering and pending writer limits described above.
+Close files explicitly during long replays to avoid running out of descriptors.
 
 ## Control guest time in Elide GraalPy
 

@@ -59,6 +59,23 @@ def test_import():
     assert imported
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'linux'), "Requires resource module")
+class ResourceArgumentTests(unittest.TestCase):
+    def test_int_conversion(self):
+        import resource
+
+        class Index:
+            def __index__(self):
+                return resource.RLIMIT_NOFILE
+
+        self.assertEqual(resource.getrlimit(Index()), resource.getrlimit(resource.RLIMIT_NOFILE))
+        for function in (resource.getrlimit, resource.getrusage):
+            for value in (2**31, -2**31 - 1, 10**30, -10**30):
+                self.assertRaises(OverflowError, function, value)
+            self.assertRaises(TypeError, function, '0')
+            self.assertRaises(TypeError, function, None)
+
+
 def test_getrusage():
     if sys.platform not in ['darwin', 'linux']:
         raise unittest.SkipTest("resource.getrusage is not available on this platform")

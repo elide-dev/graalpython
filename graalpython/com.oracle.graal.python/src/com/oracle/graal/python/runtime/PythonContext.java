@@ -66,6 +66,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.file.LinkOption;
@@ -106,7 +107,7 @@ import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
 import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
-import com.oracle.graal.python.builtins.modules.io.PTextIO;
+import com.oracle.graal.python.builtins.modules.io.PendingWriter;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
@@ -304,6 +305,7 @@ public final class PythonContext extends Python3Core {
         CALL("call"),
         EXCEPTION("exception"),
         LINE("line"),
+        OPCODE("opcode"),
         RETURN("return"),
         DISABLED("");
 
@@ -2159,6 +2161,9 @@ public final class PythonContext extends Python3Core {
             // Flushing may execute arbitrary guest code, including C extension code. Do it before
             // finalizeCApi tears down native wrappers and other C API state.
             stdioFlushFailed = flushStdFiles();
+            if (getOption(PythonOptions.HoldCollectorActions)) {
+                sharedFinalizer.releaseHeldResources();
+            }
             if (cApiContext != null) {
                 cApiContext.finalizeCApi(cancelling);
             }
@@ -2185,20 +2190,30 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    // Keep file-backed wrappers alive while they own unwritten data. The raw descriptor's
-    // finalizer cannot recover these buffers. Bound retention even if callers never close files.
     private static final int MAX_PENDING_WRITERS = 256;
-    private final LinkedHashSet<Object> pendingWriters = new LinkedHashSet<>();
+    private final LinkedHashSet<PendingWriter> pendingWriters = new LinkedHashSet<>();
+    private final ReferenceQueue<Object> pendingWriterQueue = new ReferenceQueue<>();
+    private boolean pollingPendingWriters;
     private boolean flushingPendingWriters;
 
+    public ReferenceQueue<Object> getPendingWriterQueue() {
+        return pendingWriterQueue;
+    }
+
     @TruffleBoundary
-    public void trackPendingWriter(Object writer) {
+    public void trackPendingWriter(PendingWriter writer) {
+        if (!pollingPendingWriters && !env.isPreInitialization()) {
+            if (!getOption(PythonOptions.HoldCollectorActions)) {
+                registerAsyncAction(() -> pendingWriterQueue.poll() == null ? null : (ctx, access) -> ctx.flushCollectedWriters());
+            }
+            pollingPendingWriters = true;
+        }
         if (pendingWriters.add(writer) && !flushingPendingWriters && pendingWriters.size() > MAX_PENDING_WRITERS) {
             // A text flush can register a binary writer. Drain iteratively, never recursively.
             flushingPendingWriters = true;
             try {
                 while (pendingWriters.size() > MAX_PENDING_WRITERS) {
-                    flushFile(pendingWriters.removeFirst(), null, false);
+                    pendingWriters.removeFirst().flush(this);
                 }
             } finally {
                 flushingPendingWriters = false;
@@ -2207,8 +2222,9 @@ public final class PythonContext extends Python3Core {
     }
 
     @TruffleBoundary
-    public void forgetPendingWriter(Object writer) {
+    public void forgetPendingWriter(PendingWriter writer) {
         pendingWriters.remove(writer);
+        writer.clear();
     }
 
     @TruffleBoundary
@@ -2217,13 +2233,52 @@ public final class PythonContext extends Python3Core {
     }
 
     @TruffleBoundary
-    public void flushOpenWriters() {
-        // Flush text before taking the binary snapshot. Never iterate a live set across a call.
-        for (boolean text : new boolean[]{true, false}) {
-            for (Object writer : pendingWriters.toArray()) {
-                if ((writer instanceof PTextIO) == text && pendingWriters.remove(writer)) {
-                    flushFile(writer, null, false);
+    public void flushCollectedWriters() {
+        if (getOption(PythonOptions.HoldCollectorActions)) {
+            return;
+        }
+        // A weak reference can be cleared before it is enqueued. Check all registered
+        // writers here so gc.collect() observes the flush even when notification is pending.
+        while (pendingWriterQueue.poll() != null) {
+            // Drain notifications before taking the snapshot.
+        }
+        flushPendingWriters(true, null);
+    }
+
+    @TruffleBoundary
+    public void flushBorrowedWriters(int fd) {
+        if (!pendingWriters.isEmpty()) {
+            for (PendingWriter writer : pendingWriters.toArray(PendingWriter[]::new)) {
+                if (writer.borrows(fd) && pendingWriters.remove(writer)) {
+                    writer.flush(this);
                 }
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void flushBeforeFileChange(int fd, Object path) {
+        if (!pendingWriters.isEmpty()) {
+            try {
+                // An older buffer must not undo a truncation or overwrite an append.
+                long[] stat = path == null ? getPosixSupport().fstat(fd) : getPosixSupport().fstatat(fd, path, true);
+                flushPendingWriters(false, stat);
+            } catch (PosixSupport.PosixException ignored) {
+                // The file may not exist yet. The operation reports its own errors.
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void flushOpenWriters() {
+        flushPendingWriters(false, null);
+    }
+
+    private void flushPendingWriters(boolean collectedOnly, long[] stat) {
+        // A text writer flushes its underlying buffer, which may also be in the snapshot.
+        for (PendingWriter writer : pendingWriters.toArray(PendingWriter[]::new)) {
+            if ((!collectedOnly || writer.refersTo(null)) && (stat == null || writer.sameFile(stat)) && pendingWriters.remove(writer)) {
+                writer.flush(this);
             }
         }
     }

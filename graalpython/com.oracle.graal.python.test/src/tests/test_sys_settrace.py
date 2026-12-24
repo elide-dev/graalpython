@@ -284,6 +284,153 @@ class TracingEventsUnitTest(unittest.TestCase):
         sys.settrace(None)
         return offset_func.__code__.co_firstlineno - self.first_line
 
+
+class TraceCallLocationTests(unittest.TestCase):
+    def test_call_maps_to_function_prolog(self):
+        def simple():
+            return 1
+
+        captured = 2
+
+        def closure(arg):
+            return captured + arg
+
+        calls = []
+
+        def trace(frame, event, arg):
+            if event == 'call':
+                calls.append((frame.f_code, frame.f_lineno, frame.f_lasti))
+
+        sys.settrace(trace)
+        try:
+            simple()
+            closure(3)
+        finally:
+            sys.settrace(None)
+
+        self.assertEqual([code for code, _, _ in calls], [simple.__code__, closure.__code__])
+        for code, lineno, lasti in calls:
+            self.assertEqual(lineno, code.co_firstlineno)
+            self.assertEqual([line for start, end, line in code.co_lines() if start <= lasti < end], [lineno])
+
+    def test_statement_and_implicit_return_offsets(self):
+        def simple():
+            pass
+            pass
+            123
+            try:
+                x = 1
+            finally:
+                x += 2
+            x += 3
+
+        code = simple.__code__
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is code:
+                events.append((event, frame.f_lineno, frame.f_lasti))
+                return trace
+
+        sys.settrace(trace)
+        try:
+            simple()
+        finally:
+            sys.settrace(None)
+
+        first = code.co_firstlineno
+        self.assertEqual([(event, lineno - first) for event, lineno, _ in events],
+                         [('call', 0)] + [('line', i) for i in (1, 2, 3, 4, 5, 7, 8)] + [('return', 8)])
+        lines = list(code.co_lines())
+        positions = list(code.co_positions())
+        for _, lineno, lasti in events:
+            self.assertEqual([line for start, end, line in lines if start <= lasti < end], [lineno])
+            self.assertEqual(positions[lasti // 2][0], lineno)
+
+    def test_unreachable_tail_positions(self):
+        def func():
+            return 1
+            pass
+
+        lines = list(func.__code__.co_lines())
+        positions = list(func.__code__.co_positions())
+        self.assertEqual([line for start, end, line in lines for _ in range(start, end, 2)],
+                         [position[0] for position in positions])
+
+
+class TraceComprehensionTests(TracingEventsUnitTest):
+    def test_filter_and_back_edge(self):
+        def func():
+            return [i for i in range(3)
+                    if i]
+
+        self.trace_function(func)
+        lines = [1, 2, 1, 1, 2, 1, 1, 2, 1, 1]
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(line, 'func', 'line') for line in lines] + [(1, 'func', 'return')])
+
+    def test_nested_iteration(self):
+        def func():
+            return {(i, j)
+                    for i in range(2)
+                    for j in range(2)
+                    if j}
+
+        self.trace_function(func)
+        lines = [2, 1, 2, 3, 4, 1, 3, 4, 1, 3, 1, 2, 3, 4, 1, 3, 4, 1, 3, 1, 2, 1]
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(line, 'func', 'line') for line in lines] + [(1, 'func', 'return')])
+
+    def test_nested_comprehensions(self):
+        def func():
+            return [[i * j for j in range(2)] for i in range(2)]
+
+        self.trace_function(func)
+        self.assert_events(self.events, [(0, 'func', 'call')] +
+                           [(1, 'func', 'line')] * 7 + [(1, 'func', 'return')])
+
+    def test_local_trace_and_frame_identity(self):
+        def func():
+            return {i: i for i in range(2)}
+
+        calls, events = [], []
+
+        def local_trace(frame, event, arg):
+            events.append((frame is calls[0], event))
+            return local_trace
+
+        def global_trace(frame, event, arg):
+            calls.append(frame)
+            return local_trace
+
+        sys.settrace(global_trace)
+        try:
+            func()
+        finally:
+            sys.settrace(None)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(events, [(True, 'line')] * 3 + [(True, 'return')])
+
+    def test_skip_lines(self):
+        def func():
+            return [i for i in range(3)
+                    if i]
+
+        events = []
+
+        def trace(frame, event, arg):
+            frame.f_trace_lines = False
+            events.append(event)
+            return trace
+
+        sys.settrace(trace)
+        try:
+            func()
+        finally:
+            sys.settrace(None)
+        self.assertEqual(events, ['call', 'return'])
+
+
 class TraceTestsStmtFor(TracingEventsUnitTest):
     def test_multiline_slice_iterable(self):
         def func():
@@ -562,10 +709,29 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
         self.events = []
         self.run_awaitable(self.async_wrapper(afunc, names))
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not report await exception trace events yet.",
-    )
+    def test_trace_await_result_already_consumed(self):
+        async def value():
+            return 7
+
+        async def outer():
+            return await value()
+
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is outer.__code__ and event == 'exception':
+                events.append((arg[0], arg[1].value))
+                arg[1].value = 44
+            return trace
+
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            self.assertEqual(self.run_awaitable(outer()), 7)
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(events, [(StopIteration, 7)])
+
     def test_01_await(self):
         async def helper(): # line -3
             return 42
@@ -589,10 +755,6 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
 
         self.assert_events(self.events, events)
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not report async with exception trace events yet.",
-    )
     def test_02_async_with(self):
         class A:
             async def __aenter__(self):
@@ -624,10 +786,6 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
 
         self.assert_events(self.events, events)
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not match CPython async for trace events yet.",
-    )
     def test_03_async_for(self):
         class AsyncIterator:
             def __init__(self, items):

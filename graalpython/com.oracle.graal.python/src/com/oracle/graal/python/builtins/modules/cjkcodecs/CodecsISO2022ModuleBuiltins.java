@@ -120,6 +120,7 @@ public final class CodecsISO2022ModuleBuiltins extends PythonBuiltins {
 
         private static final TruffleString T_JIS = tsLiteral("encodings._jis");
         private static final TruffleString T_ISO2022_JP_1 = tsLiteral("iso2022_jp_1");
+        private static final TruffleString T_ISO2022_JP_2 = tsLiteral("iso2022_jp_2");
         private static final TruffleString T_ISO2022_JP_EXT = tsLiteral("iso2022_jp_ext");
         private static final TruffleString T_ISO2022_JP_3 = tsLiteral("iso2022_jp_3");
         private static final TruffleString T_ISO2022_JP_2004 = tsLiteral("iso2022_jp_2004");
@@ -141,6 +142,7 @@ public final class CodecsISO2022ModuleBuiltins extends PythonBuiltins {
             TruffleString name = asUTF8Node.execute(inliningTarget, encoding);
             // No equivalent JDK charset. Keep the JIS tables and shift state in the Python codec.
             if (isEqual.execute(name, T_ISO2022_JP_1, TS_ENCODING) ||
+                            isEqual.execute(name, T_ISO2022_JP_2, TS_ENCODING) ||
                             isEqual.execute(name, T_ISO2022_JP_EXT, TS_ENCODING) ||
                             isEqual.execute(name, T_ISO2022_JP_3, TS_ENCODING) ||
                             isEqual.execute(name, T_ISO2022_JP_2004, TS_ENCODING)) {

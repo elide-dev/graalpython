@@ -60,15 +60,108 @@ class IOBaseTests(unittest.TestCase):
                     open("binary", "wb").write(b"abc")
                     saved = open("global", "w")
                     saved.write("still open")
+                    fd = os.open("borrowed", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+                    borrowed = open(fd, "w", closefd=False)
+                    borrowed.write("text")
+                    fd2 = os.open("borrowed_binary", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+                    open(fd2, "wb", closefd=False).write(b"binary")
+                    open("replace", "w").write("stale")
+                    open("replace_binary", "wb").write(b"stale")
+                    open("replace_fd", "w").write("stale")
                     if {collect}:
                         gc.collect()
+                    with open("replace", "w") as f:
+                        f.write("new")
+                    with open("replace_binary", "wb") as f:
+                        f.write(b"new")
+                    with open(os.open("replace_fd", os.O_WRONLY | os.O_TRUNC), "wb") as f:
+                        f.write(b"new")
                 """
                 proc = self.run_in_subprocess(code)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 for name, expected in (("print", b"hello" + os.linesep.encode()), ("csv", b"a,b\r\n"),
-                                       ("binary", b"abc"), ("global", b"still open")):
+                                       ("binary", b"abc"), ("global", b"still open"),
+                                       ("borrowed", b"text"), ("borrowed_binary", b"binary"),
+                                       ("replace", b"new"), ("replace_binary", b"new"), ("replace_fd", b"new")):
                     with open(os.path.join(root, name), "rb") as reader:
                         self.assertEqual(reader.read(), expected)
+
+    def test_pending_write_order(self):
+        import gc
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "file")
+            open(path, "w").write("old")
+            with open(path, "a") as f:
+                f.write("new")
+            gc.collect()
+            with open(path, "r") as f:
+                self.assertEqual(f.read(), "oldnew")
+            open(path, "wb").write(b"stale")
+            os.truncate(path, 0)
+            gc.collect()
+            self.assertEqual(os.path.getsize(path), 0)
+            open(path, "wb").write(b"stale")
+            with open(path, "r+b") as f:
+                os.ftruncate(f.fileno(), 0)
+            gc.collect()
+            self.assertEqual(os.path.getsize(path), 0)
+
+    def test_collected_random_writer_restores_position(self):
+        import gc
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "random"), "w+b", buffering=0) as raw:
+                raw.write(b"abcdef")
+                raw.seek(0)
+                f = open(raw.fileno(), "r+b", closefd=False)
+                f.read(1)
+                f.write(b"XY")
+                f.seek(1)
+                del f
+                gc.collect()
+                raw.write(b"!")
+                raw.seek(0)
+                self.assertEqual(raw.read(), b"a!Ydef")
+
+    def test_collected_writers(self):
+        import gc
+        import weakref
+
+        def abandon(fd, path):
+            text = open(fd, "w", closefd=False)
+            text.write("abc")
+            binary = open(path, "r+b")
+            binary.read(1)
+            binary.write(b"XY")
+            return weakref.ref(text), weakref.ref(binary)
+
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "random")
+            with open(path, "wb") as f:
+                f.write(b"abcdef")
+            with open(os.path.join(root, "live"), "w") as live, open(os.path.join(root, "borrowed"), "w+b", buffering=0) as raw:
+                live.write("deferred")
+                text, binary = abandon(raw.fileno(), path)
+                gc.collect()
+                self.assertIsNone(text())
+                self.assertIsNone(binary())
+                self.assertEqual(os.path.getsize(live.name), 0)
+                raw.seek(0)
+                self.assertEqual(raw.read(), b"abc")
+                with open(path, "rb") as reader:
+                    self.assertEqual(reader.read(), b"aXYdef")
+
+    @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy embedding API")
+    def test_reused_borrowed_descriptor(self):
+        import __graalpython__
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "old"), "wb") as old, open(os.path.join(root, "new"), "wb") as new:
+                writer = open(old.fileno(), "w", closefd=False)
+                writer.write("stale")
+                os.dup2(new.fileno(), old.fileno())
+                __graalpython__.flush_open_writers()
+                self.assertEqual(os.path.getsize(new.name), 0)
+                old.close()
+                del writer
 
     @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy embedding API")
     def test_flush_open_writers(self):
