@@ -42,6 +42,7 @@ package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
 
+import java.io.ByteArrayOutputStream;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -53,6 +54,30 @@ import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PythonContext;
 
 public class ElidePosixThreadsTest {
+
+    @Test
+    public void daemonShutdownBypassesPythonHandlers() {
+        for (String catchAll : new String[]{"false", "true"}) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try (Context context = Context.newBuilder("python").allowAllAccess(true).allowExperimentalOptions(true).option("python.CatchAllExceptions", catchAll).out(output).build()) {
+                context.eval("python", """
+                                import threading
+                                ready = threading.Event()
+                                def wait():
+                                    try:
+                                        ready.set()
+                                        threading.Event().wait()
+                                    except BaseException:
+                                        print('caught', flush=True)
+                                    finally:
+                                        print('finally', flush=True)
+                                threading.Thread(target=wait, daemon=True).start()
+                                assert ready.wait(10)
+                                """);
+            }
+            assertEquals(0, output.size());
+        }
+    }
 
     @Test
     public void virtualEmbedderPreventsNativeInitializationWhileAlive() throws Exception {

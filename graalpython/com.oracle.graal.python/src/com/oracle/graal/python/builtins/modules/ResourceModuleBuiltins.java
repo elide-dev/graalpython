@@ -46,6 +46,8 @@ import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.ArgumentClinic;
+import com.oracle.graal.python.annotations.ArgumentClinic.ClinicConversion;
 import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.Python3Core;
@@ -59,6 +61,8 @@ import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonUnaryClinicBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.graal.python.runtime.PosixSupport;
@@ -148,10 +152,15 @@ public final class ResourceModuleBuiltins extends PythonBuiltins {
         StructSequence.initType(core, STRUCT_RUSAGE_DESC);
     }
 
-    @Builtin(name = "getrusage", minNumOfPositionalArgs = 1)
+    @Builtin(name = "getrusage", minNumOfPositionalArgs = 1, parameterNames = {"who"}, numOfPositionalOnlyArgs = 1)
+    @ArgumentClinic(name = "who", conversion = ClinicConversion.Int)
     @GenerateNodeFactory
     @ImportStatic(ResourceModuleBuiltins.class)
-    abstract static class GetRuUsageNode extends PythonBuiltinNode {
+    abstract static class GetRuUsageNode extends PythonUnaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return ResourceModuleBuiltinsClinicProviders.GetRuUsageNodeClinicProviderGen.INSTANCE;
+        }
 
         @Specialization
         static PTuple getruusage(VirtualFrame frame, int who,
@@ -189,9 +198,15 @@ public final class ResourceModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "getrlimit", minNumOfPositionalArgs = 1)
+    @Builtin(name = "getrlimit", minNumOfPositionalArgs = 1, parameterNames = {"resource"}, numOfPositionalOnlyArgs = 1)
+    @ArgumentClinic(name = "resource", conversion = ClinicConversion.Int)
     @GenerateNodeFactory
-    abstract static class GetRLimitNode extends PythonBuiltinNode {
+    abstract static class GetRLimitNode extends PythonUnaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return ResourceModuleBuiltinsClinicProviders.GetRLimitNodeClinicProviderGen.INSTANCE;
+        }
+
         @Specialization
         static PTuple getRLimit(VirtualFrame frame, int which,
                         @Bind Node inliningTarget,

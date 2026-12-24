@@ -281,6 +281,7 @@ import com.oracle.graal.python.runtime.PythonContext.TraceEvent;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.ExceptionUtils;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.graal.python.runtime.exception.PythonThreadKillException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.PTupleListBase;
@@ -1240,6 +1241,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @Override
     public Throwable interceptInternalException(Throwable throwable, VirtualFrame frame, BytecodeNode bytecodeNode, int bci) {
+        if (throwable instanceof PythonThreadKillException) {
+            // Shutdown may have released the GIL. Never run Python handlers, even with CatchAllExceptions.
+            return throwable;
+        }
         if (needsTraceAndProfileInstrumentation()) {
             clearPendingCExceptions(frame, bytecodeNode);
         }

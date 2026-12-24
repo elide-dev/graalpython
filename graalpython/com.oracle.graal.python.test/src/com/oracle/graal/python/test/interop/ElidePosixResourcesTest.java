@@ -41,16 +41,20 @@
 package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
 import java.io.File;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.PolyglotException;
 import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.UnsupportedSpecializationException;
 
 public class ElidePosixResourcesTest {
     private static Context.Builder builder() {
@@ -105,6 +109,46 @@ public class ElidePosixResourcesTest {
                                 raise AssertionError('host denial bypassed')
                             """);
             assertEquals(8192, a.eval("python", "mmap.PAGESIZE").asInt());
+        }
+    }
+
+    @Test
+    public void unexpectedBuiltinFailuresRunPythonHandlers() {
+        assumeFalse(File.separatorChar == '\\');
+        TestElidePosixSupport host = new TestElidePosixSupport() {
+            @Override
+            @TruffleBoundary
+            public ResourceLimit getrlimit(int resource) {
+                switch (resource) {
+                    case 0 -> throw new UnsupportedSpecializationException(null, null, resource);
+                    case 1 -> throw new NullPointerException();
+                    case 2 -> throw new ClassCastException();
+                    case 3 -> throw new IndexOutOfBoundsException();
+                    default -> throw new IllegalStateException("unexpected host failure");
+                }
+            }
+        };
+        try (Context context = ElidePosixSupport.createContext(builder(), host)) {
+            context.eval("python", """
+                            import resource
+                            events = []
+                            for index in range(4):
+                                try:
+                                    resource.getrlimit(index)
+                                except SystemError as exc:
+                                    assert exc.__traceback__ is not None
+                                    events.append(index)
+                                finally:
+                                    events.append('finally')
+                            assert events == [0, 'finally', 1, 'finally', 2, 'finally', 3, 'finally'], events
+                            """);
+            PolyglotException failure = assertThrows(PolyglotException.class, () -> context.eval("python", """
+                            try:
+                                resource.getrlimit(4)
+                            except BaseException:
+                                pass
+                            """));
+            assertTrue(failure.isInternalError());
         }
     }
 
