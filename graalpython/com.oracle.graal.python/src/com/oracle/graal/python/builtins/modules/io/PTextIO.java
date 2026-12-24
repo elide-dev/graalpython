@@ -90,6 +90,7 @@ public final class PTextIO extends PTextIOBase {
     private int decodedCharsUsed; /* offset (in code points) into _decoded_chars for read() */
     private int decodedCharsLen; /* code point length of decodedChars */
 
+    private PendingWriter pendingWriter;
     private PendingBytesOutputStream pendingBytes;       // data waiting to be written.
 
     /*
@@ -321,8 +322,9 @@ public final class PTextIO extends PTextIOBase {
     }
 
     public void clearPendingBytes() {
-        if (hasPendingBytes() && isFileIO()) {
-            PythonContext.get(null).forgetPendingWriter(this);
+        if (pendingWriter != null) {
+            PythonContext.get(null).forgetPendingWriter(pendingWriter);
+            pendingWriter = null;
         }
         pendingBytes = new PendingBytesOutputStream();
     }
@@ -340,8 +342,10 @@ public final class PTextIO extends PTextIOBase {
     public void appendPendingBytes(byte[] bytes, int len) {
         boolean firstWrite = !hasPendingBytes() && len > 0;
         append(pendingBytes, bytes, len);
-        if (firstWrite && isFileIO() && raw.isCloseFD()) {
-            PythonContext.get(null).trackPendingWriter(this);
+        if (firstWrite && isFileIO() && raw.trackWrites()) {
+            PythonContext context = PythonContext.get(null);
+            pendingWriter = new PendingWriter.Text(this, (PBuffered) buffer, pendingBytes, context);
+            context.trackPendingWriter(pendingWriter);
         }
     }
 

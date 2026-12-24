@@ -52,6 +52,10 @@ import com.oracle.truffle.api.object.Shape;
 public final class PFileIO extends PythonBuiltinObject {
 
     private FD fd;
+    private boolean standardStream;
+    private int openGeneration;
+    private long device;
+    private long inode;
     private boolean created;
     private boolean readable;
     private boolean writable;
@@ -78,7 +82,32 @@ public final class PFileIO extends PythonBuiltinObject {
         return fd != null ? fd.getFD() : -1;
     }
 
+    boolean trackWrites() {
+        return !standardStream && !isClosed();
+    }
+
+    void setFileIdentity(long[] stat) {
+        inode = stat[1];
+        device = stat[2];
+    }
+
+    boolean sameFile(long[] stat) {
+        return inode != 0 && inode == stat[1] && device == stat[2];
+    }
+
+    boolean matchesBorrowedDescriptor(PythonContext context) throws PosixException {
+        long[] stat = context.getPosixSupport().fstat(getFD());
+        return inode == stat[1] && device == stat[2];
+    }
+
+    int getOpenGeneration() {
+        return openGeneration;
+    }
+
     public void setFD(int fd, PythonContext context) {
+        openGeneration++;
+        standardStream = context == null;
+        inode = 0;
         if (closefd) {
             this.fd = new FD(fd, context);
         } else {

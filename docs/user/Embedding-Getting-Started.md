@@ -287,8 +287,11 @@ GraalPy provides a tool to download the required JAR files directly.
 ## Flush pending file writes before cancellation
 
 Use a Python `with` statement to close files and handle write errors in your application.
-During normal shutdown, Elide GraalPy also attempts to flush pending writes to files it owns after running exit handlers.
-It can flush older buffers earlier to limit the number of files it keeps alive.
+Elide GraalPy attempts to flush pending writes when it collects a file wrapper and after exit handlers run during normal shutdown.
+This includes writes through `open(fd, ..., closefd=False)` while the descriptor is still valid.
+The caller remains responsible for closing that descriptor.
+GraalPy can flush earlier when the program truncates the file, opens it for append, or replaces a borrowed descriptor.
+It also limits the number of pending writers.
 
 If your embedder runs exit handlers manually and then cancels the context, call `__graalpython__.flush_open_writers()` after those handlers and before cancellation.
 This function leaves files open and ignores flush errors.

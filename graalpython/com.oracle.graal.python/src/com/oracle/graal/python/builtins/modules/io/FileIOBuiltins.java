@@ -246,6 +246,9 @@ public final class FileIOBuiltins extends PythonBuiltins {
             if (path == null) {
                 throw raiseNode.raise(inliningTarget, ValueError, EMBEDDED_NULL_BYTE);
             }
+            if ((flags & (O_TRUNC.value | O_APPEND.value)) != 0) {
+                ctxt.flushBeforeFileChange(AT_FDCWD.value, path);
+            }
             boolean collected = false;
             while (true) {
                 try {
@@ -409,6 +412,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                      * On Unix, open will succeed for directories. In Python, there should be no
                      * file objects referring to directories, so we need a check.
                      */
+                    self.setFileIdentity(fstatResult);
                     if (errorProfile.profile(inliningTarget, PosixSupport.isDIR(fstatResult[0]))) {
                         errorCleanup(frame, self, fdIsOwn, posixClose);
                         TruffleString fname = name == null ? fromLongNode.execute(fd, TS_ENCODING, false) : name;
