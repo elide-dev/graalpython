@@ -244,6 +244,27 @@ public final class FrameBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "f_trace_opcodes", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isSetter = true, isGetter = true)
+    @GenerateNodeFactory
+    public abstract static class TraceOpcodesNode extends PythonBuiltinNode {
+        @Specialization(guards = "isNoValue(v)")
+        static boolean doGet(PFrame self, @SuppressWarnings("unused") PNone v) {
+            return self.getTraceOpcodes();
+        }
+
+        @Specialization(guards = "!isNoValue(v)")
+        static Object doSet(PFrame self, Object v, @Bind Node inliningTarget,
+                        @Cached PRaiseNode raise,
+                        @Cached CastToJavaBooleanNode cast) {
+            try {
+                self.setTraceOpcodes(cast.execute(inliningTarget, v));
+            } catch (CannotCastException e) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTRIBUTE_VALUE_MUST_BE_BOOL);
+            }
+            return PNone.NONE;
+        }
+    }
+
     @Builtin(name = "f_code", minNumOfPositionalArgs = 1, isGetter = true)
     @GenerateNodeFactory
     public abstract static class GetCodeNode extends PythonBuiltinNode {

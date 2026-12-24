@@ -92,6 +92,7 @@ public final class PFrame extends PythonBuiltinObject {
     private PDict evalLocalsCache;
 
     private boolean traceLine = true;
+    private boolean traceOpcodes;
 
     /**
      * The last {@link CallerFlags} that were used the last time the frame was synced or passed down
@@ -113,6 +114,17 @@ public final class PFrame extends PythonBuiltinObject {
 
     public void setTraceLine(boolean traceLine) {
         this.traceLine = traceLine;
+    }
+
+    public boolean getTraceOpcodes() {
+        return traceOpcodes;
+    }
+
+    public void setTraceOpcodes(boolean enabled) {
+        if (enabled && !traceOpcodes && virtualFrameInfo.getRootNode() instanceof PBytecodeDSLRootNode root) {
+            root.enableOpcodeTracing();
+        }
+        traceOpcodes = enabled;
     }
 
     public void beginTrace() {

@@ -305,6 +305,7 @@ public final class PythonContext extends Python3Core {
         CALL("call"),
         EXCEPTION("exception"),
         LINE("line"),
+        OPCODE("opcode"),
         RETURN("return"),
         DISABLED("");
 

@@ -64,6 +64,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -317,6 +318,7 @@ import com.oracle.truffle.api.bytecode.EpilogReturn;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
 import com.oracle.truffle.api.bytecode.GenerateBytecode;
 import com.oracle.truffle.api.bytecode.Instruction;
+import com.oracle.truffle.api.bytecode.InstructionTracer;
 import com.oracle.truffle.api.bytecode.Instrumentation;
 import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.LocalRangeAccessor;
@@ -459,6 +461,38 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     @Child private transient ChainExceptionsNode chainExceptionsNode;
 
     private static final class TracingNodes extends Node {
+        private volatile BitSet lineBeforeOpcode;
+
+        // Some expressions report their line immediately after computing their first operand.
+        // Deliver that event before the operand's opcode. The normal line hook deduplicates it.
+        // TracingNodes belongs to a specific bytecode version, so its indices stay valid.
+        @TruffleBoundary
+        boolean startsTracedLine(BytecodeNode bytecode, int index) {
+            if (lineBeforeOpcode == null) {
+                BitSet starts = new BitSet();
+                Instruction previous = null;
+                for (Instruction instruction : bytecode.getInstructions()) {
+                    Class<?> op = instruction.getDescriptor().getOperationClass();
+                    if (op == TraceLineWithArgument.class && previous != null) {
+                        int line = (int) instruction.getArguments().get(0).asConstant();
+                        SourceSection section = previous.getSourceSection();
+                        if (line != -1 && section != null && section.getStartLine() == line) {
+                            starts.set(previous.getBytecodeIndex());
+                        }
+                    }
+                    // Only advance across a primitive DSL operation like a local or constant
+                    // load. A Python operation may itself call traced code (e.g. decorators).
+                    if (op != null) {
+                        previous = null;
+                    } else if (!instruction.isInstrumentation()) {
+                        previous = instruction;
+                    }
+                }
+                lineBeforeOpcode = starts;
+            }
+            return lineBeforeOpcode.get(index);
+        }
+
         @Child MaterializeFrameNode materializeFrameNode = MaterializeFrameNode.create();
         @Child ReadFrameNode readFrameNode = ReadFrameNode.create();
         @Child CallNode tracingCallNode = CallNode.create();
@@ -745,6 +779,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
      */
     public static final class InstrumentationData {
         private PFrame comprehensionCaller;
+        private boolean returned;
         // Retained across the yield until ResumeInstrumentedYield consumes the request.
         private LineJump resumeJump;
         private int pastLine;
@@ -783,6 +818,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
         public void reset() {
             this.comprehensionCaller = null;
+            this.returned = false;
             this.pastLine = -1;
             this.nonClearingPastLine = -1;
             clearProfileCEventCallableStack();
@@ -889,9 +925,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         threadState.profilingStart();
         PFrame pyFrame = ensurePyFrame(virtualFrame, location);
         try {
-            Object result = getTracingNodes(location).profilingCallNode.execute(virtualFrame, profileFun, pyFrame, event.name, arg == null ? PNone.NONE : arg);
-            Object realResult = result == PNone.NONE ? null : result;
-            pyFrame.setLocalTraceFun(realResult);
+            // A profile callback's return value must not replace the frame's local tracer.
+            getTracingNodes(location).profilingCallNode.execute(virtualFrame, profileFun, pyFrame, event.name, arg == null ? PNone.NONE : arg);
         } catch (Throwable e) {
             threadState.setProfileFun(null, null, getLanguage());
             throw e;
@@ -951,8 +986,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
          * Call events use the thread-local trace function, which returns a "local" trace function
          * to use for other trace events.
          */
-        boolean useLocalFn = event != TraceEvent.CALL;
-        Object traceFn = useLocalFn ? pyFrame.getLocalTraceFun() : traceFun;
+        Object traceFn = event == TraceEvent.CALL ? traceFun : pyFrame.getLocalTraceFun();
         if (traceFn == null) {
             threadState.tracingStop();
             return;
@@ -974,15 +1008,12 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
             Object result = getTracingNodes(location).tracingCallNode.execute(virtualFrame, traceFn, pyFrame, event.pythonName, nonNullArg);
             // https://github.com/python/cpython/issues/104232
-            if (useLocalFn) {
-                Object realResult = result == PNone.NONE ? traceFn : result;
-                pyFrame.setLocalTraceFun(realResult);
-            } else if (result != PNone.NONE) {
+            // Returning None preserves the current slot, including changes made by the callback.
+            if (result != PNone.NONE) {
                 pyFrame.setLocalTraceFun(result);
-            } else {
-                pyFrame.setLocalTraceFun(null);
             }
         } catch (Throwable e) {
+            pyFrame.setLocalTraceFun(null);
             threadState.setTraceFun(null, null, getLanguage());
             throw e;
         } finally {
@@ -1043,6 +1074,54 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         if (profileFun != null) {
             invokeProfileFunction(frame, bytecode, profileFun, threadState, ProfileEvent.CALL, null);
         }
+    }
+
+    private static final InstructionTracer OPCODE_TRACER = PBytecodeDSLRootNode::traceOpcode;
+
+    private transient volatile boolean opcodeTracingEnabled;
+
+    @TruffleBoundary
+    public final void enableOpcodeTracing() {
+        // Reinstalling the tracer invalidates compiled code. Other frames of this root may
+        // still need it when one frame turns its own events off.
+        if (!opcodeTracingEnabled) {
+            getRootNodes().addInstructionTracer(OPCODE_TRACER);
+            opcodeTracingEnabled = true;
+        }
+    }
+
+    @InliningCutoff
+    private static void traceOpcode(InstructionTracer.InstructionAccess access, BytecodeNode bytecode, int bci, Frame frame) {
+        PFrame.Reference ref = PArguments.getFrameInfo(frame);
+        PFrame pyFrame = ref == null ? null : ref.getPyFrame();
+        if (pyFrame == null || !pyFrame.getTraceOpcodes() || pyFrame.getLocalTraceFun() == null || ref.getRootNode() != bytecode.getRootNode()) {
+            return;
+        }
+        PBytecodeDSLRootNode root = (PBytecodeDSLRootNode) bytecode.getRootNode();
+        PythonThreadState threadState = root.getThreadState();
+        Object traceFun = threadState.getTraceFun();
+        if (traceFun == null || threadState.isTracing()) {
+            return;
+        }
+        Instruction instruction = access.getTracedInstruction(bytecode, bci);
+        Class<?> op = instruction.getDescriptor().getOperationClass();
+        // Until the prolog runs, recursive calls can still see the caller's frame reference.
+        // A return or yield leaves bookkeeping instructions before exit or the next resume.
+        VirtualFrame virtualFrame = (VirtualFrame) frame;
+        if (instruction.isInstrumentation() || op == EnterCalleeContext.class || op == EpilogForReturn.class ||
+                        root.getInstrumentationData(virtualFrame, bytecode).returned) {
+            return;
+        }
+        int index = instruction.getBytecodeIndex();
+        bytecode.setBytecodeIndex(frame, index);
+        int line = root.bciToLine(index, bytecode);
+        if (root.getTracingNodes(bytecode).startsTracedLine(bytecode, index)) {
+            root.traceLine(virtualFrame, bytecode, line);
+            if (!pyFrame.getTraceOpcodes() || threadState.getTraceFun() == null) {
+                return;
+            }
+        }
+        root.invokeTraceFunction(virtualFrame, bytecode, traceFun, threadState, TraceEvent.OPCODE, null, line, root.ensurePyFrame(virtualFrame, bytecode));
     }
 
     @InliningCutoff
@@ -1115,6 +1194,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         if (traceFun != null && !threadState.isTracing()) {
             InstrumentationData instrumentationData = getInstrumentationData(frame, location);
             if (instrumentationData.comprehensionCaller == null) {
+                instrumentationData.returned = true;
                 int pastLine = instrumentationData.getNonClearingPastLine();
                 invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.RETURN, value, pastLine, ensurePyFrame(frame, location));
             }

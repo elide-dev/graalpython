@@ -70,6 +70,17 @@ valid source ranges are outside this initial coverage. A name's location is its 
 its declaration or proof that an import/reference resolves. Native Image tooling qualification
 remains separate from JVM testing.
 
+## Tracing Python instructions
+
+With `sys.settrace()` active, set `frame.f_trace_opcodes = True` in the trace
+function to receive an `opcode` event before each GraalPy instruction in that frame.
+The event argument is `None`. Use `frame.f_lasti` with `frame.f_code.co_lines()`
+to find the source line. Instruction offsets and counts are specific to GraalPy.
+
+Opcode events are off by default. Set `frame.f_trace_lines = False` to turn off
+line events independently. Instruction tracing adds overhead, so enable it only
+for the frames you want to inspect.
+
 ## Profiling
 
 GraalPy provides three main profiling capabilities: CPU sampling, CPU tracing, and memory tracing.
