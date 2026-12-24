@@ -20,8 +20,9 @@ class JISCodecTests(unittest.TestCase):
     def test_lookup(self):
         import _codecs_jp
         import _codecs_iso2022
-        for name in ('iso2022_jp', 'euc_jp', 'shift_jis_2004'):
-            codecs.lookup(name)
+        for name in ('iso2022_jp', 'euc_jp', 'shift_jis_2004', 'shift_jis', 'cp932', 'iso2022_kr', 'cp949'):
+            with self.subTest(name=name):
+                self.assertEqual('abc'.encode(name).decode(name), 'abc')
         for name, (text, data) in self.samples.items():
             with self.subTest(name=name):
                 self.assertEqual(codecs.lookup(name.replace('_', '-')).name, name)
