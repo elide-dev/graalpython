@@ -1405,6 +1405,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         int number = 0;
         for (Instruction instruction : bytecodeNode.getInstructions()) {
             if (instruction.isInstrumentation()) {
+                // A call event follows the prolog. Its last executed instruction is the last
+                // setup instruction, before the first statement in the function body.
+                if (number > 0 && instruction.getBytecodeIndex() == bci && instruction.getDescriptor().getOperationClass() == TraceOrProfileCall.class) {
+                    return number - 2;
+                }
                 continue;
             }
             if (instruction.getBytecodeIndex() >= bci) {

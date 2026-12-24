@@ -285,6 +285,35 @@ class TracingEventsUnitTest(unittest.TestCase):
         return offset_func.__code__.co_firstlineno - self.first_line
 
 
+class TraceCallLocationTests(unittest.TestCase):
+    def test_call_maps_to_function_prolog(self):
+        def simple():
+            return 1
+
+        captured = 2
+
+        def closure(arg):
+            return captured + arg
+
+        calls = []
+
+        def trace(frame, event, arg):
+            if event == 'call':
+                calls.append((frame.f_code, frame.f_lineno, frame.f_lasti))
+
+        sys.settrace(trace)
+        try:
+            simple()
+            closure(3)
+        finally:
+            sys.settrace(None)
+
+        self.assertEqual([code for code, _, _ in calls], [simple.__code__, closure.__code__])
+        for code, lineno, lasti in calls:
+            self.assertEqual(lineno, code.co_firstlineno)
+            self.assertEqual([line for start, end, line in code.co_lines() if start <= lasti < end], [lineno])
+
+
 class TraceComprehensionTests(TracingEventsUnitTest):
     def test_filter_and_back_edge(self):
         def func():
