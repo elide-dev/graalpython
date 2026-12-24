@@ -41,10 +41,11 @@
 package com.oracle.graal.python.builtins.modules;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.BinasciiError;
-import static com.oracle.graal.python.builtins.PythonBuiltinClassType.NotImplementedError;
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.MemoryError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.nodes.PGuards.isAscii;
+import static com.oracle.graal.python.nodes.PGuards.isString;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.crc32;
 import static com.oracle.graal.python.util.PythonUtils.crcHqx;
@@ -67,6 +68,7 @@ import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyObjectCheckBuffer;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
+import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -646,26 +648,60 @@ public final class BinasciiModuleBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
                         @Bind PythonLanguage language,
+                        @Cached PyObjectSizeNode sizeNode,
+                        @Cached CastToTruffleStringNode toStringNode,
+                        @Cached TruffleString.CodePointAtIndexUTF32Node codePointNode,
+                        @CachedLibrary(limit = "2") PythonBufferAccessLibrary sepLib,
                         @Cached PRaiseNode raiseNode,
                         @Cached PyBufferRelease releaseBuffer) {
-            if (sep != PNone.NO_VALUE || bytesPerSep != 1) {
-                // TODO implement sep and bytes_per_sep
-                throw raiseNode.raise(inliningTarget, NotImplementedError);
-            }
             try {
-                return b2a(bufferLib.getInternalOrCopiedByteArray(buffer), bufferLib.getBufferLength(buffer), language);
+                byte separator = 0;
+                int group = 0;
+                int length = bufferLib.getBufferLength(buffer);
+                if (sep != PNone.NO_VALUE) {
+                    if (sizeNode.execute(frame, inliningTarget, sep) != 1) {
+                        throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.SEP_MUST_BE_LENGTH_1);
+                    }
+                    if (sep instanceof PBytes) {
+                        separator = sepLib.readByte(sep, 0);
+                    } else if (isString(sep)) {
+                        int ch = codePointNode.execute(toStringNode.execute(inliningTarget, sep), 0);
+                        // The binary APIs accept a single Latin-1 byte, unlike bytes.hex().
+                        if (ch > 0xff) {
+                            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.SEP_MUST_BE_ASCII);
+                        }
+                        separator = (byte) ch;
+                    } else {
+                        throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.SEP_MUST_BE_STR_OR_BYTES);
+                    }
+                    if (bytesPerSep > -length && bytesPerSep < length) {
+                        group = bytesPerSep;
+                    }
+                }
+                int count = group == 0 ? 0 : (length - 1) / Math.abs(group);
+                if (length > (Integer.MAX_VALUE - count) / 2) {
+                    throw raiseNode.raise(inliningTarget, MemoryError);
+                }
+                return b2a(bufferLib.getInternalOrCopiedByteArray(buffer), length, separator, group, count, language);
             } finally {
                 releaseBuffer.execute(frame, buffer);
             }
         }
 
         @TruffleBoundary
-        private static PBytes b2a(byte[] bytes, int length, PythonLanguage language) {
-            byte[] output = new byte[length * 2];
+        private static PBytes b2a(byte[] bytes, int length, byte separator, int group, int count, PythonLanguage language) {
+            byte[] output = new byte[length * 2 + count];
+            // Positive widths count from the right, negative widths from the left.
+            int nextSeparator = group < 0 ? -group : length - count * group;
+            int written = 0;
             for (int i = 0; i < length; i++) {
+                if (i == nextSeparator) {
+                    output[written++] = separator;
+                    nextSeparator += Math.abs(group);
+                }
                 int v = bytes[i] & 0xff;
-                output[i * 2] = HEX_DIGITS[v >> 4];
-                output[i * 2 + 1] = HEX_DIGITS[v & 0xf];
+                output[written++] = HEX_DIGITS[v >> 4];
+                output[written++] = HEX_DIGITS[v & 0xf];
             }
             return PFactory.createBytes(language, output);
         }

@@ -109,6 +109,22 @@ class BinASCIICodecTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception), message)
         self.assertEqual(binascii.a2b_base64('ab==cd'), b'i\xb7\x1d')
 
+    def test_hex_separators(self):
+        for convert in (binascii.b2a_hex, binascii.hexlify):
+            with self.subTest(name=convert.__name__):
+                data = bytearray(b'\x01\x23\x45\x67\x89')
+                self.assertEqual(convert(data, '.', 2), b'01.2345.6789')
+                self.assertEqual(convert(data, sep=b':', bytes_per_sep=-2), b'0123:4567:89')
+                self.assertEqual(convert(data, b'\xff', 4), b'01\xff23456789')
+                self.assertEqual(convert(data, ':', 0), b'0123456789')
+                self.assertEqual(convert(data, bytes_per_sep=2), b'0123456789')
+                self.assertEqual(convert(data, ':', -2147483648), b'0123456789')
+                self.assertEqual(convert(b'', ':'), b'')
+                self.assertRaises(ValueError, convert, data, '::')
+                self.assertRaises(ValueError, convert, data, '\u0100')
+                self.assertRaises(TypeError, convert, data, bytearray(b':'))
+                data.clear()  # Even failed conversions must release their input buffer.
+
     def test_quoted_printable(self):
         text = memoryview(b'!a b_\t\r\n.\n!')[1:-1]
         encoded = binascii.b2a_qp(text, False, True, True)
