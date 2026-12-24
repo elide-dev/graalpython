@@ -49,10 +49,12 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.charset.CharsetICU;
 
 import com.oracle.graal.python.charset.PythonRawUnicodeEscapeCharset;
@@ -205,6 +207,17 @@ public class CharsetMapping {
         JAVA_CHARSETS.put("UTF-32BE", UTF_32BE);
         JAVA_CHARSETS.put("UTF-32LE", UTF_32LE);
         JAVA_CHARSETS.put("UTF-32", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_32LE_BOM : UTF_32BE_BOM);
+
+        // Native Image provides only a small default set of charsets. Retain the backing
+        // tables needed by the managed HZ and ISO-2022-JP-2 codecs in the image heap.
+        if (ImageInfo.inImageBuildtimeCode()) {
+            for (String name : List.of("GB2312", "EUC-KR", "ISO-8859-7")) {
+                Charset charset = Charset.forName(name);
+                charset.newDecoder();
+                charset.newEncoder();
+                JAVA_CHARSETS.put(name, new CharsetWrapper(charset, null, null, 1));
+            }
+        }
 
         // Add our custom charsets
         addMapping("raw_unicode_escape", "x-python-raw-unicode-escape");
