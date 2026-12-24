@@ -92,6 +92,14 @@ def test_map_private_constant_matches_platform():
     assert hasattr(mmap, "MAP_PRIVATE") == (sys.platform != "win32")
 
 
+def test_flush_partial_range():
+    with mmap.mmap(-1, 4 * PAGESIZE) as m:
+        assert m.flush(PAGESIZE, PAGESIZE) is None
+        assert m.flush() is None
+        with unittest.TestCase().assertRaises(ValueError):
+            m.flush(PAGESIZE, len(m))
+
+
 def test_access_copy_without_map_private_constant():
     m = mmap.mmap(-1, 1, access=mmap.ACCESS_COPY)
     try:

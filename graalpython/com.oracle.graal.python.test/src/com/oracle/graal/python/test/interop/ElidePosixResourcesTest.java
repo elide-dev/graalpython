@@ -118,6 +118,29 @@ public class ElidePosixResourcesTest {
     }
 
     @Test
+    public void flushPassesRequestedMappingRange() {
+        assumeFalse(File.separatorChar == '\\');
+        List<Long> ranges = new ArrayList<>();
+        TestElidePosixSupport host = new TestElidePosixSupport() {
+            @Override
+            @TruffleBoundary
+            public void mmapFlush(Object mmap, long offset, long length) {
+                ranges.add(offset);
+                ranges.add(length);
+            }
+        };
+        try (Context context = ElidePosixSupport.createContext(builder(), host)) {
+            context.eval("python", """
+                            import mmap
+                            with mmap.mmap(-1, 10) as m:
+                                m.flush(3, 4)
+                                m.flush()
+                            """);
+            assertEquals(List.of(3L, 4L, 0L, 10L), ranges);
+        }
+    }
+
+    @Test
     public void holdCollectorActionsPerContext() {
         assumeFalse(File.separatorChar == '\\');
         TestElidePosixSupport replayHost = new TestElidePosixSupport();
