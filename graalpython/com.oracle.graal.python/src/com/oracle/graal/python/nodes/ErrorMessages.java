@@ -402,7 +402,15 @@ public abstract class ErrorMessages {
     public static final TruffleString HOST_SYM_NOT_DEFINED = tsLiteral("host symbol %s is not defined or access has been denied");
     public static final TruffleString IF_YOU_GIVE_ONLY_ONE_ARG_TO_DICT = tsLiteral("if you give only one argument to maketrans it must be a dict");
     public static final TruffleString INVALID_INDEXING_OF_0_DIM_MEMORY = tsLiteral("invalid indexing of 0-dim memory");
-    public static final TruffleString INVALID_BASE64_ENCODED_STRING = tsLiteral("Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4");
+    public static final TruffleString INVALID_BASE64_ENCODED_STRING = tsLiteral("Invalid base64-encoded string: number of data characters (%d) cannot be 1 more than a multiple of 4");
+    public static final TruffleString AT_MOST_45_BYTES_AT_ONCE = tsLiteral("At most 45 bytes at once");
+    public static final TruffleString TRAILING_GARBAGE = tsLiteral("Trailing garbage");
+    public static final TruffleString ILLEGAL_CHAR = tsLiteral("Illegal char");
+    public static final TruffleString MISSING_LENGTH_BYTE = tsLiteral("Missing length byte");
+    public static final TruffleString EXCESS_DATA_AFTER_PADDING = tsLiteral("Excess data after padding");
+    public static final TruffleString DISCONTINUOUS_PADDING_NOT_ALLOWED = tsLiteral("Discontinuous padding not allowed");
+    public static final TruffleString EXCESS_PADDING_NOT_ALLOWED = tsLiteral("Excess padding not allowed");
+    public static final TruffleString LEADING_PADDING_NOT_ALLOWED = tsLiteral("Leading padding not allowed");
     public static final TruffleString ONLY_BASE64_DATA_IS_ALLOWED = tsLiteral("Only base64 data is allowed");
     public static final TruffleString ILLEGAL_ENVIRONMENT_VARIABLE_NAME = tsLiteral("illegal environment variable name");
     public static final TruffleString ILLEGAL_SOCKET_ADDR_ARG = tsLiteral("%s: illegal sockaddr argument");

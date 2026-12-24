@@ -72,6 +72,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonQuaternaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentCastNode;
@@ -79,6 +80,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
+import com.oracle.graal.python.util.ByteArrayBuilder;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
@@ -186,7 +188,7 @@ public final class BinasciiModuleBuiltins extends PythonBuiltins {
 
     @Builtin(name = "a2b_base64", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"data"}, keywordOnlyNames = {"strict_mode"})
     @ArgumentClinic(name = "data", conversionClass = AsciiBufferConverter.class)
-    @ArgumentClinic(name = "strict_mode", conversion = ArgumentClinic.ClinicConversion.IntToBoolean, defaultValue = "false")
+    @ArgumentClinic(name = "strict_mode", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false")
     @GenerateNodeFactory
     abstract static class A2bBase64Node extends PythonBinaryClinicBuiltinNode {
         @Specialization(limit = "3")
@@ -202,71 +204,346 @@ public final class BinasciiModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        private static int base64Value(byte ch) {
+            if (ch >= 'A' && ch <= 'Z') {
+                return ch - 'A';
+            } else if (ch >= 'a' && ch <= 'z') {
+                return ch - 'a' + 26;
+            } else if (ch >= '0' && ch <= '9') {
+                return ch - '0' + 52;
+            } else if (ch == '+') {
+                return 62;
+            } else if (ch == '/') {
+                return 63;
+            }
+            return -1;
+        }
+
         @TruffleBoundary
         private ByteSequenceStorage b64decode(byte[] data, int dataLen, boolean strictMode) {
-            try {
-                /*
-                 * The JDK decoder behaves differently in some corner cases. It is more restrictive
-                 * regarding superfluous padding. On the other hand, it's more permissive when it
-                 * comes to lack of padding. We compute the expected padding ourselves to cover
-                 * these two cases manually.
-                 */
-                // Compute the expected and real padding
-                int base64chars = 0;
-                int lastBase64Char = -1;
-                int padding = 0;
-                for (int i = 0; i < dataLen; i++) {
-                    byte c = data[i];
-                    if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
-                        lastBase64Char = i;
-                        base64chars++;
-                        padding = 0;
-                    } else if (c == '=') {
-                        padding++;
-                    } else if (strictMode) {
+            // The JDK decoders stop at padding. Python checks the rest of the input, even
+            // continuing the same group across misplaced padding in non-strict mode.
+            byte[] output = new byte[dataLen - dataLen / 4];
+            int written = 0;
+            int chars = 0;
+            int padding = 0;
+            int bits = 0;
+            int pending = 0;
+            for (int i = 0; i < dataLen; i++) {
+                int position = chars % 4;
+                if (data[i] == '=') {
+                    padding++;
+                    if (strictMode) {
+                        if (position == 1) {
+                            // The incomplete group takes precedence over padding errors.
+                            break;
+                        }
+                        if (position == 0 || padding > 4 - position) {
+                            throw PRaiseNode.raiseStatic(this, BinasciiError, i == 0 ? ErrorMessages.LEADING_PADDING_NOT_ALLOWED : ErrorMessages.EXCESS_PADDING_NOT_ALLOWED);
+                        }
+                    }
+                    continue;
+                }
+                int value = base64Value(data[i]);
+                if (value < 0) {
+                    if (strictMode) {
                         throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.ONLY_BASE64_DATA_IS_ALLOWED);
                     }
+                    continue;
                 }
-                int expectedPadding = 0;
-                if (base64chars % 4 == 1) {
-                    throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.INVALID_BASE64_ENCODED_STRING);
-                } else if (base64chars % 4 == 2) {
-                    expectedPadding = 2;
-                } else if (base64chars % 4 == 3) {
-                    expectedPadding = 1;
+                if (strictMode && padding > 0) {
+                    throw PRaiseNode.raiseStatic(this, BinasciiError, position + padding == 4 ? ErrorMessages.EXCESS_DATA_AFTER_PADDING : ErrorMessages.DISCONTINUOUS_PADDING_NOT_ALLOWED);
                 }
-                if (padding < expectedPadding) {
-                    throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.INCORRECT_PADDING);
+                padding = 0;
+                chars++;
+                pending = (pending << 6) | value;
+                bits += 6;
+                if (bits >= 8) {
+                    bits -= 8;
+                    output[written++] = (byte) (pending >>> bits);
                 }
-                // Find the end of the expected padding, if any
-                int decodeLen = lastBase64Char + 1;
-                int correctedPadding = 0;
-                for (int i = decodeLen; correctedPadding < expectedPadding && i < dataLen; i++) {
-                    if (data[i] == '=') {
-                        correctedPadding++;
-                        decodeLen = i + 1;
-                    }
-                }
-                Base64.Decoder decoder;
-                if (strictMode) {
-                    decoder = Base64.getDecoder();
-                } else {
-                    /*
-                     * Using MIME decoder because that one skips over anything that is not the
-                     * alphabet, just like CPython does
-                     */
-                    decoder = Base64.getMimeDecoder();
-                }
-                ByteBuffer result = decoder.decode(ByteBuffer.wrap(data, 0, decodeLen));
-                return new ByteSequenceStorage(result.array(), result.limit());
-            } catch (IllegalArgumentException e) {
-                throw PRaiseNode.raiseStatic(this, BinasciiError, e);
             }
+            int remainder = chars % 4;
+            if (remainder == 1) {
+                throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.INVALID_BASE64_ENCODED_STRING, chars);
+            }
+            if (remainder != 0 && padding < 4 - remainder) {
+                throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.INCORRECT_PADDING);
+            }
+            return new ByteSequenceStorage(output, written);
         }
 
         @Override
         protected ArgumentClinicProvider getArgumentClinic() {
             return BinasciiModuleBuiltinsClinicProviders.A2bBase64NodeClinicProviderGen.INSTANCE;
+        }
+    }
+
+    @Builtin(name = "a2b_uu", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"data"})
+    @ArgumentClinic(name = "data", conversionClass = AsciiBufferConverter.class)
+    @GenerateNodeFactory
+    abstract static class A2bUuNode extends PythonUnaryClinicBuiltinNode {
+        @Specialization(limit = "3")
+        PBytes decode(VirtualFrame frame, Object buffer,
+                        @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
+                        @Bind PythonLanguage language,
+                        @Cached PyBufferRelease releaseBuffer) {
+            try {
+                return PFactory.createBytes(language, decodeLine(bufferLib.getInternalOrCopiedByteArray(buffer), bufferLib.getBufferLength(buffer)));
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+        }
+
+        @TruffleBoundary
+        private byte[] decodeLine(byte[] data, int length) {
+            if (length == 0) {
+                throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.MISSING_LENGTH_BYTE);
+            }
+            // The length is a six-bit value even for a non-ASCII first byte.
+            byte[] output = new byte[(data[0] - ' ') & 63];
+            int i = 1;
+            int bits = 0;
+            int pending = 0;
+            for (int written = 0; written < output.length; written++) {
+                while (bits < 8) {
+                    // Missing sextets and line endings contribute zero bits.
+                    int ch = i < length ? data[i++] : ' ';
+                    if (ch == '\n' || ch == '\r') {
+                        ch = ' ';
+                    } else if (ch < ' ' || ch > '`') {
+                        throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.ILLEGAL_CHAR);
+                    }
+                    pending = (pending << 6) | ((ch - ' ') & 63);
+                    bits += 6;
+                }
+                bits -= 8;
+                output[written] = (byte) (pending >>> bits);
+            }
+            for (; i < length; i++) {
+                byte ch = data[i];
+                if (ch != ' ' && ch != '`' && ch != '\n' && ch != '\r') {
+                    throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.TRAILING_GARBAGE);
+                }
+            }
+            return output;
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return BinasciiModuleBuiltinsClinicProviders.A2bUuNodeClinicProviderGen.INSTANCE;
+        }
+    }
+
+    @Builtin(name = "b2a_uu", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"data"}, keywordOnlyNames = {"backtick"})
+    @ArgumentClinic(name = "data", conversion = ArgumentClinic.ClinicConversion.ReadableBuffer)
+    @ArgumentClinic(name = "backtick", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false")
+    @GenerateNodeFactory
+    abstract static class B2aUuNode extends PythonBinaryClinicBuiltinNode {
+        @Specialization(limit = "3")
+        PBytes encode(VirtualFrame frame, Object buffer, boolean backtick,
+                        @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
+                        @Bind PythonLanguage language,
+                        @Cached PyBufferRelease releaseBuffer) {
+            try {
+                int length = bufferLib.getBufferLength(buffer);
+                if (length > 45) {
+                    throw PRaiseNode.raiseStatic(this, BinasciiError, ErrorMessages.AT_MOST_45_BYTES_AT_ONCE);
+                }
+                return PFactory.createBytes(language, encodeLine(bufferLib.getInternalOrCopiedByteArray(buffer), length, backtick));
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+        }
+
+        @TruffleBoundary
+        private static byte[] encodeLine(byte[] data, int length, boolean backtick) {
+            byte[] output = new byte[2 + (length + 2) / 3 * 4];
+            output[0] = encodeValue(length, backtick);
+            int written = 1;
+            for (int i = 0; i < length; i += 3) {
+                int group = (data[i] & 0xff) << 16;
+                if (i + 1 < length) {
+                    group |= (data[i + 1] & 0xff) << 8;
+                }
+                if (i + 2 < length) {
+                    group |= data[i + 2] & 0xff;
+                }
+                for (int shift = 18; shift >= 0; shift -= 6) {
+                    output[written++] = encodeValue((group >>> shift) & 63, backtick);
+                }
+            }
+            output[written] = '\n';
+            return output;
+        }
+
+        private static byte encodeValue(int value, boolean backtick) {
+            return (byte) (backtick && value == 0 ? '`' : ' ' + value);
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return BinasciiModuleBuiltinsClinicProviders.B2aUuNodeClinicProviderGen.INSTANCE;
+        }
+    }
+
+    @Builtin(name = "a2b_qp", minNumOfPositionalArgs = 1, parameterNames = {"data", "header"})
+    @ArgumentClinic(name = "data", conversionClass = AsciiBufferConverter.class)
+    @ArgumentClinic(name = "header", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false")
+    @GenerateNodeFactory
+    abstract static class A2bQpNode extends PythonBinaryClinicBuiltinNode {
+        @Specialization(limit = "3")
+        static PBytes decode(VirtualFrame frame, Object buffer, boolean header,
+                        @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
+                        @Bind PythonLanguage language,
+                        @Cached PyBufferRelease releaseBuffer) {
+            try {
+                return PFactory.createBytes(language, decodeQuotedPrintable(bufferLib.getInternalOrCopiedByteArray(buffer), bufferLib.getBufferLength(buffer), header));
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+        }
+
+        @TruffleBoundary
+        private static ByteSequenceStorage decodeQuotedPrintable(byte[] data, int length, boolean header) {
+            byte[] output = new byte[length];
+            int written = 0;
+            for (int i = 0; i < length; i++) {
+                byte ch = data[i];
+                if (ch == '=') {
+                    if (i + 1 == length) {
+                        break;
+                    }
+                    byte next = data[i + 1];
+                    if (next == '\n' || next == '\r') {
+                        // A soft line break starting with CR discards the rest of that line.
+                        while (i < length && data[i] != '\n') {
+                            i++;
+                        }
+                        continue;
+                    } else if (next == '=') {
+                        i++;
+                    } else if (i + 2 < length) {
+                        int high = Character.digit(next, 16);
+                        int low = Character.digit(data[i + 2], 16);
+                        if (high >= 0 && low >= 0) {
+                            ch = (byte) (high * 16 + low);
+                            i += 2;
+                        }
+                    }
+                } else if (header && ch == '_') {
+                    ch = ' ';
+                }
+                output[written++] = ch;
+            }
+            return new ByteSequenceStorage(output, written);
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return BinasciiModuleBuiltinsClinicProviders.A2bQpNodeClinicProviderGen.INSTANCE;
+        }
+    }
+
+    @Builtin(name = "b2a_qp", minNumOfPositionalArgs = 1, parameterNames = {"data", "quotetabs", "istext", "header"})
+    @ArgumentClinic(name = "data", conversion = ArgumentClinic.ClinicConversion.ReadableBuffer)
+    @ArgumentClinic(name = "quotetabs", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false")
+    @ArgumentClinic(name = "istext", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "true")
+    @ArgumentClinic(name = "header", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false")
+    @GenerateNodeFactory
+    abstract static class B2aQpNode extends PythonQuaternaryClinicBuiltinNode {
+        private static final int LINE_LIMIT = 76;
+        private static final String HEX = "0123456789ABCDEF";
+
+        @Specialization(limit = "3")
+        static PBytes encode(VirtualFrame frame, Object buffer, boolean quoteTabs, boolean isText, boolean header,
+                        @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
+                        @Bind PythonLanguage language,
+                        @Cached PyBufferRelease releaseBuffer) {
+            try {
+                byte[] data = bufferLib.getInternalOrCopiedByteArray(buffer);
+                return PFactory.createBytes(language, encodeQuotedPrintable(data, bufferLib.getBufferLength(buffer), quoteTabs, isText, header));
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+        }
+
+        private static boolean useCRLF(byte[] data, int length) {
+            for (int i = 0; i < length; i++) {
+                if (data[i] == '\n') {
+                    return i > 0 && data[i - 1] == '\r';
+                }
+            }
+            return false;
+        }
+
+        private static void newline(ByteArrayBuilder output, boolean crlf) {
+            if (crlf) {
+                output.add((byte) '\r');
+            }
+            output.add((byte) '\n');
+        }
+
+        private static void quote(ByteArrayBuilder output, int ch) {
+            output.add((byte) '=');
+            output.add((byte) HEX.charAt(ch >>> 4));
+            output.add((byte) HEX.charAt(ch & 15));
+        }
+
+        @TruffleBoundary
+        private static byte[] encodeQuotedPrintable(byte[] data, int length, boolean quoteTabs, boolean isText, boolean header) {
+            ByteArrayBuilder output = new ByteArrayBuilder(length);
+            // Both normal and soft line breaks follow the first newline in the input.
+            boolean crlf = useCRLF(data, length);
+            int column = 0;
+            for (int i = 0; i < length; i++) {
+                int ch = data[i] & 0xff;
+                int next = i + 1 < length ? data[i + 1] & 0xff : -1;
+                if (isText && (ch == '\n' || ch == '\r' && next == '\n')) {
+                    newline(output, crlf);
+                    if (ch == '\r') {
+                        i++;
+                    }
+                    column = 0;
+                    continue;
+                }
+                boolean space = ch == ' ' || ch == '\t';
+                boolean singleDot = ch == '.' && column == 0 && (next <= 0 || next == '\r' || next == '\n');
+                boolean encode;
+                if (space) {
+                    encode = quoteTabs || next < 0;
+                } else {
+                    boolean control = ch < 32 && (!isText || ch != '\r');
+                    encode = control || ch > 126 || ch == '=' || header && ch == '_' || singleDot;
+                }
+                // Reserve the last column for a soft break, except for a final literal.
+                if (encode ? column + 3 >= LINE_LIMIT : column + 1 >= LINE_LIMIT && next >= 0 && next != '\n') {
+                    output.add((byte) '=');
+                    newline(output, crlf);
+                    column = 0;
+                }
+                if (encode) {
+                    quote(output, ch);
+                    column += 3;
+                } else {
+                    // Escape whitespace immediately before a text line break after wrapping.
+                    boolean beforeNewline = next == '\n' || next == '\r' && i + 2 < length && data[i + 2] == '\n';
+                    if (header && ch == ' ') {
+                        output.add((byte) '_');
+                    } else if (space && isText && beforeNewline) {
+                        quote(output, ch);
+                    } else {
+                        output.add((byte) ch);
+                    }
+                    column++;
+                }
+            }
+            return output.toArray();
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return BinasciiModuleBuiltinsClinicProviders.B2aQpNodeClinicProviderGen.INSTANCE;
         }
     }
 
