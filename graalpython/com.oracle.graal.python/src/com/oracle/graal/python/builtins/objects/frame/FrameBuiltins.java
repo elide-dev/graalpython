@@ -35,6 +35,7 @@ import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.modules.WarningsModuleBuiltins.WarnNode;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.code.PCode;
@@ -49,6 +50,7 @@ import com.oracle.graal.python.lib.PyLongAsLongAndOverflowNode;
 import com.oracle.graal.python.lib.PyLongCheckExactNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.bytecode_dsl.LineJump;
 import com.oracle.graal.python.nodes.frame.ReadFrameNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -166,28 +168,25 @@ public final class FrameBuiltins extends PythonBuiltins {
                         @Cached @Cached.Exclusive ReadFrameNode readFrameNode,
                         @Cached @Cached.Exclusive PRaiseNode raise,
                         @Cached PyLongCheckExactNode isLong,
-                        @Cached PyLongAsLongAndOverflowNode toLong) {
-            readFrameNode.ensureFresh(frame, self, CallerFlags.NEEDS_LASTI);
-            if (self.isTraceArgument()) {
-                if (isLong.execute(inliningTarget, newLineno)) {
-                    try {
-                        long lineno = toLong.execute(frame, inliningTarget, newLineno);
-                        if (lineno <= Integer.MAX_VALUE && lineno >= Integer.MIN_VALUE) {
-                            self.setJumpDestLine((int) lineno);
-                        } else {
-                            throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_OUT_OF_RANGE);
-                        }
-                    } catch (OverflowException e) {
-                        throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_OUT_OF_RANGE);
-                    }
-                } else {
-                    throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_MUST_BE_AN_INTEGER);
-                }
-            } else {
-                PythonContext context = PythonContext.get(inliningTarget);
-                throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.CANT_JUMP_FROM_S_EVENT,
-                                context.getThreadState(context.getLanguage(inliningTarget)).getTracingWhat().pythonName);
+                        @Cached PyLongAsLongAndOverflowNode toLong,
+                        @Cached WarnNode warn) {
+            if (!self.isTraceArgument()) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_REQUIRES_TRACE);
             }
+            if (!isLong.execute(inliningTarget, newLineno)) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_MUST_BE_AN_INTEGER);
+            }
+            int requested;
+            try {
+                requested = Math.toIntExact(toLong.execute(frame, inliningTarget, newLineno));
+            } catch (OverflowException | ArithmeticException e) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.LINENO_OUT_OF_RANGE);
+            }
+            readFrameNode.ensureFresh(frame, self, CallerFlags.NEEDS_LASTI | CallerFlags.NEEDS_MATERIALIZED_LOCALS);
+            PythonContext context = PythonContext.get(inliningTarget);
+            LineJump jump = LineJump.plan(self, requested, context.getThreadState(context.getLanguage(inliningTarget)).getTracingWhat(), inliningTarget);
+            jump.initializeLocals(frame, self, warn);
+            self.requestJump(jump);
             return PNone.NONE;
         }
     }

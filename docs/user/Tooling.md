@@ -6,6 +6,14 @@ GraalPy provides the standard Python debugger `pdb`.
 Refer to the official [PDB documentation](https://docs.python.org/3/library/pdb.html) for usage.
 The built-in `breakpoint()` function uses `pdb` by default.
 
+Use the `jump` command in `pdb` to move to another executable statement in the current frame.
+A Python trace callback can request the same change by assigning to `frame.f_lineno` on a line event.
+Execution moves when the callback returns.
+An invalid destination raises `ValueError` in the callback.
+For example, entering a `for` loop body requires a live iterator, and entering an exception handler requires a matching active exception.
+GraalPy also rejects jumps when Truffle instrumentation tags are active on the frame.
+As in CPython, jumping past assignments can initialize unbound local variables to `None` and issue a `RuntimeWarning`.
+
 GraalPy also comes with built-in support for graphical debugging through Chrome's developer tools.
 To enable the debugger, pass the `--inspect` command-line option.
 You can inspect variables, set watch expressions, interactively evaluate code snippets, and so on.

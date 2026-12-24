@@ -709,10 +709,29 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
         self.events = []
         self.run_awaitable(self.async_wrapper(afunc, names))
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not report await exception trace events yet.",
-    )
+    def test_trace_await_result_already_consumed(self):
+        async def value():
+            return 7
+
+        async def outer():
+            return await value()
+
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is outer.__code__ and event == 'exception':
+                events.append((arg[0], arg[1].value))
+                arg[1].value = 44
+            return trace
+
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            self.assertEqual(self.run_awaitable(outer()), 7)
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(events, [(StopIteration, 7)])
+
     def test_01_await(self):
         async def helper(): # line -3
             return 42
@@ -736,10 +755,6 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
 
         self.assert_events(self.events, events)
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not report async with exception trace events yet.",
-    )
     def test_02_async_with(self):
         class A:
             async def __aenter__(self):
@@ -771,10 +786,6 @@ class AsyncTracingEventsUnitTest(TracingEventsUnitTest):
 
         self.assert_events(self.events, events)
 
-    @unittest.skipIf(
-        sys.implementation.name == "graalpy",
-        "GR-65570: GraalPy does not match CPython async for trace events yet.",
-    )
     def test_03_async_for(self):
         class AsyncIterator:
             def __init__(self, items):

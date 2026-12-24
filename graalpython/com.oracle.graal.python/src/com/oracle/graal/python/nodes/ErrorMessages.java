@@ -1581,7 +1581,15 @@ public abstract class ErrorMessages {
     public static final TruffleString CANNOT_ADD_NOTE_NOTES_IS_NOT_A_LIST = tsLiteral("Cannot add note: __notes__ is not a list");
     public static final TruffleString CANT_GET_ATTRIBUTE_S_ON_S = tsLiteral("Can't get attribute %s on %s");
 
-    public static final TruffleString CANT_JUMP_FROM_S_EVENT = tsLiteral("Can't jump from \"%s\" event.");
+    public static final TruffleString LINENO_REQUIRES_TRACE = tsLiteral("f_lineno can only be set in a trace function");
+    public static final TruffleString JUMP_FROM_NEW_FRAME = tsLiteral("can't jump from the 'call' trace event of a new frame");
+    public static final TruffleString JUMP_REQUIRES_LINE = tsLiteral("can only jump from a 'line' trace event");
+    public static final TruffleString JUMP_BEFORE_CODE = tsLiteral("line %d comes before the current code block");
+    public static final TruffleString JUMP_AFTER_CODE = tsLiteral("line %d comes after the current code block");
+    public static final TruffleString JUMP_INTO_LOOP = tsLiteral("can't jump into the body of a for loop");
+    public static final TruffleString JUMP_INTO_EXCEPT = tsLiteral("can't jump into an 'except' block as there's no exception");
+    public static final TruffleString JUMP_INCOMPATIBLE_STACK = tsLiteral("incompatible stacks");
+    public static final TruffleString ASSIGNING_NONE_TO_UNBOUND_LOCALS = tsLiteral("assigning None to %d unbound local%s");
     public static final TruffleString LINENO_MUST_BE_AN_INTEGER = tsLiteral("lineno must be an integer");
 
     public static final TruffleString LINENO_OUT_OF_RANGE = tsLiteral("lineno out of range");

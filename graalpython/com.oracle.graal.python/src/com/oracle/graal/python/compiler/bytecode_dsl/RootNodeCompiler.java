@@ -107,6 +107,7 @@ import com.oracle.graal.python.compiler.bytecode_dsl.BytecodeDSLCompiler.Bytecod
 import com.oracle.graal.python.lib.PyObjectRichCompareBool;
 import com.oracle.graal.python.nodes.StringLiterals;
 import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLCodeUnit;
+import com.oracle.graal.python.nodes.bytecode_dsl.LineJump;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNodeGen;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNodeGen.Builder;
@@ -256,6 +257,44 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
      * </pre>
      */
     private BytecodeLocal generatorExceptionStateLocal;
+
+    // BytecodeLocal offsets are assigned only when the builder stream is deserialized.
+    // Preserve the local operands in the stream, including in copies of finally suites.
+    private record JumpBlock(int kind, BytecodeLocal saved) {
+    }
+
+    private final List<JumpBlock> jumpBlocks = new ArrayList<>();
+    private boolean reachableTarget = true;
+
+    private static boolean endsInReturn(StmtTy[] body) {
+        if (body != null) {
+            for (StmtTy stmt : body) {
+                if (stmt instanceof StmtTy.Return) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void enterJumpBlock(int kind, BytecodeLocal saved) {
+        jumpBlocks.add(new JumpBlock(kind, saved));
+    }
+
+    private void leaveJumpBlock() {
+        jumpBlocks.removeLast();
+    }
+
+    private void emitStatementTarget(int line, Builder b) {
+        if (!reachableTarget) {
+            return;
+        }
+        for (JumpBlock block : jumpBlocks) {
+            BytecodeLocal saved = block.saved() == null ? instrumentationDataLocal : block.saved();
+            b.emitJumpBlock(block.kind(), saved, generatorExceptionStateLocal == null ? saved : generatorExceptionStateLocal);
+        }
+        b.emitStatementTarget(line);
+    }
 
     // Mutable (must be reset)
     private final Deque<SourceRange> statementLocations = new ArrayDeque<>();
@@ -777,6 +816,8 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     }
 
     public void reset() {
+        reachableTarget = true;
+        jumpBlocks.clear();
         statementLocations.clear();
         openSourceRanges.clear();
         currentLocation = null;
@@ -986,6 +1027,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         beginSourceSection(sourceRange, b);
         b.beginTag(StatementTag.class);
         b.beginBlock();
+        emitStatementTarget(sourceRange.startLine, b);
     }
 
     void endStatement(Builder b) {
@@ -1273,6 +1315,14 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         } else {
             for (; i < body.length; i++) {
                 body[i].accept(statementCompiler);
+                // The DSL still emits fallthrough code for constant loop conditions and
+                // for an otherwise handler that always returns. It has no Python entry.
+                if (body[i] instanceof StmtTy.While loop && loop.test instanceof ExprTy.Constant c && c.value.kind == ConstantValue.Kind.BOOLEAN &&
+                                c.value.getBoolean() && !statementCompiler.loopHasBreak ||
+                                body[i] instanceof StmtTy.Try tried && endsInReturn(tried.finalBody) ||
+                                body[i] instanceof StmtTy.TryStar triedStar && endsInReturn(triedStar.finalBody)) {
+                    reachableTarget = false;
+                }
             }
             // Associate the implicit return with the final statement.
             boolean implicitReturn = body.length > 0 && !(body[body.length - 1] instanceof StmtTy.Return);
@@ -1331,9 +1381,12 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             if (docstring != null) {
                 i++;
                 if (ctx.optimizationLevel < 2) {
+                    beginStatement(node.body[0], b);
+                    emitTraceLineChecked(node.body[0], b);
                     beginStoreLocal("__doc__", b);
                     emitPythonConstant(docstring, b);
                     endStoreLocal("__doc__", b);
+                    endStatement(b);
                 }
             }
 
@@ -1705,10 +1758,12 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         BytecodeLocal prevPrev = prevSaveExceptionLocal;
         prevSaveExceptionLocal = currentSaveExceptionLocal;
         currentSaveExceptionLocal = saveExceptionLocal;
+        enterJumpBlock(LineJump.EXCEPT, saveExceptionLocal);
         return prevPrev;
     }
 
     private void exitSaveExceptionBlock(BytecodeLocal prevPrev) {
+        leaveJumpBlock();
         currentSaveExceptionLocal = prevSaveExceptionLocal;
         prevSaveExceptionLocal = prevPrev;
     }
@@ -2202,6 +2257,8 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         private final Builder b;
 
         private BytecodeLabel breakLabel;
+        private boolean loopHasBreak;
+        private Set<BytecodeLabel> breakTargets;
         private BytecodeLabel continueLabel;
 
         public StatementCompiler(Builder b) {
@@ -4094,7 +4151,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             @Override
             public Void visit(ExprTy.Tuple node) {
                 beginSourceSection(node, b);
-                emitTraceLineChecked(node, b);
+                // Evaluate the right-hand side before the individual unpack stores.
                 visitIterableAssign(node.elements);
                 endSourceSection(b);
                 return null;
@@ -4123,7 +4180,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             @Override
             public Void visit(ExprTy.List node) {
                 beginSourceSection(node, b);
-                emitTraceLineChecked(node, b);
+                // Evaluate the right-hand side before the individual unpack stores.
                 visitIterableAssign(node.elements);
                 endSourceSection(b);
                 return null;
@@ -4289,9 +4346,14 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         public Void visit(StmtTy.Assign node) {
             beginStatement(node, b);
             b.beginBlock();
+            if (node.value.getSourceRange().startLine != node.getSourceRange().startLine) {
+                emitStatementTarget(node.value.getSourceRange().startLine, b);
+            }
             emitAssignment(node.targets, node.value);
             b.endBlock();
-            emitTraceLineChecked(node, b);
+            if (node.targets.length != 1 || !(node.targets[0] instanceof ExprTy.Tuple || node.targets[0] instanceof ExprTy.List)) {
+                emitTraceLineChecked(node, b);
+            }
             endStatement(b);
             return null;
         }
@@ -4361,8 +4423,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 ctx.errorCallback.onError(ErrorType.Syntax, currentLocation, "'async for' outside async function");
             }
             beginStatement(node, b);
+            emitTraceLineChecked(node, b);
             emitAsyncFor(node.iter, node.target, node.orElse, false, node, (stmtCompiler, n) -> {
+                enterJumpBlock(LineJump.ASYNC_FOR, null);
                 stmtCompiler.visitSequence(n.body);
+                leaveJumpBlock();
             });
             endStatement(b);
             return null;
@@ -4402,6 +4467,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 b.beginBlock();
                     if (!isComprehension) {
                         continueLabel = b.createLabel();
+                        b.emitTraceLineAtLoopHeader(currentLocation.startLine);
                     }
                     target.accept(new StoreVisitor(() -> {
                         b.beginBlock();
@@ -4850,7 +4916,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             continueLabel = b.createLabel();
             storeTemporaryLocalToTarget(value, node.target, b, true);
 
+            enterJumpBlock(LineJump.FOR, null);
             visitSequence(node.body);
+            leaveJumpBlock();
             b.emitLabel(continueLabel);
             b.endBlock();
 
@@ -6542,6 +6610,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                 SourceRange bareExceptRange = null;
                                 for (ExceptHandlerTy h : node.handlers) {
                                     beginSourceSection(h, b);
+                                    emitStatementTarget(h.getSourceRange().startLine, b);
                                     emitTraceLineChecked(h, b);
                                     if (bareExceptRange != null) {
                                         ctx.errorCallback.onError(ErrorType.Syntax, currentLocation, "default 'except:' must be last");
@@ -6759,6 +6828,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
                             for (ExceptHandlerTy h : node.handlers) {
                                 beginSourceSection(h, b);
+                                emitStatementTarget(h.getSourceRange().startLine, b);
                                 emitTraceLineChecked(h, b);
 
                                 ExceptHandlerTy.ExceptHandler handler = (ExceptHandlerTy.ExceptHandler) h;
@@ -7132,6 +7202,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
             b.endBlock();
             inExceptStar = saveInExceptStar;
+            loopHasBreak = breakTargets != null && breakTargets.contains(currentBreakLabel);
             endStatement(b);
             return null;
         }
@@ -7215,6 +7286,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             }
             b.beginTryCatchOtherwise(finallyHandler);
             b.beginBlock(); // try
+            enterJumpBlock(async ? LineJump.ASYNC_WITH : LineJump.WITH, exit);
             if (item.optionalVars != null) {
                 item.optionalVars.accept(new StoreVisitor(() -> b.emitLoadLocal(value)));
             }
@@ -7224,6 +7296,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 visitSequence(body);
                 emitTraceLineChecked(item, b);
             }
+            leaveJumpBlock();
             b.endBlock(); // try
 
             b.beginBlock(); // catch
@@ -7309,6 +7382,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             if (breakLabel == null) {
                 ctx.errorCallback.onError(ErrorType.Syntax, currentLocation, "'break' outside loop");
             }
+            if (breakTargets == null) {
+                breakTargets = new HashSet<>();
+            }
+            breakTargets.add(breakLabel);
             b.emitBranch(breakLabel);
             endStatement(b);
             return null;

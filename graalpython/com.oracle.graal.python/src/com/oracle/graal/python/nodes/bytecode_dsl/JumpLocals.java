@@ -51,31 +51,51 @@ import com.oracle.graal.python.builtins.modules.WarningsModuleBuiltins.WarnNode;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeFrame;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.strings.TruffleString;
 
 final class JumpLocals {
     private JumpLocals() {
     }
 
-    @TruffleBoundary
-    static void initialize(PBytecodeDSLRootNode root, BytecodeFrame locals) {
+    static void initialize(VirtualFrame caller, PBytecodeDSLRootNode root, BytecodeFrame locals, WarnNode warn) {
         BytecodeDSLCodeUnit code = root.getCodeUnit();
+        int count = countUnbound(code, locals);
+        if (count > 0) {
+            warn.warnFormat(caller, RuntimeWarning, ASSIGNING_NONE_TO_UNBOUND_LOCALS, count, count == 1 ? "" : "s");
+            bindUnbound(code, locals);
+        }
+    }
+
+    @TruffleBoundary
+    private static int countUnbound(BytecodeDSLCodeUnit code, BytecodeFrame locals) {
         // Only fast locals can be unbound here. The prolog moves captured arguments into
         // cells and clears their original slots. Empty cells must remain empty.
         Set<TruffleString> cells = code.cellvars.length == 0 ? Set.of() : new HashSet<>(Arrays.asList(code.cellvars));
-        int count = 0;
+        // In CPython 3.13 an inlined comprehension also has hidden fast locals.
+        // GraalPy isolates them in a separate frame, so only the warning count changes.
+        Set<TruffleString> hidden = new HashSet<>();
+        for (Object constant : code.constants) {
+            if (constant instanceof BytecodeDSLCodeUnit inner && inner.argCount == 1 && !inner.isGenerator() && !inner.isAsyncGenerator() &&
+                            inner.varnames.length > 1 && inner.varnames[0].toJavaStringUncached().equals(".0")) {
+                hidden.addAll(Arrays.asList(inner.varnames).subList(1, inner.varnames.length));
+            }
+        }
+        hidden.removeAll(Arrays.asList(code.varnames));
+        int count = hidden.size();
         for (int slot = 0; slot < code.varnames.length; slot++) {
             if (PBytecodeDSLRootNode.getLocalValueOrNull(locals, slot) == null && !cells.contains(code.varnames[slot])) {
                 count++;
             }
         }
-        if (count == 0) {
-            return;
-        }
+        return count;
+    }
 
+    @TruffleBoundary
+    private static void bindUnbound(BytecodeDSLCodeUnit code, BytecodeFrame locals) {
+        Set<TruffleString> cells = code.cellvars.length == 0 ? Set.of() : new HashSet<>(Arrays.asList(code.cellvars));
         // The warning can raise or a warning handler can bind a local via frame.f_locals.
         // Recheck bindings before filling the remaining unbound slots.
-        WarnNode.getUncached().warnFormat(null, RuntimeWarning, ASSIGNING_NONE_TO_UNBOUND_LOCALS, count, count == 1 ? "" : "s");
         for (int slot = 0; slot < code.varnames.length; slot++) {
             if (PBytecodeDSLRootNode.getLocalValueOrNull(locals, slot) == null && !cells.contains(code.varnames[slot])) {
                 locals.setLocalValue(slot, PNone.NONE);

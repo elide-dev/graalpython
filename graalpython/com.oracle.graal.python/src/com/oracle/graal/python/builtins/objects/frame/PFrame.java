@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
+import com.oracle.graal.python.nodes.bytecode_dsl.LineJump;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.frame.GetFrameLocalsNode;
 import com.oracle.graal.python.nodes.frame.ReadFrameNode;
@@ -56,6 +57,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.bytecode.BytecodeFrame;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
+import com.oracle.truffle.api.bytecode.Instruction;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -82,11 +84,9 @@ public final class PFrame extends PythonBuiltinObject {
      */
     private boolean lockLine = false;
 
-    // -3 for jumps not allowed, -2 for no jump, otherwise the line to jump to - only should be set
-    // in a trace function.
-    public static final int DISALLOW_JUMPS = -3;
-    public static final int NO_JUMP = -2;
-    private int jumpDestLine = DISALLOW_JUMPS;
+    private int traceLasti = -1;
+    private Thread traceThread;
+    private LineJump pendingJump;
     private Object localTraceFun = null;
     private PDict extraLocals;
     private PDict evalLocalsCache;
@@ -115,16 +115,26 @@ public final class PFrame extends PythonBuiltinObject {
         this.traceLine = traceLine;
     }
 
+    public void beginTrace() {
+        traceThread = Thread.currentThread();
+    }
+
     public boolean isTraceArgument() {
-        return jumpDestLine != DISALLOW_JUMPS;
+        return traceThread == Thread.currentThread();
     }
 
-    public int getJumpDestLine() {
-        return jumpDestLine;
+    public void requestJump(LineJump jump) {
+        assert isTraceArgument();
+        pendingJump = jump;
+        line = jump.getLine();
+        traceLasti = -1;
     }
 
-    public void setJumpDestLine(int jumpDestLine) {
-        this.jumpDestLine = jumpDestLine;
+    public LineJump endTrace() {
+        traceThread = null;
+        LineJump result = pendingJump;
+        pendingJump = null;
+        return result;
     }
 
     public PDict getExtraLocals() {
@@ -325,14 +335,11 @@ public final class PFrame extends PythonBuiltinObject {
     public void setLineLock(int line) {
         this.line = line;
         this.lockLine = true;
+        traceLasti = -1;
     }
 
     public void lineUnlock() {
         this.lockLine = false;
-    }
-
-    public boolean didJump() {
-        return jumpDestLine > NO_JUMP;
     }
 
     @TruffleBoundary
@@ -393,7 +400,46 @@ public final class PFrame extends PythonBuiltinObject {
 
     public int getLasti() {
         assert CallerFlags.needsLasti(lastCallerFlags) : "Missing frame location sync";
-        return bciToLasti(bci, bytecodeNode);
+        if (lockLine && traceLasti >= 0) {
+            return traceLasti;
+        }
+        int lasti = bciToLasti(bci, bytecodeNode);
+        if (lockLine && lasti >= 0) {
+            traceLasti = traceOffset(lasti);
+            return traceLasti;
+        }
+        return lasti;
+    }
+
+    /**
+     * Trace operations have no offset of their own in co_lines. At a shared return or
+     * cleanup, a trace event can refer to the statement just executed on this path.
+     * Select the closest instruction on that line without changing the live frame BCI.
+     */
+    @TruffleBoundary
+    private int traceOffset(int lasti) {
+        BytecodeNode node = bytecodeNode.ensureSourceInformation();
+        var current = node.getSourceLocation(PBytecodeDSLRootNode.lastiToBci(lasti, node));
+        if (current != null && current.getStartLine() == line) {
+            return lasti;
+        }
+        int index = 0;
+        int best = lasti;
+        int distance = Integer.MAX_VALUE;
+        for (Instruction instruction : node.getInstructions()) {
+            if (!instruction.isInstrumentation()) {
+                if (index - lasti >= distance) {
+                    break;
+                }
+                var section = instruction.getSourceSection();
+                if (section != null && section.getStartLine() == line && Math.abs(index - lasti) < distance) {
+                    distance = Math.abs(index - lasti);
+                    best = index;
+                }
+                index += 2;
+            }
+        }
+        return best;
     }
 
     @TruffleBoundary

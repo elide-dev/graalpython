@@ -59,7 +59,6 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotHashFun.HashBui
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotRichCompare.RichCmpBuiltinNode;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyBytesCheckNode;
-import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.lib.RichCmpOp;
@@ -393,7 +392,7 @@ public final class CodeBuiltins extends PythonBuiltins {
             } else {
                 tuple = PFactory.createEmptyTuple(language);
             }
-            return PyObjectGetIter.executeUncached(tuple);
+            return PFactory.createSequenceIterator(language, tuple);
         }
 
         private static List<PTuple> computeLinesForBytecodeDSLInterpreter(PBytecodeDSLRootNode root) {

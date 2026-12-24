@@ -145,6 +145,84 @@ class TraceJumpLocalsTests(unittest.TestCase):
                 self.run_jump(target, 1, 2)
         x = 42
 
+    def test_leave_nested_handler_restores_exception(self):
+        def target(output):
+            try:
+                raise KeyError
+            except KeyError:
+                try:
+                    raise IndexError
+                except IndexError:
+                    output.append("skipped")
+                output.append(type(sys.exception()))
+            output.append(sys.exception())
+
+        self.assertEqual(self.run_jump(target, 7, 8), [KeyError, None])
+
+    def test_exit_skips_finally(self):
+        def target(output):
+            try:
+                output.append(1)
+                output.append(2)
+            finally:
+                output.append(3)
+            output.append(4)
+
+        self.assertEqual(self.run_jump(target, 3, 6), [1, 4])
+
+    def test_jump_is_cancelled_on_trace_error(self):
+        def target(output):
+            output.append(1)
+            output.append(2)
+
+        def jump(frame, line):
+            frame.f_lineno = line
+            self.assertEqual(frame.f_lineno, line)
+            raise LookupError("cancelled")
+
+        with self.assertRaisesRegex(LookupError, "cancelled"):
+            self.run_jump(target, 1, 2, jump)
+
+    @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy keeps the match subject on the operand stack")
+    def test_jump_into_match_with_live_subject(self):
+        def target(output):
+            output.append(1)
+            match len(output):
+                case 1:
+                    output.append(2)
+                case _:
+                    output.append(3)
+
+        def jump(frame, line):
+            with self.assertRaisesRegex(ValueError, "stack"):
+                frame.f_lineno = line
+
+        self.assertEqual(self.run_jump(target, 1, 4, jump), [1, 2])
+
+    def test_trace_jump_does_not_intercept_generator_close(self):
+        def target():
+            try:
+                yield 1
+                yield 2
+            finally:
+                events.append("closed")
+
+        def trace(frame, event, arg):
+            if frame.f_code is target.__code__ and event == "return" and arg == 1:
+                frame.f_lineno = target.__code__.co_firstlineno + 3
+            return trace
+
+        events = []
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            gen = target()
+            self.assertEqual(next(gen), 1)
+            gen.close()
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(events, ["closed"])
+
 
 if __name__ == '__main__':
     unittest.main()
