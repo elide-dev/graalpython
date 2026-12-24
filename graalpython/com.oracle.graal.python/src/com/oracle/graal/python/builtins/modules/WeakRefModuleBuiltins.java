@@ -147,6 +147,10 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
     }
 
     private void registerCallbackAction(PythonContext ctx) {
+        if (ctx.getOption(PythonOptions.HoldCollectorActions)) {
+            // weakref.finalize has its own atexit hook. Ordinary callbacks stay suppressed.
+            return;
+        }
         ctx.registerAsyncAction(() -> {
             if (!ctx.getGcState().isEnabled()) {
                 return null;

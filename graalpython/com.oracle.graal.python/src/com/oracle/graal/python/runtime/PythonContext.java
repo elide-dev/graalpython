@@ -2160,6 +2160,9 @@ public final class PythonContext extends Python3Core {
             // Flushing may execute arbitrary guest code, including C extension code. Do it before
             // finalizeCApi tears down native wrappers and other C API state.
             stdioFlushFailed = flushStdFiles();
+            if (getOption(PythonOptions.HoldCollectorActions)) {
+                sharedFinalizer.releaseHeldResources();
+            }
             if (cApiContext != null) {
                 cApiContext.finalizeCApi(cancelling);
             }
@@ -2199,7 +2202,9 @@ public final class PythonContext extends Python3Core {
     @TruffleBoundary
     public void trackPendingWriter(PendingWriter writer) {
         if (!pollingPendingWriters && !env.isPreInitialization()) {
-            registerAsyncAction(() -> pendingWriterQueue.poll() == null ? null : (ctx, access) -> ctx.flushCollectedWriters());
+            if (!getOption(PythonOptions.HoldCollectorActions)) {
+                registerAsyncAction(() -> pendingWriterQueue.poll() == null ? null : (ctx, access) -> ctx.flushCollectedWriters());
+            }
             pollingPendingWriters = true;
         }
         if (pendingWriters.add(writer) && !flushingPendingWriters && pendingWriters.size() > MAX_PENDING_WRITERS) {
@@ -2228,6 +2233,9 @@ public final class PythonContext extends Python3Core {
 
     @TruffleBoundary
     public void flushCollectedWriters() {
+        if (getOption(PythonOptions.HoldCollectorActions)) {
+            return;
+        }
         // A weak reference can be cleared before it is enqueued. Check all registered
         // writers here so gc.collect() observes the flush even when notification is pending.
         while (pendingWriterQueue.poll() != null) {

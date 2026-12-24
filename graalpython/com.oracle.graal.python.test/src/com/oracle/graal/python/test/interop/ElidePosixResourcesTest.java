@@ -40,16 +40,21 @@
  */
 package com.oracle.graal.python.test.interop;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.proxy.ProxyExecutable;
 import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
@@ -110,6 +115,78 @@ public class ElidePosixResourcesTest {
                             """);
             assertEquals(8192, a.eval("python", "mmap.PAGESIZE").asInt());
         }
+    }
+
+    @Test
+    public void holdCollectorActionsPerContext() {
+        assumeFalse(File.separatorChar == '\\');
+        TestElidePosixSupport replayHost = new TestElidePosixSupport();
+        TestElidePosixSupport ordinaryHost = new TestElidePosixSupport();
+        try (Engine engine = Engine.create();
+                        Context replay = ElidePosixSupport.createContext(builder().engine(engine).allowExperimentalOptions(true).option("python.HoldCollectorActions", "true"), replayHost);
+                        Context ordinary = ElidePosixSupport.createContext(builder().engine(engine), ordinaryHost)) {
+            String program = """
+                            import gc, _weakref
+                            class Target: pass
+                            events = []
+                            def drop():
+                                obj = Target()
+                                ref = _weakref.ref(obj, lambda _: events.append('callback'))
+                                open('@output', 'wb').write(b'ok')
+                                return ref
+                            ref = drop()
+                            for _ in range(8):
+                                gc.collect()
+                                if events:
+                                    break
+                            assert ref() is None
+                            """;
+            replay.eval("python", program);
+            ordinary.eval("python", program);
+            replay.eval("python", "assert events == [], events");
+            assertNull(replayHost.written);
+            assertEquals(-1, replayHost.closed);
+            ordinary.eval("python", "assert events == ['callback'], events");
+            assertArrayEquals(new byte[]{'o', 'k'}, ordinaryHost.written);
+        }
+        assertArrayEquals(new byte[]{'o', 'k'}, replayHost.written);
+        assertEquals(411, replayHost.closed);
+    }
+
+    @Test
+    public void heldReadDescriptorReleasedAtClose() {
+        assumeFalse(File.separatorChar == '\\');
+        TestElidePosixSupport host = new TestElidePosixSupport();
+        try (Context replay = ElidePosixSupport.createContext(builder().allowExperimentalOptions(true).option("python.HoldCollectorActions", "true"), host)) {
+            replay.eval("python", """
+                            import gc
+                            assert open('@input', 'rb').read(1) == b'f'
+                            for _ in range(8):
+                                gc.collect()
+                            """);
+            assertEquals(-1, host.closed);
+        }
+        assertEquals(411, host.closed);
+    }
+
+    @Test
+    public void heldFinalizeRunsAtExit() {
+        List<String> atExit = new ArrayList<>();
+        try (Context replay = builder().allowExperimentalOptions(true).option("python.HoldCollectorActions", "true").build()) {
+            replay.getBindings("python").putMember("record", (ProxyExecutable) args -> atExit.add(args[0].asString()));
+            replay.eval("python", """
+                            import gc, weakref
+                            class Target: pass
+                            target = Target()
+                            ref = weakref.ref(target, lambda _: record('callback'))
+                            finalizer = weakref.finalize(target, record, 'exit')
+                            del target
+                            gc.collect()
+                            assert ref() is None and finalizer.alive
+                            """);
+            assertTrue(atExit.isEmpty());
+        }
+        assertEquals(List.of("exit"), atExit);
     }
 
     @Test

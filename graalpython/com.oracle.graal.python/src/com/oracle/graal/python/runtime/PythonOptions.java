@@ -319,6 +319,9 @@ public final class PythonOptions {
     @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Enable catching all Exceptions in generic try-catch statements.") //
     public static final OptionKey<Boolean> CatchAllExceptions = new OptionKey<>(false);
 
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Suppress weakref callbacks and defer collection-triggered resource releases and file flushes for replay.") //
+    public static final OptionKey<Boolean> HoldCollectorActions = new OptionKey<>(false);
+
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Prints path to parsed files") //
     public static final OptionKey<Boolean> ParserLogFiles = new OptionKey<>(false);
 

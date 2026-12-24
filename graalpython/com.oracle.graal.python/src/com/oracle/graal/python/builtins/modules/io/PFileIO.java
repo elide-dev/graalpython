@@ -248,6 +248,12 @@ final class OwnFD extends FinalizableReference {
     }
 
     @Override
+    protected boolean releaseOnShutdown() {
+        // A deferred writer may keep this descriptor reachable through the shutdown flush.
+        return true;
+    }
+
+    @Override
     public AsyncHandler.AsyncAction release() {
         if (!isReleased()) {
             return new FileIOBuiltins.FDReleaseCallback(this);
