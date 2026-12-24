@@ -232,6 +232,10 @@ class _JISCodec:
                 if byte in (0x24, 0x25, 0x2a):
                     return None, 3, state
                 char = bytes((byte ^ 0x80,)).decode('iso8859_7', 'ignore') or None
+            elif mode not in (_ASCII, _LATIN1):
+                # CPython accepts ESC . J as a designation but cannot invoke it
+                # through SS2. Report an internal error only once SS2 is complete.
+                return None, -1, state
             elif byte >= 0x80:
                 char = None
             else:
@@ -250,13 +254,14 @@ class _JISCodec:
         prefix = data[i+1:j]
         length = j + 1 - i
         if prefix == b'&' and data[j] == 0x40:
-            # ISO-2022-JP revision announcement for JIS X 0208:1990.
-            j += 1
+            # The revision announcement for JIS X 0208:1990 expects another
+            # escape. Its first byte cannot also terminate the designation.
+            j += 2
             while j < len(data) and not 0x40 <= data[j] <= 0x5a:
                 j += 1
                 if j - i >= 16:
                     return None, 1, state
-            if j == len(data):
+            if j >= len(data):
                 return None, 0, state
             if data[i+3:j+1] == b'\x1b$B':
                 return '', 6, state & ~0xff | _0208
@@ -304,7 +309,7 @@ class _JISCodec:
             char = _lookup(table, lead, col)
         return char, 2, state
 
-    def _decode(self, data, errors, state, final):
+    def _decode(self, data, errors, state, final, decoder=None):
         out = []
         i = 0
         while i < len(data):
@@ -315,6 +320,14 @@ class _JISCodec:
             if char is None:
                 if not size and not final:
                     break
+                if decoder is not None:
+                    # Keep completed designations on error. Only a truncated
+                    # final sequence retains the previous pending bytes.
+                    decoder._state = state
+                    if size:
+                        decoder._pending = b''
+                if size < 0:
+                    raise RuntimeError('internal codec error')
                 end = i + size if size else len(data)
                 reason = 'illegal multibyte sequence' if size else 'incomplete multibyte sequence'
                 char, i = _error(errors, UnicodeDecodeError(self.name, data, i, end, reason))
@@ -386,7 +399,7 @@ class MultibyteIncrementalDecoder(_Incremental):
 
     def decode(self, input, final=False):
         data = self._pending + _bytes(input)
-        text, consumed, state = self.codec._decode(data, self.errors, self._state, final)
+        text, consumed, state = self.codec._decode(data, self.errors, self._state, final, decoder=self)
         self.setstate((data[consumed:], state))
         return text
 

@@ -70,6 +70,44 @@ class JISCodecTests(unittest.TestCase):
             self.assertEqual(prefix + resumed.decode(data[i:], True), 'é ΑあΒあ')
         self.assertRaises(UnicodeDecodeError, b'\x1b.F\x1bN$'.decode, 'iso2022_jp_2')
 
+    def test_jp2_unsupported_single_shift(self):
+        name = 'iso2022_jp_2'
+        designation = b'\x1b.J'
+        self.assertEqual((designation + b'x').decode(name), 'x')
+        self.assertEqual((designation + b'\x1b.A\x1bNx').decode(name), 'ø')
+        self.assertEqual((designation + b'\x1bN').decode(name, 'replace'), '\ufffd')
+        for errors in ('strict', 'replace', 'ignore'):
+            data = designation + b'\x1bNx'
+            with self.assertRaisesRegex(RuntimeError, 'internal codec error'):
+                data.decode(name, errors)
+            for split in range(len(data)):
+                with self.subTest(errors=errors, split=split):
+                    decoder = codecs.getincrementaldecoder(name)(errors)
+                    self.assertEqual(decoder.decode(data[:split]), '')
+                    with self.assertRaisesRegex(RuntimeError, 'internal codec error'):
+                        decoder.decode(data[split:], True)
+                    self.assertEqual(decoder.getstate(), (b'', 0x4a4242))
+                    self.assertEqual(decoder.decode(b'\x1b.B\x1bNx', True), 'x')
+
+    def test_jp2_single_shift_error_state(self):
+        decoder = codecs.getincrementaldecoder('iso2022_jp_2')()
+        self.assertEqual(decoder.decode(b'\x1b.F\x1bN'), '')
+        self.assertRaises(UnicodeDecodeError, decoder.decode, b'', True)
+        self.assertEqual(decoder.getstate(), (b'\x1bN', 0x464242))
+        self.assertRaises(UnicodeDecodeError, decoder.decode, b'$', True)
+        self.assertEqual(decoder.getstate(), (b'', 0x464242))
+        self.assertEqual(decoder.decode(b'\x1bNA', True), 'Α')
+
+    def test_revision_announcement(self):
+        for name in self.samples:
+            if not name.startswith('iso2022'):
+                continue
+            with self.subTest(name=name):
+                decoder = codecs.getincrementaldecoder(name)('replace')
+                self.assertEqual(decoder.decode(b'\x1b&@X'), '')
+                self.assertEqual(decoder.decode(b'Y!', True), '\ufffd!')
+                self.assertEqual(b'\x1b&@\x1b$B$"'.decode(name), 'あ')
+
     def test_combining_pairs(self):
         for name in ('euc_jis_2004', 'euc_jisx0213', 'iso2022_jp_2004', 'iso2022_jp_3'):
             with self.subTest(name=name):
