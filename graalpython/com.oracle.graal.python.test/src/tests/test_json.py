@@ -664,6 +664,27 @@ class JsonEdgeCasesTest(unittest.TestCase):
 
         self.assertEqual(json.dumps(obj, default=replace), '{"a": 2, "b": 3}')
 
+    def test_default_updates_instance_dict(self):
+        class Record:
+            pass
+
+        record = Record()
+
+        def update(_):
+            record.b = 20
+            return [42]
+
+        def remove(_):
+            del record.b
+            return [42]
+
+        record.a = object()
+        record.b = 1
+        self.assertEqual(json.dumps(vars(record), default=update, sort_keys=True), '{"a": [42], "b": 1}')
+        record.b = 1
+        self.assertEqual(json.dumps(vars(record), default=update), '{"a": [42], "b": 20}')
+        self.assertEqual(json.dumps(vars(record), default=remove), '{"a": [42]}')
+
     @unittest.skipUnless(sys.implementation.name == 'graalpy', 'GraalPy dictionary iteration semantics')
     def test_default_replaces_dict_storage(self):
         obj = json.loads('{"drop":0,"b":0,"c":1,"d":2}')

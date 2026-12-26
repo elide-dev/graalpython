@@ -48,7 +48,6 @@ import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
@@ -130,6 +129,8 @@ final class JSONWriter extends JSONText {
     private static final byte ITEMS = 4;
     /** Not a container, but an object that was replaced by the {@code default} function. */
     private static final byte REPLACED = 5;
+    /** `source` is a live iterator over other builtin dictionary storage, including instance attributes. */
+    private static final byte DICT_ITERATOR = 6;
 
     // What to do with the value passed to resume()
     private static final int USE_AS_VALUE = 0;
@@ -333,6 +334,9 @@ final class JSONWriter extends JSONText {
                 case MAP:
                     result = writeMap();
                     break;
+                case DICT_ITERATOR:
+                    result = writeDictIterator();
+                    break;
                 case ENTRIES:
                     result = writeEntries();
                     break;
@@ -519,7 +523,8 @@ final class JSONWriter extends JSONText {
             if (storage instanceof EconomicMapStorage) {
                 return open(dict, MAP, storage, '{');
             }
-            return open(dict, ENTRIES, copyEntries(storage, size), '{');
+            // A default callback can replace or delete an attribute before we reach it.
+            return open(dict, DICT_ITERATOR, new DictCursor(storage, HashingStorageGetIterator.executeUncached(storage)), '{');
         }
         if (isBuiltin) {
             Object[] entries = copyEntries(storage, size);
@@ -627,6 +632,23 @@ final class JSONWriter extends JSONText {
                 if (result != WRITTEN) {
                     return result;
                 }
+            }
+        }
+        return close('}');
+    }
+
+    private record DictCursor(HashingStorage storage, HashingStorageIterator iterator) {
+    }
+
+    private int writeDictIterator() {
+        DictCursor cursor = (DictCursor) source;
+        HashingStorage storage = cursor.storage();
+        HashingStorageIterator iterator = cursor.iterator();
+        while (HashingStorageIteratorNext.executeUncached(storage, iterator)) {
+            Object key = HashingStorageIteratorKey.executeUncached(storage, iterator);
+            int result = writeEntry(key, HashingStorageIteratorValue.executeUncached(storage, iterator));
+            if (result != WRITTEN) {
+                return result;
             }
         }
         return close('}');
