@@ -273,6 +273,40 @@ def test_setitem_close_reentrancy():
             assert m.closed
 
 
+def test_write_byte():
+    test_case = unittest.TestCase()
+    with mmap.mmap(-1, 2) as m:
+        for value in (-1, 256, 2**100):
+            with test_case.assertRaises(OverflowError):
+                m.write_byte(value)
+        with test_case.assertRaises(TypeError):
+            m.write_byte(b'x')
+        assert m.tell() == 0
+        assert m.write_byte(255) is None
+        m.write_byte(1)
+        assert m[:] == bytes([255, 1])
+        with test_case.assertRaises(ValueError):
+            m.write_byte(2)
+        assert m.tell() == 2
+    with test_case.assertRaises(ValueError):
+        m.write_byte(0)
+    with mmap.mmap(-1, 2, access=mmap.ACCESS_READ) as m:
+        with test_case.assertRaises(TypeError):
+            m.write_byte(0)
+        assert m.tell() == 0
+
+
+def test_write_byte_close_reentrancy():
+    class CloseOnIndex:
+        def __index__(self):
+            m.close()
+            return 0
+
+    with mmap.mmap(-1, 1) as m:
+        with unittest.TestCase().assertRaises(ValueError):
+            m.write_byte(CloseOnIndex())
+
+
 def test_readline():
     m = mmap.mmap(-1, 9)
     for i in range(0, 9):

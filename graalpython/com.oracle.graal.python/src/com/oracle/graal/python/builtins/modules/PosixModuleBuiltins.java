@@ -95,7 +95,6 @@ import com.oracle.graal.python.lib.PyOSFSPathNode;
 import com.oracle.graal.python.lib.PyObjectAsFileDescriptor;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectGetItem;
-import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.lib.PyUnicodeEncodeFSDefaultNode;
@@ -597,12 +596,14 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             }
             Object[] opaqueArgs = new Object[args.length];
             for (int i = 0; i < args.length; ++i) {
-                Object opaquePath = toOpaquePathNode.execute(frame, inliningTarget, args[i], i == 0);
+                Object opaquePath = toOpaquePathNode.execute(frame, inliningTarget, args[i]);
                 Buffer bytes = getPathAsBytesNode.execute(inliningTarget, context.getPosixSupport(), opaquePath);
+                if (i == 0 && bytes.length == 0) {
+                    throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.EXECV_ARG2_FIRST_ELEMENT_CANNOT_BE_EMPTY);
+                }
                 opaqueArgs[i] = context.getPosixSupport().createCStringFromBytes(bytes.data);
             }
             LoopNode.reportLoopCount(inliningTarget, args.length);
-            // TODO ValueError "execv() arg 2 first element cannot be empty"
 
             auditNode.audit(frame, inliningTarget, T_OS_EXEC, path.originalObject, argv, PNone.NONE);
 
@@ -3099,8 +3100,14 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_KILL, pid, signal);
+            long before = pid > 0 && pid == context.getPosixSupport().getpid() && Thread.currentThread() == context.getMainThread()
+                            ? SignalModuleBuiltins.RaiseSignalNode.receivedBeforeRaise(context, signal)
+                            : -1;
             try {
                 context.getPosixSupport().kill(pid, signal);
+                if (before >= 0) {
+                    SignalModuleBuiltins.RaiseSignalNode.waitForHandler(inliningTarget, context, before);
+                }
                 return PNone.NONE;
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
@@ -3205,26 +3212,13 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     @GenerateInline
     @GenerateCached(false)
     abstract static class ObjectToOpaquePathNode extends Node {
-        abstract Object execute(VirtualFrame frame, Node inliningTarget, Object obj, boolean checkEmpty);
+        abstract Object execute(VirtualFrame frame, Node inliningTarget, Object obj);
 
-        @Specialization(guards = "!checkEmpty")
-        static Object noCheck(VirtualFrame frame, Node inliningTarget, Object obj, @SuppressWarnings("unused") boolean checkEmpty,
-                        @Exclusive @Cached PyOSFSPathNode fspathNode,
-                        @Exclusive @Cached StringOrBytesToOpaquePathNode stringOrBytesToOpaquePathNode) {
+        @Specialization
+        static Object convert(VirtualFrame frame, Node inliningTarget, Object obj,
+                        @Cached PyOSFSPathNode fspathNode,
+                        @Cached StringOrBytesToOpaquePathNode stringOrBytesToOpaquePathNode) {
             return stringOrBytesToOpaquePathNode.execute(inliningTarget, fspathNode.execute(frame, inliningTarget, obj));
-        }
-
-        @Specialization(guards = "checkEmpty")
-        static Object withCheck(VirtualFrame frame, Node inliningTarget, Object obj, @SuppressWarnings("unused") boolean checkEmpty,
-                        @Exclusive @Cached PyOSFSPathNode fspathNode,
-                        @Cached PyObjectSizeNode sizeNode,
-                        @Exclusive @Cached StringOrBytesToOpaquePathNode stringOrBytesToOpaquePathNode,
-                        @Cached PRaiseNode raiseNode) {
-            Object stringOrBytes = fspathNode.execute(frame, inliningTarget, obj);
-            if (sizeNode.execute(frame, inliningTarget, obj) == 0) {
-                throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.EXECV_ARG2_FIRST_ELEMENT_CANNOT_BE_EMPTY);
-            }
-            return stringOrBytesToOpaquePathNode.execute(inliningTarget, stringOrBytes);
         }
     }
 

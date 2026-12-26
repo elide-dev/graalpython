@@ -106,6 +106,17 @@ class PosixTests(unittest.TestCase):
         if sys.platform == 'darwin':
             self.assertIn(uname.machine, ('arm64', 'x86_64'))
 
+    def test_execv_empty_first_argument(self):
+        class EmptyPath:
+            def __fspath__(self):
+                return b''
+
+        for arg in ('', b'', EmptyPath()):
+            with self.assertRaisesRegex(ValueError, 'first element cannot be empty'):
+                os.execv('/no/such/executable', [arg, 'second'])
+        with self.assertRaises(FileNotFoundError):
+            os.execv('/no/such/executable', ['first', ''])
+
     def test_execv(self):
         # test creates a shell script, which again creates a file, to ensure script execution
         # Both files are deleted again in the end

@@ -656,6 +656,9 @@ public abstract class ErrorMessages {
     public static final TruffleString PYTHON_INT_TOO_LARGE_TO_CONV_TO = tsLiteral("Python int too large to convert to %s");
     public static final TruffleString PYTHON_INT_TOO_LARGE_TO_CONV_TO_C_TYPE = tsLiteral("Python int too large to convert to %s-byte C type");
     public static final TruffleString RANGE_OUT_OF_BOUNDS = tsLiteral("range index out of range");
+    public static final TruffleString WRITE_BYTE_OUT_OF_RANGE = tsLiteral("write byte out of range");
+    public static final TruffleString UNSIGNED_BYTE_LESS_THAN_MIN = tsLiteral("unsigned byte integer is less than minimum");
+    public static final TruffleString UNSIGNED_BYTE_GREATER_THAN_MAX = tsLiteral("unsigned byte integer is greater than maximum");
     public static final TruffleString READ_BYTE_OUT_OF_RANGE = tsLiteral("read byte out of range");
     public static final TruffleString READONLY_ATTRIBUTE = tsLiteral("readonly attribute");
     public static final TruffleString ATTRIBUTE_S_OF_P_OBJECTS_IS_NOT_WRITABLE = tsLiteral("attribute '%s' of '%p' objects is not writable");

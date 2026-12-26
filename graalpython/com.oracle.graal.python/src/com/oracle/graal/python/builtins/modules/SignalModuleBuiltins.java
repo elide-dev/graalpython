@@ -642,19 +642,20 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
          *         {@code signum}, -1 otherwise
          */
         @TruffleBoundary
-        private static long receivedBeforeRaise(PythonContext context, int signum) {
-            ModuleData data = context.lookupBuiltinModule(T__SIGNAL).getModuleState(ModuleData.class);
-            return data.callableHandler(signum) != null ? data.received.get() : -1;
+        static long receivedBeforeRaise(PythonContext context, int signum) {
+            PythonModule module = context.lookupBuiltinModule(T__SIGNAL);
+            ModuleData data = module == null ? null : module.getModuleState(ModuleData.class);
+            return data != null && data.callableHandler(signum) != null ? data.received.get() : -1;
         }
 
         /**
          * CPython runs the Python handler of a signal raised in the process before
-         * {@code raise_signal} returns. The JVM dispatches signals on a separate thread, so wait
+         * {@code raise_signal} or a self-directed {@code kill} returns. The JVM dispatches signals on a separate thread, so wait
          * (bounded) until the signal arrived there and its handler ran at a safepoint here; the
          * handler's exception, if any, propagates out of {@link TruffleSafepoint#poll}.
          */
         @TruffleBoundary
-        private static void waitForHandler(Node node, PythonContext context, long receivedBefore) {
+        static void waitForHandler(Node node, PythonContext context, long receivedBefore) {
             ModuleData data = context.lookupBuiltinModule(T__SIGNAL).getModuleState(ModuleData.class);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (System.nanoTime() < deadline) {
