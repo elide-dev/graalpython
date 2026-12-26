@@ -41,6 +41,8 @@ import json
 import math
 import os
 import sys
+import threading
+import time
 import unittest
 
 BIGINT_JSON_DATA = """
@@ -758,3 +760,111 @@ class JsonEdgeCasesTest(unittest.TestCase):
                 self.assertEqual(len(value), count + 1)
                 self.assertEqual(value.pop("key0"), 0)
                 self.assertNotIn("key0", value)
+
+    def test_nested_calls(self):
+        class Box:
+            def __init__(self, value):
+                self.value = value
+
+        def default(box):
+            # Each level writes its own text while the outer ones are unfinished.
+            return json.loads(json.dumps(box.value, default=default))
+
+        value = Box([1, "x" * 3000, Box({"a": Box("\xe9" * 500), "b": 2.5}), Box([])])
+        self.assertEqual(
+            json.loads(json.dumps([value, "end", value], default=default)),
+            [
+                [1, "x" * 3000, {"a": "\xe9" * 500, "b": 2.5}, []],
+                "end",
+                [1, "x" * 3000, {"a": "\xe9" * 500, "b": 2.5}, []],
+            ],
+        )
+        inner = json.JSONDecoder(object_hook=lambda d: d)
+        hook = lambda d: (
+            inner.decode(json.dumps(d)) if "x" in d else json.loads(json.dumps(d))
+        )
+        text = '[{"a": {"x": 1, "b": {"a": 2}}, "b": 3}, {"x": {"x": {}}, "b": "c"}]'
+        self.assertEqual(json.loads(text, object_hook=hook), json.loads(text))
+
+    def test_result_sizes(self):
+        for size in (
+            0,
+            1,
+            1000,
+            1021,
+            1022,
+            1023,
+            1024,
+            1025,
+            65536,
+            229376,
+            262141,
+            262142,
+            262143,
+            262144,
+            262145,
+            300000,
+            600000,
+        ):
+            for char in ("a", "\x7f", "\xe9", "\u6771", "\U0001d11e"):
+                text = char * (size // len(json.dumps(char)[1:-1]))
+                first = json.dumps(text)
+                second = json.dumps([text, 1], ensure_ascii=False)
+                self.assertEqual(json.dumps("other"), '"other"')
+                self.assertEqual(first, '"' + json.dumps(char)[1:-1] * len(text) + '"')
+                self.assertEqual(second, '["' + char * len(text) + '", 1]')
+
+    def test_errors_do_not_leave_text_behind(self):
+        for _ in range(3):
+            with self.assertRaises(TypeError):
+                json.dumps(["before", object()])
+            with self.assertRaises(ValueError):
+                json.dumps(["before", float("nan")], allow_nan=False)
+            self.assertEqual(json.dumps([1]), "[1]")
+
+    def test_threads(self):
+        shared = {"k%d" % i: [i, str(i), {"v": i / 2}] for i in range(200)}
+        stop = threading.Event()
+        failures = []
+
+        def work(number):
+            row = {
+                "id": number,
+                "name": "thread %d" % number,
+                "values": [number / 4] * 20,
+                "k%d" % number: {"a": "\xe9" * number},
+            }
+            try:
+                while not stop.is_set():
+                    text = json.dumps([row] * 20)
+                    value = json.loads(text)
+                    if value != [row] * 20:
+                        raise AssertionError((number, value))
+                    try:
+                        if not isinstance(json.loads(json.dumps(shared)), dict):
+                            raise AssertionError("shared")
+                    except RuntimeError as e:
+                        if "changed" not in str(e):
+                            raise
+            except BaseException as e:
+                failures.append(repr(e)[:500])
+                stop.set()
+
+        def change():
+            i = 200
+            while not stop.is_set():
+                shared["k%d" % i] = [i]
+                del shared["k%d" % (i - 200)]
+                shared["k%d" % i].append("x")
+                i += 1
+
+        threads = [threading.Thread(target=work, args=(i,)) for i in range(4)] + [
+            threading.Thread(target=change)
+        ]
+        for t in threads:
+            t.start()
+        time.sleep(1)
+        stop.set()
+        for t in threads:
+            t.join()
+        self.assertEqual(failures, [])
