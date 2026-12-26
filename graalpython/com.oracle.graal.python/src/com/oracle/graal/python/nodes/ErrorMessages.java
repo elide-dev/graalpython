@@ -1030,7 +1030,7 @@ public abstract class ErrorMessages {
     public static final TruffleString END_IS_OUT_OF_BOUNDS = tsLiteral("end is out of bounds");
     public static final TruffleString UTERMINATED_STR_STARTING = tsLiteral("Unterminated string starting at");
     public static final TruffleString INVALID_UXXXX_ESCAPE = tsLiteral("Invalid \\uXXXX escape");
-    public static final TruffleString INVALID_ESCAPE = tsLiteral("Invalid escape");
+    public static final TruffleString INVALID_ESCAPE = tsLiteral("Invalid \\escape");
     public static final TruffleString INVALID_CTRL_CHARACTER_AT = tsLiteral("Invalid control character at");
     public static final TruffleString UNTERMINATED_STR_STARTING_AT = tsLiteral("Unterminated string starting at");
     public static final TruffleString DEFLATED_SET_DICT = tsLiteral("deflateSetDictionary()");

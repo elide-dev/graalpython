@@ -16,7 +16,6 @@ import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
-import com.oracle.graal.python.builtins.modules.json.JSONScannerBuiltins.IntRef;
 import com.oracle.graal.python.builtins.objects.str.StringNodes;
 import com.oracle.graal.python.builtins.objects.str.StringUtils;
 import com.oracle.graal.python.nodes.ErrorMessages;
@@ -82,34 +81,24 @@ public final class JSONModuleBuiltins extends PythonBuiltins {
         }
 
         @Specialization
-        Object call(VirtualFrame frame, Object string, int end, boolean strict,
+        static Object call(VirtualFrame frame, Object string, int end, boolean strict,
                         @Cached("createFor($node)") IndirectCallData.BoundaryCallData boundaryCallData,
                         @Bind Node inliningTarget,
-                        @Cached StringNodes.CastToTruffleStringChecked1Node castString,
-                        @Cached InlinedBranchProfile errorProfile,
                         @Bind PythonLanguage language,
-                        @Cached TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode,
-                        @Cached TruffleString.IntIndexOfAnyIntUTF32Node indexOfAnyIntUTF32Node,
-                        @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
-                        @Cached TruffleString.SubstringByteIndexNode substringByteIndexNode,
-                        @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
-                        @Cached TruffleStringBuilder.AppendSubstringByteIndexNode appendSubstringByteIndexNode,
-                        @Cached TruffleStringBuilder.ToStringNode builderToStringNode) {
-            IntRef nextIdx = new IntRef();
+                        @Cached StringNodes.CastToTruffleStringChecked1Node castString,
+                        @Cached InlinedBranchProfile errorProfile) {
             TruffleString cast = castString.cast(inliningTarget, string, ErrorMessages.FIRST_ARG_MUST_BE_STRING_NOT_P, string);
-            TruffleString result = JSONScannerBuiltins.parseStringUnicode(frame, boundaryCallData, inliningTarget, cast, end, StringUtils.byteIndexToCodepointIndex(cast.byteLength(TS_ENCODING)),
-                            strict,
-                            nextIdx,
-                            this,
-                            errorProfile,
-                            byteIndexOfCodePointSetNode,
-                            indexOfAnyIntUTF32Node,
-                            codePointAtIndexNode,
-                            substringByteIndexNode,
-                            appendCodePointNode,
-                            appendSubstringByteIndexNode,
-                            builderToStringNode);
-            return PFactory.createTuple(language, new Object[]{result, nextIdx.value});
+            if (end < 0 || end > StringUtils.byteIndexToCodepointIndex(cast.byteLength(TS_ENCODING))) {
+                errorProfile.enter(inliningTarget);
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.END_IS_OUT_OF_BOUNDS);
+            }
+            JSONReader reader = new JSONReader(cast, strict);
+            TruffleString result = reader.readStringLiteral(end);
+            if (result == null) {
+                errorProfile.enter(inliningTarget);
+                throw JSONScannerBuiltins.decodeError(frame, boundaryCallData, inliningTarget, cast, reader.position, reader.errorMessage);
+            }
+            return PFactory.createTuple(language, new Object[]{result, reader.position});
         }
     }
 

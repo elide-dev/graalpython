@@ -286,3 +286,148 @@ class JsonTest(unittest.TestCase):
         }
         assert json.loads(payload, object_hook=hook) == expected
         assert json.loads(payload, object_pairs_hook=dict) == expected
+
+
+class JsonEdgeCasesTest(unittest.TestCase):
+    def test_error_positions(self):
+        for doc, msg, pos in (
+            ("", "Expecting value", 0),
+            ("\n [0,]", "Illegal trailing comma before end of array", 4),
+            ('{"a":1,}', "Illegal trailing comma before end of object", 6),
+            ('{"a" 1}', "Expecting ':' delimiter", 5),
+            ("[0 1]", "Expecting ',' delimiter", 3),
+            ("01", "Extra data", 1),
+            ("-1.2e+", "Extra data", 4),
+            ("[1.0e-]", "Expecting ',' delimiter", 4),
+            (' "a\\n' + "b" * 64, "Unterminated string starting at", 1),
+            ('"\\n' + "a" * 37 + '\x01"', "Invalid control character at", 40),
+            ('"\\n' + "a" * 37 + '\\q"', "Invalid \\escape", 40),
+            ('"\\n' + "a" * 37 + '\\u02xx"', "Invalid \\uXXXX escape", 41),
+            ('"\\u123"', "Invalid \\uXXXX escape", 2),
+            ('["\U0001d11e",\n  ?]', "Expecting value", 8),
+        ):
+            with self.subTest(doc=doc):
+                with self.assertRaises(json.JSONDecodeError) as caught:
+                    json.loads(doc)
+                exc = caught.exception
+                line = doc.count("\n", 0, pos) + 1
+                column = pos - doc.rfind("\n", 0, pos)
+                self.assertEqual(
+                    (exc.msg, exc.pos, exc.lineno, exc.colno, exc.doc),
+                    (msg, pos, line, column, doc),
+                )
+                self.assertEqual(
+                    str(exc), f"{msg}: line {line} column {column} (char {pos})"
+                )
+
+    def test_hooks(self):
+        events = []
+
+        def hook(name):
+            def parse(value):
+                events.append((name, value))
+                return f"{name}:{value}"
+
+            return parse
+
+        result = json.loads(
+            "[1, -0, -1.50, 3.4E+02, 1e-8, NaN, Infinity, -Infinity]",
+            parse_int=hook("i"),
+            parse_float=hook("f"),
+            parse_constant=hook("c"),
+        )
+        self.assertEqual(
+            events,
+            [
+                ("i", "1"),
+                ("i", "-0"),
+                ("f", "-1.50"),
+                ("f", "3.4E+02"),
+                ("f", "1e-8"),
+                ("c", "NaN"),
+                ("c", "Infinity"),
+                ("c", "-Infinity"),
+            ],
+        )
+        self.assertEqual(result, [f"{k}:{v}" for k, v in events])
+        text = r'{"a": 1, "\u0061": 2, "b": {"k": 3}}'
+        self.assertEqual(json.loads(text), {"a": 2, "b": {"k": 3}})
+        self.assertEqual(
+            json.loads(text, object_hook=lambda d: list(d.items())),
+            [("a", 2), ("b", [("k", 3)])],
+        )
+        self.assertEqual(
+            json.loads(text, object_hook=self.fail, object_pairs_hook=tuple),
+            (("a", 1), ("a", 2), ("b", (("k", 3),))),
+        )
+        keys = json.loads('[{"some_key": 1}, {"some_key": 2}]')
+        self.assertIs(next(iter(keys[0])), next(iter(keys[1])))
+
+        def stop(token):
+            raise LookupError(token)
+
+        with self.assertRaisesRegex(LookupError, "1.25"):
+            json.loads("[1.25]", parse_float=stop)
+
+    def test_repeated_objects_are_independent(self):
+        rows = json.loads(
+            "["
+            + ",".join(['{"id": %d, "name": "n", "tags": []}' % i for i in range(50)])
+            + "]"
+        )
+        for i, row in enumerate(rows):
+            if i % 3 == 0:
+                del row["name"]
+            elif i % 3 == 1:
+                row["extra%d" % i] = i
+        for i, row in enumerate(rows):
+            expected = {"id": i, "name": "n", "tags": []}
+            if i % 3 == 0:
+                del expected["name"]
+            elif i % 3 == 1:
+                expected["extra%d" % i] = i
+            self.assertEqual(row, expected)
+            self.assertEqual(list(row), list(expected))
+            self.assertEqual([row[k] for k in expected], list(expected.values()))
+            self.assertNotIn("missing", row)
+
+    def test_objects_with_the_same_last_key(self):
+        shapes = [
+            ("a", "b", "z"),
+            ("b", "a", "z"),
+            ("a", "c", "z"),
+            ("z",),
+            ("a", "z"),
+            ("d", "e", "z"),
+            ("f", "g", "z"),
+            ("a", "a", "z"),
+            ("z", "z"),
+        ]
+        for _ in range(3):
+            for repeat in (1, 2, 3):
+                rows = [shape for shape in shapes for _ in range(repeat)] * 3
+                text = (
+                    "["
+                    + ",".join(
+                        "{"
+                        + ",".join('"%s":%d' % (k, n) for n, k in enumerate(row))
+                        + "}"
+                        for row in rows
+                    )
+                    + "]"
+                )
+                for row, value in zip(rows, json.loads(text)):
+                    expected = {k: n for n, k in enumerate(row)}
+                    self.assertEqual(list(value.items()), list(expected.items()))
+                    for k in "abcdefgz":
+                        self.assertEqual(value.get(k), expected.get(k))
+
+    def test_many_keys_per_object(self):
+        for count in (1, 5, 6, 10, 11, 63, 64, 65, 200, 300):
+            row = {"key%d" % i: i for i in range(count)}
+            for value in json.loads(json.dumps([row] * 5)):
+                self.assertEqual(value, row)
+                value["new"] = 1
+                self.assertEqual(len(value), count + 1)
+                self.assertEqual(value.pop("key0"), 0)
+                self.assertNotIn("key0", value)
