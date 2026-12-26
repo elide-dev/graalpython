@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -57,6 +57,7 @@ import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.objects.bytes.BytesNodes;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.lib.PyObjectStrAsObjectNode;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
@@ -157,14 +158,13 @@ public final class MultibyteCodecBuiltins extends PythonBuiltins {
 
     }
 
-    @Builtin(name = "decode", minNumOfPositionalArgs = 1, parameterNames = {"$self", "input", "errors"}, //
+    @Builtin(name = "decode", minNumOfPositionalArgs = 2, parameterNames = {"$self", "input", "errors"}, //
                     doc = "decode($self, /, input, errors=None)\n" + //
                                     "--\n\nDecodes \'input\'.\n\n" + //
                                     "\'errors\' may be given to set a different error handling scheme. Default is\n" + //
                                     "\'strict\' meaning that encoding errors raise a UnicodeDecodeError. Other possible\n" + //
                                     "values are \'ignore\' and \'replace\' as well as any other name registered with\n" + //
                                     "codecs.register_error that is able to handle UnicodeDecodeErrors.\"")
-    @ArgumentClinic(name = "input", conversion = ArgumentClinic.ClinicConversion.ReadableBuffer)
     @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT", useDefaultForNone = true)
     @GenerateNodeFactory
     abstract static class DecodeNode extends PythonTernaryClinicBuiltinNode {
@@ -184,10 +184,12 @@ public final class MultibyteCodecBuiltins extends PythonBuiltins {
 
         // _multibytecodec_MultibyteCodec_decode_impl
         @Specialization
-        Object decode(VirtualFrame frame, MultibyteCodecObject self, byte[] input, TruffleString errors,
+        Object decode(VirtualFrame frame, MultibyteCodecObject self, Object inputObj, TruffleString errors,
+                        @Cached BytesNodes.ToBytesNode toBytesNode,
                         @Cached MultibyteCodecUtil.DecodeErrorNode decodeErrorNode,
                         @Cached TruffleString.EqualNode isEqual,
                         @Bind PythonLanguage language) {
+            byte[] input = toBytesNode.execute(frame, inputObj);
             int datalen = input.length;
 
             TruffleString errorcb = internalErrorCallback(errors, isEqual);

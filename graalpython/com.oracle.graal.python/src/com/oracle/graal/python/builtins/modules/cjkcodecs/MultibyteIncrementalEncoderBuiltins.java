@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -48,6 +48,7 @@ import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteCodecU
 import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibytecodecModuleBuiltins.MBENC_FLUSH;
 import static com.oracle.graal.python.nodes.ErrorMessages.CODEC_IS_UNEXPECTED_TYPE;
 import static com.oracle.graal.python.nodes.ErrorMessages.COULDN_T_CONVERT_THE_OBJECT_TO_STR;
+import static com.oracle.graal.python.nodes.ErrorMessages.ERRORS_MUST_BE_A_STRING;
 import static com.oracle.graal.python.nodes.ErrorMessages.PENDING_BUFFER_OVERFLOW;
 import static com.oracle.graal.python.nodes.ErrorMessages.PENDING_BUFFER_TOO_LARGE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_STRICT;
@@ -73,8 +74,10 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.CodecsModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
+import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.ints.IntNodes;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
+import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked0Node;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
@@ -88,6 +91,7 @@ import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -126,7 +130,7 @@ public final class MultibyteIncrementalEncoderBuiltins extends PythonBuiltins {
         @Specialization
         static Object mbstreamreaderNew(VirtualFrame frame, Object type, Object err,
                         @Bind Node inliningTarget,
-                        @Cached CastToTruffleStringNode castToStringNode,
+                        @Cached CastToTruffleStringChecked0Node castToStringNode,
                         @Cached PyObjectGetAttr getAttr,
                         @Cached TruffleString.EqualNode isEqual,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape,
@@ -134,7 +138,7 @@ public final class MultibyteIncrementalEncoderBuiltins extends PythonBuiltins {
 
             TruffleString errors = null;
             if (err != PNone.NO_VALUE) {
-                errors = castToStringNode.execute(inliningTarget, err);
+                errors = castToStringNode.cast(inliningTarget, err, ERRORS_MUST_BE_A_STRING);
             }
 
             MultibyteIncrementalEncoderObject self = PFactory.createMultibyteIncrementalEncoderObject(type, getInstanceShape.execute(type));
@@ -147,18 +151,19 @@ public final class MultibyteIncrementalEncoderBuiltins extends PythonBuiltins {
             self.codec = ((MultibyteCodecObject) codec).codec;
             self.pending = null;
             self.errors = internalErrorCallback(errors, isEqual);
-            self.codec.encinit(self.errors);
+            self.state = self.codec.encinit(self.errors);
             return self;
         }
     }
 
     @Slot(value = SlotKind.tp_init, isComplex = true)
-    @SlotSignature(name = "MultibyteIncrementalEncoder", minNumOfPositionalArgs = 1, parameterNames = {"$self"})
+    @SlotSignature(name = "MultibyteIncrementalEncoder", minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true)
     @GenerateNodeFactory
-    public abstract static class InitNode extends PythonUnaryBuiltinNode {
+    public abstract static class InitNode extends PythonVarargsBuiltinNode {
 
         @Specialization
-        static PNone init(@SuppressWarnings("unused") MultibyteIncrementalEncoderObject self) {
+        @SuppressWarnings("unused")
+        static PNone init(MultibyteIncrementalEncoderObject self, Object[] args, PKeyword[] kwargs) {
             return PNone.NONE;
         }
     }
@@ -236,7 +241,7 @@ public final class MultibyteIncrementalEncoderBuiltins extends PythonBuiltins {
     }
 
     @Builtin(name = "encode", minNumOfPositionalArgs = 1, parameterNames = {"$self", "input", "final"}, doc = "encode($self, /, input, final=False)\n--\n\n")
-    @ArgumentClinic(name = "final", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "-1", useDefaultForNone = true)
+    @ArgumentClinic(name = "final", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0", useDefaultForNone = true)
     // PyFloat_Check throw raise(TypeError, INTEGER_ARGUMENT_EXPECTED_GOT_FLOAT );
     @GenerateNodeFactory
     abstract static class EncodeNode extends PythonTernaryClinicBuiltinNode {

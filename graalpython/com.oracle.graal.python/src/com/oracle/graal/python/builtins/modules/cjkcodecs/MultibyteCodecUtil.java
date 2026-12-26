@@ -369,9 +369,9 @@ public class MultibyteCodecUtil {
             /* use cached exception object if available */
             if (buf.excobj == null) {
                 buf.excobj = PFactory.createBaseException(language, UnicodeDecodeError);
-                PBytes inbuf = PFactory.createBytes(language, buf.inputBuffer.array(), buf.getInpos());
+                PBytes inbuf = PFactory.createBytes(language, buf.inputBuffer.array(), buf.getInSize());
                 TruffleString encoding = codec.encoding;
-                Object[] args = new Object[]{encoding, inbuf, buf.getInpos(), start, end, reason};
+                Object[] args = new Object[]{encoding, inbuf, start, end, reason};
                 buf.excobj.setArgs(PFactory.createTuple(language, args));
                 buf.excobj.setExceptionAttributes(args);
             } else {
@@ -411,12 +411,12 @@ public class MultibyteCodecUtil {
             try {
                 newpos = asSizeNode.execute(frame, inliningTarget, newposobj);
                 if (newpos < 0) {
-                    newpos += buf.getInpos();
+                    newpos += buf.getInSize();
                 }
             } catch (PException ee) {
                 throw raiseNode.raise(inliningTarget, IndexError, POSITION_D_FROM_ERROR_HANDLER_OUT_OF_BOUNDS, newpos);
             }
-            if (newpos > buf.getInSize()) {
+            if (newpos < 0 || newpos > buf.getInSize()) {
                 throw raiseNode.raise(inliningTarget, IndexError, POSITION_D_FROM_ERROR_HANDLER_OUT_OF_BOUNDS, newpos);
             }
 
