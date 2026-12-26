@@ -102,6 +102,26 @@ class CodeTest(unittest.TestCase):
     #    new = marshal.loads(marshal.dumps(co))
     #    self.assertEqual(co, new)
 
+    def test_nested_code_after_replay(self):
+        source = '''
+def outer(x):
+    class C:
+        def method(self):
+            self.value = x
+            try:
+                return lambda y: self.value + y
+            finally:
+                self.done = True
+    return C
+'''
+        original = compile(source, 'nested.py', 'exec')
+        for code in (original, marshal.loads(marshal.dumps(original))):
+            ns = {}
+            exec(code, ns)
+            cls = ns['outer'](40)
+            self.assertEqual(set(cls.__static_attributes__), {'value', 'done'})
+            self.assertEqual(cls().method()(2), 42)
+
     def test_many_codeobjects(self):
         # Issue2957: bad recursion count on code objects
         count = 5000    # more than MAX_MARSHAL_STACK_DEPTH
