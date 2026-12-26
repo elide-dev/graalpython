@@ -202,7 +202,12 @@ public final class ElideNativeAffinity {
             context.close();
         }
         int expected = platform ? 4 : mode.equals("virtual") ? 5 : 1;
-        if (workers.size() != expected || workers.stream().anyMatch(Thread::isAlive)) {
+        for (Thread worker : workers) {
+            if (worker.isAlive()) {
+                throw new AssertionError("Active worker after context shutdown");
+            }
+        }
+        if (workers.size() != expected) {
             throw new AssertionError(workers);
         }
         System.out.println("Native affinity passed " + mode);
