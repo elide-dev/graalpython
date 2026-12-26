@@ -62,6 +62,7 @@ import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.lib.PyTupleGetItem;
 import com.oracle.graal.python.lib.PyTupleSizeNode;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.CallNode;
@@ -97,7 +98,7 @@ public class PatternNodes {
 
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, PPattern self, Object stringObject, int pos, int endPos, PythonMethod method, boolean mustAdvance);
 
-        @Specialization(guards = {"isSingleContext()", "pattern == cachedPattern", "method == cachedMethod", "mustAdvance == cachedMustAdvance"}, limit = "1")
+        @Specialization(guards = {"isSingleContext()", "pattern == cachedPattern", "!pattern.cache.isLocaleSensitive()", "method == cachedMethod", "mustAdvance == cachedMustAdvance"}, limit = "1")
         @SuppressWarnings({"truffle-static-method", "unused"})
         public static Object getSliceCached(VirtualFrame frame, Node inliningTarget, PPattern pattern, Object stringObject, int pos, int endPos, PythonMethod method, boolean mustAdvance,
                         @Cached(value = "pattern", weak = true) PPattern cachedPattern,
@@ -290,7 +291,6 @@ public class PatternNodes {
     @GenerateInline(false)       // footprint reduction 36 -> 17
     public abstract static class RECheckInputTypeNode extends Node {
 
-        private static final TruffleString T_UNSUPPORTED_INPUT_TYPE = tsLiteral("expected string or bytes-like object");
         private static final TruffleString T_UNEXPECTED_BYTES = tsLiteral("cannot use a string pattern on a bytes-like object");
         private static final TruffleString T_UNEXPECTED_STR = tsLiteral("cannot use a bytes pattern on a string-like object");
 
@@ -316,7 +316,7 @@ public class PatternNodes {
                 }
                 return;
             }
-            throw unexpectedTypeRaise.raise(inliningTarget, TypeError, T_UNSUPPORTED_INPUT_TYPE);
+            throw unexpectedTypeRaise.raise(inliningTarget, TypeError, ErrorMessages.EXPECTED_STR_OR_BYTESLIKE_OBJ_GOT_P, input);
         }
     }
 

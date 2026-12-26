@@ -195,6 +195,10 @@ public final class CApiContext {
     private static final CApiTiming TIMING_INVOKE_GET_FINALIZE_CAPI_POINTER = CApiTiming.create(true, "invokeGetFinalizeCApiPointer");
     private static final TruffleString C_API_UNSUPPORTED = tsLiteral(
                     "The C API is unsupported on this JDK and/or platform, either because JEP 454 is not supported here or native access was expressly forbidden.");
+    private static final TruffleString C_API_VIRTUAL_THREADS = tsLiteral(
+                    "Python native extensions are disabled in virtual-thread contexts. Disable useVirtualThreads() and run Python on platform threads to load native extensions.");
+    private static final TruffleString C_API_VIRTUAL_EMBEDDER = tsLiteral(
+                    "Python native extensions cannot be loaded while a Java virtual thread is attached to this context. Retry after the virtual thread terminates.");
 
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(LOGGER_CAPI_NAME);
     public static final TruffleLogger GC_LOGGER = PythonLanguage.getLogger(CApiContext.LOGGER_CAPI_NAME + ".gc");
@@ -1022,6 +1026,8 @@ public final class CApiContext {
     public static CApiContext ensureCapiWasLoaded(String reason) {
         try {
             return CApiContext.ensureCapiWasLoaded(null, PythonContext.get(null), T_EMPTY_STRING, T_EMPTY_STRING, reason);
+        } catch (ImportException e) {
+            throw e.reraise();
         } catch (Exception e) {
             throw CompilerDirectives.shouldNotReachHere(e);
         }
@@ -1036,6 +1042,11 @@ public final class CApiContext {
     @SuppressWarnings("try")
     public static CApiContext ensureCapiWasLoaded(Node node, PythonContext context, TruffleString name, TruffleString path, String reason) throws IOException, ImportException, ApiInitException {
         assert PythonContext.get(null).ownsGil(); // unsafe lazy initialization
+        // Initialization installs native TLS on every attached thread, including guest workers.
+        // Reject the import even when its caller happens to be a platform thread.
+        if (context.useHostVirtualThreads()) {
+            throw new ImportException(null, name, path, C_API_VIRTUAL_THREADS);
+        }
         // The initialization may run Python code (e.g., module import in
         // GraalPyPrivate_InitBuiltinTypesAndStructs), so just holding the GIL is not enough
         if (context.getCApiState() != PythonContext.CApiState.INITIALIZED) {
@@ -1064,6 +1075,17 @@ public final class CApiContext {
                 }
 
                 assert state == PythonContext.CApiState.UNINITIALIZED : state;
+                // Even a context that creates only platform workers can have virtual embedding
+                // threads. Check under the initialization lock, before loading native code or
+                // making a transient thread conflict a permanent C API initialization failure.
+                if (Thread.currentThread().isVirtual()) {
+                    throw new ApiInitException(ErrorMessages.NATIVE_EXTENSIONS_VIRTUAL_THREAD);
+                }
+                for (Thread thread : context.getThreads()) {
+                    if (thread.isVirtual() && thread.isAlive()) {
+                        throw new ImportException(null, name, path, C_API_VIRTUAL_EMBEDDER);
+                    }
+                }
                 // loadCApi must set C API context half-way through its execution so that it can
                 // run internal Java code that needs C API context
                 TruffleSafepoint safepoint = TruffleSafepoint.getCurrent();
@@ -1117,7 +1139,9 @@ public final class CApiContext {
         Thread currentThread = Thread.currentThread();
         ArrayList<Thread> threads = new ArrayList<>();
         for (Thread thread : context.getThreads()) {
-            if (thread != currentThread && thread.isAlive()) {
+            // attachThread publishes its entry before acquiring the initialization lock. A
+            // virtual thread arriving after preflight will be rejected there once we unlock.
+            if (thread != currentThread && thread.isAlive() && !thread.isVirtual()) {
                 threads.add(thread);
             }
         }
@@ -1132,9 +1156,6 @@ public final class CApiContext {
         String libName = PythonContext.getSupportLibName("python-native");
         final TruffleFile capiFile = homePath.resolve(libName).getCanonicalFile();
         try {
-            if (PythonContext.isCurrentThreadVirtual()) {
-                throw new ApiInitException(ErrorMessages.NATIVE_EXTENSIONS_VIRTUAL_THREAD);
-            }
             // Check this before marking the API as loaded so that we don't get a different error
             // the second time a C import is attempted
             if (!NativeAccessSupport.isAvailable()) {

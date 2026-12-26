@@ -52,6 +52,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PreInitPosixSupport extends PosixSupport {
 
+    // Absent for an embedder snapshot. PythonContext replaces that wrapper on restoration.
     private final NativePosixSupport nativePosixSupport;
     private EmulatedPosixSupport emulatedPosixSupport;
     private HashSet<Integer> emulatedFds;
@@ -75,7 +76,7 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     public void setEnv(Env env) {
-        assert !env.isPreInitialization();
+        assert !env.isPreInitialization() && nativePosixSupport != null;
         this.inPreInitialization = env.isPreInitialization();
         nativePosixSupport.setEnv(env);
     }
@@ -140,6 +141,12 @@ public final class PreInitPosixSupport extends PosixSupport {
     public final TruffleString getBackend() {
         checkNotInPreInitialization();
         return nativePosixSupport.getBackend();
+    }
+
+    @Override
+    @TruffleBoundary
+    public final Capabilities getCapabilities() {
+        return getCurrentBackend().getCapabilities();
     }
 
     @Override
@@ -995,7 +1002,7 @@ public final class PreInitPosixSupport extends PosixSupport {
     @Override
     @TruffleBoundary
     public boolean hasGetpwentries() {
-        return nativePosixSupport.hasGetpwentries();
+        return getCurrentBackend().hasGetpwentries();
     }
 
     @Override

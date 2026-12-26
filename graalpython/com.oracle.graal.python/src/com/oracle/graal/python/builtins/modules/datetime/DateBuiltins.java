@@ -543,7 +543,8 @@ public final class DateBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static Object todayBoundary(Object cls) {
-            var localDate = LocalDate.now();
+            PythonContext context = PythonContext.get(null);
+            var localDate = context.getClock() == null ? LocalDate.now() : LocalDate.ofInstant(context.wallTime(), context.getCurrentZoneId());
             return DateNodes.SubclassNewNode.executeUncached(cls, localDate.getYear(), localDate.getMonthValue(), localDate.getDayOfMonth());
         }
     }

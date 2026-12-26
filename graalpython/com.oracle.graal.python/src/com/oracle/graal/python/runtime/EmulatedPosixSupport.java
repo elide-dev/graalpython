@@ -1558,9 +1558,9 @@ public final class EmulatedPosixSupport extends PosixResources {
         TruffleFile dstFile = resolvePath(newFdDir, pathToJavaString(newPath));
         try {
             if ((flags & PosixConstants.AT_SYMLINK_FOLLOW.value) != 0) {
-                dstFile = dstFile.getCanonicalFile();
+                srcFile = srcFile.getCanonicalFile();
             }
-            srcFile.createLink(dstFile);
+            dstFile.createLink(srcFile);
         } catch (Exception e) {
             throw posixException(OSErrorEnum.fromException(e));
         }

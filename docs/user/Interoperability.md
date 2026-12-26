@@ -360,6 +360,9 @@ Types not listed in the table below have no special interpretation in Python.
 | `time`         | ForeignTime, `time`               | A foreign time behaves like `datetime.time` and provides the corresponding Python methods. |
 | `time zone`    | ForeignTimeZone, `tzinfo`         | A foreign time zone behaves like `datetime.tzinfo`. |
 
+The JSON encoder serializes foreign null values as `null`, including values in lists and dictionaries.
+It does not call the encoder's `default` function for these values.
+
 Foreign numbers inherit from `polyglot.ForeignNumber` and not `int` or `float` because `InteropLibrary` has currently no way to differentiate integers and floats.
 
 However:

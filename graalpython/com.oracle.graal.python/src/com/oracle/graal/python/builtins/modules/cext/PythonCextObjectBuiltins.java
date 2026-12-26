@@ -59,12 +59,11 @@ import static com.oracle.graal.python.builtins.objects.ints.PInt.intValue;
 import static com.oracle.graal.python.builtins.objects.object.PythonObject.IMMORTAL_REFCNT;
 import static com.oracle.graal.python.nodes.ErrorMessages.UNHASHABLE_TYPE_P;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___BYTES__;
-import static com.oracle.graal.python.nodes.StringLiterals.T_JAVA;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.POINTER_SIZE;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readPtrArrayElement;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.writePtr;
-import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.io.PrintWriter;
 import java.lang.ref.Reference;
@@ -495,21 +494,19 @@ public abstract class PythonCextObjectBuiltins {
 
     @CApiBuiltin(ret = Int, args = {PyObject}, call = Direct, retConversion = int.class, argConversions = {NativeToPythonNode.class})
     abstract static class PyObject_AsFileDescriptor extends CApiUnaryBuiltinNode {
+        private static final TruffleString T_UNSUPPORTED = tsLiteral("'PyObject_AsFileDescriptor' not supported when using '%s' posix backend");
+
         @Specialization
         static Object asFileDescriptor(Object obj,
                         @Bind Node inliningTarget,
                         @Cached PyLongCheckNode longCheckNode,
-                        @Cached TruffleString.EqualNode eqNode,
                         @Cached PyObjectAsFileDescriptor asFileDescriptorNode,
                         @Cached PRaiseNode raiseNode) {
             if (!longCheckNode.execute(inliningTarget, obj)) {
                 PosixSupport posixSupport = PythonContext.get(inliningTarget).getPosixSupport();
-                if (eqNode.execute(T_JAVA, posixSupport.getBackend(), TS_ENCODING)) {
-                    /*
-                     * For non Python 'int' objects, we refuse to hand out the fileno field when
-                     * using the emulated Posix backend, because it is likely a fake.
-                     */
-                    throw raiseNode.raise(inliningTarget, NotImplementedError, ErrorMessages.S_NOT_SUPPORTED_ON_JAVA_POSIX_BACKEND, "PyObject_AsFileDescriptor");
+                if (!posixSupport.getCapabilities().nativeFileDescriptors()) {
+                    // A virtual fileno need not refer to the same object on the host.
+                    throw raiseNode.raise(inliningTarget, NotImplementedError, T_UNSUPPORTED, posixSupport.getBackend());
                 }
             }
             return asFileDescriptorNode.execute(null, inliningTarget, obj);

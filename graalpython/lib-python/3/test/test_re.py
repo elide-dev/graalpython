@@ -20,7 +20,6 @@ except ImportError:
 else:
     import multiprocessing
 
-from test.support import impl_detail # GraalPy change
 
 # Misc tests from Tim Peters' re.doc
 
@@ -69,7 +68,6 @@ class ReTests(unittest.TestCase):
     def test_error_is_PatternError_alias(self):
         assert re.error is re.PatternError
 
-    @impl_detail("buffer locking", graalpy=False)
     def test_keep_buffer(self):
         # See bug 14212
         b = bytearray(b'x')
@@ -325,13 +323,12 @@ class ReTests(unittest.TestCase):
         self.checkPatternError('(?P<©>x)', "bad character in group name '©'", 4)
         self.checkPatternError('(?P=©)', "bad character in group name '©'", 4)
         self.checkPatternError('(?(©)y)', "bad character in group name '©'", 3)
-        # GraalPy change: we can't propagate warnings out of TRegex
-        # self.checkPatternError(b'(?P<\xc2\xb5>x)',
-        #                        r"bad character in group name '\xc2\xb5'", 4)
-        # self.checkPatternError(b'(?P=\xc2\xb5)',
-        #                        r"bad character in group name '\xc2\xb5'", 4)
-        # self.checkPatternError(b'(?(\xc2\xb5)y)',
-        #                        r"bad character in group name '\xc2\xb5'", 3)
+        self.checkPatternError(b'(?P<\xc2\xb5>x)',
+                               r"bad character in group name '\xc2\xb5'", 4)
+        self.checkPatternError(b'(?P=\xc2\xb5)',
+                               r"bad character in group name '\xc2\xb5'", 4)
+        self.checkPatternError(b'(?(\xc2\xb5)y)',
+                               r"bad character in group name '\xc2\xb5'", 3)
 
     def test_symbolic_refs(self):
         self.assertEqual(re.sub('(?P<a>x)|(?P<b>y)', r'\g<b>', 'xx'), '')
@@ -1283,77 +1280,76 @@ class ReTests(unittest.TestCase):
 
     def test_possible_set_operations(self):
         s = bytes(range(128)).decode()
-        # XXX GraalVM change: don't test for warnings, we don't have a good way to propagate them out of TRegex
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
-        p = re.compile(r'[0-9--1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
+            p = re.compile(r'[0-9--1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('-./0123456789'))
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
-        self.assertEqual(re.findall(r'[0-9--2]', s), list('-./0123456789'))
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
+            self.assertEqual(re.findall(r'[0-9--2]', s), list('-./0123456789'))
+        self.assertEqual(w.filename, __file__)
 
         self.assertEqual(re.findall(r'[--1]', s), list('-./01'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
-        p = re.compile(r'[%--1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set difference') as w:
+            p = re.compile(r'[%--1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list("%&'()*+,-1"))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set difference ') as w:
-        p = re.compile(r'[%--]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set difference ') as w:
+            p = re.compile(r'[%--]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list("%&'()*+,-"))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
-        p = re.compile(r'[0-9&&1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
+            p = re.compile(r'[0-9&&1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('&0123456789'))
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
-        self.assertEqual(re.findall(r'[0-8&&1]', s), list('&012345678'))
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
+            self.assertEqual(re.findall(r'[0-8&&1]', s), list('&012345678'))
+        self.assertEqual(w.filename, __file__)
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
-        p = re.compile(r'[\d&&1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set intersection ') as w:
+            p = re.compile(r'[\d&&1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('&0123456789'))
 
         self.assertEqual(re.findall(r'[&&1]', s), list('&1'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set union ') as w:
-        p = re.compile(r'[0-9||a]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set union ') as w:
+            p = re.compile(r'[0-9||a]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('0123456789a|'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set union ') as w:
-        p = re.compile(r'[\d||a]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set union ') as w:
+            p = re.compile(r'[\d||a]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('0123456789a|'))
 
         self.assertEqual(re.findall(r'[||1]', s), list('1|'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set symmetric difference ') as w:
-        p = re.compile(r'[0-9~~1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set symmetric difference ') as w:
+            p = re.compile(r'[0-9~~1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('0123456789~'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible set symmetric difference ') as w:
-        p = re.compile(r'[\d~~1]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible set symmetric difference ') as w:
+            p = re.compile(r'[\d~~1]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('0123456789~'))
 
         self.assertEqual(re.findall(r'[~~1]', s), list('1~'))
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
-        p = re.compile(r'[[0-9]|]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
+            p = re.compile(r'[[0-9]|]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list('0123456789[]'))
-        # with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
-        self.assertEqual(re.findall(r'[[0-8]|]', s), list('012345678[]'))
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
+            self.assertEqual(re.findall(r'[[0-8]|]', s), list('012345678[]'))
+        self.assertEqual(w.filename, __file__)
 
-        # with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
-        p = re.compile(r'[[:digit:]|]')
-        # self.assertEqual(w.filename, __file__)
+        with self.assertWarnsRegex(FutureWarning, 'Possible nested set ') as w:
+            p = re.compile(r'[[:digit:]|]')
+        self.assertEqual(w.filename, __file__)
         self.assertEqual(p.findall(s), list(':[]dgit'))
 
     def test_search_coverage(self):
@@ -2079,11 +2075,10 @@ class ReTests(unittest.TestCase):
         self.assertEqual(re.match(r".{,65536}", string).span(), (0, 65536))
         self.assertEqual(re.match(r".{65536,}?", string).span(), (0, 65536))
         # 2**128 should be big enough to overflow both SRE_CODE and Py_ssize_t.
-        # XXX GraalPython change: TRegex can process such large groups fine, no need to artificially limit it
-        #self.assertRaises(OverflowError, re.compile, r".{%d}" % 2**128)
-        #self.assertRaises(OverflowError, re.compile, r".{,%d}" % 2**128)
-        #self.assertRaises(OverflowError, re.compile, r".{%d,}?" % 2**128)
-        #self.assertRaises(OverflowError, re.compile, r".{%d,%d}" % (2**129, 2**128))
+        self.assertRaises(OverflowError, re.compile, r".{%d}" % 2**128)
+        self.assertRaises(OverflowError, re.compile, r".{,%d}" % 2**128)
+        self.assertRaises(OverflowError, re.compile, r".{%d,}?" % 2**128)
+        self.assertRaises(OverflowError, re.compile, r".{%d,%d}" % (2**129, 2**128))
 
     def test_look_behind_overflow(self):
         string = "x" * 2_500_000

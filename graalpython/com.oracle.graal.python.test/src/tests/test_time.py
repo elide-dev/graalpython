@@ -45,6 +45,25 @@ import unittest
 from textwrap import dedent
 
 
+def test_overlapping_sleeps_do_not_reverse_process_time():
+    import threading
+
+    gate = threading.Barrier(3)
+
+    def sleeper():
+        gate.wait(timeout=10)
+        time.sleep(0.2)
+
+    threads = [threading.Thread(target=sleeper) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    before = time.process_time_ns()
+    gate.wait(timeout=10)
+    for thread in threads:
+        thread.join()
+    assert time.process_time_ns() >= before
+
+
 def test_sleep():
     start = time.monotonic_ns()
     time.sleep(0.1)

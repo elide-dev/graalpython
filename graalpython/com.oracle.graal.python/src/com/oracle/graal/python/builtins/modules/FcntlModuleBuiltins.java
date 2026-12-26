@@ -185,7 +185,7 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
                     } catch (CannotCastException e) {
                         // CPython converts the third argument modulo 2**32.
                         Object value = indexNode.execute(frame, inliningTarget, arg);
-                        intArg = value instanceof PInt big ? big.intValue() : ((Number) value).intValue();
+                        intArg = value instanceof PInt big ? big.intValue() : value instanceof Integer i ? i : ((Long) value).intValue();
                     }
                 }
             }

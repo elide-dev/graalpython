@@ -123,8 +123,11 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
 
     @skipUnlessSingleContext
     def test_get_attr_quickening_type():
-        class K:
+        class Base:
             MY_ATTR = 'forty-two'
+
+        class K(Base):
+            pass
 
         def tester(o):
             return o.MY_ATTR
@@ -132,6 +135,9 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
         for i in range(5):
             assert tester(K) == 'forty-two'
         assert_contains_bytecode(tester, "GetAttribute$Type")
+
+        Base.MY_ATTR = 'changed'
+        assert tester(K) == 'changed'
 
 
     @skipUnlessMultiContext
@@ -165,6 +171,10 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
         class Value:
             pass
 
+        class Descriptor(Value):
+            def __get__(self, instance, owner):
+                return owner
+
         value = Value()
 
         class Q:
@@ -176,6 +186,34 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
         for i in range(5):
             assert tester(Q) is value
         assert_contains_bytecode(tester, "GetAttribute$TypeMutableNonDescriptor")
+
+        value.__class__ = Descriptor
+        assert tester(Q) is Q
+
+
+    @skipUnlessSingleContext
+    def test_get_attr_quickening_inherited_module_after_class_assignment():
+        class DescriptorModule(types.ModuleType):
+            def __get__(self, instance, owner):
+                return owner
+
+        module = types.ModuleType("payload")
+
+        class Base:
+            attr = module
+
+        class Child(Base):
+            pass
+
+        def read(cls):
+            return cls.attr
+
+        for _ in range(5):
+            assert read(Child) is module
+        assert_contains_bytecode(read, "GetAttribute$TypeMutableNonDescriptor")
+
+        module.__class__ = DescriptorModule
+        assert read(Child) is Child
 
 
     def test_get_method_str_quickening():
@@ -493,6 +531,55 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
 
 
     @skipUnlessSingleContext
+    def test_set_attr_quickening_inherited_indexed_slot():
+        class Base:
+            __slots__ = ("attr",)
+
+        class Child(Base):
+            pass
+
+        def store(obj, value):
+            obj.attr = value
+
+        instance = Child()
+        instance.__dict__["attr"] = "shadow"
+        for value in range(5):
+            store(instance, value)
+            assert instance.attr == value
+        assert_contains_bytecode(store, "SetAttribute$IndexedSlotDescriptor")
+        assert instance.__dict__["attr"] == "shadow"
+
+        calls = []
+        Base.attr = property(lambda obj: "property", lambda obj, value: calls.append((obj, value)))
+        store(instance, 42)
+        assert calls == [(instance, 42)]
+        assert instance.attr == "property"
+
+    @skipUnlessSingleContext
+    def test_set_attr_quickening_indexed_slot_respects_setattr_changes():
+        class Base:
+            __slots__ = ("attr",)
+
+        class Child(Base):
+            __slots__ = ()
+
+        def store(obj, value):
+            obj.attr = value
+
+        instance = Child()
+        for value in range(5):
+            store(instance, value)
+        assert instance.attr == 4
+        assert_contains_bytecode(store, "SetAttribute$IndexedSlotDescriptor")
+
+        def set_attr(obj, name, value):
+            object.__setattr__(obj, name, value + 1)
+
+        Base.__setattr__ = set_attr
+        store(instance, 42)
+        assert instance.attr == 43
+
+    @skipUnlessSingleContext
     def test_get_attr_quickening_property_reinitialized():
         class K:
             attr = property(lambda self: 42)
@@ -595,9 +682,122 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
 
 
     @skipUnlessSingleContext
+    def test_get_attr_quickening_class_value():
+        class Base:
+            number = 37
+            text = "base"
+
+        class Child(Base):
+            pass
+
+        def read_number(obj):
+            return obj.number + 5
+
+        def read_text(obj):
+            return obj.text
+
+        obj = Child()
+        for _ in range(5):
+            assert read_number(obj) == 42
+            assert read_text(obj) == "base"
+        assert_contains_bytecode(read_number, "GetAttribute$ClassValue$int")
+        assert_contains_bytecode(read_text, "GetAttribute$ClassValue")
+
+        Base.number = 12
+        Base.text = "changed"
+        assert read_number(obj) == 17
+        assert read_text(obj) == "changed"
+        assert_contains_bytecode(read_number, "GetAttribute$ClassValue$int")
+        assert_contains_bytecode(read_text, "GetAttribute$ClassValue")
+
+        shadowed = Child()
+        shadowed.__dict__["number"] = 7
+        shadowed.__dict__["text"] = "instance"
+        assert read_number(shadowed) == 12
+        assert read_text(shadowed) == "instance"
+        assert read_text(obj) == "changed"
+
+
+    @skipUnlessSingleContext
+    def test_get_attr_quickening_class_value_replaced_by_descriptor():
+        class Base:
+            attr = "base"
+
+        class Child(Base):
+            pass
+
+        def read(obj):
+            return obj.attr
+
+        obj = Child()
+        for _ in range(5):
+            assert read(obj) == "base"
+        assert_contains_bytecode(read, "GetAttribute$ClassValue")
+
+        Base.attr = property(lambda self: "descriptor")
+        assert read(obj) == "descriptor"
+
+
+    @skipUnlessSingleContext
+    def test_get_attr_quickening_class_value_getattribute_override():
+        class Base:
+            number = 37
+
+        class Child(Base):
+            pass
+
+        def read_number(obj):
+            return obj.number + 5
+
+        obj = Child()
+        for _ in range(5):
+            assert read_number(obj) == 42
+        assert_contains_bytecode(read_number, "GetAttribute$ClassValue$int")
+
+        Child.__getattribute__ = lambda self, name: 1
+        assert read_number(obj) == 6
+
+
+    @skipUnlessSingleContext
+    def test_get_method_quickening_inherited_static_method():
+        class Base:
+            @staticmethod
+            def foo(value):
+                return value + 1
+
+        class Child(Base):
+            pass
+
+        def call(obj):
+            return obj.foo(41)
+
+        obj = Child()
+        for _ in range(5):
+            assert call(obj) == 42
+        assert_contains_bytecode(call, "GetMethod$StaticMethod")
+
+        Base.foo = staticmethod(lambda value: value + 2)
+        assert call(obj) == 43
+        assert_contains_bytecode(call, "GetMethod$StaticMethod")
+
+        shadowed = Child()
+        shadowed.__dict__["foo"] = lambda value: value - 2
+        assert call(shadowed) == 39
+        assert call(obj) == 43
+
+        Base.foo = lambda self, value: (self, value)
+        assert call(obj) == (obj, 41)
+        del Base.foo
+        Child.__getattr__ = lambda self, name: lambda value: name
+        assert call(obj) == "foo"
+
+
+    @skipUnlessSingleContext
     def test_get_attr_cached_object_or_module_class_value():
         class Base:
-            attr = []
+            pass
+
+        Base.attr = Base()
 
         class Child(Base):
             pass
@@ -690,7 +890,9 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
     @skipUnlessSingleContext
     def test_get_attr_cached_object_or_module_five_shapes():
         class K:
-            attr = []
+            pass
+
+        K.attr = K()
 
         def tester(obj):
             return obj.attr
@@ -737,7 +939,9 @@ if sys.implementation.name == "graalpy" and not __graalpython__.is_forced_uncach
     @skipUnlessSingleContext
     def test_get_attr_cached_object_or_module_mixed_descriptors():
         class Plain:
-            attr = []
+            pass
+
+        Plain.attr = Plain()
 
         class Property:
             attr = property(lambda self: "property")

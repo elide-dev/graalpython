@@ -144,7 +144,8 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
             @Specialization
             static byte[] doJava(VirtualFrame frame, Node inliningTarget, JavaDecompress self, byte[] bytes, int length, int maxLength,
                             @Cached(inline = false) BytesNodes.ToBytesNode toBytes) {
-                return self.decompress(frame, bytes, length, maxLength, DEF_BUF_SIZE, inliningTarget, toBytes);
+                // Only decompressobj treats a zero output limit as unlimited.
+                return self.decompress(frame, bytes, length, maxLength == 0 ? -1 : maxLength, DEF_BUF_SIZE, inliningTarget, toBytes);
             }
         }
     }
@@ -258,7 +259,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Cached BytesNodes.ToBytesNode toBytes) {
             byte[] bytes = toBytes.execute(self.getUnconsumedTail());
-            byte[] res = self.decompress(frame, bytes, bytes.length, 0, length, this, toBytes);
+            byte[] res = self.decompress(frame, bytes, bytes.length, -1, length, this, toBytes);
             if (self.isEof()) {
                 self.setUninitialized();
             }

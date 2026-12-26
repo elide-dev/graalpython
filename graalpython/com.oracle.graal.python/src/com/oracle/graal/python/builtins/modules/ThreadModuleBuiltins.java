@@ -62,7 +62,7 @@ import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetItem;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemNode;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
@@ -107,8 +107,6 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.TruffleLanguage;
-import com.oracle.truffle.api.TruffleThreadBuilder;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -375,7 +373,6 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         if (context.isFinalizing()) {
             throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.PythonFinalizationError, ErrorMessages.CANT_CREATE_NEW_THREAD_AT_INTERPRETER_SHUTDOWN);
         }
-        TruffleLanguage.Env env = context.getEnv();
         PythonModule threadModule = context.lookupBuiltinModule(T__THREAD);
         ModuleState state = threadModule.getModuleState(ModuleState.class);
 
@@ -389,7 +386,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         try {
             // TODO: python thread stack size != java thread stack size
             // ignore setting the stack size for the moment
-            TruffleThreadBuilder threadBuilder = env.newTruffleThreadBuilder(() -> {
+            Thread thread = context.createPythonThread(() -> {
                 try (GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) {
                     // the increment is protected by the gil
                     state.count++;
@@ -417,9 +414,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
                     }
                     handle.notifyThreadExiting();
                 }
-            }).context(env.getContext()).threadGroup(context.getThreadGroup());
-
-            Thread thread = threadBuilder.build();
+            });
             handle.setRunning(thread);
             startThread(thread);
         } catch (Throwable t) {
@@ -432,9 +427,9 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
     }
 
     private static void removeDummyThread(PythonContext context, CallNode callNode) {
-        Object threadingModule = HashingStorageGetItem.executeUncached(context.getSysModules().getDictStorage(), T_THREADING);
+        Object threadingModule = GetItemNode.executeUncached(context.getSysModules(), T_THREADING);
         if (threadingModule != null) {
-            Object callback = ReadAttributeFromObjectNode.getUncached().execute(threadingModule, T_GRAALPY_THREAD_EXIT);
+            Object callback = ReadAttributeFromObjectNode.getUncached().execute(null, threadingModule, T_GRAALPY_THREAD_EXIT);
             if (callback != PNone.NO_VALUE) {
                 callNode.execute(null, callback);
             }

@@ -597,18 +597,19 @@ void
 _PyErr_GetExcInfo(PyThreadState *tstate,
                   PyObject **p_type, PyObject **p_value, PyObject **p_traceback)
 {
-    // GraalPy change: different implementation
-    PyObject* result = GraalPyPrivate_Err_GetExcInfo();
-    if(result == NULL) {
+    // GraalPy: use the owned exception directly. Avoid building a managed tuple,
+    // promoting it and reading its three items through separate C API calls.
+    PyObject *exc = _PyErr_GetHandledException(tstate);
+    if (exc == NULL) {
         *p_type = Py_NewRef(Py_None);
         *p_value = Py_NewRef(Py_None);
         *p_traceback = Py_NewRef(Py_None);
-    } else {
-        *p_type = Py_XNewRef(PyTuple_GetItem(result, 0));
-        *p_value = Py_XNewRef(PyTuple_GetItem(result, 1));
-        *p_traceback = Py_XNewRef(PyTuple_GetItem(result, 2));
-        Py_DecRef(result);
+        return;
     }
+    PyObject *tb = PyException_GetTraceback(exc);
+    *p_type = Py_NewRef((PyObject *)Py_TYPE(exc));
+    *p_value = exc;
+    *p_traceback = tb != NULL ? tb : Py_NewRef(Py_None);
 }
 
 #if 0 // GraalPy change

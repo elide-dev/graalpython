@@ -583,6 +583,12 @@ public class AsyncHandler {
              * reference.
              */
             public abstract AsyncAction release();
+
+            protected boolean releaseOnShutdown() {
+                // Only drain collected references. A live memory view can still be in use
+                // during C API shutdown.
+                return refersTo(null);
+            }
         }
 
         static class SharedFinalizerErrorCallback implements AsyncAction {
@@ -599,6 +605,31 @@ public class AsyncHandler {
             public void execute(PythonContext context, Access access) {
                 LOGGER.severe(String.format("Error during async action for %s caused by %s", referece.getClass().getSimpleName(), exception.getMessage()));
             }
+        }
+
+        private void collectAction(FinalizableReference object, ArrayList<AsyncAction> actions) {
+            try {
+                if (liveReferencesSet.remove(object) != null && !object.isReleased()) {
+                    AsyncAction action = object.release();
+                    if (action != null) {
+                        actions.add(action);
+                    }
+                }
+            } catch (Exception e) {
+                actions.add(new SharedFinalizerErrorCallback(object, e));
+            }
+        }
+
+        void releaseHeldResources() {
+            // Shutdown holds the GIL. There is no polling thread in this mode, and a
+            // reference can be cleared before its queue notification becomes visible.
+            ArrayList<AsyncAction> actions = new ArrayList<>();
+            for (FinalizableReference ref : liveReferencesSet.keySet()) {
+                if (ref.releaseOnShutdown()) {
+                    collectAction(ref, actions);
+                }
+            }
+            new AsyncActionsList(actions.toArray(new AsyncAction[0])).execute(pythonContext, null);
         }
 
         private static final class AsyncActionsList implements AsyncAction {
@@ -625,6 +656,11 @@ public class AsyncHandler {
          * isn't any enqueued references.
          */
         public void registerAsyncAction() {
+            if (pythonContext.getOption(PythonOptions.HoldCollectorActions)) {
+                // Do not even call release() on the polling thread. Some references free
+                // their resources immediately, others return an action for the main thread.
+                return;
+            }
             pythonContext.registerAsyncAction(() -> {
                 Reference<? extends Object> reference = null;
                 if (PythonOptions.AUTOMATIC_ASYNC_ACTIONS) {
@@ -639,18 +675,7 @@ public class AsyncHandler {
                 ArrayList<AsyncAction> actions = new ArrayList<>();
                 do {
                     if (reference instanceof FinalizableReference) {
-                        FinalizableReference object = (FinalizableReference) reference;
-                        try {
-                            liveReferencesSet.remove(object);
-                            if (!object.isReleased()) {
-                                AsyncAction action = object.release();
-                                if (action != null) {
-                                    actions.add(action);
-                                }
-                            }
-                        } catch (Exception e) {
-                            actions.add(new SharedFinalizerErrorCallback(object, e));
-                        }
+                        collectAction((FinalizableReference) reference, actions);
                     }
                     reference = queue.poll();
                 } while (reference != null);

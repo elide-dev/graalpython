@@ -28,7 +28,6 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.json.PJSONScanner.KeyMemo;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
-import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageSetItem;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.floats.FloatUtils;
@@ -530,8 +529,8 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                                     } else {
                                         PDict parentDict = (PDict) parent;
                                         currentDictStorage = (EconomicMapStorage) parentDict.getDictStorage();
-                                        HashingStorage setItemReturnVal = hashingStorageSetItem.execute(inliningTarget, currentDictStorage, parentKey, dict);
-                                        assert currentDictStorage == setItemReturnVal;
+                                        currentDictStorage = (EconomicMapStorage) hashingStorageSetItem.execute(inliningTarget, currentDictStorage, parentKey, dict);
+                                        parentDict.setDictStorage(currentDictStorage);
                                     }
                                 } else {
                                     currentListStorage = (ObjectSequenceStorage) ((PList) stack.peek()).getSequenceStorage();
@@ -649,8 +648,12 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                         if (hasPairsHook) {
                             currentPairsStorage.appendItem(PFactory.createTuple(language, new Object[]{propertyKey, value}));
                         } else if (hasObjectHook) {
-                            HashingStorage newStorage = hashingStorageSetItem.execute(inliningTarget, currentDictStorage, propertyKey, value);
-                            assert newStorage == currentDictStorage;
+                            currentDictStorage = (EconomicMapStorage) hashingStorageSetItem.execute(inliningTarget, currentDictStorage, propertyKey, value);
+                            Object parent = stack.peek();
+                            if (parent instanceof TruffleString) {
+                                parent = stack.get(stack.size() - 2);
+                            }
+                            ((PDict) parent).setDictStorage(currentDictStorage);
                         } else {
                             currentDictEntries.add(propertyKey);
                             currentDictEntries.add(value);
@@ -892,6 +895,9 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
         while (idx < length) {
             int c = codePointAtIndexNode.execute(string, idx++);
             if (c == '"') {
+                if (highSurrogate != 0) {
+                    appendCodePointNode.execute(builder, highSurrogate, 1, true);
+                }
                 // we reached the end of the string literal
                 nextIdx.value = idx;
                 return builderToStringNode.execute(builder);
@@ -946,6 +952,10 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                 }
                 if (isLowSurrogate(c) && highSurrogate != 0) {
                     c = Character.toCodePoint(highSurrogate, (char) c);
+                    highSurrogate = 0;
+                } else if (highSurrogate != 0) {
+                    appendCodePointNode.execute(builder, highSurrogate, 1, true);
+                    highSurrogate = 0;
                 }
                 if (isHighSurrogate(c)) {
                     highSurrogate = (char) c;
@@ -957,6 +967,10 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                 // any other character: check if in strict mode
                 if (strict && c < 0x20) {
                     throw decodeError(frame, boundaryCallData, inliningTarget, errorProfile, raisingNode, string, idx - 1, ErrorMessages.INVALID_CTRL_CHARACTER_AT);
+                }
+                if (highSurrogate != 0) {
+                    appendCodePointNode.execute(builder, highSurrogate, 1, true);
+                    highSurrogate = 0;
                 }
                 appendCodePointNode.execute(builder, c, 1, true);
             }

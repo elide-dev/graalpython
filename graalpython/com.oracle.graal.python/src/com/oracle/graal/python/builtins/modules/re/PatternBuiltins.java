@@ -578,7 +578,7 @@ public final class PatternBuiltins extends PythonBuiltins {
             // reuse _sre.SREScanner#search() and wrap it into an iterator
             PythonBuiltinClassType cls = PythonBuiltinClassType.SREScanner;
             Shape shape = cls.getInstanceShape(language);
-            Object scanner = new PSREScanner(cls, shape, self, stringObject, pos, endPos);
+            Object scanner = PSREScanner.create(cls, shape, self, stringObject, pos, endPos, true);
 
             Object searchFunction = getAttr.execute(frame, inliningTarget, scanner, T_SEARCH);
             return PFactory.createSentinelIterator(language, searchFunction, PNone.NONE);
@@ -670,7 +670,7 @@ public final class PatternBuiltins extends PythonBuiltins {
 
             PythonBuiltinClassType cls = PythonBuiltinClassType.SREScanner;
             Shape shape = cls.getInstanceShape(language);
-            return new PSREScanner(cls, shape, self, string, pos, endPos);
+            return PSREScanner.create(cls, shape, self, string, pos, endPos, false);
         }
     }
 
@@ -1547,7 +1547,7 @@ public final class PatternBuiltins extends PythonBuiltins {
                         @Cached ReadAttributeFromModuleNode readAttribute,
                         @Cached CallNode callNode) {
             PythonModule module = context.lookupBuiltinModule(T__SRE);
-            Object errorType = readAttribute.execute(module, T_ERROR);
+            Object errorType = readAttribute.execute(frame, module, T_ERROR);
             assert !(errorType instanceof PNone);
             Object exception = callNode.execute(frame, errorType, message, pattern, position);
             throw PRaiseNode.raiseExceptionObjectStatic(inliningTarget, exception);

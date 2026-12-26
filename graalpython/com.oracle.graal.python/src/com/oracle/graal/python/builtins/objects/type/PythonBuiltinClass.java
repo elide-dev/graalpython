@@ -31,6 +31,7 @@ import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeErro
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.modules.ast.AstModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
@@ -84,10 +85,15 @@ public final class PythonBuiltinClass extends PythonManagedClass {
         }
     }
 
+    public static boolean isAstFields(Object klass, Object key) {
+        return (klass == PythonBuiltinClassType.AST || (klass instanceof PythonBuiltinClass builtin && builtin.type == PythonBuiltinClassType.AST)) &&
+                        AstModuleBuiltins.T__FIELDS.equals(key);
+    }
+
     @Override
     public void setAttribute(TruffleString name, Object value) {
         CompilerAsserts.neverPartOfCompilation();
-        if (!PythonContext.get(null).isCoreInitialized()) {
+        if (!PythonContext.get(null).isCoreInitialized() || isAstFields(this, name)) {
             setAttributeUnsafe(name, value);
         } else {
             throw PRaiseNode.raiseStatic(null, TypeError, ErrorMessages.CANT_SET_ATTRIBUTE_R_OF_IMMUTABLE_TYPE_N, PyObjectReprAsTruffleStringNode.executeUncached(name), this);
@@ -108,6 +114,11 @@ public final class PythonBuiltinClass extends PythonManagedClass {
     @TruffleBoundary
     @Override
     public void onAttributeUpdate(TruffleString key, Object newValue) {
+        if (isAstFields(this, key) && PythonContext.get(null).isCoreInitialized()) {
+            super.onAttributeUpdate(key, newValue);
+            PythonClass.updateMroShapeSubTypes(this);
+            return;
+        }
         assert !PythonContext.get(null).isCoreInitialized();
         // Ideally, startup code should not create ASTs that rely on assumptions of props of
         // builtins

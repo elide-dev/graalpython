@@ -110,6 +110,13 @@ public final class PythonOptions {
         default -> throw new IllegalArgumentException("Expected java or native.");
     });
 
+    static final TruffleString T_ELIDE = tsLiteral("elide");
+    private static final OptionType<TruffleString> POSIX_BACKEND_TYPE = new OptionType<>("PythonPosixBackend", value -> switch (value) {
+        case "java", "native" -> PythonUtils.toTruffleStringUncached(value);
+        case "elide" -> T_ELIDE;
+        default -> throw new IllegalArgumentException("Expected java, native or elide.");
+    });
+
     private PythonOptions() {
         // no instances
     }
@@ -245,8 +252,8 @@ public final class PythonOptions {
                     "or 'fixed:<seed>' for deterministic testing.", usageSyntax = "default|device:<path>|fixed:<seed>", stability = OptionStability.EXPERIMENTAL) //
     public static final OptionKey<String> InitializationEntropySource = new OptionKey<>("default");
 
-    @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the POSIX module.", usageSyntax = MODULE_BACKEND_USAGE, stability = OptionStability.STABLE) //
-    public static final OptionKey<TruffleString> PosixModuleBackend = new OptionKey<>(T_JAVA, MODULE_BACKEND_TYPE);
+    @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the POSIX module. The elide backend requires an embedder adapter.", usageSyntax = "java|native|elide", stability = OptionStability.STABLE) //
+    public static final OptionKey<TruffleString> PosixModuleBackend = new OptionKey<>(T_JAVA, POSIX_BACKEND_TYPE);
 
     @EngineOption @Option(category = OptionCategory.USER, help = "Choose the backend for the Sha3 module.", usageSyntax = MODULE_BACKEND_USAGE, stability = OptionStability.STABLE) //
     public static final OptionKey<TruffleString> Sha3ModuleBackend = new OptionKey<>(T_JAVA, MODULE_BACKEND_TYPE);
@@ -311,6 +318,9 @@ public final class PythonOptions {
 
     @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Enable catching all Exceptions in generic try-catch statements.") //
     public static final OptionKey<Boolean> CatchAllExceptions = new OptionKey<>(false);
+
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Suppress weakref callbacks and defer collection-triggered resource releases and file flushes for replay.") //
+    public static final OptionKey<Boolean> HoldCollectorActions = new OptionKey<>(false);
 
     @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Prints path to parsed files") //
     public static final OptionKey<Boolean> ParserLogFiles = new OptionKey<>(false);
@@ -403,6 +413,10 @@ public final class PythonOptions {
 
     @EngineOption @Option(category = OptionCategory.EXPERT, usageSyntax = "true|false", help = "Whether the Python GC should be enabled (default) or not.") //
     public static final OptionKey<Boolean> PythonGC = new OptionKey<>(true);
+
+    @EngineOption @Option(category = OptionCategory.EXPERT, stability = OptionStability.EXPERIMENTAL, usageSyntax = "true|false", //
+                    help = "Release eligible handle-table stubs at the outermost C return. Requires extensions that do not retain borrowed pointers across calls.") //
+    public static final OptionKey<Boolean> CApiReleaseAtCallReturn = new OptionKey<>(false);
 
     @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Whether the background GC task should be enabled (default) or not.") //
     public static final OptionKey<Boolean> BackgroundGCTask = new OptionKey<>(true);

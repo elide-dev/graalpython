@@ -326,15 +326,33 @@ PyAPI_FUNC(Py_ssize_t) Py_REFCNT(PyObject *ob);
 
 // GraalPy public API, mainly for non-C languages that can't use macros
 PyAPI_FUNC(PyTypeObject*) GraalPy_TYPE(PyObject *ob);
+PyAPI_DATA(PyTypeObject) PyLong_Type;
+PyAPI_DATA(PyTypeObject) PyFloat_Type;
 // bpo-39573: The Py_SET_TYPE() function must be used to set an object type.
 static inline PyTypeObject* Py_TYPE(PyObject *ob) {
+#if defined(NDEBUG) && !defined(Py_LIMITED_API) && SIZEOF_VOID_P == 8
+    // GraalPy: match graalpy/handles.h without exposing private macros to extensions.
+    // Native objects and untagged companions share the PyObject prefix.
+    uintptr_t bits = (uintptr_t)ob;
+    const uintptr_t handle = (uintptr_t)1 << 63;
+    if (bits & handle) {
+        if (bits & ((uintptr_t)1 << 61)) {
+            return &PyFloat_Type;
+        }
+        if (bits & ((uintptr_t)1 << 62)) {
+            return &PyLong_Type;
+        }
+        bits &= ~handle;
+    }
+    return ((PyObject *)bits)->ob_type;
+#else
     return GraalPy_TYPE(ob);
+#endif
 }
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API+0 < 0x030b0000
 #  define Py_TYPE(ob) Py_TYPE(_PyObject_CAST(ob))
 #endif
 
-PyAPI_DATA(PyTypeObject) PyLong_Type;
 PyAPI_DATA(PyTypeObject) PyBool_Type;
 
 // GraalPy public API, mainly for non-C languages that can't use macros

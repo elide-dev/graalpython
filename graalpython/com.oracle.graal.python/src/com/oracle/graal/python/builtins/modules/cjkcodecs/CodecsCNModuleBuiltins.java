@@ -46,8 +46,11 @@ import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibytecodecM
 import static com.oracle.graal.python.nodes.BuiltinNames.J__CODECS_CN;
 import static com.oracle.graal.python.nodes.ErrorMessages.ENCODING_NAME_MUST_BE_A_STRING;
 import static com.oracle.graal.python.nodes.ErrorMessages.NO_SUCH_CODEC_IS_SUPPORTED;
+import static com.oracle.graal.python.nodes.StringLiterals.T_CODEC;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.LookupError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -57,6 +60,8 @@ import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.cjkcodecs.DBCSMap.MappingType;
 import com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteCodec.CodecType;
+import com.oracle.graal.python.lib.PyImportImport;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -67,6 +72,7 @@ import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -111,8 +117,13 @@ public final class CodecsCNModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class GetCodecNode extends PythonUnaryBuiltinNode {
 
+        private static final TruffleString T_HZ = tsLiteral("hz");
+        private static final TruffleString T_HZ_MODULE = tsLiteral("encodings.hz");
+
         @Specialization
-        static Object getcodec(Object encoding,
+        static Object getcodec(VirtualFrame frame, Object encoding,
+                        @Cached PyImportImport importModule,
+                        @Cached PyObjectGetAttr getAttr,
                         @Bind Node inliningTarget,
                         @Cached TruffleString.EqualNode isEqual,
                         @Cached PyUnicodeCheckNode unicodeCheckNode,
@@ -123,7 +134,12 @@ public final class CodecsCNModuleBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, TypeError, ENCODING_NAME_MUST_BE_A_STRING);
             }
 
-            MultibyteCodec codec = findCodec(CODEC_LIST, asUTF8Node.execute(inliningTarget, encoding), isEqual);
+            TruffleString name = asUTF8Node.execute(inliningTarget, encoding);
+            if (isEqual.execute(name, T_HZ, TS_ENCODING)) {
+                return getAttr.execute(frame, inliningTarget, importModule.execute(frame, inliningTarget, T_HZ_MODULE), T_CODEC);
+            }
+
+            MultibyteCodec codec = findCodec(CODEC_LIST, name, isEqual);
             if (codec == null) {
                 throw raiseNode.raise(inliningTarget, LookupError, NO_SUCH_CODEC_IS_SUPPORTED);
             }

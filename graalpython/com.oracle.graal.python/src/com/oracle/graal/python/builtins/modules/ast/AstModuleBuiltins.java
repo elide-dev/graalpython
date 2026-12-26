@@ -64,6 +64,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.pegparser.InputType;
 import com.oracle.graal.python.pegparser.sst.ModTy;
+import com.oracle.graal.python.pegparser.tokenizer.CodePoints;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -77,7 +78,7 @@ public final class AstModuleBuiltins extends PythonBuiltins {
     static final String J__AST = "_ast";
     static final TruffleString T__AST = tsLiteral(J__AST);
     static final TruffleString T_AST = tsLiteral("ast");
-    static final TruffleString T__FIELDS = tsLiteral("_fields");
+    public static final TruffleString T__FIELDS = tsLiteral("_fields");
     static final TruffleString T__FIELD_TYPES = tsLiteral("_field_types");
     static final TruffleString T__ATTRIBUTES = tsLiteral("_attributes");
 
@@ -104,19 +105,30 @@ public final class AstModuleBuiltins extends PythonBuiltins {
     @Override
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
-        PythonModule astModule = core.lookupBuiltinModule(T__AST);
-        AstTypeFactory astTypeFactory = new AstTypeFactory(core.getLanguage(), astModule);
-        AstState state = new AstState(astTypeFactory, core.lookupType(PythonBuiltinClassType.AST));
-        astModule.setModuleState(state);
-    }
-
-    static AstState getAstState(PythonContext context) {
-        return context.lookupBuiltinModule(T__AST).getModuleState(AstState.class);
+        getAstState(core);
     }
 
     @TruffleBoundary
-    public static Object sst2Obj(PythonContext context, ModTy mod) {
-        return mod.accept(new Sst2ObjVisitor(getAstState(context)));
+    static AstState getAstState(Python3Core core) {
+        // compile(..., PyCF_ONLY_AST) can precede the first import of _ast. Both paths
+        // must use the same classes without publishing the module in sys.modules early.
+        PythonModule astModule = core.lookupBuiltinModule(T__AST);
+        AstState state = astModule.getModuleState(AstState.class);
+        if (state == null) {
+            AstTypeFactory astTypeFactory = new AstTypeFactory(core.getLanguage(), astModule);
+            state = new AstState(astTypeFactory, core.lookupType(PythonBuiltinClassType.AST));
+            astModule.setModuleState(state);
+        }
+        return state;
+    }
+
+    @TruffleBoundary
+    public static Object sst2Obj(PythonContext context, ModTy mod, CodePoints nonAsciiSource) {
+        Sst2ObjVisitor visitor = new Sst2ObjVisitor(getAstState(context));
+        if (nonAsciiSource != null) {
+            visitor.prepareUtf8Columns(nonAsciiSource);
+        }
+        return mod.accept(visitor);
     }
 
     @TruffleBoundary

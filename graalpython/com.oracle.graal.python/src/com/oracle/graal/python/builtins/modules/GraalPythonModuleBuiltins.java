@@ -271,23 +271,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         PythonContext context = core.getContext();
         PythonModule mod = core.lookupBuiltinModule(T___GRAALPYTHON__);
         PythonLanguage language = context.getLanguage();
-        if (!context.getEnv().isPreInitialization()) {
-            mod.setAttribute(tsLiteral("home"), context.getLanguageHome());
-        }
-        mod.setAttribute(tsLiteral("in_preinitialization"), context.getEnv().isPreInitialization());
-        TruffleString coreHome = context.getCoreHome();
-        TruffleString stdlibHome = context.getStdlibHome();
-        TruffleString capiHome = context.getCAPIHome();
+        initializePathsAndLauncher(mod, context);
         mod.setAttribute(tsLiteral("jython_emulation_enabled"), language.getEngineOption(PythonOptions.EmulateJython));
         mod.setAttribute(tsLiteral("host_import_enabled"), context.getEnv().isHostLookupAllowed());
-        mod.setAttribute(tsLiteral("core_home"), coreHome);
-        mod.setAttribute(tsLiteral("stdlib_home"), stdlibHome);
-        mod.setAttribute(tsLiteral("capi_home"), capiHome);
         mod.setAttribute(tsLiteral("abi3t_enabled"), context.getOption(PythonOptions.EnableAbi3t));
-        Object[] arr = convertToObjectArray(PythonOptions.getExecutableList(context));
-        PList executableList = PFactory.createList(language, arr);
-        mod.setAttribute(tsLiteral("executable_list"), executableList);
-        mod.setAttribute(tsLiteral("venvlauncher_command"), context.getOption(PythonOptions.VenvlauncherCommand));
         mod.setAttribute(tsLiteral("ForeignType"), core.lookupType(PythonBuiltinClassType.ForeignObject));
 
         if (!context.getOption(PythonOptions.EnableDebuggingBuiltins)) {
@@ -314,6 +301,34 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         if (PythonImageBuildOptions.WITHOUT_PLATFORM_ACCESS || !context.getOption(PythonOptions.RunViaLauncher)) {
             mod.setAttribute(tsLiteral("list_files"), PNone.NO_VALUE);
         }
+    }
+
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        // site reads __graalpython__.home when the runtime enables site initialization.
+        initializePathsAndLauncher(core.lookupBuiltinModule(T___GRAALPYTHON__), core.getContext());
+    }
+
+    private static void initializePathsAndLauncher(PythonModule mod, PythonContext context) {
+        if (!context.getEnv().isPreInitialization()) {
+            mod.setAttribute(tsLiteral("home"), context.getLanguageHome());
+        }
+        mod.setAttribute(tsLiteral("in_preinitialization"), context.getEnv().isPreInitialization());
+        TruffleString coreHome = context.getCoreHome();
+        TruffleString stdlibHome = context.getStdlibHome();
+        TruffleString capiHome = context.getCAPIHome();
+        mod.setAttribute(tsLiteral("core_home"), coreHome);
+        mod.setAttribute(tsLiteral("stdlib_home"), stdlibHome);
+        mod.setAttribute(tsLiteral("capi_home"), capiHome);
+        Object[] arr = convertToObjectArray(PythonOptions.getExecutableList(context));
+        PList executableList = PFactory.createList(context.getLanguage(), arr);
+        mod.setAttribute(tsLiteral("executable_list"), executableList);
+        mod.setAttribute(tsLiteral("venvlauncher_command"), context.getOption(PythonOptions.VenvlauncherCommand));
     }
 
     @ExportLibrary(InteropLibrary.class)
@@ -738,6 +753,16 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 return toTruffleStringUncached(NodeUtil.printTreeToString(code.getRootNode()));
             }
             return toTruffleStringUncached("truffle ast dump not supported for " + object.toString());
+        }
+    }
+
+    @Builtin(name = "flush_open_writers", minNumOfPositionalArgs = 0)
+    @GenerateNodeFactory
+    public abstract static class FlushOpenWriters extends PythonBuiltinNode {
+        @Specialization
+        PNone doIt() {
+            getContext().flushOpenWriters();
+            return PNone.NONE;
         }
     }
 
@@ -1510,7 +1535,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         Object doClear() {
-            getContext().interopTypeRegistry.clear();
+            getContext().interopTypeRegistry.setDictStorage(EmptyStorage.INSTANCE);
             PolyglotModuleBuiltins.clearInteropTypeRegistryCache(getContext());
             return PNone.NONE;
         }

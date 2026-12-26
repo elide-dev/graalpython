@@ -790,7 +790,7 @@ int zlib_Compress_flush(zlib_stream *zst, Byte *in, ssize_t buf_size, int mode) 
         err = deflate(&zst->zst, mode);
 
         if (err == Z_STREAM_ERROR) {
-            error_occurred(zst, DEFLATE_ERROR);
+            error_occurred(zst, DEFLATE_FLUSH_ERROR);
             return err;
         }
     } while (zst->zst.avail_out == 0);
@@ -1194,7 +1194,9 @@ decompress_buf(zlib_stream *zst, ssize_t max_length)
                     break;
                 }
             }
-        } while (zst->zst.avail_out == 0);
+            /* A zero output limit still lets inflate consume headers. There is no
+               room to grow, so leave any pending input for the next call. */
+        } while (max_length != 0 && zst->zst.avail_out == 0);
     } while(err != Z_STREAM_END && zst->comp->avail_in_real != 0);
 
     if (err == Z_STREAM_END) {
@@ -1269,9 +1271,9 @@ int zlib_decompress(zlib_stream *zst, Byte *data,
     }
 
     int result = decompress_buf(zst, max_length);
-    if(result != Z_OK) {
+    if (result != Z_OK) {
         zst->zst.next_in = NULL;
-        return -1;
+        return result;
     }
 
     if (zst->comp->eof) {

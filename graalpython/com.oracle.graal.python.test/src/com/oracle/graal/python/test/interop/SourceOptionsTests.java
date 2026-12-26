@@ -72,6 +72,24 @@ public class SourceOptionsTests extends PythonTests {
     }
 
     @Test
+    public void testCompileOnlyAstBeforeImport() {
+        // Use the flag value directly so importing _ast cannot initialize its classes for us.
+        context.eval("python", """
+                        import sys
+                        assert '_ast' not in sys.modules
+                        tree = compile('é = 42', '<test>', 'exec', 1024)
+                        value = tree.body[0].value
+                        assert (value.col_offset, value.end_col_offset) == (5, 7)
+                        assert '_ast' not in sys.modules
+                        import _ast
+                        assert type(tree) is _ast.Module
+                        assert type(value) is _ast.Constant
+                        exec(compile(tree, '<test>', 'exec'))
+                        assert é == 42
+                        """);
+    }
+
+    @Test
     public void testDefaultUsesMainModuleGlobals() {
         context.eval("python", "x = 41");
         assertEquals(42, context.eval("python", "x + 1").asInt());

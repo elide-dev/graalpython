@@ -301,7 +301,8 @@ public final class DateTimeBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static Object todayBoundary(Object cls) {
-            var local = LocalDateTime.now();
+            PythonContext context = PythonContext.get(null);
+            var local = context.getClock() == null ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
             return DateTimeNodes.SubclassNewNode.executeUncached(
                             cls,
                             local.getYear(),
@@ -323,7 +324,8 @@ public final class DateTimeBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         static Object nowNaive(Object cls, PNone tzInfo) {
-            var local = LocalDateTime.now();
+            PythonContext context = PythonContext.get(null);
+            var local = context.getClock() == null ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
             return DateTimeNodes.SubclassNewNode.executeUncached(
                             cls,
                             local.getYear(),
@@ -357,7 +359,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
                 throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.TZINFO_ARGUMENT_MUST_BE_NONE_OR_OF_A_TZINFO_SUBCLASS_NOT_TYPE_P, tzInfo);
             }
             // convert current time in UTC to the given time zone with tzinfo.fromutc()
-            LocalDateTime utc = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime utc = LocalDateTime.ofInstant(PythonContext.get(null).wallTime(), ZoneOffset.UTC);
 
             Object self = DateTimeNodes.SubclassNewNode.executeUncached(
                             cls,
@@ -973,7 +975,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static Object buildDateTimeInUtc(Object cls) {
-            LocalDateTime utc = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime utc = LocalDateTime.ofInstant(PythonContext.get(null).wallTime(), ZoneOffset.UTC);
             return toPDateTime(utc, PNone.NONE, 0, cls);
         }
     }

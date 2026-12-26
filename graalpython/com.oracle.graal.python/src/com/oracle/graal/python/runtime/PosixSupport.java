@@ -363,24 +363,38 @@ public abstract class PosixSupport {
     }
 
     /**
-     * Exception that indicates and error while executing
-     * {@link PosixSupport#getaddrinfo(Object, Object, int, int, int, int)}.
+     * A resolver failure from {@link PosixSupport#getaddrinfo} or {@link PosixSupport#getnameinfo}.
      */
     public static final class GetAddrInfoException extends Exception {
 
         private static final long serialVersionUID = 3013253817849329391L;
 
         private final int errorCode;
+        private final int errno;
         private final transient TruffleString msg;
 
         public GetAddrInfoException(int errorCode, TruffleString message) {
+            this(errorCode, 0, message);
+        }
+
+        /** Supply the underlying errno and its message for EAI_SYSTEM, or zero if unknown. */
+        public GetAddrInfoException(int errorCode, int errno, TruffleString message) {
             super(message.toJavaStringUncached());
             this.errorCode = errorCode;
+            this.errno = errno;
             msg = message;
         }
 
         public int getErrorCode() {
             return errorCode;
+        }
+
+        public int getErrno() {
+            return errno;
+        }
+
+        public boolean hasSystemErrno() {
+            return errorCode == PosixConstants.EAI_SYSTEM.value && errno != 0;
         }
 
         public final TruffleString getMessageAsTruffleString() {
@@ -654,7 +668,7 @@ public abstract class PosixSupport {
 
     public static class ChannelNotSelectableException extends UnsupportedPosixFeatureException {
         private static final long serialVersionUID = -4185480181939639297L;
-        static ChannelNotSelectableException INSTANCE = new ChannelNotSelectableException();
+        public static final ChannelNotSelectableException INSTANCE = new ChannelNotSelectableException();
 
         private ChannelNotSelectableException() {
             super(null);
@@ -982,6 +996,29 @@ public abstract class PosixSupport {
     public abstract void mmapUnmap(Object mmap, long length) throws PosixException;
 
     public abstract long mmapGetPointer(Object mmap) throws UnsupportedPosixFeatureException;
+
+    /**
+     * Features exposed to Python by this backend. These flags describe the implementation, not the
+     * permissions of a particular operation. Backends must enforce policy on each request.
+     *
+     * @param effectiveIds expose geteuid and getegid
+     * @param emulatedWait use the emulated WNOHANG flag even on platforms without a native one
+     * @param unixSockets support AF_UNIX sockets
+     * @param emulatedSignals provide additional signal numbers for emulated kill
+     * @param nativeFileDescriptors file objects can expose host descriptors to C extensions
+     * @param nativeMmap memory mappings can expose native pointers
+     */
+    public record Capabilities(boolean effectiveIds, boolean emulatedWait, boolean unixSockets,
+                    boolean emulatedSignals, boolean nativeFileDescriptors, boolean nativeMmap) {
+        public static final Capabilities EMULATED = new Capabilities(false, true, false, true, false, false);
+        public static final Capabilities NATIVE = new Capabilities(true, false, true, false, true, true);
+    }
+
+    /** Return a stable set of features for the lifetime of the context. */
+    @TruffleBoundary
+    public Capabilities getCapabilities() {
+        return Capabilities.EMULATED;
+    }
 
     @TruffleBoundary
     public abstract TruffleString getBackend();

@@ -62,8 +62,8 @@ import com.oracle.graal.python.nodes.util.PosixSupportNodesFactory.CreateWideStr
 import com.oracle.graal.python.nodes.util.PosixSupportNodesFactory.GetCStringAsStringNodeGen;
 import com.oracle.graal.python.nodes.util.PosixSupportNodesFactory.GetPathAsStringNodeGen;
 import com.oracle.graal.python.runtime.EmulatedPosixSupport;
+import com.oracle.graal.python.runtime.EncodedPosixSupport;
 import com.oracle.graal.python.runtime.LoggingPosixSupport;
-import com.oracle.graal.python.runtime.NativePosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.Buffer;
 import com.oracle.graal.python.runtime.PreInitPosixSupport;
@@ -113,7 +113,7 @@ public final class PosixSupportNodes {
 
         @Specialization(guards = "isWindows()")
         static Object doNativeWindows(@SuppressWarnings("unused") Frame frame, @SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, TruffleString path,
+                        EncodedPosixSupport posixSupport, TruffleString path,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
             TruffleString utf16 = switchEncodingNode.execute(path, UTF_16LE, TranscodingErrorHandler.DEFAULT_KEEP_SURROGATES_IN_UTF8);
@@ -121,7 +121,7 @@ public final class PosixSupportNodes {
         }
 
         @Specialization(guards = "!isWindows()")
-        static Object doNativePosix(Frame frame, Node inliningTarget, NativePosixSupport posixSupport, TruffleString path,
+        static Object doNativePosix(Frame frame, Node inliningTarget, EncodedPosixSupport posixSupport, TruffleString path,
                         @Shared @Cached PyUnicodeEncodeFSDefaultNode encodeFSDefaultNode) {
             return posixSupport.createRawPath(encodeFSDefaultNode.execute(frame, inliningTarget, path), false);
         }
@@ -161,12 +161,12 @@ public final class PosixSupportNodes {
         public abstract Object execute(Node inliningTarget, PosixSupport posixSupport, byte[] path);
 
         @Specialization(guards = "!isWindows()")
-        static Object doNativePosix(@SuppressWarnings("unused") Node inliningTarget, NativePosixSupport posixSupport, byte[] path) {
+        static Object doNativePosix(@SuppressWarnings("unused") Node inliningTarget, EncodedPosixSupport posixSupport, byte[] path) {
             return posixSupport.createRawPath(path, false);
         }
 
         @Specialization(guards = "isWindows()")
-        static Object doNativeWindows(Node inliningTarget, NativePosixSupport posixSupport, byte[] path,
+        static Object doNativeWindows(Node inliningTarget, EncodedPosixSupport posixSupport, byte[] path,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Cached TruffleString.IsValidNode isValidNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
@@ -220,7 +220,7 @@ public final class PosixSupportNodes {
 
         @Specialization(guards = "isWindows()")
         static TruffleString doNativeWindows(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object path,
+                        EncodedPosixSupport posixSupport, Object path,
                         @Shared @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Shared @Cached TruffleString.SwitchEncodingNode switchEncodingNode) {
             byte[] data = posixSupport.getRawPathData(path);
@@ -230,7 +230,7 @@ public final class PosixSupportNodes {
 
         @Specialization(guards = "!isWindows()")
         static TruffleString doNativePosix(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object path,
+                        EncodedPosixSupport posixSupport, Object path,
                         @Shared @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Shared @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.IsValidNode isValidNode) {
@@ -266,13 +266,13 @@ public final class PosixSupportNodes {
 
         @Specialization(guards = "!isWindows()")
         static Buffer doNativePosix(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object path) {
+                        EncodedPosixSupport posixSupport, Object path) {
             return Buffer.wrap(posixSupport.getRawPathData(path));
         }
 
         @Specialization(guards = "isWindows()")
         static Buffer doNativeWindows(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object path,
+                        EncodedPosixSupport posixSupport, Object path,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
@@ -314,7 +314,7 @@ public final class PosixSupportNodes {
         }
 
         @Specialization
-        static Object doNative(Node inliningTarget, NativePosixSupport posixSupport, TruffleString string,
+        static Object doNative(Node inliningTarget, EncodedPosixSupport posixSupport, TruffleString string,
                         @Cached TruffleString.IsValidNode isValidNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
@@ -354,7 +354,7 @@ public final class PosixSupportNodes {
 
         @Specialization
         static Object doNative(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, TruffleString string,
+                        EncodedPosixSupport posixSupport, TruffleString string,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
             TruffleString utf16 = switchEncodingNode.execute(string, UTF_16LE, TranscodingErrorHandler.DEFAULT_KEEP_SURROGATES_IN_UTF8);
@@ -394,7 +394,7 @@ public final class PosixSupportNodes {
 
         @Specialization
         static TruffleString doNative(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object string,
+                        EncodedPosixSupport posixSupport, Object string,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode) {
             byte[] data = posixSupport.getRawStringData(string);
@@ -432,13 +432,13 @@ public final class PosixSupportNodes {
 
         @Specialization(guards = "!posixSupport.isWideString(string)")
         static Buffer doNativeNarrow(@SuppressWarnings("unused") Node inliningTarget,
-                        @SuppressWarnings("unused") NativePosixSupport posixSupport, Object string) {
+                        @SuppressWarnings("unused") EncodedPosixSupport posixSupport, Object string) {
             return (Buffer) string;
         }
 
         @Specialization(guards = "posixSupport.isWideString(string)")
         static Buffer doNativeWide(@SuppressWarnings("unused") Node inliningTarget,
-                        NativePosixSupport posixSupport, Object string,
+                        EncodedPosixSupport posixSupport, Object string,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode) {
@@ -476,7 +476,7 @@ public final class PosixSupportNodes {
         public abstract TruffleString execute(Node inliningTarget, PosixSupport posixSupport, Object bytes);
 
         @Specialization
-        static TruffleString doNative(@SuppressWarnings("unused") Node inliningTarget, @SuppressWarnings("unused") NativePosixSupport posixSupport,
+        static TruffleString doNative(@SuppressWarnings("unused") Node inliningTarget, @SuppressWarnings("unused") EncodedPosixSupport posixSupport,
                         Buffer bytes,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,

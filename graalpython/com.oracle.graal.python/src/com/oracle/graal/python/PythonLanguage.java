@@ -445,10 +445,14 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
 
     @Override
     protected void disposeContext(PythonContext context) {
-        if (context.getCApiContext() != null) {
-            context.getCApiContext().dispose();
+        try {
+            if (context.getCApiContext() != null) {
+                context.getCApiContext().dispose();
+            }
+            super.disposeContext(context);
+        } finally {
+            context.disposeInitialBindings();
         }
-        super.disposeContext(context);
     }
 
     @Override
@@ -617,6 +621,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
                 LOGGER.log(Level.FINE, () -> "parse '" + source.getName() + "'");
             }
             Parser parser = BytecodeDSLCompiler.createParser(source.getCharacters().toString(), errorCb, type, parserFlags, PythonLanguage.MINOR);
+            parser.setIntMaxStrDigits(context.getIntMaxStrDigits());
             ModTy mod = (ModTy) parser.parse();
             assert mod != null;
             return compileModule(context, mod, source, topLevel, optimize, argumentNames, errorCb, futureFeatures);

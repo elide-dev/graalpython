@@ -121,6 +121,7 @@ import com.oracle.graal.python.nodes.util.CastToJavaLongLossyNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.nodes.util.PosixSupportNodes;
 import com.oracle.graal.python.nodes.util.PosixSupportNodes.DecodeFilesystemStringNode;
+import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.graal.python.runtime.PosixConstants.IntConstant;
@@ -330,19 +331,10 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
 
-        PosixSupport posixSupport = core.getContext().getPosixSupport();
-        PythonModule posix = PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32
-                        ? core.lookupBuiltinModule(T_NT)
-                        : core.lookupBuiltinModule(T_POSIX);
-
-        if (posixSupport.getBackend().toJavaStringUncached().equals("java")) {
-            posix.setAttribute(toTruffleStringUncached("geteuid"), PNone.NO_VALUE);
-            posix.setAttribute(toTruffleStringUncached("getegid"), PNone.NO_VALUE);
-            posix.setAttribute(toTruffleStringUncached("WNOHANG"), EMULATED_WNOHANG);
-        }
-
+        // Pre-initialization uses a temporary emulated backend. Wait for the context's backend
+        // before hiding attributes, since removing them from a snapshot would be irreversible.
         if (!core.getContext().getEnv().isPreInitialization()) {
-            populateEnviron(core);
+            patchPostInitialize(core);
         }
     }
 
@@ -353,6 +345,20 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
 
     @Override
     public void patchPostInitialize(Python3Core core) {
+        PosixSupport posixSupport = core.getContext().getPosixSupport();
+        PythonModule posix = PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32
+                        ? core.lookupBuiltinModule(T_NT)
+                        : core.lookupBuiltinModule(T_POSIX);
+
+        PosixSupport.Capabilities capabilities = posixSupport.getCapabilities();
+        if (!capabilities.effectiveIds()) {
+            posix.setAttribute(toTruffleStringUncached("geteuid"), PNone.NO_VALUE);
+            posix.setAttribute(toTruffleStringUncached("getegid"), PNone.NO_VALUE);
+        }
+        if (capabilities.emulatedWait()) {
+            posix.setAttribute(toTruffleStringUncached("WNOHANG"), EMULATED_WNOHANG);
+        }
+
         populateEnviron(core);
     }
 
@@ -618,7 +624,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     public abstract static class GetPidNode extends PythonBuiltinNode {
         @Specialization
         static long getPid(@Bind PythonContext context) {
-            return context.getPosixSupport().getpid();
+            long pid = context.getPosixIdentity().pid();
+            return pid >= 0 ? pid : context.getPosixSupport().getpid();
         }
     }
 
@@ -657,7 +664,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     public abstract static class GetUidNode extends PythonBuiltinNode {
         @Specialization
         static long getUid(@Bind PythonContext context) {
-            return context.getPosixSupport().getuid();
+            long uid = context.getPosixIdentity().uid();
+            return uid >= 0 ? uid : context.getPosixSupport().getuid();
         }
     }
 
@@ -669,7 +677,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             try {
-                return context.getPosixSupport().geteuid();
+                long euid = context.getPosixIdentity().euid();
+                return euid >= 0 ? euid : context.getPosixSupport().geteuid();
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(null, e);
             }
@@ -681,7 +690,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     public abstract static class GetGidNode extends PythonBuiltinNode {
         @Specialization
         static long getGid(@Bind PythonContext context) {
-            return context.getPosixSupport().getgid();
+            long gid = context.getPosixIdentity().gid();
+            return gid >= 0 ? gid : context.getPosixSupport().getgid();
         }
     }
 
@@ -693,7 +703,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             try {
-                return context.getPosixSupport().getegid();
+                long egid = context.getPosixIdentity().egid();
+                return egid >= 0 ? egid : context.getPosixSupport().getegid();
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(null, e);
             }
@@ -729,7 +740,18 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         @Specialization
         static PTuple getloadavg(@Bind Node inliningTarget,
-                        @Bind PythonLanguage language) {
+                        @Bind PythonLanguage language,
+                        @Bind PythonContext context,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
+            ElidePosixSupport host = context.getHostPosixSupport();
+            if (host != null) {
+                try {
+                    ElidePosixSupport.LoadAverage avg = host.getloadavg();
+                    return PFactory.createTuple(language, new Object[]{avg.one(), avg.five(), avg.fifteen()});
+                } catch (PosixException e) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(null, e);
+                }
+            }
             double load = -1.0;
             // (mq) without native call we can only obtain system load average for the last minute.
             if (ManagementFactory.getOperatingSystemMXBean() != null) {
@@ -923,6 +945,9 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                 fixedFlags |= O_CLOEXEC.getValueIfDefined();
             }
             auditNode.audit(frame, inliningTarget, T_OPEN, path.originalObject, PNone.NONE, fixedFlags);
+            if ((fixedFlags & (PosixConstants.O_TRUNC.value | PosixConstants.O_APPEND.value)) != 0) {
+                context.flushBeforeFileChange(dirFd, path.value);
+            }
             gil.release(true);
             try {
                 while (true) {
@@ -960,6 +985,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Cached GilNode gil,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
+            context.flushBorrowedWriters(fd);
             try {
                 gil.release(true);
                 try {
@@ -1134,6 +1160,9 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, error, context.getPosixSupport().strerror(error));
             }
 
+            if (fd != fd2) {
+                context.flushBorrowedWriters(fd2);
+            }
             try {
                 return context.getPosixSupport().dup2(fd, fd2, inheritable);
             } catch (PosixException e) {
@@ -1274,6 +1303,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Cached InlinedBranchProfile errorProfile,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_OS_TRUNCATE, fd, length);
+            context.flushBeforeFileChange(fd, null);
             while (true) {
                 try {
                     gil.release(true);
@@ -1314,6 +1344,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Exclusive @Cached GilNode gil,
                         @Exclusive @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_OS_TRUNCATE, path.originalObject, length);
+            context.flushBeforeFileChange(AT_FDCWD.value, path.value);
             try {
                 gil.release(true);
                 try {
@@ -1693,7 +1724,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     @ArgumentClinic(name = "dst", conversionClass = PathConversionNode.class, args = {"false", "false"})
     @ArgumentClinic(name = "src_dir_fd", conversionClass = DirFdConversionNode.class)
     @ArgumentClinic(name = "dst_dir_fd", conversionClass = DirFdConversionNode.class)
-    @ArgumentClinic(name = "follow_symlinks", conversion = ClinicConversion.Boolean, defaultValue = "false")
+    @ArgumentClinic(name = "follow_symlinks", conversion = ClinicConversion.Boolean, defaultValue = "true")
     @GenerateNodeFactory
     abstract static class LinkNode extends PythonClinicBuiltinNode {
 
@@ -2563,7 +2594,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             if (dirFd != AT_FDCWD.value) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.CANT_SPECIFY_BOTH_DIR_FD_AND_FD);
             }
-            if (followSymlinks) {
+            if (!followSymlinks) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.CANNOT_USE_FD_AND_FOLLOW_SYMLINKS_TOGETHER, "chown");
             }
             auditNode.audit(frame, inliningTarget, T_OS_CHOWN, fd.originalObject, uid, gid, -1);
@@ -2647,9 +2678,11 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
         public static Object exit(int status,
                         @Bind Node node) {
             PythonContext context = PythonContext.get(node);
-            if (context.getOption(PythonOptions.RunViaLauncher)) {
+            if (context.getHostPosixSupport() == null && context.getOption(PythonOptions.RunViaLauncher)) {
                 Runtime.getRuntime().halt(status);
             }
+            // Embedded os._exit unwinds to the host, which can still finalize the context.
+            context.discardPendingWriters();
             List<Thread> otherThreads = new ArrayList<>(Arrays.asList(context.getThreads()));
             otherThreads.remove(context.getMainThread());
             otherThreads.remove(Thread.currentThread());
@@ -2921,9 +2954,19 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
         @Specialization(guards = "size >= 0")
         static PBytes urandom(int size,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context) {
+                        @Bind PythonContext context,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             byte[] bytes = new byte[size];
-            nextBytes(context, bytes);
+            ElidePosixSupport host = context.getHostPosixSupport();
+            if (host == null) {
+                nextBytes(context, bytes);
+            } else if (size != 0) {
+                try {
+                    host.urandom(bytes);
+                } catch (PosixException e) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(null, e);
+                }
+            }
             return PFactory.createBytes(context.getLanguage(inliningTarget), bytes);
         }
 
@@ -2954,7 +2997,8 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             if (configuredCpuCount > 0) {
                 return configuredCpuCount;
             }
-            return Runtime.getRuntime().availableProcessors();
+            ElidePosixSupport host = context.getHostPosixSupport();
+            return host == null ? Runtime.getRuntime().availableProcessors() : host.cpuCount();
         }
     }
 

@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.modules.io;
 import com.oracle.graal.python.builtins.modules.ThreadModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.thread.PLock;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.object.Shape;
 
@@ -69,25 +70,19 @@ public final class PBuffered extends PythonBuiltinObject {
     /* Absolute position inside the raw stream (-1 if unknown). */
     private long absPos;
 
-    /* A static buffer of size `bufferSize` */
-    private byte[] buffer;
+    // A collected writer can still have a partial write or a read-ahead offset. Keep these
+    // fields together so the final flush sees the current range without retaining the wrapper.
+    static final class BufferState {
+        byte[] buffer;
+        int pos;
+        long rawPos;
+        int writePos;
+        int writeEnd;
+    }
 
-    /* Current logical position in the buffer. */
-    private int pos;
-    /* Position of the raw stream in the buffer. */
-    private long rawPos;
-
-    /*
-     * Just after the last buffered byte in the buffer, or -1 if the buffer isn't ready for reading.
-     */
+    private final BufferState state = new BufferState();
+    private PendingWriter pendingWriter;
     private int readEnd;
-
-    /* Just after the last byte actually written */
-    private int writePos;
-    /*
-     * Just after the last byte waiting to be written, or -1 if the buffer isn't ready for writing.
-     */
-    private int writeEnd;
 
     private PLock lock;
     private long owner;
@@ -109,7 +104,10 @@ public final class PBuffered extends PythonBuiltinObject {
     }
 
     public void setBuffer(byte[] buffer) {
-        this.buffer = buffer;
+        if (buffer == null) {
+            resetWrite();
+        }
+        state.buffer = buffer;
     }
 
     public Object getRaw() {
@@ -180,31 +178,31 @@ public final class PBuffered extends PythonBuiltinObject {
     }
 
     public byte[] getBuffer() {
-        return buffer;
+        return state.buffer;
     }
 
     public int getPos() {
-        return pos;
+        return state.pos;
     }
 
     public void setPos(int pos) {
-        this.pos = pos;
+        state.pos = pos;
     }
 
     public void incPos(int n) {
-        this.pos += n;
+        state.pos += n;
     }
 
     public long getRawPos() {
-        return rawPos;
+        return state.rawPos;
     }
 
     public void setRawPos(long n) {
-        this.rawPos = n;
+        state.rawPos = n;
     }
 
     public void incRawPos(long n) {
-        this.rawPos += n;
+        state.rawPos += n;
     }
 
     public int getReadEnd() {
@@ -224,32 +222,40 @@ public final class PBuffered extends PythonBuiltinObject {
     }
 
     public int getWritePos() {
-        return writePos;
+        return state.writePos;
     }
 
     public void setWritePos(int n) {
-        this.writePos = n;
+        state.writePos = n;
     }
 
     public void incWritePos(int n) {
-        this.writePos += n;
+        state.writePos += n;
     }
 
     public int getWriteEnd() {
-        return writeEnd;
+        return state.writeEnd;
     }
 
     public void setWriteEnd(int n) {
-        this.writeEnd = n;
+        state.writeEnd = n;
+        if (n > 0 && pendingWriter == null && hasFileIORaw() && fileioRaw.trackWrites()) {
+            PythonContext context = PythonContext.get(null);
+            pendingWriter = new PendingWriter.Binary(this, state, context);
+            context.trackPendingWriter(pendingWriter);
+        } else if (n <= 0 && pendingWriter != null) {
+            PythonContext.get(null).forgetPendingWriter(pendingWriter);
+            pendingWriter = null;
+        }
     }
 
     public void incWriteEnd(int n) {
-        this.writeEnd += n;
+        setWriteEnd(state.writeEnd + n);
     }
 
     public void resetWrite() {
-        this.writePos = 0;
-        this.writeEnd = -1;
+        state.writePos = 0;
+        setWriteEnd(-1);
     }
 
     public int getBufferSize() {
@@ -258,7 +264,7 @@ public final class PBuffered extends PythonBuiltinObject {
 
     public void initBuffer(int bufSize) {
         this.bufferSize = bufSize;
-        this.buffer = new byte[bufSize];
+        state.buffer = new byte[bufSize];
     }
 
     public int getBufferMask() {

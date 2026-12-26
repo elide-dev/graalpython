@@ -62,6 +62,7 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetInternalObjectArrayNode;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
+import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
@@ -113,10 +114,20 @@ public final class RandomBuiltins extends PythonBuiltins {
 
         @Child LookupAndCallBinaryNode setSeed = LookupAndCallBinaryNode.create(T_SEED);
 
+        @TruffleBoundary
+        private static boolean hasCustomInit(Object cls) {
+            return TpSlots.GetTpSlotsNode.executeUncached(cls).tp_init() != ObjectBuiltins.SLOTS.tp_init();
+        }
+
         @Specialization
         PRandom random(VirtualFrame frame, Object cls, Object seed,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape) {
             PRandom random = PFactory.createRandom(cls, getInstanceShape.execute(cls));
+            // random.Random.__init__ seeds the instance, including when passed x by keyword.
+            // Leave seeding to the initializer when present. _random.Random has no initializer.
+            if (seed instanceof PNone && getContext().getRandomSeeds() != null && hasCustomInit(cls)) {
+                return random;
+            }
             try {
                 setSeed.executeObject(frame, random, seed != PNone.NO_VALUE ? seed : PNone.NONE);
             } catch (SpecialMethodNotFound ignore) {
@@ -134,6 +145,10 @@ public final class RandomBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         PNone seedNone(PRandom random, @SuppressWarnings("unused") PNone none) {
+            var randomSeeds = getContext().getRandomSeeds();
+            if (randomSeeds != null) {
+                return seedLong(random, randomSeeds.getAsLong());
+            }
             int[] seed = new int[PRandom.N];
             byte[] seedBytes = new byte[seed.length * Integer.BYTES];
             getContext().fillInitializationEntropyBytes(seedBytes);

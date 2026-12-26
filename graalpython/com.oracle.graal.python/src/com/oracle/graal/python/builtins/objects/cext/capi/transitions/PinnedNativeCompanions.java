@@ -111,7 +111,7 @@ final class PinnedNativeCompanions extends NativeCompanions {
 
     @Override
     public Object getDebugId(PythonContext context, Object object) {
-        if (object instanceof PythonObject pythonObject && HandlePointerConverter.pointsToPyHandleSpace(pythonObject.getNativePointer())) {
+        if (object instanceof PythonObject pythonObject && pythonObject.isNative() && HandlePointerConverter.pointsToPyHandleSpace(pythonObject.getNativePointer())) {
             assert PinnedGraalPyObject.fromTaggedPointer(context.getCApiContext(), pythonObject.getNativePointer()) != null;
             return pythonObject.getNativePointer();
         }

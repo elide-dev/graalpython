@@ -66,6 +66,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.file.LinkOption;
@@ -74,31 +75,39 @@ import java.security.NoSuchAlgorithmException;
 import java.security.ProviderException;
 import java.security.SecureRandom;
 import java.text.MessageFormat;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 
 import org.graalvm.options.OptionKey;
+import org.graalvm.polyglot.Context;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
+import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
+import com.oracle.graal.python.builtins.modules.io.PendingWriter;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
@@ -109,14 +118,13 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandleContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.HandlePointerConverter;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemNode;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetItem;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetIterator;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIterator;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorKey;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorNext;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorValue;
-import com.oracle.graal.python.builtins.objects.common.ObjectHashMap;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.contextvars.PContextVarsContext;
 import com.oracle.graal.python.builtins.objects.decimal.DecimalModuleState;
@@ -297,6 +305,7 @@ public final class PythonContext extends Python3Core {
         CALL("call"),
         EXCEPTION("exception"),
         LINE("line"),
+        OPCODE("opcode"),
         RETURN("return"),
         DISABLED("");
 
@@ -787,6 +796,8 @@ public final class PythonContext extends Python3Core {
 
     /* map of Python threads' IDs to the corresponding 'threadStates' */
     private final Map<Thread, PythonThreadState> threadStateMapping = new WeakHashMap<>();
+    // Virtual threads share the JVM's thread group. Only interrupt ones we created.
+    @CompilationFinal private Set<Thread> virtualPythonThreads;
     private WeakReference<Thread> mainThread;
 
     /* List of non-Python level threads. Those threads will be joined in finalizeContext. */
@@ -854,7 +865,140 @@ public final class PythonContext extends Python3Core {
 
     @CompilationFinal(dimensions = 1) private Object[] optionValues;
 
-    @CompilationFinal private long perfCounterStart = System.nanoTime();
+    // A successful Python patch is provisional until all other languages accept the context.
+    // One initializer can therefore install its facilities twice, but never in two live contexts.
+    private abstract static class InitialBinding {
+        PythonContext owner;
+    }
+
+    // A single slot keeps nested host and compatibility initializers mutually exclusive.
+    private static final class PosixBinding extends InitialBinding {
+        final ElidePosixSupport host;
+        final ElidePosixBackend descriptorAdapter;
+        boolean closePending;
+
+        PosixBinding(ElidePosixSupport host, ElidePosixBackend descriptorAdapter) {
+            this.host = host;
+            this.descriptorAdapter = descriptorAdapter;
+        }
+    }
+
+    private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
+    @CompilationFinal private ElidePosixSupport hostPosix;
+
+    private static final class ClockBinding extends InitialBinding {
+        final PythonClock clock;
+        final LongSupplier randomSeeds;
+
+        ClockBinding(PythonClock clock, LongSupplier randomSeeds) {
+            this.clock = clock;
+            this.randomSeeds = randomSeeds;
+        }
+    }
+
+    private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
+    @CompilationFinal private PythonClock clock;
+    @CompilationFinal private LongSupplier randomSeeds;
+    @CompilationFinal private long perfCounterStart;
+
+    static Context createContextWithBackend(Supplier<Context> create, ElidePosixBackend backend) {
+        return initializeWith(create, INITIAL_BACKEND, new PosixBinding(null, backend));
+    }
+
+    static Context createContextWithHost(Supplier<Context> create, ElidePosixSupport host) {
+        return initializeWith(create, INITIAL_BACKEND, new PosixBinding(host, null));
+    }
+
+    static Context createContextWithClock(Supplier<Context> create, PythonClock clock, LongSupplier randomSeeds) {
+        return initializeWith(create, INITIAL_CLOCK, new ClockBinding(clock, randomSeeds));
+    }
+
+    private static <T extends InitialBinding> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
+        T previous = slot.get();
+        slot.set(value);
+        try {
+            Context context = create.get();
+            try {
+                context.initialize("python");
+                if (value instanceof PosixBinding && value.owner == null) {
+                    throw new IllegalStateException("The initializer did not install the supplied POSIX implementation");
+                }
+                if (value instanceof ClockBinding && value.owner == null) {
+                    throw new IllegalStateException("The initializer did not install the supplied Python clock");
+                }
+                return context;
+            } catch (RuntimeException | Error e) {
+                context.close();
+                throw e;
+            }
+        } finally {
+            if (previous == null) {
+                slot.remove();
+            } else {
+                slot.set(previous);
+            }
+            if (value instanceof PosixBinding binding && binding.closePending) {
+                // Initialization failed after setEnv and no replacement took ownership.
+                binding.host.contextClosed();
+            }
+        }
+    }
+
+    public void disposeInitialBindings() {
+        PosixSupport support = posixSupport instanceof LoggingPosixSupport logging ? logging.getDelegate() : posixSupport;
+        if (support instanceof NativePosixSupport nativeSupport) {
+            nativeSupport.disposeChildPipes();
+        }
+        if (clock != null) {
+            ClockBinding binding = INITIAL_CLOCK.get();
+            if (binding != null && binding.owner == this) {
+                binding.owner = null;
+            }
+        }
+        if (hostPosix != null) {
+            // Failed initialization can skip finalizeContext, including signal detachment.
+            SignalModuleBuiltins.detachHostSignals(this);
+        }
+        PosixBinding binding = INITIAL_BACKEND.get();
+        if (binding != null && binding.owner == this) {
+            // Truffle can still discard this patch and initialize a fresh context.
+            binding.owner = null;
+            binding.closePending = hostPosix != null;
+        } else if (hostPosix != null) {
+            hostPosix.contextClosed();
+        }
+    }
+
+    public boolean useHostVirtualThreads() {
+        return virtualPythonThreads != null;
+    }
+
+    public ElidePosixSupport getHostPosixSupport() {
+        return hostPosix;
+    }
+
+    public ElidePosixSupport.Identity getPosixIdentity() {
+        return hostPosix == null ? ElidePosixSupport.Identity.DYNAMIC : hostPosix.identity();
+    }
+
+    public PythonClock getClock() {
+        return clock;
+    }
+
+    public LongSupplier getRandomSeeds() {
+        return randomSeeds;
+    }
+
+    @TruffleBoundary
+    public long monotonicNanos() {
+        return clock == null ? System.nanoTime() : clock.monotonicNanos();
+    }
+
+    @TruffleBoundary
+    public Instant wallTime() {
+        return clock == null ? Instant.now() : Instant.ofEpochSecond(0, clock.epochNanos());
+    }
+
 
     private boolean codecsInitialized;
     private final List<Object> codecSearchPath = new ArrayList<>();
@@ -882,12 +1026,12 @@ public final class PythonContext extends Python3Core {
 
     // Used to store classes registered for interop behavior by the user
     // Keys: MetaObject/Class | Value: PythonClass[]
-    public final ObjectHashMap interopTypeRegistry = new ObjectHashMap();
+    public final PDict interopTypeRegistry;
 
     // Used to store classes generated for interop behavior by the user
     // Keys: MetaObject/Class | Value: PythonClass
     // Gets cleared every time a user registers a new class
-    public final ObjectHashMap interopGeneratedClassCache = new ObjectHashMap();
+    public final PDict interopGeneratedClassCache;
 
     // Invalidated every time a user registers a class
     public final CyclicAssumption interopTypeRegistryCacheValidAssumption = new CyclicAssumption("InteropTypeRegistryCacheValid");
@@ -983,7 +1127,16 @@ public final class PythonContext extends Python3Core {
 
     public PythonContext(PythonLanguage language, TruffleLanguage.Env env) {
         super(language, env);
+        this.interopTypeRegistry = PFactory.createDict(language);
+        this.interopGeneratedClassCache = PFactory.createDict(language);
         this.env = env;
+        if (env.isPreInitialization()) {
+            // Context.Builder.build() can preinitialize and then patch on the same thread. Bind only when
+            // PythonLanguage.patchContext restores the context for this embedder.
+            perfCounterStart = monotonicNanos();
+        } else {
+            resetPerfCounter();
+        }
         this.handler = new AsyncHandler(this);
         this.sharedFinalizer = new AsyncHandler.SharedFinalizer(this);
         this.optionValues = PythonOptions.createOptionValuesStorage(env);
@@ -1072,8 +1225,14 @@ public final class PythonContext extends Python3Core {
         out = env.out();
         err = env.err();
         nativeAccessAllowed = newEnv.isNativeAccessAllowed() && !PythonOS.isUnsupported() && NativeAccessSupport.isAvailable();
-        posixSupport.setEnv(env);
         optionValues = PythonOptions.createOptionValuesStorage(newEnv);
+        if (getLanguage().getEngineOption(PythonOptions.PosixModuleBackend).equalsUncached(PythonOptions.T_ELIDE, TS_ENCODING)) {
+            // Bind the live embedder only after restoring the image. No host or native handles
+            // may be captured in a preinitialized context.
+            initializePosixSupport();
+        } else {
+            posixSupport.setEnv(env);
+        }
     }
 
     /**
@@ -1272,7 +1431,16 @@ public final class PythonContext extends Python3Core {
     }
 
     public void resetPerfCounter() {
-        perfCounterStart = System.nanoTime();
+        ClockBinding binding = INITIAL_CLOCK.get();
+        if (binding != null && binding.owner == null) {
+            binding.owner = this;
+            clock = binding.clock;
+            randomSeeds = binding.randomSeeds;
+        } else {
+            clock = null;
+            randomSeeds = null;
+        }
+        perfCounterStart = monotonicNanos();
     }
 
     public void patch(Env newEnv) {
@@ -1470,10 +1638,16 @@ public final class PythonContext extends Python3Core {
             for (String segment : name.toJavaStringUncached().split("\\.")) {
                 pkgDir = pkgDir.resolve(segment);
             }
-            if (pkgDir.isDirectory()) {
-                TruffleString pkgPath = toTruffleStringUncached(pkgDir.getPath());
-                module.setAttribute(SpecialAttributeNames.T___PATH__, PFactory.createList(lang, new Object[]{pkgPath}));
+            try {
+                if (!pkgDir.isDirectory()) {
+                    continue;
+                }
+            } catch (SecurityException e) {
+                // The embedder may deny access to this package. Leave its path sealed.
+                continue;
             }
+            TruffleString pkgPath = toTruffleStringUncached(pkgDir.getPath());
+            module.setAttribute(SpecialAttributeNames.T___PATH__, PFactory.createList(lang, new Object[]{pkgPath}));
         }
     }
 
@@ -1626,14 +1800,52 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    private PosixSupport initializeElidePosixSupport(TruffleString option) {
+        if (env.isPreInitialization()) {
+            return new PreInitPosixSupport(env, null, new EmulatedPosixSupport(this));
+        }
+        PosixBinding binding = INITIAL_BACKEND.get();
+        if (binding == null || binding.owner != null) {
+            throw new IllegalStateException("python.PosixModuleBackend=elide requires ElidePosixSupport.createContext or ElidePosixBackend.createContext");
+        }
+        if (binding.host == null) {
+            // The descriptor-only adapter from revision 4 explicitly opts into native delegation.
+            if (PythonImageBuildOptions.WITHOUT_NATIVE_POSIX || !NativeAccessSupport.isAvailable()) {
+                throw new IllegalStateException("The descriptor adapter requires native POSIX support");
+            }
+            binding.owner = this;
+            return new NativePosixSupport(this, option, binding.descriptorAdapter);
+        }
+        ElidePosixSupport host = binding.host;
+        ElidePosixSupport.Access access = new ElidePosixSupport.Access(env.isNativeAccessAllowed(), env.isFileIOAllowed(), env.isSocketIOAllowed(), env.isCreateProcessAllowed());
+        if (!host.acceptsAccess(access)) {
+            throw new IllegalStateException("The supplied POSIX implementation does not accept the context's access policy");
+        }
+        boolean virtual = host.useVirtualThreads();
+        if (virtual && (getCApiState() == CApiState.INITIALIZED || getCApiState() == CApiState.INITIALIZING)) {
+            throw new IllegalStateException("Python virtual threads cannot be enabled with an active native C API");
+        }
+        binding.owner = this;
+        binding.closePending = false;
+        hostPosix = host;
+        if (virtual) {
+            virtualPythonThreads = Collections.synchronizedSet(new HashSet<>());
+        }
+        host.setEnv(env);
+        return host;
+    }
+
     private void initializePosixSupport() {
         TruffleString option = getLanguage().getEngineOption(PythonOptions.PosixModuleBackend);
         PosixSupport result;
         // The resources field will be removed once all posix builtins go through PosixSupport
         TruffleString.EqualNode eqNode = TruffleString.EqualNode.getUncached();
         boolean selectedJavaBackend = eqNode.execute(T_JAVA, option, TS_ENCODING);
+        boolean selectedElideBackend = eqNode.execute(PythonOptions.T_ELIDE, option, TS_ENCODING);
         boolean selectedNativeBackend = eqNode.execute(T_NATIVE, option, TS_ENCODING);
-        if (selectedJavaBackend) {
+        if (selectedElideBackend) {
+            result = initializeElidePosixSupport(option);
+        } else if (selectedJavaBackend) {
             result = new EmulatedPosixSupport(this);
         } else if (selectedNativeBackend && PythonImageBuildOptions.WITHOUT_NATIVE_POSIX) {
             writeWarning("Native Posix backend selected, but it was excluded from the runtime, " +
@@ -1931,18 +2143,27 @@ public final class PythonContext extends Python3Core {
         boolean cancelling = env.getContext().isCancelling();
         boolean stdioFlushFailed = false;
         try (GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) {
-            if (!cancelling) {
-                // this uses the threading module and runs python code to join the threads
-                shutdownThreads();
-                // run any user code that's registered to shut down now
-                runShutdownHooks();
+            try {
+                if (!cancelling) {
+                    // this uses the threading module and runs python code to join the threads
+                    shutdownThreads();
+                    // run any user code that's registered to shut down now
+                    runShutdownHooks();
+                    flushOpenWriters();
+                }
+            } finally {
+                if (hostPosix != null) {
+                    SignalModuleBuiltins.detachHostSignals(this);
+                }
+                handler.shutdown();
             }
-            // shut down async actions threads
-            handler.shutdown();
             finalizing = true;
             // Flushing may execute arbitrary guest code, including C extension code. Do it before
             // finalizeCApi tears down native wrappers and other C API state.
             stdioFlushFailed = flushStdFiles();
+            if (getOption(PythonOptions.HoldCollectorActions)) {
+                sharedFinalizer.releaseHeldResources();
+            }
             if (cApiContext != null) {
                 cApiContext.finalizeCApi(cancelling);
             }
@@ -1966,6 +2187,99 @@ public final class PythonContext extends Python3Core {
         mainThread = null;
         if (stdioFlushFailed) {
             throw new PythonExitException(null, 120);
+        }
+    }
+
+    private static final int MAX_PENDING_WRITERS = 256;
+    private final LinkedHashSet<PendingWriter> pendingWriters = new LinkedHashSet<>();
+    private final ReferenceQueue<Object> pendingWriterQueue = new ReferenceQueue<>();
+    private boolean pollingPendingWriters;
+    private boolean flushingPendingWriters;
+
+    public ReferenceQueue<Object> getPendingWriterQueue() {
+        return pendingWriterQueue;
+    }
+
+    @TruffleBoundary
+    public void trackPendingWriter(PendingWriter writer) {
+        if (!pollingPendingWriters && !env.isPreInitialization()) {
+            if (!getOption(PythonOptions.HoldCollectorActions)) {
+                registerAsyncAction(() -> pendingWriterQueue.poll() == null ? null : (ctx, access) -> ctx.flushCollectedWriters());
+            }
+            pollingPendingWriters = true;
+        }
+        if (pendingWriters.add(writer) && !flushingPendingWriters && pendingWriters.size() > MAX_PENDING_WRITERS) {
+            // A text flush can register a binary writer. Drain iteratively, never recursively.
+            flushingPendingWriters = true;
+            try {
+                while (pendingWriters.size() > MAX_PENDING_WRITERS) {
+                    pendingWriters.removeFirst().flush(this);
+                }
+            } finally {
+                flushingPendingWriters = false;
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void forgetPendingWriter(PendingWriter writer) {
+        pendingWriters.remove(writer);
+        writer.clear();
+    }
+
+    @TruffleBoundary
+    public void discardPendingWriters() {
+        pendingWriters.clear();
+    }
+
+    @TruffleBoundary
+    public void flushCollectedWriters() {
+        if (getOption(PythonOptions.HoldCollectorActions)) {
+            return;
+        }
+        // A weak reference can be cleared before it is enqueued. Check all registered
+        // writers here so gc.collect() observes the flush even when notification is pending.
+        while (pendingWriterQueue.poll() != null) {
+            // Drain notifications before taking the snapshot.
+        }
+        flushPendingWriters(true, null);
+    }
+
+    @TruffleBoundary
+    public void flushBorrowedWriters(int fd) {
+        if (!pendingWriters.isEmpty()) {
+            for (PendingWriter writer : pendingWriters.toArray(PendingWriter[]::new)) {
+                if (writer.borrows(fd) && pendingWriters.remove(writer)) {
+                    writer.flush(this);
+                }
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void flushBeforeFileChange(int fd, Object path) {
+        if (!pendingWriters.isEmpty()) {
+            try {
+                // An older buffer must not undo a truncation or overwrite an append.
+                long[] stat = path == null ? getPosixSupport().fstat(fd) : getPosixSupport().fstatat(fd, path, true);
+                flushPendingWriters(false, stat);
+            } catch (PosixSupport.PosixException ignored) {
+                // The file may not exist yet. The operation reports its own errors.
+            }
+        }
+    }
+
+    @TruffleBoundary
+    public void flushOpenWriters() {
+        flushPendingWriters(false, null);
+    }
+
+    private void flushPendingWriters(boolean collectedOnly, long[] stat) {
+        // A text writer flushes its underlying buffer, which may also be in the snapshot.
+        for (PendingWriter writer : pendingWriters.toArray(PendingWriter[]::new)) {
+            if ((!collectedOnly || writer.refersTo(null)) && (stat == null || writer.sameFile(stat)) && pendingWriters.remove(writer)) {
+                writer.flush(this);
+            }
         }
     }
 
@@ -2074,10 +2388,9 @@ public final class PythonContext extends Python3Core {
     private void shutdownThreads() {
         LOGGER.fine("shutting down threads");
         PDict importedModules = getSysModules();
-        HashingStorage dictStorage = importedModules.getDictStorage();
-        Object value = HashingStorageGetItem.executeUncached(dictStorage, T_THREADING);
+        Object value = GetItemNode.executeUncached(importedModules, T_THREADING);
         if (value != null) {
-            Object attrShutdown = ReadAttributeFromObjectNode.getUncached().execute(value, SpecialMethodNames.T_SHUTDOWN);
+            Object attrShutdown = ReadAttributeFromObjectNode.getUncached().execute(null, value, SpecialMethodNames.T_SHUTDOWN);
             if (attrShutdown == PNone.NO_VALUE) {
                 LOGGER.fine("threading module has no member " + SpecialMethodNames.T_SHUTDOWN);
                 return;
@@ -2135,7 +2448,7 @@ public final class PythonContext extends Python3Core {
                     // that are not running GraalPython code anymore, they will just never receive
                     // PythonThreadKillException and continue as if nothing happened.
                     disposeThread(thread, true);
-                    boolean isOurThread = runViaLauncher || thread.getThreadGroup() == threadGroup;
+                    boolean isOurThread = runViaLauncher || thread.getThreadGroup() == threadGroup || (useHostVirtualThreads() && virtualPythonThreads.contains(thread));
                     // Do not try so hard when running in embedded mode and the thread may not be
                     // running any GraalPython code anymore
                     int tries = isOurThread ? 100 : 5;
@@ -2206,6 +2519,17 @@ public final class PythonContext extends Python3Core {
                 LOGGER.fine("Trying to interrupt our " + thread.getName() + " failed after " + (tries - i) + "ms.");
             }
         }
+    }
+
+    /** Create a guest _thread worker, leaving system and extension threads on platform threads. */
+    @TruffleBoundary
+    public Thread createPythonThread(Runnable task) {
+        var builder = env.newTruffleThreadBuilder(task).context(env.getContext());
+        if (useHostVirtualThreads()) {
+            // Track ownership across Truffle initialization and disposal as well as the guest call.
+            return builder.virtual(true).beforeEnter(() -> virtualPythonThreads.add(Thread.currentThread())).afterLeave(() -> virtualPythonThreads.remove(Thread.currentThread())).build();
+        }
+        return builder.threadGroup(getThreadGroup()).build();
     }
 
     /**

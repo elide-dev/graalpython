@@ -1623,9 +1623,12 @@ public final class PythonCextBuiltins {
     @CApiBuiltin(ret = CHAR_PTR, args = {PyObject}, call = Ignored, retConversion = long.class, argConversions = {long.class})
     static long GraalPyPrivate_GetMMapData(long objectPtr) {
         PMMap object = (PMMap) NativeToPythonInternalNode.executeUncached(objectPtr, false);
-        PythonContext context = PythonContext.get(null);
+        PosixSupport posix = PythonContext.get(null).getPosixSupport();
         try {
-            return context.getPosixSupport().mmapGetPointer(object.getPosixSupportHandle());
+            if (!posix.getCapabilities().nativeMmap()) {
+                throw new PosixSupport.UnsupportedPosixFeatureException("Feature not supported on '" + posix.getBackend().toJavaStringUncached() + "' POSIX backend: obtaining mmap pointer");
+            }
+            return posix.mmapGetPointer(object.getPosixSupportHandle());
         } catch (PosixSupport.UnsupportedPosixFeatureException e) {
             throw PConstructAndRaiseNode.getUncached().raiseOSErrorUnsupported(null, e);
         }

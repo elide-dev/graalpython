@@ -82,7 +82,6 @@ import com.oracle.graal.python.builtins.objects.str.StringBuiltins.EncodeNode;
 import com.oracle.graal.python.builtins.objects.str.StringBuiltins.ModNode;
 import com.oracle.graal.python.lib.PyBytesCheckNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
-import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
@@ -111,7 +110,8 @@ public final class PythonCextBytesBuiltins {
     static long PyBytes_Size(long objPtr) {
         Object obj = NativeToPythonInternalNode.executeUncached(objPtr, false);
         if (obj instanceof PBytes bytes) {
-            return PyObjectSizeNode.executeUncached(bytes);
+            // PyBytes_Size reads the underlying bytes even when a subclass overrides __len__.
+            return bytes.getSequenceStorage().length();
         }
         if (obj instanceof PythonAbstractNativeObject nativeObj && PyBytesCheckNode.executeUncached(nativeObj)) {
             return readLongField(nativeObj.getPtr(), PyVarObject__ob_size);

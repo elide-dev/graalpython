@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.objects.ints.IntBuiltins;
 import com.oracle.graal.python.builtins.objects.ints.IntNodes;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.memory.ByteArraySupport;
@@ -89,6 +90,7 @@ public final class PTextIO extends PTextIOBase {
     private int decodedCharsUsed; /* offset (in code points) into _decoded_chars for read() */
     private int decodedCharsLen; /* code point length of decodedChars */
 
+    private PendingWriter pendingWriter;
     private PendingBytesOutputStream pendingBytes;       // data waiting to be written.
 
     /*
@@ -119,9 +121,9 @@ public final class PTextIO extends PTextIOBase {
         encoding = null;
         encoder = null;
         errors = null;
+        clearPendingBytes();
         raw = null;
         clearDecodedChars();
-        clearPendingBytes();
         clearSnapshot();
         encodefunc = null;
         b2cratio = 0.0;
@@ -320,6 +322,10 @@ public final class PTextIO extends PTextIOBase {
     }
 
     public void clearPendingBytes() {
+        if (pendingWriter != null) {
+            PythonContext.get(null).forgetPendingWriter(pendingWriter);
+            pendingWriter = null;
+        }
         pendingBytes = new PendingBytesOutputStream();
     }
 
@@ -334,7 +340,13 @@ public final class PTextIO extends PTextIOBase {
     }
 
     public void appendPendingBytes(byte[] bytes, int len) {
+        boolean firstWrite = !hasPendingBytes() && len > 0;
         append(pendingBytes, bytes, len);
+        if (firstWrite && isFileIO() && raw.trackWrites()) {
+            PythonContext context = PythonContext.get(null);
+            pendingWriter = new PendingWriter.Text(this, (PBuffered) buffer, pendingBytes, context);
+            context.trackPendingWriter(pendingWriter);
+        }
     }
 
     public int getPendingBytesCount() {

@@ -42,6 +42,7 @@ package com.oracle.graal.python.runtime.exception;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.MemoryError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.RecursionError;
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SystemError;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_WRITE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NEWLINE;
 
@@ -84,6 +85,7 @@ import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.TruffleStackTrace;
 import com.oracle.truffle.api.TruffleStackTraceElement;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
+import com.oracle.truffle.api.dsl.UnsupportedSpecializationException;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameInstance;
@@ -360,6 +362,12 @@ public final class ExceptionUtils {
         if (e instanceof OutOfMemoryError) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             return ExceptionUtils.wrapJavaException(e, location, PFactory.createBaseException(PythonLanguage.get(null), MemoryError));
+        }
+        // Translate known implementation failures only. Thread termination and arbitrary host
+        // exceptions must keep unwinding without entering Python exception handlers.
+        if (e instanceof UnsupportedSpecializationException || e instanceof NullPointerException || e instanceof ClassCastException || e instanceof IndexOutOfBoundsException) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            return ExceptionUtils.wrapJavaException(e, location, PFactory.createBaseException(PythonLanguage.get(null), SystemError, ErrorMessages.M, new Object[]{e}));
         }
         return null;
     }

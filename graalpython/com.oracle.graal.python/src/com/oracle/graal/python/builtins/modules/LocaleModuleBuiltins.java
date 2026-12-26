@@ -181,7 +181,7 @@ public final class LocaleModuleBuiltins extends PythonBuiltins {
         @SuppressWarnings("fallthrough")
         @TruffleBoundary
         private static String getCurrent(PythonContext ctx, int category) {
-            return LocaleUtils.toPosix(ctx.getCurrentLocale().category(category));
+            return ctx.getCurrentLocale().toPosix(category);
         }
 
         @TruffleBoundary
@@ -190,11 +190,11 @@ public final class LocaleModuleBuiltins extends PythonBuiltins {
             PythonLocale current = ctx.getCurrentLocale();
             Locale newLocale = LocaleUtils.fromPosix(posixLocaleID, current.category(category));
             if (newLocale != null) {
-                ctx.setCurrentLocale(current.withCategory(category, newLocale));
+                ctx.setCurrentLocale(current.withCategory(category, newLocale, posixLocaleID));
             } else {
                 throw PRaiseNode.raiseStatic(nodeForRaise, PythonErrorType.ValueError, ErrorMessages.UNSUPPORTED_LOCALE_SETTING);
             }
-            return LocaleUtils.toPosix(newLocale);
+            return getCurrent(ctx, category);
         }
 
         @Specialization

@@ -125,6 +125,12 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final Capabilities getCapabilities() {
+        return delegate.getCapabilities();
+    }
+
+    @Override
+    @TruffleBoundary
     public final TruffleString strerror(int errorCode) {
         logEnter(Level.FINEST, "strerror", "%d", errorCode);
         return logExit(Level.FINEST, "strerror", "%s", delegate.strerror(errorCode));

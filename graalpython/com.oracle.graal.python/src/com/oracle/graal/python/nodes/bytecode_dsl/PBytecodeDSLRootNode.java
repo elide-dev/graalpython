@@ -64,6 +64,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -84,8 +85,8 @@ import com.oracle.graal.python.builtins.objects.cell.PCell;
 import com.oracle.graal.python.builtins.objects.code.PCode;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.SetItemNode;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageSetItem;
 import com.oracle.graal.python.builtins.objects.common.IndexNodes.NormalizeIndexWithBoundsCheckNode;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMap;
 import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
@@ -107,6 +108,7 @@ import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.function.Signature;
 import com.oracle.graal.python.builtins.objects.generator.CommonGeneratorBuiltins;
 import com.oracle.graal.python.builtins.objects.generator.PGenerator;
+import com.oracle.graal.python.builtins.objects.generator.ThrowData;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorBuiltins.GetOrCreateIndexedSlots;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.GetSetDescriptor;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.IndexedSlotDescriptor;
@@ -119,6 +121,7 @@ import com.oracle.graal.python.builtins.objects.iterator.PLongSequenceIterator;
 import com.oracle.graal.python.builtins.objects.iterator.PObjectSequenceIterator;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
+import com.oracle.graal.python.builtins.objects.method.PDecoratedMethod;
 import com.oracle.graal.python.builtins.objects.method.PMethod;
 import com.oracle.graal.python.builtins.objects.module.ModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
@@ -128,6 +131,9 @@ import com.oracle.graal.python.builtins.objects.property.PProperty;
 import com.oracle.graal.python.builtins.objects.set.PFrozenSet;
 import com.oracle.graal.python.builtins.objects.set.PSet;
 import com.oracle.graal.python.builtins.objects.set.SetNodes;
+import com.oracle.graal.python.builtins.objects.slice.PIntSlice;
+import com.oracle.graal.python.builtins.objects.slice.PSlice;
+import com.oracle.graal.python.builtins.objects.slice.SliceNodes;
 import com.oracle.graal.python.builtins.objects.superobject.SuperObject;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.tuple.PTupleGetter;
@@ -254,6 +260,7 @@ import com.oracle.graal.python.nodes.exception.ValidExceptionNode;
 import com.oracle.graal.python.nodes.frame.DeleteGlobalNode;
 import com.oracle.graal.python.nodes.frame.MaterializeFrameNode;
 import com.oracle.graal.python.nodes.frame.ReadBuiltinNode;
+import com.oracle.graal.python.nodes.frame.ReadFrameNode;
 import com.oracle.graal.python.nodes.frame.ReadFromLocalsNode;
 import com.oracle.graal.python.nodes.frame.ReadGlobalOrBuiltinNode;
 import com.oracle.graal.python.nodes.frame.WriteGlobalNode;
@@ -277,6 +284,7 @@ import com.oracle.graal.python.runtime.PythonContext.TraceEvent;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.ExceptionUtils;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.graal.python.runtime.exception.PythonThreadKillException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.PTupleListBase;
@@ -310,6 +318,7 @@ import com.oracle.truffle.api.bytecode.EpilogReturn;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
 import com.oracle.truffle.api.bytecode.GenerateBytecode;
 import com.oracle.truffle.api.bytecode.Instruction;
+import com.oracle.truffle.api.bytecode.InstructionTracer;
 import com.oracle.truffle.api.bytecode.Instrumentation;
 import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.LocalRangeAccessor;
@@ -337,6 +346,7 @@ import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.InvalidAssumptionException;
@@ -430,6 +440,8 @@ import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 public abstract class PBytecodeDSLRootNode extends PRootNode implements BytecodeRootNode {
     private static final BytecodeConfig TRACE_AND_PROFILE_CONFIG = PBytecodeDSLRootNodeGen.newConfigBuilder().//
                     addInstrumentation(TraceOrProfileCall.class).//
+                    addInstrumentation(JumpBlock.class).//
+                    addInstrumentation(StatementTarget.class).//
                     addInstrumentation(TraceLine.class).//
                     addInstrumentation(TraceLineAtLoopHeader.class).//
                     addInstrumentation(ClearTraceLine.class).//
@@ -449,7 +461,40 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     @Child private transient ChainExceptionsNode chainExceptionsNode;
 
     private static final class TracingNodes extends Node {
+        private volatile BitSet lineBeforeOpcode;
+
+        // Some expressions report their line immediately after computing their first operand.
+        // Deliver that event before the operand's opcode. The normal line hook deduplicates it.
+        // TracingNodes belongs to a specific bytecode version, so its indices stay valid.
+        @TruffleBoundary
+        boolean startsTracedLine(BytecodeNode bytecode, int index) {
+            if (lineBeforeOpcode == null) {
+                BitSet starts = new BitSet();
+                Instruction previous = null;
+                for (Instruction instruction : bytecode.getInstructions()) {
+                    Class<?> op = instruction.getDescriptor().getOperationClass();
+                    if (op == TraceLineWithArgument.class && previous != null) {
+                        int line = (int) instruction.getArguments().get(0).asConstant();
+                        SourceSection section = previous.getSourceSection();
+                        if (line != -1 && section != null && section.getStartLine() == line) {
+                            starts.set(previous.getBytecodeIndex());
+                        }
+                    }
+                    // Only advance across a primitive DSL operation like a local or constant
+                    // load. A Python operation may itself call traced code (e.g. decorators).
+                    if (op != null) {
+                        previous = null;
+                    } else if (!instruction.isInstrumentation()) {
+                        previous = instruction;
+                    }
+                }
+                lineBeforeOpcode = starts;
+            }
+            return lineBeforeOpcode.get(index);
+        }
+
         @Child MaterializeFrameNode materializeFrameNode = MaterializeFrameNode.create();
+        @Child ReadFrameNode readFrameNode = ReadFrameNode.create();
         @Child CallNode tracingCallNode = CallNode.create();
         @Child CallNode profilingCallNode = CallNode.create();
     }
@@ -733,6 +778,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
      * operations directly, e.g. {@code @Instrumentation(replaces = Call.class)}.
      */
     public static final class InstrumentationData {
+        private PFrame comprehensionCaller;
+        private boolean returned;
+        // Retained across the yield until ResumeInstrumentedYield consumes the request.
+        private LineJump resumeJump;
         private int pastLine;
         // Sometimes, we need to use pastLine value after it has been cleared. Implicit returns in
         // combination with loops are one such scenario.
@@ -768,6 +817,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
 
         public void reset() {
+            this.comprehensionCaller = null;
+            this.returned = false;
             this.pastLine = -1;
             this.nonClearingPastLine = -1;
             clearProfileCEventCallableStack();
@@ -874,9 +925,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         threadState.profilingStart();
         PFrame pyFrame = ensurePyFrame(virtualFrame, location);
         try {
-            Object result = getTracingNodes(location).profilingCallNode.execute(virtualFrame, profileFun, pyFrame, event.name, arg == null ? PNone.NONE : arg);
-            Object realResult = result == PNone.NONE ? null : result;
-            pyFrame.setLocalTraceFun(realResult);
+            // A profile callback's return value must not replace the frame's local tracer.
+            getTracingNodes(location).profilingCallNode.execute(virtualFrame, profileFun, pyFrame, event.name, arg == null ? PNone.NONE : arg);
         } catch (Throwable e) {
             threadState.setProfileFun(null, null, getLanguage());
             throw e;
@@ -926,25 +976,26 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @InliningCutoff
     private void invokeTraceFunction(VirtualFrame virtualFrame, BytecodeNode location, Object traceFun, PythonContext.PythonThreadState threadState,
-                    PythonContext.TraceEvent event, Object arg, int line) {
+                    PythonContext.TraceEvent event, Object arg, int line, PFrame pyFrame) {
         if (threadState.isTracing()) {
             return;
         }
         assert event != PythonContext.TraceEvent.DISABLED;
         threadState.tracingStart(event);
-        PFrame pyFrame = ensurePyFrame(virtualFrame, location);
         /**
          * Call events use the thread-local trace function, which returns a "local" trace function
          * to use for other trace events.
          */
-        boolean useLocalFn = event != TraceEvent.CALL;
-        Object traceFn = useLocalFn ? pyFrame.getLocalTraceFun() : traceFun;
+        Object traceFn = event == TraceEvent.CALL ? traceFun : pyFrame.getLocalTraceFun();
         if (traceFn == null) {
             threadState.tracingStop();
             return;
         }
         Object nonNullArg = arg == null ? PNone.NONE : arg;
-
+        LineJump jump;
+        if (PArguments.getFrameInfo(virtualFrame) == pyFrame.getRef()) {
+            pyFrame.beginTrace();
+        }
         try {
             /**
              * The PFrame syncs to the line of the current bci. Sometimes this location is
@@ -957,37 +1008,120 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
             Object result = getTracingNodes(location).tracingCallNode.execute(virtualFrame, traceFn, pyFrame, event.pythonName, nonNullArg);
             // https://github.com/python/cpython/issues/104232
-            if (useLocalFn) {
-                Object realResult = result == PNone.NONE ? traceFn : result;
-                pyFrame.setLocalTraceFun(realResult);
-            } else if (result != PNone.NONE) {
+            // Returning None preserves the current slot, including changes made by the callback.
+            if (result != PNone.NONE) {
                 pyFrame.setLocalTraceFun(result);
-            } else {
-                pyFrame.setLocalTraceFun(null);
             }
         } catch (Throwable e) {
+            pyFrame.setLocalTraceFun(null);
             threadState.setTraceFun(null, null, getLanguage());
             throw e;
         } finally {
+            jump = pyFrame.endTrace();
             if (line != -1) {
                 pyFrame.lineUnlock();
             }
             threadState.tracingStop();
         }
+        // A jump must leave the callback normally. A trace error cancels the request.
+        if (jump != null) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            if (event == TraceEvent.RETURN) {
+                getInstrumentationData(virtualFrame, location).resumeJump = jump;
+            } else {
+                throw jump;
+            }
+        }
     }
+
+    private static final TruffleString T_COMPREHENSION_ARGUMENT = tsLiteral(".0");
+
+    private boolean isSynchronousComprehension() {
+        // The compiler reserves the implicit iterator argument .0 for comprehensions and
+        // generator expressions. Generators and coroutines retain their own resumable frames.
+        return co.argCount == 1 && !co.isGeneratorOrCoroutine() && co.varnames.length > 0 &&
+                        TruffleString.EqualNode.getUncached().execute(co.varnames[0], T_COMPREHENSION_ARGUMENT, PythonUtils.TS_ENCODING);
+    }
+
+    private static final ReadFrameNode.FrameSelector TRACE_CALLER = new ReadFrameNode.AllPythonFramesSelector() {
+        @Override
+        public boolean skip(RootNode rootNode) {
+            return super.skip(rootNode) || cast(rootNode).isSynchronousComprehension();
+        }
+    };
 
     @InliningCutoff
     private void traceOrProfileCall(VirtualFrame frame, BytecodeNode bytecode, int bci) {
         PythonThreadState threadState = getThreadState();
         Object traceFun = threadState.getTraceFun();
-        if (traceFun != null) {
-            int line = bciToLine(bci, bytecode);
-            invokeTraceFunction(frame, bytecode, traceFun, threadState, TraceEvent.CALL, null, line);
+        if (traceFun != null && !threadState.isTracing()) {
+            PFrame caller = null;
+            if (isSynchronousComprehension()) {
+                // PEP 709 exposes the enclosing frame to line tracers. Keep our implementation
+                // frame private and reuse the caller's local trace, including for nested loops.
+                caller = getTracingNodes(bytecode).readFrameNode.getFrameForReference(frame, PArguments.getFrameInfo(frame), TRACE_CALLER, 0, 0);
+            }
+            if (caller != null) {
+                InstrumentationData data = getInstrumentationData(frame, bytecode);
+                data.comprehensionCaller = caller;
+                data.setPastLine(co.startLine);
+            } else {
+                int line = bciToLine(bci, bytecode);
+                invokeTraceFunction(frame, bytecode, traceFun, threadState, TraceEvent.CALL, null, line, ensurePyFrame(frame, bytecode));
+            }
         }
         Object profileFun = threadState.getProfileFun();
         if (profileFun != null) {
             invokeProfileFunction(frame, bytecode, profileFun, threadState, ProfileEvent.CALL, null);
         }
+    }
+
+    private static final InstructionTracer OPCODE_TRACER = PBytecodeDSLRootNode::traceOpcode;
+
+    private transient volatile boolean opcodeTracingEnabled;
+
+    @TruffleBoundary
+    public final void enableOpcodeTracing() {
+        // Reinstalling the tracer invalidates compiled code. Other frames of this root may
+        // still need it when one frame turns its own events off.
+        if (!opcodeTracingEnabled) {
+            getRootNodes().addInstructionTracer(OPCODE_TRACER);
+            opcodeTracingEnabled = true;
+        }
+    }
+
+    @InliningCutoff
+    private static void traceOpcode(InstructionTracer.InstructionAccess access, BytecodeNode bytecode, int bci, Frame frame) {
+        PFrame.Reference ref = PArguments.getFrameInfo(frame);
+        PFrame pyFrame = ref == null ? null : ref.getPyFrame();
+        if (pyFrame == null || !pyFrame.getTraceOpcodes() || pyFrame.getLocalTraceFun() == null || ref.getRootNode() != bytecode.getRootNode()) {
+            return;
+        }
+        PBytecodeDSLRootNode root = (PBytecodeDSLRootNode) bytecode.getRootNode();
+        PythonThreadState threadState = root.getThreadState();
+        Object traceFun = threadState.getTraceFun();
+        if (traceFun == null || threadState.isTracing()) {
+            return;
+        }
+        Instruction instruction = access.getTracedInstruction(bytecode, bci);
+        Class<?> op = instruction.getDescriptor().getOperationClass();
+        // Until the prolog runs, recursive calls can still see the caller's frame reference.
+        // A return or yield leaves bookkeeping instructions before exit or the next resume.
+        VirtualFrame virtualFrame = (VirtualFrame) frame;
+        if (instruction.isInstrumentation() || op == EnterCalleeContext.class || op == EpilogForReturn.class ||
+                        root.getInstrumentationData(virtualFrame, bytecode).returned) {
+            return;
+        }
+        int index = instruction.getBytecodeIndex();
+        bytecode.setBytecodeIndex(frame, index);
+        int line = root.bciToLine(index, bytecode);
+        if (root.getTracingNodes(bytecode).startsTracedLine(bytecode, index)) {
+            root.traceLine(virtualFrame, bytecode, line);
+            if (!pyFrame.getTraceOpcodes() || threadState.getTraceFun() == null) {
+                return;
+            }
+        }
+        root.invokeTraceFunction(virtualFrame, bytecode, traceFun, threadState, TraceEvent.OPCODE, null, line, root.ensurePyFrame(virtualFrame, bytecode));
     }
 
     @InliningCutoff
@@ -1003,11 +1137,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         instrumentationData.setPastLine(line);
         instrumentationData.setNonClearingPastLine(line);
 
-        PFrame pyFrame = ensurePyFrame(frame, location);
+        PFrame pyFrame = instrumentationData.comprehensionCaller;
+        if (pyFrame == null) {
+            pyFrame = ensurePyFrame(frame, location);
+        }
         if (pyFrame.getTraceLine()) {
             Object traceFun = threadState.getTraceFun();
             if (traceFun != null) {
-                invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.LINE, null, line);
+                invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.LINE, null, line, pyFrame);
             }
         }
     }
@@ -1033,7 +1170,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             if (line != pastLine) {
                 Object traceFun = threadState.getTraceFun();
                 if (traceFun != null) {
-                    invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.LINE, null, line);
+                    invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.LINE, null, line, pyFrame);
                 }
             }
             /**
@@ -1054,10 +1191,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     private void traceOrProfileReturn(VirtualFrame frame, BytecodeNode location, Object value) {
         PythonThreadState threadState = getThreadState();
         Object traceFun = threadState.getTraceFun();
-        if (traceFun != null) {
+        if (traceFun != null && !threadState.isTracing()) {
             InstrumentationData instrumentationData = getInstrumentationData(frame, location);
-            int pastLine = instrumentationData.getNonClearingPastLine();
-            invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.RETURN, value, pastLine);
+            if (instrumentationData.comprehensionCaller == null) {
+                instrumentationData.returned = true;
+                int pastLine = instrumentationData.getNonClearingPastLine();
+                invokeTraceFunction(frame, location, traceFun, threadState, TraceEvent.RETURN, value, pastLine, ensurePyFrame(frame, location));
+            }
         }
         Object profileFun = threadState.getProfileFun();
         if (profileFun != null) {
@@ -1072,7 +1212,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         PythonThreadState threadState = getThreadState();
         profilePendingCExceptions(frame, bytecode);
         // We should only trace the exception if tracing is enabled.
-        if (threadState.getTraceFun() != null && !pe.getShouldTrace()) {
+        // A reraise in __anext__ suppresses duplicate tracing there. Awaiting it is a new frame.
+        if (threadState.getTraceFun() != null && (!pe.getShouldTrace() ||
+                        ((co.isCoroutine() || co.isAsyncGenerator()) && bytecode.getInstruction(bci).getDescriptor().getOperationClass() == YieldFromSend.class))) {
             PFrame pyFrame = ensurePyFrame(frame, bytecode);
             // We use the local function for tracing exceptions.
             if (pyFrame.getLocalTraceFun() != null) {
@@ -1083,7 +1225,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 try {
                     invokeTraceFunction(frame, bytecode, null, threadState, TraceEvent.EXCEPTION,
                                     PFactory.createTuple(getLanguage(), new Object[]{peType, peForPython, traceback}),
-                                    bciToLine(bci, bytecode));
+                                    bciToLine(bci, bytecode), pyFrame);
                 } catch (PException newPe) {
                     // If the trace function raises, handle its exception instead.
                     result = newPe;
@@ -1099,6 +1241,25 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         return result;
     }
 
+    @InliningCutoff
+    private void traceAwaitCompletion(VirtualFrame frame, BytecodeNode bytecode, PException exception) {
+        PythonThreadState threadState = getThreadState();
+        if (threadState.getTraceFun() == null || threadState.isTracing()) {
+            return;
+        }
+        PFrame pyFrame = ensurePyFrame(frame, bytecode);
+        if (pyFrame.getLocalTraceFun() != null) {
+            // SEND consumes StopIteration before the interpreter sees it. Keep the existing
+            // traceback and let exceptions raised by the trace callback propagate normally.
+            Object value = exception.getEscapedException();
+            Object type = GetClassNode.executeUncached(value);
+            Object traceback = ExceptionNodes.GetTracebackNode.executeUncached(value);
+            invokeTraceFunction(frame, bytecode, null, threadState, TraceEvent.EXCEPTION,
+                            PFactory.createTuple(getLanguage(), new Object[]{type, value, traceback}),
+                            bciToLine(bytecode.getBytecodeIndex(frame), bytecode), pyFrame);
+        }
+    }
+
     @Instrumentation(storeBytecodeIndex = true)
     public static final class TraceOrProfileCall {
         @Specialization
@@ -1109,6 +1270,40 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind("$bytecodeIndex") int bci) {
             root.traceOrProfileCall(frame, bytecode, bci);
         }
+    }
+
+    @Instrumentation(storeBytecodeIndex = false)
+    @ConstantOperand(type = int.class)
+    @ConstantOperand(type = LocalAccessor.class)
+    @ConstantOperand(type = LocalAccessor.class)
+    public static final class JumpBlock {
+        @Specialization
+        public static void perform(@SuppressWarnings("unused") int kind, @SuppressWarnings("unused") LocalAccessor saved, @SuppressWarnings("unused") LocalAccessor generator) {
+            // Metadata for the following statement target.
+        }
+    }
+
+    @Instrumentation(storeBytecodeIndex = false, isJumpTarget = true)
+    @ConstantOperand(type = int.class)
+    public static final class StatementTarget {
+        @Specialization
+        public static void perform(@SuppressWarnings("unused") int line) {
+            // The debugger reads these operands only when a trace callback sets f_lineno.
+        }
+    }
+
+    @Override
+    public int interceptJump(ControlFlowException ex, VirtualFrame frame, BytecodeNode bytecode, int bci) {
+        if (ex instanceof LineJump jump) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            int target = jump.resume(bytecode, frame);
+            InstrumentationData data = getInstrumentationData(frame, bytecode);
+            data.clearProfileCEventCallableStack();
+            data.setPastLine(jump.getLine());
+            data.setNonClearingPastLine(jump.getLine());
+            return target;
+        }
+        return -1;
     }
 
     @Instrumentation(storeBytecodeIndex = true)
@@ -1236,6 +1431,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @Override
     public Throwable interceptInternalException(Throwable throwable, VirtualFrame frame, BytecodeNode bytecodeNode, int bci) {
+        if (throwable instanceof PythonThreadKillException) {
+            // Shutdown may have released the GIL. Never run Python handlers, even with CatchAllExceptions.
+            return throwable;
+        }
         if (needsTraceAndProfileInstrumentation()) {
             clearPendingCExceptions(frame, bytecodeNode);
         }
@@ -1360,6 +1559,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         int number = 0;
         for (Instruction instruction : bytecodeNode.getInstructions()) {
             if (instruction.isInstrumentation()) {
+                // A call event follows the prolog. Its last executed instruction is the last
+                // setup instruction, before the first statement in the function body.
+                if (number > 0 && instruction.getBytecodeIndex() == bci && instruction.getDescriptor().getOperationClass() == TraceOrProfileCall.class) {
+                    return number - 2;
+                }
                 continue;
             }
             if (instruction.getBytecodeIndex() >= bci) {
@@ -2159,7 +2363,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             } else {
                 objectType = getClassNode.execute(inliningTarget, object);
             }
-            Object result = lookupNode.execute(type, objectType, key);
+            Object result = lookupNode.execute(frame, type, objectType, key);
             if (result == PNone.NO_VALUE || result == LookupAttributeInMRONode.Super.NO_MRO_SUFFIX) {
                 /*
                  * Search only attributes of the proxy itself. Re-entering super.__getattribute__
@@ -2316,7 +2520,28 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return PNone.NO_VALUE;
         }
 
-        @Specialization(replaces = {"doStringFastPath", "doFastPath", "doFastPathBuiltin", "doModuleFastPath"})
+        static PDecoratedMethod getStaticMethod(Shape shape, TruffleString name) {
+            Object value = GetAttribute.getUnshadowedTypeAttribute(shape, name);
+            return value instanceof PDecoratedMethod method && GetClassNode.executeUncached(method) == PythonBuiltinClassType.PStaticmethod ? method : null;
+        }
+
+        @ForceQuickening
+        @Specialization(guards = {"method != null",
+                        "obj.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = FastPathBailoutException.class, limit = "3", excludeForUncached = true)
+        static Object doStaticMethod(TruffleString name, PythonObject obj,
+                        @Cached("obj.getShape()") Shape cachedShape,
+                        @Cached(value = "getStaticMethod(cachedShape, name)", weak = true) PDecoratedMethod method,
+                        @Cached("getShapeTypeStableAssumption(cachedShape)") Assumption typeStableAssumption) throws FastPathBailoutException {
+            assert !shouldInternConstant(name) || isInterned(name);
+            assert obj.checkDictFlags();
+            Object callable = method.getCallable();
+            if (callable == null) {
+                throw FastPathBailoutException.INSTANCE;
+            }
+            return new BoundDescriptor(callable);
+        }
+
+        @Specialization(replaces = {"doStringFastPath", "doFastPath", "doFastPathBuiltin", "doModuleFastPath", "doStaticMethod"})
         @ForceQuickening
         @StoreBytecodeIndex
         public static Object doIt(VirtualFrame frame,
@@ -2330,7 +2555,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = TruffleString.class)
-    @ImportStatic({PGuards.class, TpSlots.class, PythonUtils.class, DynamicObjectStorage.class})
+    @ImportStatic({PGuards.class, TpSlots.class, PythonUtils.class, DynamicObjectStorage.class, GetClassNode.class})
     public static final class GetAttribute {
         @Idempotent
         public static boolean isBuiltinModule(Shape cachedShape) {
@@ -2399,15 +2624,15 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return loadCacheableTypeAttr(object, key, false);
         }
 
-        // Load type attribute that is not a descriptor, and it is guaranteed that it won't become one, because it is immutable.
+        // Mutable value classes are accepted only by the specialization that checks their identity and stability.
         static Object loadCacheableTypeAttr(PythonManagedClass object, TruffleString key, boolean allowMutableValueClass) {
             assert object.checkDictFlags();
             // Dunder attributes may be descriptors on the metaclass, which take precedence over the type dictionary.
             if (canBeSpecialMethod(key)) {
                 return PNone.NO_VALUE;
             }
-            Object value = DynamicObject.GetNode.getUncached().execute(object, key, PNone.NO_VALUE);
-            if (value == PNone.NO_VALUE) {
+            Object value = LookupAttributeInMRONode.lookupSlowPathNoSideEffects(object, key);
+            if (value == null || value == PNone.NO_VALUE) {
                 return PNone.NO_VALUE;
             }
             // Some types with known tp_descr_get implementation that just return itself when
@@ -2420,18 +2645,24 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 return PNone.NO_VALUE;
             }
             Object valueKlass = GetClassNode.executeUncached(value);
-            if (valueKlass instanceof PythonBuiltinClassType valueType) {
-                // Note: this covers primitives and TruffleString
-                if (valueType.getSlots().tp_descr_get() == null) {
-                    return value;
-                }
+            if (isImmutableNonDescriptor(valueKlass)) {
+                return value;
             }
-            if (allowMutableValueClass && valueKlass instanceof PythonClass pyClass) {
-                if (pyClass.getTpSlots().tp_descr_get() == null) {
-                    return value;
-                }
+            if (allowMutableValueClass && isMutableNonDescriptor(valueKlass)) {
+                return value;
             }
             return PNone.NO_VALUE;
+        }
+
+        static boolean isImmutableNonDescriptor(Object klass) {
+            // An exact module can change its class even though its builtin type is immutable.
+            return klass instanceof PythonBuiltinClassType type &&
+                            type != PythonBuiltinClassType.PythonModule && type.getSlots().tp_descr_get() == null;
+        }
+
+        static boolean isMutableNonDescriptor(Object klass) {
+            return klass == PythonBuiltinClassType.PythonModule ||
+                            klass instanceof PythonClass pyClass && pyClass.getTpSlots().tp_descr_get() == null;
         }
 
         @Idempotent
@@ -2466,7 +2697,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         rewriteOn = {UnexpectedResultException.class, InvalidAssumptionException.class}, limit = "3")
         static int doTypeInt(@SuppressWarnings("unused") VirtualFrame frame, TruffleString key, Object receiver,
                         @Bind Node inliningTarget,
-                        @Cached("getManagedClassOrNull(receiver)") PythonManagedClass cachedReceiver,
+                        @Cached(value = "getManagedClassOrNull(receiver)", weak = true) PythonManagedClass cachedReceiver,
                         @Cached("cachedReceiver.getShape()") Shape cachedShape,
                         @Cached("loadCacheableTypeAttr(cachedReceiver, key)") Object result,
                         @Cached("getTypeStableAssumptionForReceiver(cachedReceiver)") Assumption typeStableAssumption) throws UnexpectedResultException, InvalidAssumptionException {
@@ -2486,7 +2717,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         rewriteOn = InvalidAssumptionException.class, replaces = "doTypeInt", limit = "3")
         static Object doType(@SuppressWarnings("unused") VirtualFrame frame, TruffleString key, Object receiver,
                         @Bind Node inliningTarget,
-                        @Cached("getManagedClassOrNull(receiver)") PythonManagedClass cachedReceiver,
+                        @Cached(value = "getManagedClassOrNull(receiver)", weak = true) PythonManagedClass cachedReceiver,
                         @Cached("cachedReceiver.getShape()") Shape cachedShape,
                         @Cached("loadCacheableTypeAttr(cachedReceiver, key)") Object result,
                         @Cached("getTypeStableAssumptionForReceiver(cachedReceiver)") Assumption typeStableAssumption) throws InvalidAssumptionException {
@@ -2510,29 +2741,35 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return result;
         }
 
-        public static Assumption getTypeStableAssumptionForValue(Object descrValue) {
-            Object klass = GetClassNode.executeUncached(descrValue);
-            if (klass instanceof PythonBuiltinClassType) {
-                return null;
-            } else if (klass instanceof PythonClass pyClass) {
-                return pyClass.getTypeStableAssumption();
-            }
-            throw CompilerDirectives.shouldNotReachHere();
+        static Object getValueClass(Object value) {
+            return GetClassNode.executeUncached(value);
+        }
+
+        @NonIdempotent
+        static boolean isSameValueClass(Object currentValueClass, Object cachedValueClass) {
+            return currentValueClass == cachedValueClass;
+        }
+
+        static Assumption getValueTypeStableAssumption(Object klass) {
+            return klass instanceof PythonClass pyClass ? pyClass.getTypeStableAssumption() : null;
         }
 
         @ForceQuickening
         @Specialization(guards = {
                         "isSingleContext()", "cachedReceiver != null", "!isNoValue(result)", //
                         "!hasMaterializedDict(cachedShape)", "isBuiltinTypeType(cachedShape)", //
-                        /* dynamic checks: */ "isSameObject(receiver, cachedReceiver)"}, //
+                        /* dynamic checks: */ "isSameObject(receiver, cachedReceiver)", "isSameValueClass(currentValueClass, valueClass)"}, //
                         limit = "3", excludeForUncached = true, rewriteOn = InvalidAssumptionException.class)
         static Object doTypeMutableNonDescriptor(@SuppressWarnings("unused") VirtualFrame frame, TruffleString key, Object receiver,
                         @Bind Node inliningTarget,
-                        @Cached("getManagedClassOrNull(receiver)") PythonManagedClass cachedReceiver,
+                        @Cached(value = "getManagedClassOrNull(receiver)", weak = true) PythonManagedClass cachedReceiver,
                         @Cached("cachedReceiver.getShape()") Shape cachedShape,
                         @Cached("loadCacheableTypeAttr(cachedReceiver, key, true)") Object result,
-                        @Cached("getTypeStableAssumptionForValue(result)") Assumption valueTypeStableAssumption,
-                        @Cached("getTypeStableAssumptionForReceiver(cachedReceiver)") Assumption typeStableAssumption) throws InvalidAssumptionException {
+                        @Cached(value = "getValueClass(result)", weak = true) Object valueClass,
+                        @Cached("getValueTypeStableAssumption(valueClass)") Assumption valueTypeStableAssumption,
+                        @Cached("getTypeStableAssumptionForReceiver(cachedReceiver)") Assumption typeStableAssumption,
+                        @SuppressWarnings("unused") @Cached GetClassNode getClassNode,
+                        @Bind("getClassNode.execute(inliningTarget, result)") Object currentValueClass) throws InvalidAssumptionException {
             assert !shouldInternConstant(key) || isInterned(key);
             checkAssumption(typeStableAssumption);
             checkAssumption(valueTypeStableAssumption);
@@ -2559,11 +2796,6 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return false;
         }
 
-        public static PythonClass getPythonClassOrNull(Shape cachedShape) {
-            CompilerAsserts.neverPartOfCompilation();
-            return cachedShape.getDynamicType() instanceof PythonClass kls ? kls : null;
-        }
-
         public static Assumption getTypeStableAssumption(PythonClass klass) {
             return klass == null ? Assumption.ALWAYS_VALID : klass.getTypeStableAssumption();
         }
@@ -2579,26 +2811,19 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             throw CompilerDirectives.shouldNotReachHere();
         }
 
-        static Object getTypeAttribute(Shape cachedShape, TruffleString key) {
-            Object type = cachedShape.getDynamicType();
-            if (type instanceof PythonBuiltinClass pbc) {
-                type = pbc.getType();
+        static Object getTypeAttribute(Shape shape, TruffleString key) {
+            return getTypeGetAttro(shape) != null ? lookupTypeAttribute(shape, key) : null;
+        }
+
+        private static Object lookupTypeAttribute(Shape shape, TruffleString key) {
+            Object type = shape.getDynamicType();
+            if (type instanceof PythonBuiltinClass builtinClass) {
+                type = builtinClass.getType();
             }
-            Object value;
-            if (type instanceof PythonBuiltinClassType pbct) {
-                if (!hasObjectOrModuleGetattro(pbct.getSlots())) {
-                    return null;
-                }
-                value = LookupAttributeInMRONode.findAttr(pbct, key);
-            } else if (type instanceof PythonClass klass) {
-                if (!hasObjectOrModuleGetattro(klass.getTpSlots())) {
-                    return null;
-                }
-                value = LookupAttributeInMRONode.lookupSlowPathNoSideEffects(klass, key);
-            } else {
-                return null;
+            if (type instanceof PythonBuiltinClassType builtinType) {
+                return LookupAttributeInMRONode.findAttr(builtinType, key);
             }
-            return value;
+            return LookupAttributeInMRONode.lookupSlowPathNoSideEffects(type, key);
         }
 
         static PProperty getProperty(Shape cachedShape, TruffleString key) {
@@ -2755,7 +2980,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             if (!isSingleContext() || getTypeGetAttro(shape) == null) {
                 return null;
             }
-            return getTypeAttribute(shape, key);
+            return lookupTypeAttribute(shape, key);
         }
 
         static GetSetDescriptor getGetSetDescriptor(Shape shape, TruffleString key) {
@@ -2826,11 +3051,53 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return sqItemNode.execute(inliningTarget, receiver.getSequenceStorage(), index, ErrorMessages.TUPLE_OUT_OF_BOUNDS);
         }
 
+        static Object getUnshadowedTypeAttribute(Shape shape, TruffleString key) {
+            // A materialized dictionary can shadow the class attribute without changing the shape.
+            if (PGuards.hasMaterializedDict(shape) || shape.getProperty(key) != null) {
+                return null;
+            }
+            return getCacheableDescriptorAttribute(shape, key);
+        }
+
+        static Object getClassValue(Shape shape, TruffleString key) {
+            Object value = getUnshadowedTypeAttribute(shape, key);
+            return PythonLanguage.canCache(value) && value != PNone.NO_VALUE && isImmutableNonDescriptor(GetClassNode.executeUncached(value)) ? value : null;
+        }
+
+        @Specialization(guards = {"value != null",
+                        "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", rewriteOn = UnexpectedResultException.class, limit = "5", excludeForUncached = true)
+        static int doClassValueInt(TruffleString key, PythonObject receiver,
+                        @Cached("receiver.getShape()") Shape cachedShape,
+                        @Cached("getClassValue(cachedShape, key)") Object value,
+                        @Cached("getShapeTypeStableAssumption(cachedShape)") Assumption typeStableAssumption) throws UnexpectedResultException {
+            assert !shouldInternConstant(key) || isInterned(key);
+            assert receiver.checkDictFlags();
+            if (value instanceof Integer integer) {
+                return integer;
+            }
+            throw new UnexpectedResultException(value);
+        }
+
+        @ForceQuickening
+        @Specialization(guards = {"value != null", "receiver.getShape() == cachedShape"}, assumptions = "typeStableAssumption", replaces = "doClassValueInt", limit = "5", excludeForUncached = true)
+        static Object doClassValue(TruffleString key, PythonObject receiver,
+                        @Cached("receiver.getShape()") Shape cachedShape,
+                        @Cached("getClassValue(cachedShape, key)") Object value,
+                        @Cached("getShapeTypeStableAssumption(cachedShape)") Assumption typeStableAssumption) {
+            assert !shouldInternConstant(key) || isInterned(key);
+            assert receiver.checkDictFlags();
+            return value;
+        }
+
+        static Assumption getShapeTypeStableAssumption(Shape shape) {
+            return getTypeStableAssumption(GetClassNode.getPythonClassOrNull(shape));
+        }
+
         static Object getCachedObjectOrModuleAttribute(Shape shape, TruffleString key) {
             if (getTypeGetAttro(shape) == null) {
                 return null;
             }
-            Object descr = getTypeAttribute(shape, key);
+            Object descr = lookupTypeAttribute(shape, key);
             // Builtin instance shapes can be shared across contexts, but their descriptors cannot.
             // Any non-PythonObject objects are not Python descriptors anyway
             if (descr == PNone.NO_VALUE || (isSingleContext() && descr instanceof PythonObject)) {
@@ -2855,7 +3122,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @StoreBytecodeIndex
         @Specialization(guards = {"descr != null", "!hasMaterializedDict(cachedShape)", "receiver.getShape() == cachedShape"}, //
                         replaces = {"doModule", "doInstanceValue", "doType", "doTypeMutableNonDescriptor", "doProperty",
-                                        "doIndexedSlotDescriptor", "doGetSetDescriptor", "doTupleGetter"}, //
+                                        "doIndexedSlotDescriptor", "doGetSetDescriptor", "doTupleGetter", "doClassValue"}, //
                         rewriteOn = {InvalidAssumptionException.class, FastPathBailoutException.class}, limit = "5", excludeForUncached = true)
         static Object doCachedObjectOrModule(VirtualFrame frame, TruffleString key, PythonObject receiver,
                         @Bind Node inliningTarget,
@@ -2936,33 +3203,35 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = TruffleString.class)
-    @ImportStatic({PGuards.class, GetAttribute.class})
+    @ImportStatic({PGuards.class, GetAttribute.class, GetClassNode.class})
     public static final class SetAttribute {
         private static boolean hasObjectSetattro(TpSlots slots) {
             return slots.tp_setattro() == ObjectBuiltins.SLOTS.tp_setattro();
         }
 
         public static boolean canBypassDescriptorLookupForStore(Shape cachedShape, TruffleString key) {
+            Object descriptor = lookupWithDefaultSetattro(cachedShape, key);
+            return descriptor != null && (descriptor == PNone.NO_VALUE || isBuiltinNonDataDescr(descriptor));
+        }
+
+        static IndexedSlotDescriptor getIndexedSlotDescriptorForStore(Shape cachedShape, TruffleString key) {
+            Object descriptor = lookupWithDefaultSetattro(cachedShape, key);
+            return descriptor instanceof IndexedSlotDescriptor indexedSlotDescriptor ? indexedSlotDescriptor : null;
+        }
+
+        private static Object lookupWithDefaultSetattro(Shape cachedShape, TruffleString key) {
             assert PythonContext.get(null).ownsGil(); // otherwise: re-check cachedShape, cachedMroLookupVersion
             CompilerAsserts.neverPartOfCompilation();
             Object type = cachedShape.getDynamicType();
             if (type instanceof PythonBuiltinClass pbc) {
                 type = pbc.getType();
             }
-            if (type instanceof PythonBuiltinClassType pbct) {
-                if (!hasObjectSetattro(pbct.getSlots())) {
-                    return false;
-                }
-                Object descr = LookupAttributeInMRONode.findAttr(pbct, key);
-                return descr == PNone.NO_VALUE || isBuiltinNonDataDescr(descr);
-            } else if (type instanceof PythonClass klass) {
-                if (!hasObjectSetattro(klass.getTpSlots())) {
-                    return false;
-                }
-                Object descr = LookupAttributeInMRONode.lookupSlowPathNoSideEffects(klass, key);
-                return descr != null && (descr == PNone.NO_VALUE || isBuiltinNonDataDescr(descr));
+            if (type instanceof PythonBuiltinClassType pbct && hasObjectSetattro(pbct.getSlots())) {
+                return LookupAttributeInMRONode.findAttr(pbct, key);
+            } else if (type instanceof PythonClass klass && hasObjectSetattro(klass.getTpSlots())) {
+                return LookupAttributeInMRONode.lookupSlowPathNoSideEffects(klass, key);
             }
-            return false;
+            return null;
         }
 
         private static boolean isBuiltinNonDataDescr(Object descr) {
@@ -2998,8 +3267,25 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             putNode.execute(receiver, key, value);
         }
 
+        @ForceQuickening
+        @Specialization(guards = {
+                        "indexedSlotDescriptor != null", "isValidDescriptor(cachedShape, indexedSlotDescriptor)", //
+                        "receiver.getShape() == cachedShape"}, //
+                        assumptions = "typeStableAssumption", limit = "3", excludeForUncached = true)
+        static void doIndexedSlotDescriptor(TruffleString key, Object value, PythonObject receiver,
+                        @Bind Node inliningTarget,
+                        @Cached("receiver.getShape()") Shape cachedShape,
+                        @Cached("getIndexedSlotDescriptorForStore(cachedShape, key)") IndexedSlotDescriptor indexedSlotDescriptor,
+                        @Cached("indexedSlotDescriptor.getIndex()") int index,
+                        @Cached("getTypeStableAssumption(getPythonClassOrNull(cachedShape))") Assumption typeStableAssumption,
+                        @Cached("getIndexedSlotsCount(cachedShape)") int slotsCount,
+                        @Exclusive @Cached InlinedBranchProfile initProfile) {
+            assert !shouldInternConstant(key) || isInterned(key);
+            GetOrCreateIndexedSlots.executeKnownCount(inliningTarget, initProfile, receiver, slotsCount)[index] = value;
+        }
+
         @StoreBytecodeIndex
-        @Specialization(replaces = "doInstanceValue")
+        @Specialization(replaces = {"doInstanceValue", "doIndexedSlotDescriptor"})
         public static void doIt(VirtualFrame frame,
                         TruffleString key,
                         Object value,
@@ -3069,7 +3355,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @InliningCutoff
         public static Object perform(VirtualFrame frame,
                         @Cached ReadBuiltinNode readNode) {
-            return readNode.execute(NAME);
+            return readNode.execute(frame, NAME);
         }
     }
 
@@ -3351,10 +3637,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 // Each entry represents either a k: v pair or a **splats. splats have no key.
                 if (key == PNone.NO_VALUE) {
                     updateNode.execute(frame, dict, value);
-                    assert dict.getDictStorage() == map;
+                    map = (EconomicMapStorage) dict.getDictStorage();
                 } else {
                     long hash = hashNode.execute(frame, inliningTarget, key);
-                    putNode.put(frame, inliningTarget, map, key, hash, value);
+                    map = (EconomicMapStorage) putNode.putAssumingStableStorage(frame, inliningTarget, map, key, hash, value);
+                    dict.setDictStorage(map);
                 }
             }
             return dict;
@@ -3366,8 +3653,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @Specialization
         public static void perform(VirtualFrame frame, PDict item, Object key, Object value,
                         @Bind Node inliningTarget,
-                        @Cached HashingStorageSetItem setItem) {
-            item.setDictStorage(setItem.execute(frame, inliningTarget, item.getDictStorage(), key, value));
+                        @Cached SetItemNode setItem) {
+            setItem.execute(frame, inliningTarget, item, key, value);
         }
     }
 
@@ -4876,11 +5163,153 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
     }
 
+    @Operation(storeBytecodeIndex = true)
+    @ImportStatic(BinarySubscript.class)
+    public static final class BinarySlice {
+
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doIIN(PTupleListBase sequence, int start, int stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            return copySlice(inliningTarget, rootNode, sequence, start, stop, 1, adjustIndices, getItemSliceNode);
+        }
+
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doNIN(PTupleListBase sequence, PNone start, int stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            return copySlice(inliningTarget, rootNode, sequence, 0, stop, 1, adjustIndices, getItemSliceNode);
+        }
+
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doINN(PTupleListBase sequence, int start, PNone stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            return copySlice(inliningTarget, rootNode, sequence, start, Integer.MAX_VALUE, 1, adjustIndices, getItemSliceNode);
+        }
+
+        @ForceQuickening
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doNNN(PTupleListBase sequence, PNone start, PNone stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            return copySlice(inliningTarget, rootNode, sequence, 0, Integer.MAX_VALUE, 1, adjustIndices, getItemSliceNode);
+        }
+
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doIII(PTupleListBase sequence, int start, int stop, int step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            return copySlice(inliningTarget, rootNode, sequence, start, stop, step, adjustIndices, getItemSliceNode);
+        }
+
+        @Specialization(guards = {"isBuiltinListOrTuple(sequence)", "isIntOrNone(start)", "isIntOrNone(stop)"})
+        public static Object doIntStep(PTupleListBase sequence, Object start, Object stop, int step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Shared @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            int startIndex = start == PNone.NONE ? (step < 0 ? Integer.MAX_VALUE : 0) : (int) start;
+            int stopIndex = stop == PNone.NONE ? (step < 0 ? Integer.MIN_VALUE : Integer.MAX_VALUE) : (int) stop;
+            return copySlice(inliningTarget, rootNode, sequence, startIndex, stopIndex, step, adjustIndices, getItemSliceNode);
+        }
+
+        @Specialization(guards = "!isBuiltinListOrTuple(receiver)")
+        public static Object doGenericIIN(VirtualFrame frame, Object receiver, int start, int stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached GetObjectSlotsNode getSlotsNode,
+                        @Shared @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PIntSlice key = PFactory.createIntSlice(rootNode.getLanguage(), start, stop, 1, false, true);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+
+        @Specialization(guards = "!isBuiltinListOrTuple(receiver)")
+        public static Object doGenericNIN(VirtualFrame frame, Object receiver, PNone start, int stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached GetObjectSlotsNode getSlotsNode,
+                        @Shared @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PIntSlice key = PFactory.createIntSlice(rootNode.getLanguage(), 0, stop, 1, true, true);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+
+        @Specialization(guards = "!isBuiltinListOrTuple(receiver)")
+        public static Object doGenericINN(VirtualFrame frame, Object receiver, int start, PNone stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached GetObjectSlotsNode getSlotsNode,
+                        @Shared @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PSlice key = PFactory.createObjectSlice(rootNode.getLanguage(), start, stop, step);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+
+        @ForceQuickening
+        @Specialization(guards = "!isBuiltinListOrTuple(receiver)")
+        public static Object doGenericNNN(VirtualFrame frame, Object receiver, PNone start, PNone stop, PNone step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached GetObjectSlotsNode getSlotsNode,
+                        @Shared @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PSlice key = PFactory.createObjectSlice(rootNode.getLanguage(), start, stop, step);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+
+        @Specialization(guards = "!isBuiltinListOrTuple(receiver)")
+        public static Object doGenericIII(VirtualFrame frame, Object receiver, int start, int stop, int step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Shared @Cached GetObjectSlotsNode getSlotsNode,
+                        @Shared @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PIntSlice key = PFactory.createIntSlice(rootNode.getLanguage(), start, stop, step);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+
+        static boolean isIntOrNone(Object value) {
+            return value instanceof Integer || value == PNone.NONE;
+        }
+
+        static Object copySlice(Node inliningTarget, PBytecodeDSLRootNode rootNode, PTupleListBase sequence, int start, int stop, int step,
+                        SliceNodes.AdjustIndices adjustIndices, SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            SequenceStorage storage = sequence.getSequenceStorage();
+            int length = storage.length();
+            // The magnitude of the step can be capped at the largest possible storage length.
+            PSlice.SliceInfo slice = adjustIndices.execute(inliningTarget, length, new PSlice.SliceInfo(start, stop, Math.max(step, -Integer.MAX_VALUE)));
+            if (slice.step == 1 && slice.start == 0 && slice.stop == length && sequence instanceof PTuple) {
+                return sequence;
+            }
+            SequenceStorage result = getItemSliceNode.execute(storage, slice.start, slice.stop, slice.step, slice.sliceLength);
+            PythonLanguage language = rootNode.getLanguage();
+            return sequence instanceof PList ? PFactory.createList(language, result) : PFactory.createTuple(language, result);
+        }
+
+        @Fallback
+        @InliningCutoff
+        public static Object doOther(VirtualFrame frame, Object receiver, Object start, Object stop, Object step,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Exclusive @Cached GetObjectSlotsNode getSlotsNode,
+                        @Exclusive @Cached PyObjectGetItem.PyObjectGetItemGeneric getItemNode) {
+            PSlice key = PFactory.createObjectSlice(rootNode.getLanguage(), start, stop, step);
+            return BinarySubscript.doOther(frame, receiver, key, inliningTarget, getSlotsNode, getItemNode);
+        }
+    }
+
     @Operation(storeBytecodeIndex = false)
     @ImportStatic(PGuards.class)
     public static final class BinarySubscript {
-        static boolean isBuiltinListOrTuple(PTupleListBase s) {
-            return PGuards.isBuiltinTuple(s) || PGuards.isBuiltinList(s);
+        static boolean isBuiltinListOrTuple(Object receiver) {
+            return receiver instanceof PTupleListBase sequence && (PGuards.isBuiltinTuple(sequence) || PGuards.isBuiltinList(sequence));
         }
 
         public static boolean isIntBuiltinListOrTuple(PTupleListBase s) {
@@ -4920,6 +5349,17 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             SequenceStorage storage = list.getSequenceStorage();
             int normalizedIndex = NormalizeIndexWithBoundsCheckNode.normalizeIntIndex(inliningTarget, index, storage.length(), list, negativeIndexProfile, raiseNode);
             return getItemScalarNode.execute(inliningTarget, storage, normalizedIndex);
+        }
+
+        @Specialization(guards = "isBuiltinListOrTuple(sequence)")
+        public static Object doIntSlice(PTupleListBase sequence, PIntSlice slice,
+                        @Bind Node inliningTarget,
+                        @Bind PBytecodeDSLRootNode rootNode,
+                        @Cached SliceNodes.AdjustIndices adjustIndices,
+                        @Cached SequenceStorageNodes.GetItemSliceNode getItemSliceNode) {
+            int step = slice.getIntStep();
+            int start = slice.isStartNone() && step < 0 ? Integer.MAX_VALUE : slice.getIntStart();
+            return BinarySlice.copySlice(inliningTarget, rootNode, sequence, start, slice.getIntStop(), step, adjustIndices, getItemSliceNode);
         }
 
         @StoreBytecodeIndex
@@ -4985,7 +5425,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind BytecodeNode bytecode,
                         @Bind("$bytecodeIndex") int bci) {
             root.resetInstrumentationDataForResume(frame, bytecode, bci);
+            InstrumentationData data = root.getInstrumentationData(frame, bytecode);
+            LineJump jump = data.resumeJump;
+            data.resumeJump = null;
             root.traceOrProfileCall(frame, bytecode, bci);
+            // An injected exception, including GeneratorExit on close(), takes priority.
+            if (jump != null && !(sendValue instanceof ThrowData)) {
+                throw jump;
+            }
             return sendValue;
         }
     }
@@ -5091,7 +5538,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         PyGenFetchStopIterationValue getValue,
                         LocalAccessor returnedValue) {
             e.expectStopIteration(inliningTarget, stopIterationProfile);
-            returnedValue.setObject(bytecode, frame, getValue.execute(inliningTarget, (PBaseException) e.getUnreifiedException()));
+            // A trace callback can mutate StopIteration.value after SEND has consumed it.
+            Object value = getValue.execute(inliningTarget, (PBaseException) e.getUnreifiedException());
+            PBytecodeDSLRootNode root = (PBytecodeDSLRootNode) bytecode.getRootNode();
+            if (root.needsTraceAndProfileInstrumentation() && (root.co.isCoroutine() || root.co.isAsyncGenerator())) {
+                root.traceAwaitCompletion(frame, bytecode, e);
+            }
+            returnedValue.setObject(bytecode, frame, value);
         }
 
     }
@@ -5568,6 +6021,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 return true;
             }
             return false;
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    public static final class StatementNop {
+        @Specialization
+        public static void doNop() {
+            // Keep a stable instruction offset for statements with no executable bytecode.
         }
     }
 

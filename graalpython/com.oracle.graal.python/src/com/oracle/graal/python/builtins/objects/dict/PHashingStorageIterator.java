@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.dict;
 import static com.oracle.truffle.api.CompilerDirectives.SLOWPATH_PROBABILITY;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageLen;
@@ -58,11 +59,9 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
     private int size;
     private HashingStorageNodes.HashingStorageIterator iterator;
     /*
-     * The iterated object's storage may change during iteration. We need to detect the transition
-     * and may need to recompute the index to find the same place in the new storage.
-     * The owner field is the iterated object. The storage field is used as the last observed storage to detect
-     * storage transitions.
-     * For foreign iterators, owner is always null and storage is the actual used foreign storage.
+     * Only dynamic-object cursors need their previous storage to translate a property index.
+     * Holding an old economic map here would keep cleared entries alive until the next advance.
+     * Foreign iterators have no owner and always need the actual storage.
      */
     private PHashingCollection owner;
     private HashingStorage storage;
@@ -72,7 +71,11 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
         this.iterator = iterator;
         this.size = size;
         this.owner = owner instanceof PHashingCollection collectionOwner ? collectionOwner : null;
-        this.storage = storage;
+        this.storage = cursorStorage(storage);
+    }
+
+    private HashingStorage cursorStorage(HashingStorage current) {
+        return owner == null || current instanceof DynamicObjectStorage ? current : null;
     }
 
     protected PHashingStorageIterator(PHashingStorageIterator original, PythonLanguage language) {
@@ -95,10 +98,11 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
     }
 
     public final void refreshStorage(Node inliningTarget, HashingStorage current, InlinedBranchProfile storageChanged) {
-        if (CompilerDirectives.injectBranchProbability(SLOWPATH_PROBABILITY, current != storage)) {
+        HashingStorage next = cursorStorage(current);
+        if (CompilerDirectives.injectBranchProbability(SLOWPATH_PROBABILITY, next != storage)) {
             storageChanged.enter(inliningTarget);
             iterator.checkStorageTransition(storage, current);
-            storage = current;
+            storage = next;
         }
     }
 

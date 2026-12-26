@@ -41,8 +41,6 @@
 package com.oracle.graal.python.builtins.modules;
 
 import static com.oracle.graal.python.nodes.BuiltinNames.T__SIGNAL;
-import static com.oracle.graal.python.nodes.StringLiterals.T_JAVA;
-import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 import static com.oracle.graal.python.util.TimeUtils.SEC_TO_US;
 
@@ -53,8 +51,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
@@ -86,6 +84,8 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.ElidePosixSupport;
+import com.oracle.graal.python.runtime.ElidePosixSupport.SignalDelivery;
 import com.oracle.graal.python.runtime.PosixSupport.PosixErrnoException;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PosixSupport.Timeval;
@@ -180,15 +180,20 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         }
 
         var context = core.getContext();
-        if (context.getPosixSupport().getBackend().equalsUncached(T_JAVA, TS_ENCODING)) {
-            for (EmulatedSignal signal : EmulatedSignal.values()) {
-                if (signalModule.getAttribute(signal.name) == PNone.NO_VALUE) {
-                    moduleData.signals.put(signal.name(), signal.number);
-                    signalModule.setAttribute(signal.name, signal.number);
+        if (!context.getEnv().isPreInitialization()) {
+            patchPostInitialize(core);
+            if (context.getHostPosixSupport() == null) {
+                registerSignalActions(context, moduleData);
+                if (context.getOption(PythonOptions.InstallSignalHandlers) && context.getOption(PythonOptions.AllowSignalHandlers)) {
+                    Object defaultSigintHandler = signalModule.getAttribute(T_DEFAULT_INT_HANDLER);
+                    assert defaultSigintHandler != PNone.NO_VALUE;
+                    SignalNode.signal(null, new Signal("INT").getNumber(), defaultSigintHandler, moduleData);
                 }
             }
         }
+    }
 
+    private static void registerSignalActions(PythonContext context, ModuleData moduleData) {
         context.registerAsyncAction(() -> {
             AsyncHandler.AsyncAction poll = moduleData.signalQueue.poll();
             if (PythonOptions.AUTOMATIC_ASYNC_ACTIONS) {
@@ -203,11 +208,51 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
             }
             return poll;
         });
+    }
 
-        if (!context.getEnv().isPreInitialization() && context.getOption(PythonOptions.InstallSignalHandlers) && context.getOption(PythonOptions.AllowSignalHandlers)) {
-            Object defaultSigintHandler = signalModule.getAttribute(T_DEFAULT_INT_HANDLER);
-            assert defaultSigintHandler != PNone.NO_VALUE;
-            SignalNode.signal(null, new Signal("INT").getNumber(), defaultSigintHandler, moduleData);
+    @Override
+    public boolean hasPatchPostInitialize() {
+        return true;
+    }
+
+    @Override
+    public void patchPostInitialize(Python3Core core) {
+        PythonContext context = core.getContext();
+        PythonModule signalModule = core.lookupBuiltinModule(T__SIGNAL);
+        ModuleData moduleData = signalModule.getModuleState(ModuleData.class);
+        if (context.getPosixSupport().getCapabilities().emulatedSignals()) {
+            for (EmulatedSignal signal : EmulatedSignal.values()) {
+                if (signalModule.getAttribute(signal.name) == PNone.NO_VALUE) {
+                    moduleData.signals.put(signal.name(), signal.number);
+                    signalModule.setAttribute(signal.name, signal.number);
+                }
+            }
+        }
+        ElidePosixSupport host = context.getHostPosixSupport();
+        if (host != null) {
+            // A preinitialized context has no signal dispatcher or host binding yet.
+            registerSignalActions(context, moduleData);
+            if (context.getOption(PythonOptions.InstallSignalHandlers) && context.getOption(PythonOptions.AllowSignalHandlers) && !context.getOption(PythonOptions.NoAsyncActions)) {
+                Integer interrupt = moduleData.signals.get("INT");
+                if (interrupt != null) {
+                    moduleData.signalHandlers.put(interrupt, signalModule.getAttribute(T_DEFAULT_INT_HANDLER));
+                }
+            }
+            moduleData.hostSignals = new HostSignals(context, moduleData);
+            host.attachSignals(moduleData.hostSignals);
+            moduleData.reportHostHandlers(host, true);
+        }
+    }
+
+    /** Also called on cancellation, when the usual exit notification is skipped. */
+    @TruffleBoundary
+    public static void detachHostSignals(PythonContext context) {
+        PythonModule module = context.lookupBuiltinModule(T__SIGNAL);
+        ModuleData data = module == null ? null : module.getModuleState(ModuleData.class);
+        if (data != null && data.hostSignals != null && data.hostSignals.close()) {
+            ElidePosixSupport host = context.getHostPosixSupport();
+            data.reportHostHandlers(host, false);
+            host.detachSignals(data.hostSignals);
         }
     }
 
@@ -255,7 +300,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
             return;
         }
         int signum = data.signals.getOrDefault(name, -1);
-        Object handler = data.signalHandlers.get(signum);
+        Object handler = data.callableHandler(signum);
         if (handler != null) {
             data.trip(context, new SignalTriggerAction(handler, signum, data.pendingHandlers));
         }
@@ -263,7 +308,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
 
     public static void resetSignalHandlers(PythonModule mod) {
         ModuleData data = mod.getModuleState(ModuleData.class);
-        if (data != null) {
+        if (data != null && data.hostSignals == null) {
             for (Map.Entry<Integer, SignalHandler> entry : data.defaultSignalHandlers.entrySet()) {
                 try {
                     Signals.setSignalHandler(entry.getKey(), entry.getValue());
@@ -382,6 +427,10 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonErrorType.ValueError, T_SIGNAL_NUMBER_OUT_OF_RANGE);
             }
             ModuleData data = mod.getModuleState(ModuleData.class);
+            if (data.hostSignals != null) {
+                // Probing a JVM handler temporarily swaps it, even for a read-only getsignal().
+                return data.signalHandlers.getOrDefault(signum, Signals.SIG_DFL);
+            }
             return handlerToPython(Signals.getCurrentSignalHandler(signum), signum, data);
         }
 
@@ -415,6 +464,21 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.EPERM);
             }
             int signum = asSizeNode.executeExact(frame, inliningTarget, signal);
+            if (context.getHostPosixSupport() != null) {
+                if (context.getOption(PythonOptions.NoAsyncActions)) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.EPERM);
+                }
+                if (Thread.currentThread() != context.getMainThread()) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonErrorType.ValueError, ErrorMessages.S, "signal only works in main thread of the main interpreter");
+                }
+                if (!Signals.isValidSignal(signum)) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonErrorType.ValueError, T_SIGNAL_NUMBER_OUT_OF_RANGE);
+                }
+                String name = Signals.signalNumberToName(signum);
+                if (name.equals("KILL") || name.equals("STOP")) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.EINVAL);
+                }
+            }
             return signalHandlerBoundary(self, handler, inliningTarget, signum);
         }
 
@@ -422,6 +486,9 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         private static Object signalHandlerBoundary(PythonModule self, Object handler, Node inliningTarget, int signum) {
             ModuleData data = self.getModuleState(ModuleData.class);
             if (PyCallableCheckNode.executeUncached(handler)) {
+                if (data.hostSignals != null) {
+                    return data.setHostHandler(signum, handler);
+                }
                 return signal(inliningTarget, signum, handler, data);
             } else {
                 // Note: CPython checks if id is the same reference as SIG_IGN/SIG_DFL constants,
@@ -433,6 +500,12 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
                     id = CastToJavaIntExactNode.executeUncached(handler);
                 } catch (CannotCastException | PException e) {
                     id = -1;
+                }
+                if (data.hostSignals != null) {
+                    if (id != Signals.SIG_DFL && id != Signals.SIG_IGN) {
+                        throw PRaiseNode.raiseStatic(inliningTarget, PythonErrorType.TypeError, ErrorMessages.SIGNAL_MUST_BE_SIGIGN_SIGDFL_OR_CALLABLE_OBJ);
+                    }
+                    return data.setHostHandler(signum, id == Signals.SIG_DFL ? null : Signals.SIG_IGN);
                 }
                 return signal(inliningTarget, signum, id, data);
             }
@@ -571,7 +644,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         private static long receivedBeforeRaise(PythonContext context, int signum) {
             ModuleData data = context.lookupBuiltinModule(T__SIGNAL).getModuleState(ModuleData.class);
-            return data.signalHandlers.containsKey(signum) ? data.received.get() : -1;
+            return data.callableHandler(signum) != null ? data.received.get() : -1;
         }
 
         /**
@@ -679,8 +752,53 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    /**
+     * A host can deliver from outside the interpreter. Serialize shutdown with the wakeup write
+     * and drop both references so a stale callback cannot retain the context or guest handlers.
+     */
+    private static final class HostSignals implements ElidePosixSupport.SignalSink {
+        private PythonContext context;
+        private ModuleData data;
+
+        HostSignals(PythonContext context, ModuleData data) {
+            this.context = context;
+            this.data = data;
+        }
+
+        @Override
+        @TruffleBoundary
+        public synchronized SignalDelivery deliver(int signum) {
+            if (context == null) {
+                return SignalDelivery.CLOSED;
+            }
+            if (!Signals.isValidSignal(signum)) {
+                return SignalDelivery.INVALID;
+            }
+            Object handler = data.signalHandlers.get(signum);
+            if (handler == null) {
+                return SignalDelivery.DEFAULT;
+            }
+            if (handler instanceof Integer) {
+                return SignalDelivery.IGNORED;
+            }
+            data.trip(context, new SignalTriggerAction(handler, signum, data.pendingHandlers));
+            return SignalDelivery.QUEUED;
+        }
+
+        synchronized boolean close() {
+            if (context == null) {
+                return false;
+            }
+            context = null;
+            data = null;
+            return true;
+        }
+    }
+
     private static final class ModuleData {
+        HostSignals hostSignals;
         final Map<String, Integer> signals = new HashMap<>();
+        // The host stores SIG_IGN as an integer. Missing entries represent SIG_DFL.
         final ConcurrentHashMap<Integer, Object> signalHandlers = new ConcurrentHashMap<>();
         final ConcurrentHashMap<Integer, SignalHandler> defaultSignalHandlers = new ConcurrentHashMap<>();
         final ConcurrentLinkedDeque<AsyncHandler.AsyncAction> signalQueue = new ConcurrentLinkedDeque<>();
@@ -695,6 +813,29 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         final AtomicLong received = new AtomicLong();
         /** Python handlers queued but not yet run on the main thread. */
         final AtomicInteger pendingHandlers = new AtomicInteger();
+
+        void reportHostHandlers(ElidePosixSupport host, boolean handled) {
+            if (!signalHandlers.isEmpty()) {
+                for (int signum : signalHandlers.keySet()) {
+                    host.handlerChanged(hostSignals, signum, handled);
+                }
+            }
+        }
+
+        Object setHostHandler(int signum, Object handler) {
+            Object previous = handler == null ? signalHandlers.remove(signum) : signalHandlers.put(signum, handler);
+            // Finalizers may still change dispositions after the sink has been closed.
+            PythonContext context = hostSignals.context;
+            if (context != null && (previous == null) != (handler == null)) {
+                context.getHostPosixSupport().handlerChanged(hostSignals, signum, handler != null);
+            }
+            return previous == null ? Signals.SIG_DFL : previous;
+        }
+
+        Object callableHandler(int signum) {
+            Object handler = signalHandlers.get(signum);
+            return handler instanceof Integer ? null : handler;
+        }
 
         /**
          * Queues the Python-level handler for execution as an async action and, as CPython's C
