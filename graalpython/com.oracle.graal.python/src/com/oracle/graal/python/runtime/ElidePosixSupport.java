@@ -26,6 +26,7 @@
 package com.oracle.graal.python.runtime;
 
 import java.util.Objects;
+import java.util.concurrent.ThreadFactory;
 import java.util.function.Function;
 
 import org.graalvm.polyglot.Context;
@@ -113,10 +114,21 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
 
     /**
      * Opt all Python-created threads into virtual threads. The embedding thread is chosen by the
-     * caller. This mode disallows native Python extensions for the lifetime of the context.
+     * caller. Native extensions also require {@link #nativeThreadFactory()}.
      */
     public boolean useVirtualThreads() {
         return false;
+    }
+
+    /**
+     * Opt in to native extension support on virtual threads. Called once per binding. Return a
+     * factory creating a fresh, unstarted, dedicated platform thread for each supplied task.
+     * The host must never reuse that thread or run the task inline. GraalPy starts it lazily,
+     * owns its native TLS and drains outstanding calls before teardown. Returning null retains
+     * the default rejection of native extensions in virtual-thread contexts.
+     */
+    public ThreadFactory nativeThreadFactory() {
+        return null;
     }
 
     @Override

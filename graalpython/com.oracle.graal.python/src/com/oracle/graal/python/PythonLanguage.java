@@ -383,7 +383,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     @CompilationFinal private boolean useNativePrimitiveStorage;
 
     /** For fast access to the PythonThreadState object by the owning thread. */
-    private final ContextThreadLocal<PythonThreadState> threadState = locals.createContextThreadLocal(PythonContext.PythonThreadState::new);
+    private final ContextThreadLocal<PythonThreadState> threadState = locals.createContextThreadLocal(PythonContext.PythonThreadState::forThread);
 
     /** Whether to release the GIL around interop calls. */
     private final ContextThreadLocal<boolean[]> shouldGilBeLockedDuringForeignCalls = locals.createContextThreadLocal((c, t) -> new boolean[]{false});

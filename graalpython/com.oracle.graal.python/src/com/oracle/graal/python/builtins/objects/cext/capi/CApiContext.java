@@ -130,6 +130,7 @@ import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.statement.AbstractImportNode;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.NativeThreadAffinity;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.graal.python.runtime.PythonContext;
@@ -1044,7 +1045,10 @@ public final class CApiContext {
         assert PythonContext.get(null).ownsGil(); // unsafe lazy initialization
         // Initialization installs native TLS on every attached thread, including guest workers.
         // Reject the import even when its caller happens to be a platform thread.
-        if (context.useHostVirtualThreads()) {
+        if (context.hasNativeThreadAffinity() && Thread.currentThread().isVirtual() && context.getCApiState() != PythonContext.CApiState.INITIALIZED) {
+            return onNativeThread(context, () -> ensureCapiWasLoaded(node, context, name, path, reason));
+        }
+        if (context.useHostVirtualThreads() && !context.hasNativeThreadAffinity()) {
             throw new ImportException(null, name, path, C_API_VIRTUAL_THREADS);
         }
         // The initialization may run Python code (e.g., module import in
@@ -1082,7 +1086,7 @@ public final class CApiContext {
                     throw new ApiInitException(ErrorMessages.NATIVE_EXTENSIONS_VIRTUAL_THREAD);
                 }
                 for (Thread thread : context.getThreads()) {
-                    if (thread.isVirtual() && thread.isAlive()) {
+                    if (thread.isVirtual() && thread.isAlive() && !context.hasNativeThreadAffinity()) {
                         throw new ImportException(null, name, path, C_API_VIRTUAL_EMBEDDER);
                     }
                 }
@@ -1119,6 +1123,16 @@ public final class CApiContext {
             }
         }
         return context.getCApiContext();
+    }
+
+    private static <T> T onNativeThread(PythonContext context, NativeThreadAffinity.Operation<T> operation) throws IOException, ImportException, ApiInitException {
+        try {
+            return context.callOnNativeThread(operation);
+        } catch (IOException | ApiInitException | ImportException | RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable t) {
+            throw CompilerDirectives.shouldNotReachHere(t);
+        }
     }
 
     private static void initializeThreadStateCurrentForAttachedThreads(PythonContext context) {
@@ -1298,6 +1312,9 @@ public final class CApiContext {
     @TruffleBoundary
     public static Object loadCExtModule(Node location, PythonContext context, ModuleSpec spec)
                     throws IOException, ApiInitException, ImportException {
+        if (context.hasNativeThreadAffinity() && Thread.currentThread().isVirtual()) {
+            return onNativeThread(context, () -> loadCExtModule(location, context, spec));
+        }
         if (getLogger(CApiContext.class).isLoggable(Level.WARNING) && context.getOption(PythonOptions.WarnExperimentalFeatures)) {
             if (!C_EXT_SUPPORTED_LIST.contains(spec.name.toJavaStringUncached())) {
                 String message = "Loading C extension module %s from '%s'. Support for the Python C API is considered experimental.";
