@@ -175,6 +175,44 @@ os._exit(0)
     assert result.stdout.rstrip().endswith("ok"), result.stdout
 
 
+def test_lock_handoff_after_uncontended_acquire():
+    import threading
+
+    for lock in (threading.Lock(), threading.RLock()):
+        with lock:
+            if isinstance(lock, type(threading.RLock())):
+                assert lock.acquire(timeout=0)
+                lock.release()
+            acquired = []
+            ready = threading.Event()
+
+            def take():
+                acquired.append(lock.acquire(timeout=0))
+                ready.set()
+                with lock:
+                    acquired.append(True)
+
+            thread = threading.Thread(target=take, daemon=True)
+            thread.start()
+            assert ready.wait(5)
+            assert acquired == [False]
+        thread.join(5)
+        assert not thread.is_alive()
+        assert acquired == [False, True]
+
+
+def test_recursive_import_lock():
+    import _imp
+
+    _imp.acquire_lock()
+    try:
+        _imp.acquire_lock()
+        _imp.release_lock()
+        assert _imp.lock_held()
+    finally:
+        _imp.release_lock()
+
+
 def test_rlock_new_ignores_arguments():
     import _thread
 
