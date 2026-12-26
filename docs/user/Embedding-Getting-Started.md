@@ -498,8 +498,10 @@ When a wait unwinds, `cancelAndDrain()` must stop all access to borrowed buffers
 Keep native buffers owned by the queue through completion. Never enter Python from a completion callback.
 
 Override `useVirtualThreads()` to opt Python-created workers into virtual threads. Your embedder
-chooses the thread that enters the context. Native C extensions require platform threads, so
-virtual-thread contexts reject those imports. The default remains platform threads.
+chooses the thread that enters the context. The default remains platform threads.
+Virtual-thread contexts reject C extension imports by default.
+To opt in to native extensions with virtual threads, also override
+[`nativeThreadFactory()`](Embedding-Native-Extensions.md#java-virtual-threads).
 
 Python calls `sleepNanos` with the GIL released. If you also install a Python clock with
 `ElidePosixSupport.createContext(builder, host, clock::createContext)`, the clock handles sleep.

@@ -41,28 +41,16 @@
 package com.oracle.graal.python.builtins.objects.thread;
 
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonContext.PythonLock;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
 
 public final class PRLock extends AbstractPythonLock {
-    private static class InternalReentrantLock extends ReentrantLock {
-        private static final long serialVersionUID = 2531000884985514112L;
-
-        @TruffleBoundary
-        long getOwnerId() {
-            Thread owner = getOwner();
-            if (owner != null) {
-                return owner.threadId();
-            }
-            return 0;
-        }
-    }
-
-    private final InternalReentrantLock lock;
+    private final PythonLock lock;
 
     public PRLock(Object cls, Shape instanceShape) {
         super(cls, instanceShape);
@@ -70,8 +58,8 @@ public final class PRLock extends AbstractPythonLock {
     }
 
     @TruffleBoundary
-    private static InternalReentrantLock allocateLock() {
-        return new InternalReentrantLock();
+    private static PythonLock allocateLock() {
+        return PythonContext.get(null).newReentrantLock();
     }
 
     @TruffleBoundary
@@ -84,8 +72,10 @@ public final class PRLock extends AbstractPythonLock {
         return lock.getHoldCount();
     }
 
+    @TruffleBoundary
     public long getOwnerId() {
-        return lock.getOwnerId();
+        Thread owner = lock.getOwner();
+        return owner == null ? 0 : owner.threadId();
     }
 
     @TruffleBoundary

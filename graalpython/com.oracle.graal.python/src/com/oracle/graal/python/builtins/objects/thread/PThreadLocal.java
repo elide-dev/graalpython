@@ -58,6 +58,7 @@ import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -85,12 +86,21 @@ public final class PThreadLocal extends PythonBuiltinObject {
 
     @TruffleBoundary
     public PDict getThreadLocalDict() {
+        PythonContext context = PythonContext.get(null);
+        if (context.hasNativeThreadAffinity()) {
+            return context.getThreadState(context.getLanguage()).getLocalDict(threadLocalDict);
+        }
         return threadLocalDict.get();
     }
 
     @TruffleBoundary
     public void setThreadLocalDict(PDict dict) {
-        threadLocalDict.set(dict);
+        PythonContext context = PythonContext.get(null);
+        if (context.hasNativeThreadAffinity()) {
+            context.getThreadState(context.getLanguage()).setLocalDict(threadLocalDict, dict);
+        } else {
+            threadLocalDict.set(dict);
+        }
     }
 
     public Object[] getArgs() {

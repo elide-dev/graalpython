@@ -402,6 +402,18 @@ public final class PythonContext extends Python3Core {
          */
         long nativeThreadLocalVarPointer;
         private NativeThreadAffinity nativeTwin;
+        private Map<ThreadLocal<PDict>, PDict> localDicts;
+
+        public PDict getLocalDict(ThreadLocal<PDict> key) {
+            return localDicts == null ? null : localDicts.get(key);
+        }
+
+        public void setLocalDict(ThreadLocal<PDict> key, PDict value) {
+            if (localDicts == null) {
+                localDicts = new WeakHashMap<>();
+            }
+            localDicts.put(key, value);
+        }
 
         /* The global tracing function, set by sys.settrace and returned by sys.gettrace. */
         Object traceFun;
@@ -816,7 +828,7 @@ public final class PythonContext extends Python3Core {
     /* List of non-Python level threads. Those threads will be joined in finalizeContext. */
     private final ArrayList<WeakReference<Thread>> systemThreads = new ArrayList<>();
 
-    private final ReentrantLock importLock = new ReentrantLock();
+    @CompilationFinal private PythonLock importLock = new PlatformLock(false);
     @CompilationFinal private boolean isInitialized = false;
 
     private OutputStream out;
@@ -838,7 +850,11 @@ public final class PythonContext extends Python3Core {
     @CompilationFinal private boolean nativeAccessAllowed;
     @CompilationFinal private NativeContext nativeContext;
 
-    interface GilLock {
+    public interface PythonLock {
+        boolean tryLock();
+
+        boolean isLocked();
+
         boolean isHeldByCurrentThread();
 
         int getHoldCount();
@@ -856,11 +872,11 @@ public final class PythonContext extends Python3Core {
         void unlock();
     }
 
-    private static final class GlobalInterpreterLock extends ReentrantLock implements GilLock {
+    private static final class PlatformLock extends ReentrantLock implements PythonLock {
         private static final long serialVersionUID = 1L;
 
-        public GlobalInterpreterLock() {
-            super(true);
+        PlatformLock(boolean fair) {
+            super(fair);
         }
 
         @Override
@@ -869,7 +885,7 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    @CompilationFinal private GilLock globalInterpreterLock = new GlobalInterpreterLock();
+    @CompilationFinal private PythonLock globalInterpreterLock = new PlatformLock(true);
     @CompilationFinal private ThreadFactory nativeThreadFactory;
 
     public boolean hasNativeThreadAffinity() {
@@ -1235,7 +1251,11 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    public ReentrantLock getImportLock() {
+    public PythonLock newReentrantLock() {
+        return hasNativeThreadAffinity() ? new NativeThreadAffinity.Lock(true) : new PlatformLock(false);
+    }
+
+    public PythonLock getImportLock() {
         return importLock;
     }
 
@@ -1882,13 +1902,14 @@ public final class PythonContext extends Python3Core {
             // Binding runs before the context is published, also when restoring a preinitialized
             // context. Preserve ownership if the initialization thread already holds the GIL.
             CompilerDirectives.transferToInterpreterAndInvalidate();
-            NativeThreadAffinity.Lock lock = new NativeThreadAffinity.Lock();
+            NativeThreadAffinity.Lock lock = new NativeThreadAffinity.Lock(false);
             if (globalInterpreterLock.isHeldByCurrentThread()) {
                 lock.lock();
                 globalInterpreterLock.unlock();
             }
             globalInterpreterLock = lock;
             nativeThreadFactory = factory;
+            importLock = newReentrantLock();
         }
         if (virtual) {
             virtualPythonThreads = Collections.synchronizedSet(new HashSet<>());

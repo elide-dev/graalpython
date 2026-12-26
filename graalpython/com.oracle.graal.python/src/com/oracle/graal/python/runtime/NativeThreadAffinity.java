@@ -71,12 +71,15 @@ public final class NativeThreadAffinity {
     }
 
     private static final class Request<T> {
+        // Keep the binding alive until the worker has returned ownership.
+        final NativeThreadAffinity binding;
         final Operation<T> operation;
         final CountDownLatch done = new CountDownLatch(1);
         T result;
         Throwable failure;
 
-        Request(Operation<T> operation) {
+        Request(NativeThreadAffinity binding, Operation<T> operation) {
+            this.binding = binding;
             this.operation = operation;
         }
     }
@@ -85,7 +88,9 @@ public final class NativeThreadAffinity {
         this.context = context;
         this.state = state;
         owner = new WeakReference<>(Thread.currentThread());
-        worker = factory.newThread(this::run);
+        WeakReference<NativeThreadAffinity> binding = new WeakReference<>(this);
+        ArrayBlockingQueue<Request<?>> queue = requests;
+        worker = factory.newThread(() -> run(binding, queue));
         if (worker == null || worker.isVirtual() || worker.getState() != Thread.State.NEW) {
             throw new IllegalStateException("Native Python calls require a new dedicated platform thread");
         }
@@ -102,26 +107,32 @@ public final class NativeThreadAffinity {
         return twin != null && twin.context == PythonContext.get(null) ? twin.owner.get() : Thread.currentThread();
     }
 
-    private boolean ownerAlive() {
-        Thread thread = owner.get();
-        return thread != null && thread.isAlive();
+    // An idle host thread must not keep an abandoned Python context or its owner alive.
+    private static boolean active(WeakReference<NativeThreadAffinity> binding) {
+        NativeThreadAffinity twin = binding.get();
+        if (twin == null) {
+            return false;
+        }
+        Thread thread = twin.owner.get();
+        return !twin.requests.isEmpty() || (!twin.closed && thread != null && thread.isAlive());
     }
 
-    private void run() {
-        CURRENT.set(this);
-        try {
-            while (!closed && ownerAlive()) {
-                try {
-                    Request<?> request = requests.poll(1, TimeUnit.SECONDS);
-                    if (request != null) {
-                        execute(request);
+    private static void run(WeakReference<NativeThreadAffinity> binding, ArrayBlockingQueue<Request<?>> queue) {
+        while (active(binding)) {
+            try {
+                Request<?> request = queue.poll(1, TimeUnit.SECONDS);
+                if (request != null) {
+                    NativeThreadAffinity twin = request.binding;
+                    CURRENT.set(twin);
+                    try {
+                        twin.execute(request);
+                    } finally {
+                        CURRENT.remove();
                     }
-                } catch (InterruptedException ignored) {
-                    // Recheck shutdown. A cancelled call can leave the interrupt flag set.
                 }
+            } catch (InterruptedException ignored) {
+                // Recheck shutdown. A cancelled call can leave the interrupt flag set.
             }
-        } finally {
-            CURRENT.remove();
         }
     }
 
@@ -153,7 +164,7 @@ public final class NativeThreadAffinity {
         if (closed || !worker.isAlive() || owner.get() != Thread.currentThread()) {
             throw new IllegalStateException("Inactive Python native thread");
         }
-        Request<T> request = new Request<>(operation);
+        Request<T> request = new Request<>(this, operation);
         context.getEnv().getContext().leaveAndEnter(null, TruffleSafepoint.Interrupter.THREAD_INTERRUPT, this::dispatch, request);
         if (request.failure != null) {
             throw request.failure;
@@ -162,8 +173,13 @@ public final class NativeThreadAffinity {
     }
 
     private Void dispatch(Request<?> request) {
-        context.transferGil(worker);
-        requests.add(request);
+        synchronized (requests) {
+            if (closed) {
+                throw new IllegalStateException("Closed Python native thread");
+            }
+            context.transferGil(worker);
+            requests.add(request);
+        }
         boolean interrupted = false;
         while (true) {
             try {
@@ -182,10 +198,12 @@ public final class NativeThreadAffinity {
     }
 
     void close() {
-        closed = true;
+        synchronized (requests) {
+            closed = true;
+        }
         worker.interrupt();
         boolean interrupted = false;
-        while (worker.isAlive()) {
+        while (worker != Thread.currentThread() && worker.isAlive()) {
             try {
                 worker.join();
             } catch (InterruptedException ignored) {
@@ -198,17 +216,32 @@ public final class NativeThreadAffinity {
     }
 
     /**
-     * Opt-in contexts need a fair, non-recursive mutex whose owner can be handed off without
+     * Python RLocks and the import lock follow the logical Python thread, including in callbacks.
+     * The GIL is a fair, non-recursive mutex whose physical owner can be handed off without
      * briefly unlocking it. In particular, no third thread may run between preparing native
      * arguments and consuming them. Native PyEval_SaveThread/RestoreThread still unlock/lock.
      */
-    static final class Lock extends AbstractQueuedSynchronizer implements PythonContext.GilLock {
+    static final class Lock extends AbstractQueuedSynchronizer implements PythonContext.PythonLock {
         private static final long serialVersionUID = 1L;
+
+        private final boolean reentrant;
+
+        Lock(boolean reentrant) {
+            this.reentrant = reentrant;
+        }
+
+        private Thread currentOwner() {
+            return reentrant ? logicalThread() : Thread.currentThread();
+        }
 
         @Override
         protected boolean tryAcquire(int unused) {
-            if (!hasQueuedPredecessors() && compareAndSetState(0, 1)) {
-                setExclusiveOwnerThread(Thread.currentThread());
+            if ((reentrant || !hasQueuedPredecessors()) && compareAndSetState(0, 1)) {
+                setExclusiveOwnerThread(currentOwner());
+                return true;
+            }
+            if (reentrant && isHeldByCurrentThread()) {
+                setState(Math.incrementExact(getState()));
                 return true;
             }
             return false;
@@ -218,6 +251,10 @@ public final class NativeThreadAffinity {
         protected boolean tryRelease(int unused) {
             if (!isHeldByCurrentThread()) {
                 throw new IllegalMonitorStateException();
+            }
+            if (getState() > 1) {
+                setState(getState() - 1);
+                return false;
             }
             setExclusiveOwnerThread(null);
             setState(0);
@@ -237,12 +274,22 @@ public final class NativeThreadAffinity {
 
         @Override
         public boolean isHeldByCurrentThread() {
-            return getExclusiveOwnerThread() == Thread.currentThread();
+            return getExclusiveOwnerThread() == currentOwner();
         }
 
         @Override
         public int getHoldCount() {
-            return isHeldByCurrentThread() ? 1 : 0;
+            return isHeldByCurrentThread() ? getState() : 0;
+        }
+
+        @Override
+        public boolean isLocked() {
+            return getState() != 0;
+        }
+
+        @Override
+        public boolean tryLock() {
+            return tryAcquire(1);
         }
 
         @Override
