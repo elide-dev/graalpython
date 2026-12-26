@@ -1,4 +1,4 @@
-# Copyright (c) 2019, 2022, Oracle and/or its affiliates.
+# Copyright (c) 2019, 2026, Oracle and/or its affiliates.
 # Copyright (C) 1996-2017 Python Software Foundation
 #
 # Licensed under the PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
@@ -121,6 +121,84 @@ def outer(x):
             cls = ns['outer'](40)
             self.assertEqual(set(cls.__static_attributes__), {'value', 'done'})
             self.assertEqual(cls().method()(2), 42)
+
+    def test_nested_positions_after_marshal(self):
+        import io
+
+        source = """\
+def get(x):
+    def divide(y):
+        return (x + 1) // y
+    return divide
+"""
+        code = compile(source, "pos.py", "exec")
+        data = marshal.dumps(code)
+        for restored in (code, marshal.loads(data), marshal.load(io.BytesIO(data))):
+            ns = {}
+            exec(restored, ns)
+            divide = ns["get"](41)
+            self.assertEqual(divide(2), 21)
+            self.assertTrue(any(span[0] == 3 for span in divide.__code__.co_positions()))
+            positions = list(divide.__code__.co_positions())
+            lines = list(divide.__code__.co_lines())
+            events = []
+
+            def trace(frame, event, arg):
+                if frame.f_code is divide.__code__:
+                    events.append((event, frame.f_lineno))
+                return trace
+
+            old_trace = sys.gettrace()
+            try:
+                sys.settrace(trace)
+                divide(0)
+            except ZeroDivisionError as exc:
+                self.assertEqual(exc.__traceback__.tb_next.tb_lineno, 3)
+            finally:
+                sys.settrace(old_trace)
+            self.assertIn(("line", 3), events)
+            self.assertIn(("exception", 3), events)
+            if restored is code:
+                original = positions, lines, events
+            else:
+                self.assertEqual((positions, lines, events), original)
+
+    @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy bytecode encoding")
+    def test_compact_code_units(self):
+        # Exercise multi-byte offsets, operand indices and source coordinates.
+        text = "\n" * 8200 + "\n".join(f"x{i} = {i}" for i in range(256))
+        text += "\nresult = (x255, -2147483648, 2147483647, 0.125, '日本語')"
+        original = compile(text, "wide.py", "exec")
+        data = marshal.dumps(original)
+        restored = marshal.loads(data)
+        self.assertEqual(list(restored.co_positions()), list(original.co_positions()))
+        ns = {}
+        exec(restored, ns)
+        self.assertEqual(ns["result"], (255, -2147483648, 2147483647, 0.125, "日本語"))
+        # Unrelated marshal integers retain CPython's little-endian wire representation.
+        self.assertEqual(marshal.dumps(0x12345678, 2), b"i\x78\x56\x34\x12")
+
+    @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy bytecode encoding")
+    def test_invalid_compact_integer(self):
+        code = compile("def f(): return 1", "n.py", "exec")
+        data = marshal.dumps(code)
+        # A code record starts with its type, length-prefixed filename and flags. The
+        # bytecode unit starts with its own tag and a length-prefixed execution stream.
+        tag = 1 + 4 + len(code.co_filename) + 4
+        self.assertEqual(data[tag], ord("Q"))
+        self.assertRaises(ValueError, marshal.loads, data[:tag] + b"D" + data[tag + 1:])
+        start = tag + 5
+        self.assertRaises(EOFError, marshal.loads, data[:start + 1])
+        magic = data[start:start + 5]
+        child = data.index(magic, start + 5)
+        self.assertEqual(data[child - 5] & 0x7f, ord("Q"))
+        # Invalid high bits, unterminated integer, redundant zero, and out-of-range short.
+        for offset in (start, child):
+            for skip, bad in ((0, b"\xff\xff\xff\xff\x10"), (0, b"\xff" * 5), (0, b"\x80\0"),
+                              (5, b"\x80\x80\x04")):
+                i = offset + skip
+                with self.subTest(offset=offset, bad=bad), self.assertRaises(ValueError):
+                    exec(marshal.loads(data[:i] + bad + data[i + len(bad):]), {})
 
     def test_many_codeobjects(self):
         # Issue2957: bad recursion count on code objects

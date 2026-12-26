@@ -15,10 +15,32 @@ This means that while Python code may be denied access to the host file system, 
 
 ## Java Virtual Threads
 
-Python native extensions are not compatible with Java virtual threads.
-Native extensions commonly use native thread-local state, including CPython and extension-runtime state that cannot track Java virtual-thread scheduling.
-If an embedded application may load or call native extensions, run that Python code on platform threads.
-For example, server applications that use virtual threads for request handling should dispatch GraalPy calls that may use native extensions to a platform-thread executor.
+Native extensions often rely on native thread-local storage. A Java virtual thread can switch carrier threads.
+By default, run Python code that uses native extensions on platform threads.
+
+Starting in Elide GraalPy 25.7.0-elide.16.2, you can opt in to native extension support on virtual threads.
+Enable native access and override these methods on your [Elide POSIX host](Embedding-Getting-Started.md).
+
+```java
+@Override
+public boolean useVirtualThreads() {
+    return true;
+}
+
+@Override
+public java.util.concurrent.ThreadFactory nativeThreadFactory() {
+    return Thread.ofPlatform().daemon().inheritInheritableThreadLocals(false).factory();
+}
+```
+
+Return a fresh, unstarted platform thread for each task. GraalPy starts it on the first native call from a virtual Python thread.
+The virtual thread parks during each call. The dedicated platform thread handles native calls and callbacks with the same Python thread state until the owner exits.
+Platform Python threads continue to call native code directly.
+Budget one platform thread for each live virtual thread that uses native extensions.
+For workloads with frequent small calls, measure the cost of handing off each call.
+
+Closing a context with cancellation waits for outstanding native calls to return before releasing their arguments.
+An extension that blocks indefinitely can delay shutdown.
 
 ## Memory Management
 

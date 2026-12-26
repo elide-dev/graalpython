@@ -91,6 +91,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -400,6 +401,19 @@ public final class PythonContext extends Python3Core {
          * for this thread.
          */
         long nativeThreadLocalVarPointer;
+        private NativeThreadAffinity nativeTwin;
+        private Map<ThreadLocal<PDict>, PDict> localDicts;
+
+        public PDict getLocalDict(ThreadLocal<PDict> key) {
+            return localDicts == null ? null : localDicts.get(key);
+        }
+
+        public void setLocalDict(ThreadLocal<PDict> key, PDict value) {
+            if (localDicts == null) {
+                localDicts = new WeakHashMap<>();
+            }
+            localDicts.put(key, value);
+        }
 
         /* The global tracing function, set by sys.settrace and returned by sys.gettrace. */
         Object traceFun;
@@ -447,6 +461,11 @@ public final class PythonContext extends Python3Core {
          */
         @SuppressWarnings("unused")
         public PythonThreadState(PythonContext context, Thread owner) {
+        }
+
+        public static PythonThreadState forThread(PythonContext context, Thread owner) {
+            PythonThreadState shared = NativeThreadAffinity.attachedState(context, owner);
+            return shared != null ? shared : new PythonThreadState(context, owner);
         }
 
         void shutdown() {
@@ -552,6 +571,12 @@ public final class PythonContext extends Python3Core {
 
         public void dispose(PythonContext context, boolean clearNativeThreadLocalVarPointer, boolean markShuttingDown) {
             // This method may be called twice on the same object.
+            if (nativeTwin != null) {
+                nativeTwin.close();
+                nativeTwin = null;
+                // The TLS address is invalid once the platform thread has exited.
+                nativeThreadLocalVarPointer = NULLPTR;
+            }
 
             /*
              * Note: we may only free the native wrappers if they have no PythonObjectReference
@@ -803,7 +828,7 @@ public final class PythonContext extends Python3Core {
     /* List of non-Python level threads. Those threads will be joined in finalizeContext. */
     private final ArrayList<WeakReference<Thread>> systemThreads = new ArrayList<>();
 
-    private final ReentrantLock importLock = new ReentrantLock();
+    @CompilationFinal private PythonLock importLock = new PlatformLock(false);
     @CompilationFinal private boolean isInitialized = false;
 
     private OutputStream out;
@@ -825,11 +850,33 @@ public final class PythonContext extends Python3Core {
     @CompilationFinal private boolean nativeAccessAllowed;
     @CompilationFinal private NativeContext nativeContext;
 
-    private static final class GlobalInterpreterLock extends ReentrantLock {
+    public interface PythonLock {
+        boolean tryLock();
+
+        boolean isLocked();
+
+        boolean isHeldByCurrentThread();
+
+        int getHoldCount();
+
+        Thread getOwner();
+
+        boolean hasQueuedThreads();
+
+        void lock();
+
+        void lockInterruptibly() throws InterruptedException;
+
+        boolean tryLock(long timeout, TimeUnit unit) throws InterruptedException;
+
+        void unlock();
+    }
+
+    private static final class PlatformLock extends ReentrantLock implements PythonLock {
         private static final long serialVersionUID = 1L;
 
-        public GlobalInterpreterLock() {
-            super(true);
+        PlatformLock(boolean fair) {
+            super(fair);
         }
 
         @Override
@@ -838,7 +885,25 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    private final GlobalInterpreterLock globalInterpreterLock = new GlobalInterpreterLock();
+    @CompilationFinal private PythonLock globalInterpreterLock = new PlatformLock(true);
+    @CompilationFinal private ThreadFactory nativeThreadFactory;
+
+    public boolean hasNativeThreadAffinity() {
+        return nativeThreadFactory != null;
+    }
+
+    void transferGil(Thread target) {
+        ((NativeThreadAffinity.Lock) globalInterpreterLock).transfer(target);
+    }
+
+    @TruffleBoundary
+    public <T> T callOnNativeThread(NativeThreadAffinity.Operation<T> operation) throws Throwable {
+        PythonThreadState state = getThreadState(getLanguage());
+        if (state.nativeTwin == null) {
+            state.nativeTwin = new NativeThreadAffinity(this, state, nativeThreadFactory);
+        }
+        return state.nativeTwin.invoke(operation);
+    }
 
     /*
      * Used to avoid triggering more async handlers from an async handler. We run those only on the
@@ -1186,7 +1251,11 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    public ReentrantLock getImportLock() {
+    public PythonLock newReentrantLock() {
+        return hasNativeThreadAffinity() ? new NativeThreadAffinity.Lock(true) : new PlatformLock(false);
+    }
+
+    public PythonLock getImportLock() {
         return importLock;
     }
 
@@ -1822,12 +1891,26 @@ public final class PythonContext extends Python3Core {
             throw new IllegalStateException("The supplied POSIX implementation does not accept the context's access policy");
         }
         boolean virtual = host.useVirtualThreads();
+        ThreadFactory factory = env.isNativeAccessAllowed() ? host.nativeThreadFactory() : null;
         if (virtual && (getCApiState() == CApiState.INITIALIZED || getCApiState() == CApiState.INITIALIZING)) {
             throw new IllegalStateException("Python virtual threads cannot be enabled with an active native C API");
         }
         binding.owner = this;
         binding.closePending = false;
         hostPosix = host;
+        if (factory != null) {
+            // Binding runs before the context is published, also when restoring a preinitialized
+            // context. Preserve ownership if the initialization thread already holds the GIL.
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            NativeThreadAffinity.Lock lock = new NativeThreadAffinity.Lock(false);
+            if (globalInterpreterLock.isHeldByCurrentThread()) {
+                lock.lock();
+                globalInterpreterLock.unlock();
+            }
+            globalInterpreterLock = lock;
+            nativeThreadFactory = factory;
+            importLock = newReentrantLock();
+        }
         if (virtual) {
             virtualPythonThreads = Collections.synchronizedSet(new HashSet<>());
         }
@@ -2866,6 +2949,10 @@ public final class PythonContext extends Python3Core {
 
     public void attachThread(Thread thread, ContextThreadLocal<PythonThreadState> threadState) {
         CompilerAsserts.neverPartOfCompilation();
+        if (hasNativeThreadAffinity() && NativeThreadAffinity.attachedState(this, thread) != null) {
+            // The owner remains the only registered Python thread for this state.
+            return;
+        }
         PythonThreadState pythonThreadState = threadState.get(thread);
         PythonThreadState previousThreadState;
         synchronized (this) {
@@ -2881,7 +2968,7 @@ public final class PythonContext extends Python3Core {
          */
         initLock.lock();
         try {
-            if (getCApiState() == CApiState.INITIALIZED) {
+            if (getCApiState() == CApiState.INITIALIZED && !(hasNativeThreadAffinity() && thread.isVirtual())) {
                 if (isCurrentThreadVirtual()) {
                     throw PRaiseNode.raiseStatic(getLanguage().unavailableSafepointLocation, SystemError, ErrorMessages.NATIVE_EXTENSIONS_VIRTUAL_THREAD);
                 }

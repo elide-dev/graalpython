@@ -66,7 +66,6 @@ import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.locks.ReentrantLock;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
@@ -201,14 +200,14 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public Object run(@Cached GilNode gil) {
-            ReentrantLock importLock = getContext().getImportLock();
+            PythonContext.PythonLock importLock = getContext().getImportLock();
             if (importLock.tryLock()) {
                 // Releasing the GIL could mean waiting for another thread to give it back
                 return PNone.NONE;
             }
             gil.release(true);
             try {
-                TruffleSafepoint.setBlockedThreadInterruptible(this, ReentrantLock::lockInterruptibly, importLock);
+                TruffleSafepoint.setBlockedThreadInterruptible(this, PythonContext.PythonLock::lockInterruptibly, importLock);
             } finally {
                 gil.acquire();
             }
@@ -222,7 +221,7 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public Object run() {
-            ReentrantLock importLock = getContext().getImportLock();
+            PythonContext.PythonLock importLock = getContext().getImportLock();
             if (importLock.isHeldByCurrentThread()) {
                 importLock.unlock();
             }
@@ -236,7 +235,7 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public boolean run() {
-            ReentrantLock importLock = getContext().getImportLock();
+            PythonContext.PythonLock importLock = getContext().getImportLock();
             return importLock.isHeldByCurrentThread();
         }
     }

@@ -1089,26 +1089,34 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
             lines.add("    public static " + capiTypeToJavaPrimitiveType(builtin.returnType) + " upcall_" + builtin.name + "(" + argString + ") {");
             String paramString = IntStream.range(0, builtin.arguments.length).mapToObj(i -> argName(i)).collect(Collectors.joining(", "));
             boolean isVoidReturn = isVoid(builtin.returnType);
+            // Catch cancellation outside the call target too, since a return safepoint may throw.
+            lines.add("        try {");
             if (builtin.origin instanceof TypeElement) {
                 String retString = isVoidReturn ? "" : "return (" + capiTypeToJavaPrimitiveType(builtin.returnType) + ")";
-                lines.add("        " + retString + builtin.name + ".getCallTarget().call(" + paramString + ");");
+                lines.add("            " + retString + builtin.name + ".getCallTarget().call(" + paramString + ");");
             } else {
                 String retString = isVoidReturn ? "" : "return ";
                 assert builtin.canRaise;
-                lines.add("        try {");
-                lines.add("            try " + (builtin.acquireGil ? "(GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) " : "") + "{");
-                lines.add("                " + retString + ((TypeElement) builtin.origin.getEnclosingElement()).getQualifiedName().toString() + "." + builtin.origin.getSimpleName().toString() + "(" +
+                lines.add("            try {");
+                lines.add("                try " + (builtin.acquireGil ? "(GilNode.UncachedAcquire gil = GilNode.uncachedAcquire()) " : "") + "{");
+                lines.add("                    " + retString + ((TypeElement) builtin.origin.getEnclosingElement()).getQualifiedName().toString() + "." + builtin.origin.getSimpleName().toString() + "(" +
                                 paramString + ");");
-                lines.add("            } catch (Throwable t) {");
-                lines.add("                throw PythonCextBuiltins.checkThrowableBeforeNative(t, \"CApiBuiltin\", \"" + builtin.name + "\");");
-                lines.add("            }");
-                lines.add("        } catch (PException pe) {");
-                lines.add("            TransformPExceptionToNativeNode.executeUncached(pe);");
+                lines.add("                } catch (Throwable t) {");
+                lines.add("                    throw PythonCextBuiltins.checkThrowableBeforeNative(t, \"CApiBuiltin\", \"" + builtin.name + "\");");
+                lines.add("                }");
+                lines.add("            } catch (PException pe) {");
+                lines.add("                TransformPExceptionToNativeNode.executeUncached(pe);");
                 if (!isVoidReturn) {
-                    lines.add("            return " + capiTypeToErrorValue(builtin.returnType) + ";");
+                    lines.add("                return " + capiTypeToErrorValue(builtin.returnType) + ";");
                 }
-                lines.add("        }");
+                lines.add("            }");
             }
+            lines.add("        } catch (ThreadDeath cancellation) {");
+            lines.add("            com.oracle.graal.python.runtime.NativeThreadAffinity.deferCancellation(cancellation);");
+            if (!isVoidReturn) {
+                lines.add("            return " + capiTypeToErrorValue(builtin.returnType) + ";");
+            }
+            lines.add("        }");
             lines.add("    }");
         }
 
@@ -1570,6 +1578,16 @@ public class CApiBuiltinsProcessor extends AbstractProcessor {
             lines.add("    @TruffleBoundary(allowInlining = true, transferToInterpreterOnException = false)");
             lines.add("    public static " + returnType + " invoke" + sig.name + "(" + String.join(", ", rawInvokeArgs) + ") throws Throwable {");
             String directArgExpr = cArgs.isEmpty() ? "function" : "function, " + String.join(", ", cArgs);
+            lines.add("        if (Thread.currentThread().isVirtual() && PythonContext.get(null).hasNativeThreadAffinity()) {");
+            String dispatch = "PythonContext.get(null).callOnNativeThread(() -> ";
+            String call = "invoke" + sig.name + "(" + directArgExpr + ")";
+            if (isVoidReturn) {
+                lines.add("            " + dispatch + "{ " + call + "; return null; });");
+                lines.add("            return;");
+            } else {
+                lines.add("            return " + dispatch + call + ");");
+            }
+            lines.add("        }");
             if (isVoidReturn) {
                 lines.add("        " + NativeDowncallMethodHandleGenerator.methodHandleVarName(sig.name) + ".invokeExact(" + directArgExpr + ");");
             } else {

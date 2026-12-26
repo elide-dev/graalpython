@@ -100,6 +100,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.util.CastToJavaUnsignedLongNode;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.NativeThreadAffinity;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonThreadKillException;
@@ -167,7 +168,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public static long getId() {
-            return Thread.currentThread().threadId();
+            return NativeThreadAffinity.logicalThread().threadId();
         }
     }
 
@@ -177,7 +178,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public static long getId() {
-            return Thread.currentThread().threadId();
+            return NativeThreadAffinity.logicalThread().threadId();
         }
     }
 
@@ -558,7 +559,7 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         static Object shutdown(PythonModule self,
                         @Bind Node inliningTarget) {
             ModuleState state = self.getModuleState(ModuleState.class);
-            long currentIdent = Thread.currentThread().threadId();
+            long currentIdent = NativeThreadAffinity.logicalThread().threadId();
             while (true) {
                 PThreadHandle handle = nextShutdownHandle(state, currentIdent);
                 if (handle == null) {
