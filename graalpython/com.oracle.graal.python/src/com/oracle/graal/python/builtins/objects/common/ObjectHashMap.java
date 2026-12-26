@@ -1280,6 +1280,19 @@ public class ObjectHashMap extends HashingStorage {
         return bucketsCount;
     }
 
+    /**
+     * The entries in insertion order, alternating between keys and values, for iterating without
+     * nodes. The value of a removed entry is {@code null}. Must not be modified.
+     */
+    public final Object[] getEntryArray() {
+        return keysAndValues;
+    }
+
+    /** Number of entries in {@link #getEntryArray()}, including removed ones. */
+    public final int getEntryArrayEnd() {
+        return entryEnd;
+    }
+
     public static Object getKey(int index, Object[] keysAndValues) {
         return keysAndValues[index << 1];
     }

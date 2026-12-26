@@ -65,7 +65,6 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class JSONScannerBuiltins extends PythonBuiltins {
 
     public static final TruffleString T_JSON_DECODE_ERROR = tsLiteral("JSONDecodeError");
-    static final int RECURSION_LIMIT = 50_000;
 
     public static final TpSlots SLOTS = JSONScannerBuiltinsSlotsGen.SLOTS;
 

@@ -36,8 +36,6 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.strings.TruffleString;
-import com.oracle.truffle.api.strings.TruffleStringBuilder;
-import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 
 @CoreFunctions(defineModule = "_json")
 public final class JSONModuleBuiltins extends PythonBuiltins {
@@ -118,33 +116,13 @@ public final class JSONModuleBuiltins extends PythonBuiltins {
         @Specialization
         static TruffleString call(TruffleString string,
                         @Bind Node inliningTarget,
-                        @Cached TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode1,
-                        @Cached TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode2,
-                        @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtNode,
-                        @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
-                        @Cached TruffleStringBuilder.AppendStringNode appendStringNode,
-                        @Cached TruffleStringBuilder.AppendSubstringByteIndexNode appendSubstringNode,
-                        @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
-                        @Cached TruffleStringBuilder.ToStringNode toStringNode,
                         @Cached PRaiseNode raiseNode) {
             try {
-                int len = string.byteLength(TS_ENCODING);
-                // 12.5% overallocated, TruffleStringBuilder.ToStringNode will copy anyway
-                TruffleStringBuilderUTF32 builder = TruffleStringBuilder.createUTF32(len + (len >> 3) + 2);
-                JSONUtils.appendString(string, builder, false,
-                                byteIndexOfCodePointSetNode1,
-                                byteIndexOfCodePointSetNode2,
-                                codePointAtNode,
-                                appendCodePointNode,
-                                appendStringNode,
-                                appendSubstringNode,
-                                fromByteArrayNode);
-                return toStringNode.execute(builder);
-            } catch (OutOfMemoryError | NegativeArraySizeException e) {
+                return JSONWriter.quote(string, false);
+            } catch (OutOfMemoryError e) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, ErrorMessages.STR_TOO_LONG_TO_ESCAPE);
             }
         }
-
     }
 
     @Builtin(name = "encode_basestring_ascii", parameterNames = {"string"}, //
@@ -163,29 +141,10 @@ public final class JSONModuleBuiltins extends PythonBuiltins {
         @Specialization
         static TruffleString call(TruffleString string,
                         @Bind Node inliningTarget,
-                        @Cached TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode1,
-                        @Cached TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode2,
-                        @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtNode,
-                        @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
-                        @Cached TruffleStringBuilder.AppendStringNode appendStringNode,
-                        @Cached TruffleStringBuilder.AppendSubstringByteIndexNode appendSubstringNode,
-                        @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
-                        @Cached TruffleStringBuilder.ToStringNode toStringNode,
                         @Cached PRaiseNode raiseNode) {
             try {
-                int len = string.byteLength(TS_ENCODING);
-                // 12.5% overallocated, TruffleStringBuilder.ToStringNode will copy anyway
-                TruffleStringBuilderUTF32 builder = TruffleStringBuilder.createUTF32(len + (len >> 3) + 2);
-                JSONUtils.appendString(string, builder, true,
-                                byteIndexOfCodePointSetNode1,
-                                byteIndexOfCodePointSetNode2,
-                                codePointAtNode,
-                                appendCodePointNode,
-                                appendStringNode,
-                                appendSubstringNode,
-                                fromByteArrayNode);
-                return toStringNode.execute(builder);
-            } catch (OutOfMemoryError | NegativeArraySizeException e) {
+                return JSONWriter.quote(string, true);
+            } catch (OutOfMemoryError e) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, ErrorMessages.STR_TOO_LONG_TO_ESCAPE);
             }
         }

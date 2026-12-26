@@ -38,6 +38,7 @@
 # SOFTWARE.
 
 import json
+import math
 import os
 import sys
 import unittest
@@ -320,6 +321,178 @@ class JsonEdgeCasesTest(unittest.TestCase):
                     str(exc), f"{msg}: line {line} column {column} (char {pos})"
                 )
 
+    def test_escapes(self):
+        for n in (0, 1, 13, 14, 15, 16, 17, 127, 4096):
+            for middle in ("a" * n, "é" * n, "\U0001d11e" * n, "\udc00" * n):
+                with self.subTest(n=n, first=ascii(middle[:1])):
+                    source = r'"\n' + middle + r'\t\\\/\b\f\r\""'
+                    expected = "\n" + middle + '\t\\/\b\f\r"'
+                    self.assertEqual(json.loads(source), expected)
+                    self.assertEqual(
+                        json.decoder.scanstring(source + "more", 1),
+                        (expected, len(source)),
+                    )
+                    if not middle.startswith("\udc00"):
+                        self.assertEqual(
+                            json.loads(json.dumps(expected, ensure_ascii=False)),
+                            expected,
+                        )
+                    self.assertEqual(json.loads(json.dumps([expected])), [expected])
+        self.assertEqual(
+            json.loads('"\\tfoo\x00bar\\n"', strict=False), "\tfoo\x00bar\n"
+        )
+        self.assertEqual(
+            json.loads(r'"\ud800\udc00\ud800x\udfff\udfff"'),
+            "\U00010000\ud800x\udfff\udfff",
+        )
+        self.assertEqual(
+            json.loads(r'"\ud800\ud800\udc00\ud800"'), "\ud800\U00010000\ud800"
+        )
+        self.assertEqual(json.loads(r'"\ud800' + '\udc00"'), "\ud800\udc00")
+        self.assertEqual(
+            json.loads(r'"\ud800' + "a" * 32 + r'\udc00"'),
+            "\ud800" + "a" * 32 + "\udc00",
+        )
+
+    def test_characters_that_look_like_stops(self):
+        # A byte of each of these equals a quote, a backslash or a control character.
+        plain = "\u0122\u2222\u225c\u5c22\u5c5c\u011f\u1f01\u0100\u8022\uff5c\uffff\U0001225c\U00012222\U00015c00\U00100022\U0010ffff"
+        for char in plain:
+            for count in range(12):
+                for stop, escaped in (
+                    ('"', '\\"'),
+                    ("\\", "\\\\"),
+                    ("\n", "\\n"),
+                    ("\x1f", "\\u001f"),
+                    ("\x7f", "\x7f"),
+                    ("", ""),
+                ):
+                    text = char * count + stop + char * 3 + stop
+                    token = '"' + char * count + escaped + char * 3 + escaped + '"'
+                    self.assertEqual(json.dumps(text, ensure_ascii=False), token)
+                    self.assertEqual(json.loads(token), text)
+                    self.assertEqual(
+                        json.loads("[" + token + ',"' + char + '"]'), [text, char]
+                    )
+                with self.assertRaisesRegex(
+                    json.JSONDecodeError, r"char %d\)" % (count + 1)
+                ):
+                    json.loads('"' + char * count + "\x1f" + char * 9 + '"')
+                self.assertEqual(
+                    json.loads(
+                        '"' + char * count + "\x1f" + char * 9 + '"', strict=False
+                    ),
+                    char * count + "\x1f" + char * 9,
+                )
+
+    def test_unpaired_literal_after_escape(self):
+        for n in (1, 13, 14, 15, 16, 17, 127, 4096):
+            text = "\n" + "\udc00" * n + "\t"
+            self.assertEqual(
+                json.dumps(text, ensure_ascii=False), '"\\n' + "\udc00" * n + '\\t"'
+            )
+
+    def test_hex_pairs(self):
+        escapes = {
+            8: r"\b",
+            9: r"\t",
+            10: r"\n",
+            12: r"\f",
+            13: r"\r",
+            34: r"\"",
+            92: r"\\",
+        }
+
+        def escaped(cp):
+            if cp in escapes:
+                return escapes[cp]
+            if 32 <= cp < 127:
+                return chr(cp)
+            if cp < 0x10000:
+                return r"\u%04x" % cp
+            return r"\u%04x\u%04x" % (
+                0xD800 + ((cp - 0x10000) >> 10),
+                0xDC00 + (cp & 1023),
+            )
+
+        points = (
+            list(range(256))
+            + [i * 257 for i in range(256)]
+            + [0xD800, 0xDFFF, 0x10000, 0x10FFFF]
+        )
+        for n in (1, 15, 16, len(points)):
+            for i in range(0, len(points), n):
+                chunk = points[i : i + n]
+                text = "".join(map(chr, chunk))
+                token = '"' + "".join(map(escaped, chunk)) + '"'
+                self.assertEqual(json.dumps(text), token)
+                self.assertEqual(
+                    json.dumps({text: text}), "{" + token + ": " + token + "}"
+                )
+        self.assertEqual(
+            json.dumps("é\ud800\x7f\x01\n", ensure_ascii=False),
+            '"é\ud800\x7f\\u0001\\n"',
+        )
+
+    def test_numbers(self):
+        for digits in (1, 9, 10, 15, 16, 17, 18, 19, 20, 128):
+            for sign in ("", "-"):
+                token = sign + "9" * digits
+                self.assertEqual(json.loads(token), int(token))
+                self.assertEqual(json.dumps(int(token)), token)
+                for point in range(1, digits):
+                    decimal = sign + "9" * point + "." + "9" * (digits - point)
+                    self.assertEqual(json.loads(decimal).hex(), float(decimal).hex())
+        for token in (
+            "0.0",
+            "-0.0",
+            "0.00000000000001",
+            "0.000000000000001",
+            "-0.0000000000001",
+            "1.2345678901234",
+            "3.141592653589793",
+            "9007199254740993.0",
+            "1.0e0",
+            "-2E+12",
+            "5e-324",
+            "1e309",
+            "-1e-999",
+            "2.2250738585072014e-308",
+            "1.7976931348623157e+308",
+        ):
+            with self.subTest(token=token):
+                self.assertEqual(json.loads(token).hex(), float(token).hex())
+        for token in (
+            "-0.0",
+            "1.0",
+            "1e+16",
+            "0.0001",
+            "1e-05",
+            "1.2345678901234567",
+            "5e-324",
+        ):
+            self.assertEqual(json.dumps(float(token)), token)
+        self.assertEqual(json.JSONDecoder().raw_decode("xx-1.25e+?", 2), (-1.25, 7))
+        if (
+            hasattr(sys, "get_int_max_str_digits")
+            and 0 < sys.get_int_max_str_digits() < 10000
+        ):
+            oversized = "9" * (sys.get_int_max_str_digits() + 1)
+            with self.assertRaises(ValueError):
+                json.loads(oversized)
+            self.assertEqual(json.loads(oversized, parse_int=str), oversized)
+
+    def test_nonfinite(self):
+        values = json.loads("[NaN, Infinity, -Infinity]")
+        self.assertTrue(math.isnan(values[0]))
+        self.assertEqual(values[1:], [math.inf, -math.inf])
+        self.assertEqual(json.dumps(values), "[NaN, Infinity, -Infinity]")
+        for value in values:
+            with self.assertRaisesRegex(
+                ValueError, "Out of range float values are not JSON compliant"
+            ):
+                json.dumps([value], allow_nan=False)
+
     def test_hooks(self):
         events = []
 
@@ -368,6 +541,160 @@ class JsonEdgeCasesTest(unittest.TestCase):
 
         with self.assertRaisesRegex(LookupError, "1.25"):
             json.loads("[1.25]", parse_float=stop)
+
+    def test_options_and_subclasses(self):
+        class D(dict):
+            def items(self):
+                return [("z", "é"), ("a", [1])]
+
+        class L(list):
+            def __iter__(self):
+                return iter(["x", "y"])
+
+        class S(str):
+            def __str__(self):
+                return "not the value"
+
+        self.assertEqual(
+            json.dumps(
+                D(k=0),
+                sort_keys=True,
+                ensure_ascii=False,
+                indent="\t",
+                separators=(",", ":"),
+            ),
+            '{\n\t"a":[\n\t\t1\n\t],\n\t"z":"é"\n}',
+        )
+        self.assertEqual(json.dumps(L([1])), '["x", "y"]')
+
+        class E(dict):
+            pass
+
+        for sort_keys in (False, True):
+            self.assertEqual(
+                json.dumps({"a": E(), "b": [E()]}, indent=1, sort_keys=sort_keys),
+                '{\n "a": {},\n "b": [\n  {}\n ]\n}',
+            )
+        self.assertEqual(json.dumps({S("a"): S("é")}), r'{"a": "\u00e9"}')
+        self.assertEqual(json.loads(S("[1,2]")), [1, 2])
+        self.assertEqual(
+            json.dumps({"a": (1, 2)}, indent=2), '{\n  "a": [\n    1,\n    2\n  ]\n}'
+        )
+        self.assertEqual(json.dumps({(1,): 0, "k": 1}, skipkeys=True), '{"k": 1}')
+        self.assertEqual(
+            json.dumps({1: True, None: 2, "x": 3}, separators=(";", "=")),
+            '{"1"=true;"null"=2;"x"=3}',
+        )
+        self.assertEqual(
+            json.dumps([object()], default=lambda value: {"k": 1}), '[{"k": 1}]'
+        )
+
+    def test_separators(self):
+        parts = (
+            "",
+            ",",
+            ":",
+            "?",
+            ", ",
+            " = ",
+            "1234567",
+            "12345678",
+            "123456789",
+            " a long separator ",
+            "\x7f",
+            "\x80",
+            "\xe9",
+            "\u6771",
+            "\U0001f600",
+            "1234567\xe9",
+        )
+        for item in parts:
+            for key in parts:
+                for ensure_ascii in (True, False):
+                    text = json.dumps(
+                        {"a": [1, "x", None], "b": {}, "c": "\u6771"},
+                        separators=(item, key),
+                        ensure_ascii=ensure_ascii,
+                    )
+                    last = r'"\u6771"' if ensure_ascii else '"\u6771"'
+                    self.assertEqual(
+                        text,
+                        '{"a"'
+                        + key
+                        + "[1"
+                        + item
+                        + '"x"'
+                        + item
+                        + "null]"
+                        + item
+                        + '"b"'
+                        + key
+                        + "{}"
+                        + item
+                        + '"c"'
+                        + key
+                        + last
+                        + "}",
+                    )
+
+    def test_mutation(self):
+        marker = object()
+        data = [marker, 2]
+
+        def append_item(_):
+            data.append(3)
+            return 1
+
+        self.assertEqual(json.dumps(data, default=append_item), "[1, 2, 3]")
+        data = [marker, 2]
+
+        def clear(_):
+            data.clear()
+            return 1
+
+        with self.subTest(action="clear"):
+            self.assertEqual(json.dumps(data, default=clear), "[1]")
+        obj = {"a": marker, "b": 1}
+
+        def replace(_):
+            obj["b"] = 3
+            return 2
+
+        self.assertEqual(json.dumps(obj, default=replace), '{"a": 2, "b": 3}')
+
+    @unittest.skipUnless(sys.implementation.name == 'graalpy', 'GraalPy dictionary iteration semantics')
+    def test_default_replaces_dict_storage(self):
+        obj = json.loads('{"drop":0,"b":0,"c":1,"d":2}')
+        del obj['drop']
+        obj['b'] = object()
+
+        def grow(_):
+            obj['seen'] = True
+            return 1
+
+        self.assertEqual(json.dumps(obj, default=grow), '{"b": 1, "c": 1, "d": 2}')
+        obj = {'a': object(), 'b': 1}
+
+        def clear(_):
+            obj.clear()
+            return 1
+
+        self.assertEqual(json.dumps(obj, default=clear), '{"a": 1, "b": 1}')
+
+    def test_cycles(self):
+        data = []
+        data.append(data)
+        marker = object()
+        for obj in (data, marker):
+            with self.assertRaisesRegex(ValueError, "^Circular reference detected$"):
+                json.dumps(obj, default=lambda value: value)
+        self.assertEqual(json.dumps([[], []], check_circular=False), "[[], []]")
+        shared = {"k": 1}
+        self.assertEqual(json.dumps([shared, shared]), '[{"k": 1}, {"k": 1}]')
+        with self.assertRaises(RecursionError):
+            json.dumps(data, check_circular=False)
+        with self.assertRaises(RecursionError):
+            json.loads("[" * 50002 + "]" * 50002)
 
     def test_repeated_objects_are_independent(self):
         rows = json.loads(
