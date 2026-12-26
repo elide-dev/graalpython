@@ -60,6 +60,22 @@ BIGINT_JSON_DATA = '''
 
 
 class JsonTest(unittest.TestCase):
+    def test_float_scanner(self):
+        tokens = ['-0.0', '0.0', '-0e2', '0.125', '-0.0101', '1.23E-002', '3.141592653589793',
+                  '9.007199254740993', '5e-324', '1e309', '1e-999999999999', '1e999999999999',
+                  '18446744073709551617.0', '1.00000000000000000000000000000000000000000000001']
+        for value in ('1', '9007199254740991', '9007199254740992', '9007199254740993', '99.99'):
+            for exponent in (-23, -22, -1, 0, 1, 22, 23, 24):
+                tokens.append(f'{value}e{exponent:+}')
+        text = '[' + ','.join(tokens) + ']'
+        self.assertEqual([v.hex() for v in json.loads(text)], [float(v).hex() for v in tokens])
+        self.assertEqual(json.loads(text, parse_float=str), tokens)
+        self.assertEqual(json.loads('[1, -2, 3.50]', parse_int=str), ['1', '-2', 3.5])
+        for suffix in ('e+', 'E-', 'E'):
+            self.assertEqual(json.JSONDecoder().raw_decode('1.5' + suffix), (1.5, 3))
+            self.assertEqual(json.JSONDecoder().raw_decode('12' + suffix), (12, 2))
+
+
     def test_unpaired_high_surrogates(self):
         for source, expected in [(r'\ud800', '\ud800'), (r'\ud800a', '\ud800a'),
                                  (r'\ud800\n', '\ud800\n'), (r'\ud800\ud801\udc00', '\ud800\U00010400'),
