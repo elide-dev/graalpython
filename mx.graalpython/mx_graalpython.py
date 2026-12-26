@@ -2470,8 +2470,8 @@ class PythonResourceBuildTask(mx.ArchivableBuildTask):
 
     @staticmethod
     def _cache_files(source):
-        basename = glob.escape(os.path.basename(source)[:-3])
-        return glob.glob(os.path.join(os.path.dirname(source), "__pycache__", f"{basename}.graalpy*.pyc"))
+        stem = os.path.join(os.path.dirname(source), "__pycache__", os.path.basename(source)[:-3])
+        return glob.glob(glob.escape(stem) + ".graalpy*.pyc")
 
     def _all_cache_files(self):
         for root, _, files in os.walk(self.subject.output_dir()):
@@ -2490,6 +2490,9 @@ class PythonResourceBuildTask(mx.ArchivableBuildTask):
             return True, 'Python resource bytecode marker does not exist'
         if newestInput and marker.isOlderThan(newestInput):
             return True, f'{marker} is older than {newestInput}'
+        return self._check_output()
+
+    def _check_output(self):
         project = cast(PythonResourceProject, self.subject)
         expected_sources = {relative: source for source, relative in project.getSourceFiles()}
         actual_sources = {}
@@ -2532,10 +2535,15 @@ class PythonResourceBuildTask(mx.ArchivableBuildTask):
             output = os.path.join(output_dir, relative)
             mx_util.ensure_dir_exists(os.path.dirname(output))
             shutil.copy2(source, output)
+        # compileall must write beside the staged sources, not into a developer's cache.
+        # -E ignores PYTHONPYCACHEPREFIX, but GraalPy also reads a VM-level fallback.
+        env = os.environ.copy()
+        env.pop("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX", None)
         args = [
             "--PosixModuleBackend=java",
             "--CompressionModulesBackend=java",
             "--DisableFrozenModules",
+            "-E",
             "-B",
             "-S",
             "-m",
@@ -2548,8 +2556,10 @@ class PythonResourceBuildTask(mx.ArchivableBuildTask):
             output_dir,
             output_dir,
         ]
-        if do_run_python(args, jdk=mx.get_jdk(), minimal=True, cwd=self.subject.suite.dir):
-            return True
+        do_run_python(args, env=env, jdk=mx.get_jdk(), minimal=True, cwd=self.subject.suite.dir)
+        needs_build, reason = self._check_output()
+        if needs_build:
+            mx.abort(f'Cannot package {project.name}: {reason}')
         pathlib.Path(self._marker()).touch()
         return True
 

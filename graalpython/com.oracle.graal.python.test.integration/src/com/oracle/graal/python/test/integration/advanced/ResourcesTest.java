@@ -84,6 +84,23 @@ public class ResourcesTest {
     }
 
     @Test
+    public void testResourcesIncludeLoadableBytecode() {
+        // Checked-hash bytecode needs source read access. Never populate the cache during this test.
+        try (Context context = Context.newBuilder("python").allowIO(IOAccess.ALL).option("python.DontWriteBytecodeFlag", "true").build()) {
+            context.eval("python", """
+                            import sys
+                            sys.pycache_prefix = None
+                            from importlib.util import find_spec
+                            for name in ('email', 'graalpy_asyncio'):
+                                spec = find_spec(name)
+                                stats = spec.loader.path_stats(spec.origin)
+                                if __graalpython__.load_bytecode_file(spec.cached, spec.origin, stats) is None:
+                                    raise AssertionError(f'Missing or invalid packaged bytecode: {spec.cached}')
+                            """);
+        }
+    }
+
+    @Test
     public void testTracebackSourceLineRespectsDeniedIO() throws IOException {
         Path sourceFile = Files.createTempFile("graalpy-traceback-source", ".py");
         String leakedLine = "this line must not appear in the traceback";
