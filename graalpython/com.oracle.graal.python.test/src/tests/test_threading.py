@@ -201,6 +201,18 @@ def test_lock_handoff_after_uncontended_acquire():
         assert acquired == [False, True]
 
 
+def test_recursive_import_lock():
+    import _imp
+
+    _imp.acquire_lock()
+    try:
+        _imp.acquire_lock()
+        _imp.release_lock()
+        assert _imp.lock_held()
+    finally:
+        _imp.release_lock()
+
+
 def test_rlock_new_ignores_arguments():
     import _thread
 

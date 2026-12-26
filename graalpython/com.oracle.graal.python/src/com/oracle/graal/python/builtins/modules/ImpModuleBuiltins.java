@@ -201,9 +201,14 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         public Object run(@Cached GilNode gil) {
+            ReentrantLock importLock = getContext().getImportLock();
+            if (importLock.tryLock()) {
+                // Releasing the GIL could mean waiting for another thread to give it back
+                return PNone.NONE;
+            }
             gil.release(true);
             try {
-                TruffleSafepoint.setBlockedThreadInterruptible(this, ReentrantLock::lockInterruptibly, getContext().getImportLock());
+                TruffleSafepoint.setBlockedThreadInterruptible(this, ReentrantLock::lockInterruptibly, importLock);
             } finally {
                 gil.acquire();
             }
