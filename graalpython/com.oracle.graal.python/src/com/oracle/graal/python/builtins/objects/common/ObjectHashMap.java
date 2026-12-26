@@ -198,6 +198,23 @@ public class ObjectHashMap extends HashingStorage {
         this(capacity, false);
     }
 
+    /**
+     * Takes ownership of an alternating string key/value array without duplicate keys. The hash index
+     * must come from {@link #copyHashIndex()} of a map that was created from the same keys.
+     */
+    protected ObjectHashMap(Object[] entries, byte[] hashIndex) {
+        keysAndValues = entries;
+        metadata = PythonUtils.arrayCopyOf(hashIndex, hashIndex.length);
+        size = entries.length / 2;
+        entryEnd = size;
+        insertions = size;
+    }
+
+    /** For maps created from entries that nothing was added to or removed from yet. */
+    public final byte[] copyHashIndex() {
+        return PythonUtils.arrayCopyOf(metadata, metadata.length);
+    }
+
     protected ObjectHashMap(int capacity, boolean forRebuild) {
         int allocateSize;
         int entryCapacity;

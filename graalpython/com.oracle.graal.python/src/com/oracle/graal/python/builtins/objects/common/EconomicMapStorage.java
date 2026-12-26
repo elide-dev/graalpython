@@ -87,6 +87,15 @@ public class EconomicMapStorage extends ObjectHashMap {
         return new EconomicMapStorage(entries, entryCount, hashCodeNode, equalNode);
     }
 
+    /** For entries with the same keys as another map, see {@link ObjectHashMap#copyHashIndex()}. */
+    public static EconomicMapStorage fromUniqueStringEntries(Object[] entries, byte[] hashIndex) {
+        return new EconomicMapStorage(entries, hashIndex);
+    }
+
+    private EconomicMapStorage(Object[] entries, byte[] hashIndex) {
+        super(entries, hashIndex);
+    }
+
     private EconomicMapStorage(Object[] entries, int entryCount, TruffleString.HashCodeNode hashCodeNode, TruffleString.EqualNode equalNode) {
         super(entries, entryCount, hashCodeNode, equalNode);
     }
