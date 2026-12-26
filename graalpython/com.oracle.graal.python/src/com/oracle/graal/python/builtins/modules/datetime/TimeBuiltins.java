@@ -1064,7 +1064,7 @@ public final class TimeBuiltins extends PythonBuiltins {
         @TruffleBoundary
         private static TruffleString isoFormatBoundary(Object selfObj, Object timespecObject, Node inliningTarget, Object tzInfo) {
             TimeValue self = TemporalValueNodes.GetTimeValue.executeUncached(inliningTarget, selfObj);
-            var builder = new StringBuilder();
+            var builder = new StringBuilder(42);
 
             final String timespec;
             if (timespecObject == PNone.NO_VALUE) {
@@ -1083,46 +1083,8 @@ public final class TimeBuiltins extends PythonBuiltins {
                 }
             }
 
-            switch (timespec) {
-                case "auto" -> {
-                    if (self.microsecond == 0) {
-                        String string = PythonUtils.formatJString("%02d:%02d:%02d", self.hour, self.minute, self.second);
-                        builder.append(string);
-                    } else {
-                        String string = PythonUtils.formatJString("%02d:%02d:%02d.%06d", self.hour, self.minute, self.second, self.microsecond);
-                        builder.append(string);
-                    }
-                }
-                case "hours" -> {
-                    String string = PythonUtils.formatJString("%02d", self.hour);
-                    builder.append(string);
-                }
-                case "minutes" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d", self.hour, self.minute);
-                    builder.append(string);
-                }
-                case "seconds" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d", self.hour, self.minute, self.second);
-                    builder.append(string);
-                }
-                case "milliseconds" -> {
-                    int milliseconds = self.microsecond / 1000;
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d.%03d", self.hour, self.minute, self.second, milliseconds);
-                    builder.append(string);
-                }
-                case "microseconds" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d.%06d", self.hour, self.minute, self.second, self.microsecond);
-                    builder.append(string);
-                }
-                default ->
-                    throw PRaiseNode.raiseStatic(inliningTarget,
-                                    ValueError,
-                                    ErrorMessages.UNKNOWN_TIMESPEC_VALUE);
-            }
-
-            Object utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, PNone.NONE, true, inliningTarget);
-            builder.append(utcOffsetString);
-
+            DatetimeModuleBuiltins.appendIsoTime(builder, self.hour, self.minute, self.second, self.microsecond, timespec, inliningTarget);
+            DatetimeModuleBuiltins.appendUtcOffset(builder, tzInfo, PNone.NONE, true, inliningTarget);
             return FromJavaStringNode.getUncached().execute(builder.toString(), TS_ENCODING);
         }
     }

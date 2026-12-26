@@ -1491,6 +1491,41 @@ class TimeDeltaTest(unittest.TestCase):
 
 class DateTimeTest(unittest.TestCase):
 
+    def test_isoformat_fixed_width_fields(self):
+        offset = -datetime.timedelta(hours=3, minutes=4, seconds=5, microseconds=6)
+        dt = datetime.datetime(7, 8, 9, 1, 2, 3, 40506, tzinfo=datetime.timezone(offset))
+        for spec, expected in (('hours', '01'), ('minutes', '01:02'), ('seconds', '01:02:03'),
+                               ('milliseconds', '01:02:03.040'), ('microseconds', '01:02:03.040506'),
+                               ('auto', '01:02:03.040506')):
+            expected += '-03:04:05.000006'
+            self.assertEqual(dt.timetz().isoformat(spec), expected)
+            for sep in (' ', 'T', '日', '🕛'):
+                self.assertEqual(dt.isoformat(sep, spec), '0007-08-09' + sep + expected)
+        self.assertEqual(str(dt), '0007-08-09 01:02:03.040506-03:04:05.000006')
+        self.assertEqual(str(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)), '2026-01-01 00:00:00+00:00')
+
+    @unittest.skipUnless(hasattr(time, 'tzset'), 'requires tzset')
+    def test_astimezone_utc_across_transitions(self):
+        old_tz = os.environ.get('TZ')
+        try:
+            os.environ['TZ'] = 'America/New_York'
+            time.tzset()
+            for month, day, hour, local_hour, offset in (
+                    (11, 4, 4, 0, -4), (11, 4, 5, 1, -4), (11, 4, 6, 1, -5),
+                    (3, 11, 6, 1, -5), (3, 11, 7, 3, -4)):
+                utc = datetime.datetime(2012, month, day, hour, 30, tzinfo=datetime.timezone.utc)
+                local = utc.astimezone()
+                self.assertEqual(local, utc)
+                self.assertEqual(local.hour, local_hour)
+                self.assertEqual(local.utcoffset(), datetime.timedelta(hours=offset))
+                self.assertEqual(local.tzname(), 'EDT' if offset == -4 else 'EST')
+        finally:
+            if old_tz is None:
+                del os.environ['TZ']
+            else:
+                os.environ['TZ'] = old_tz
+            time.tzset()
+
     def test_subclass_constructor_arguments(self):
         class Recorder(datetime.datetime):
             calls = []

@@ -68,6 +68,7 @@ import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.IsoFields;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.TimeZone;
@@ -154,7 +155,6 @@ public final class DateTimeBuiltins extends PythonBuiltins {
     private static final TruffleString T_FROMUTC = tsLiteral("fromutc");
     private static final TruffleString T_ISOFORMAT = tsLiteral("isoformat");
     private static final TruffleString T_TZNAME = tsLiteral("tzname");
-    private static final TruffleString T_T = tsLiteral("T");
     private static final TruffleString T_WHITESPACE = tsLiteral(" ");
 
     // As of version 2015f max fold in IANA database is 23 hours at 1969-09-30 13:00:00 in
@@ -1983,7 +1983,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
 
             final Object targetTimeZone;
             if (tzInfo instanceof PNone) {
-                targetTimeZone = getSystemTimeZoneAt(self.toLocalDateTime(), self.fold, inliningTarget);
+                targetTimeZone = getSystemTimeZoneForTimestamp(selfAsLocalDateTimeInUtc.toEpochSecond(ZoneOffset.UTC), inliningTarget);
             } else if (!PyTZInfoCheckNode.executeUncached(tzInfo)) {
                 throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.TZINFO_ARGUMENT_MUST_BE_NONE_OR_OF_A_TZINFO_SUBCLASS_NOT_TYPE_P, tzInfo);
             } else {
@@ -2024,8 +2024,14 @@ public final class DateTimeBuiltins extends PythonBuiltins {
                 }
             }
 
-            String timeZoneName = timeZone.getDisplayName(); // TODO: get name localized
+            return getSystemTimeZoneForTimestamp(timestamp, inliningTarget);
+        }
+
+        // Resolve the local offset at the UTC instant, including either side of a fold.
+        private static PTimeZone getSystemTimeZoneForTimestamp(long timestamp, Node inliningTarget) {
+            TimeZone timeZone = PythonContext.get(inliningTarget).getGlobalTimeZone();
             long timestampMillis = timestamp * 1_000;
+            String timeZoneName = timeZone.getDisplayName(timeZone.inDaylightTime(new Date(timestampMillis)), TimeZone.SHORT);
             int offsetMilliseconds = timeZone.getOffset(timestampMillis);
 
             Object offset = TimeDeltaNodes.NewNode.getUncached().execute(inliningTarget, PythonBuiltinClassType.PTimeDelta, 0, 0, 0, offsetMilliseconds, 0, 0, 0);
@@ -2318,13 +2324,17 @@ public final class DateTimeBuiltins extends PythonBuiltins {
         @TruffleBoundary
         private static TruffleString isoFormatBoundary(Object selfObj, Object separatorObject, Object timespecObject, Node inliningTarget, Object tzInfo) {
             DateTimeValue self = TemporalValueNodes.GetDateTimeValue.executeUncached(inliningTarget, selfObj);
-            var builder = new StringBuilder();
+            var builder = new StringBuilder(42);
 
-            String dateSection = PythonUtils.formatJString("%04d-%02d-%02d", self.year, self.month, self.day);
-            builder.append(dateSection);
+            DatetimeModuleBuiltins.appendTwoDigits(builder, self.year / 100);
+            DatetimeModuleBuiltins.appendTwoDigits(builder, self.year % 100);
+            builder.append('-');
+            DatetimeModuleBuiltins.appendTwoDigits(builder, self.month);
+            builder.append('-');
+            DatetimeModuleBuiltins.appendTwoDigits(builder, self.day);
 
             if (separatorObject instanceof PNone) {
-                builder.append(T_T);
+                builder.append('T');
             } else {
                 String separator;
                 try {
@@ -2370,46 +2380,8 @@ public final class DateTimeBuiltins extends PythonBuiltins {
                 }
             }
 
-            switch (timespec) {
-                case "auto" -> {
-                    if (self.microsecond == 0) {
-                        String string = PythonUtils.formatJString("%02d:%02d:%02d", self.hour, self.minute, self.second);
-                        builder.append(string);
-                    } else {
-                        String string = PythonUtils.formatJString("%02d:%02d:%02d.%06d", self.hour, self.minute, self.second, self.microsecond);
-                        builder.append(string);
-                    }
-                }
-                case "hours" -> {
-                    String string = PythonUtils.formatJString("%02d", self.hour);
-                    builder.append(string);
-                }
-                case "minutes" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d", self.hour, self.minute);
-                    builder.append(string);
-                }
-                case "seconds" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d", self.hour, self.minute, self.second);
-                    builder.append(string);
-                }
-                case "milliseconds" -> {
-                    int milliseconds = self.microsecond / 1_000;
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d.%03d", self.hour, self.minute, self.second, milliseconds);
-                    builder.append(string);
-                }
-                case "microseconds" -> {
-                    String string = PythonUtils.formatJString("%02d:%02d:%02d.%06d", self.hour, self.minute, self.second, self.microsecond);
-                    builder.append(string);
-                }
-                default ->
-                    throw PRaiseNode.raiseStatic(inliningTarget,
-                                    ValueError,
-                                    ErrorMessages.UNKNOWN_TIMESPEC_VALUE);
-            }
-
-            Object utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, selfObj, true, inliningTarget);
-            builder.append(utcOffsetString);
-
+            DatetimeModuleBuiltins.appendIsoTime(builder, self.hour, self.minute, self.second, self.microsecond, timespec, inliningTarget);
+            DatetimeModuleBuiltins.appendUtcOffset(builder, tzInfo, selfObj, true, inliningTarget);
             return TruffleString.FromJavaStringNode.getUncached().execute(builder.toString(), TS_ENCODING);
         }
     }
