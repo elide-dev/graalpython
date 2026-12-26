@@ -193,8 +193,8 @@ public class BytecodeDSLCompiler {
         public final int futureLineNumber;
         public final ParserCallbacksImpl errorCallback;
         public final ScopeEnvironment scopeEnvironment;
-        // Store code units for possible reparses
-        public final Map<Object, BytecodeDSLCodeUnit> codeUnits = new HashMap<>();
+        // Store compiled units for possible reparses
+        public final Map<Object, BytecodeDSLCompilerResult> compiledUnits = new HashMap<>();
         // The warning list is read by callers once the initial compilation finishes.
         boolean collectWarnings = true;
 

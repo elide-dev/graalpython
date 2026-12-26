@@ -579,6 +579,14 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     private BytecodeDSLCompilerResult compileRootNode(String name, ArgumentInfo argumentInfo, SSTNode node, BytecodeParser<Builder> parser) {
         qualName = getNewScopeQualName(name, scopeType);
 
+        CodeUnitKey key = new CodeUnitKey(node, scopeType);
+        BytecodeDSLCompilerResult compiled = ctx.compiledUnits.get(key);
+        if (compiled != null && !ctx.collectWarnings) {
+            // Reparsing or serializing an enclosing unit only needs the nested code unit. During the
+            // initial compilation, code in a finally block is still visited for its warnings.
+            return compiled;
+        }
+
         BytecodeRootNodes<PBytecodeDSLRootNode> nodes = PBytecodeDSLRootNodeGen.create(ctx.language, INITIAL_BYTECODE_CONFIG, builder -> {
             // Metadata updates and serialization can invoke the parser concurrently. Nested
             // compilers share code units and can collect static attributes in an enclosing class.
@@ -590,9 +598,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         assert nodeList.size() == 1;
         PBytecodeDSLRootNode rootNode = nodeList.get(0);
 
-        CodeUnitKey key = new CodeUnitKey(node, scopeType);
-        BytecodeDSLCodeUnit codeUnit = ctx.codeUnits.get(key);
-        if (codeUnit == null) {
+        BytecodeDSLCodeUnit codeUnit;
+        if (compiled != null) {
+            codeUnit = compiled.codeUnit();
+        } else {
             int flags = PCode.CO_OPTIMIZED | PCode.CO_NEWLOCALS;
             flags |= argumentInfo.takesVarArgs ? PCode.CO_VARARGS : 0;
             flags |= argumentInfo.takesVarKeywordArgs ? PCode.CO_VARKEYWORDS : 0;
@@ -643,10 +652,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             instrumentationDataLocal.getLocalIndex(),
                             maxProfileCEventStackSize,
                             new BytecodeSupplier(nodes));
-            ctx.codeUnits.put(key, codeUnit);
         }
         rootNode.setMetadata(codeUnit, ctx.errorCallback, ctx.source.isInternal());
-        return new BytecodeDSLCompilerResult(rootNode, codeUnit);
+        BytecodeDSLCompilerResult result = new BytecodeDSLCompilerResult(rootNode, codeUnit);
+        ctx.compiledUnits.putIfAbsent(key, result);
+        return result;
     }
 
     static class BytecodeSupplier extends BytecodeDSLCodeUnit.BytecodeSupplier {
