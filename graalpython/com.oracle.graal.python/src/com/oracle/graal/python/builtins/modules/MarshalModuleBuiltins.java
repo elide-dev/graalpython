@@ -158,6 +158,7 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.EncapsulatingNodeReference;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.strings.InternalByteArray;
@@ -358,7 +359,8 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         private static final char TYPE_BIG_INTEGER = 'B';
         private static final char TYPE_ARRAY = ']';
         // These are constants that show up in the Bytecode DSL interpreter.
-        private static final char TYPE_GRAALPYTHON_DSL_CODE_UNIT = 'D';
+        // Raw marshal data has no .pyc header. Reject the previous fixed-width 'D' format there too.
+        private static final char TYPE_GRAALPYTHON_DSL_CODE_UNIT = 'Q';
         private static final char TYPE_DSL_SOURCE = '$';
         private static final char TYPE_DSL_EMPTY_KEYWORDS = 'k';
 
@@ -1375,7 +1377,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
             return switch (codeUnitType) {
                 case TYPE_GRAALPYTHON_CODE_UNIT -> readRemovedCodeUnitPayload();
                 case TYPE_GRAALPYTHON_DSL_CODE_UNIT -> readBytecodeDSLCodeUnit();
-                default -> throw CompilerDirectives.shouldNotReachHere();
+                default -> throw new MarshalError(ValueError, ErrorMessages.BAD_MARSHAL_DATA);
             };
         }
 
@@ -1581,15 +1583,18 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
                 Function<BytecodeConfig, DataInput> executionBytecodeInput = (config) -> {
                     // Execution bytecodes bypass builder validation and must not be used for untrusted code.
                     if (!language.getSandboxPolicy().isStricterThan(SandboxPolicy.ISOLATED) && config.matches(INITIAL_BYTECODE_CONFIG)) {
-                        return SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(getExecutionBytecode()));
+                        return new CompactBytecodeIO.Input(getExecutionBytecode());
                     }
                     return null;
                 };
 
                 deserialized = PBytecodeDSLRootNodeGen.BYTECODE.deserializeExecutionBytecode(language, INITIAL_BYTECODE_CONFIG,
-                                () -> SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(getBytecode())), executionBytecodeInput, deserializer);
+                                () -> new CompactBytecodeIO.Input(getBytecode()), executionBytecodeInput, deserializer);
             } catch (IOException e) {
-                throw CompilerDirectives.shouldNotReachHere("Deserialization error.");
+                // Child roots can materialize long after marshal.loads has returned.
+                throw PRaiseNode.raiseStatic(EncapsulatingNodeReference.getCurrent().get(), ValueError, ErrorMessages.BAD_MARSHAL_DATA);
+            } catch (Marshal.MarshalError e) {
+                throw PRaiseNode.raiseStatic(EncapsulatingNodeReference.getCurrent().get(), e.type, e.message, e.arguments);
             }
             if (bytecodeFile != null && bytecodeOffset >= 0 && cacheKey != 0 && !language.getEngineOption(PythonOptions.KeepBytecodeInMemory)) {
                 // Free the serialized payloads; we will fetch them from the file if needed again.
@@ -1656,6 +1661,19 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    public static SerializedBytecode serializeBytecode(PythonLanguage language, BytecodeRootNodes<?> nodes) {
+        try {
+            BytecodeSerializer serializer = new PBytecodeDSLSerializer(language);
+            ByteArrayOutputStream builderBytes = new ByteArrayOutputStream();
+            nodes.serializeBuilderBytecode(new CompactBytecodeIO.Output(builderBytes), serializer);
+            ByteArrayOutputStream executionBytes = new ByteArrayOutputStream();
+            nodes.serializeExecutionBytecode(new CompactBytecodeIO.Output(executionBytes), INITIAL_BYTECODE_CONFIG, serializer);
+            return new SerializedBytecode(builderBytes.toByteArray(), executionBytes.toByteArray());
+        } catch (IOException e) {
+            throw CompilerDirectives.shouldNotReachHere(e);
+        }
+    }
+
     public static class PBytecodeDSLSerializer implements BytecodeSerializer {
         private final PythonLanguage language;
 
@@ -1672,7 +1690,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
              * References within this object graph are still possible; those are OK.
              */
             // Child code units belong to co_consts, outside the DSL payload.
-            new Marshal(language, CURRENT_VERSION, buffer, false).writeObject(object);
+            new Marshal(language, CURRENT_VERSION, buffer instanceof CompactBytecodeIO.Output output ? output.raw : buffer, false).writeObject(object);
         }
     }
 
@@ -1694,7 +1712,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
              * The serializer uses a fresh Marshal instance for each object. Mirror that here so
              * that the encodings agree.
              */
-            Marshal marshal = new Marshal(language, buffer, null, false);
+            Marshal marshal = new Marshal(language, buffer instanceof CompactBytecodeIO.Input input ? input.raw : buffer, null, false);
             marshal.sourceReference = sourceReference;
             return marshal.readObject();
         }
