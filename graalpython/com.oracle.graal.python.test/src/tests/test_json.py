@@ -42,7 +42,7 @@ import os
 import sys
 import unittest
 
-BIGINT_JSON_DATA = '''
+BIGINT_JSON_DATA = """
 {
   "int_values": [
     1521583201297000000,
@@ -56,37 +56,64 @@ BIGINT_JSON_DATA = '''
     10
   ]
 }
-'''
+"""
 
 
 class JsonTest(unittest.TestCase):
     def test_float_scanner(self):
-        tokens = ['-0.0', '0.0', '-0e2', '0.125', '-0.0101', '1.23E-002', '3.141592653589793',
-                  '9.007199254740993', '5e-324', '1e309', '1e-999999999999', '1e999999999999',
-                  '18446744073709551617.0', '1.00000000000000000000000000000000000000000000001']
-        for value in ('1', '9007199254740991', '9007199254740992', '9007199254740993', '99.99'):
+        tokens = [
+            "-0.0",
+            "0.0",
+            "-0e2",
+            "0.125",
+            "-0.0101",
+            "1.23E-002",
+            "3.141592653589793",
+            "9.007199254740993",
+            "5e-324",
+            "1e309",
+            "1e-999999999999",
+            "1e999999999999",
+            "18446744073709551617.0",
+            "1.00000000000000000000000000000000000000000000001",
+        ]
+        for value in (
+            "1",
+            "9007199254740991",
+            "9007199254740992",
+            "9007199254740993",
+            "99.99",
+        ):
             for exponent in (-23, -22, -1, 0, 1, 22, 23, 24):
-                tokens.append(f'{value}e{exponent:+}')
-        text = '[' + ','.join(tokens) + ']'
-        self.assertEqual([v.hex() for v in json.loads(text)], [float(v).hex() for v in tokens])
+                tokens.append(f"{value}e{exponent:+}")
+        text = "[" + ",".join(tokens) + "]"
+        self.assertEqual(
+            [v.hex() for v in json.loads(text)], [float(v).hex() for v in tokens]
+        )
         self.assertEqual(json.loads(text, parse_float=str), tokens)
-        self.assertEqual(json.loads('[1, -2, 3.50]', parse_int=str), ['1', '-2', 3.5])
-        for suffix in ('e+', 'E-', 'E'):
-            self.assertEqual(json.JSONDecoder().raw_decode('1.5' + suffix), (1.5, 3))
-            self.assertEqual(json.JSONDecoder().raw_decode('12' + suffix), (12, 2))
-
+        self.assertEqual(json.loads("[1, -2, 3.50]", parse_int=str), ["1", "-2", 3.5])
+        for suffix in ("e+", "E-", "E"):
+            self.assertEqual(json.JSONDecoder().raw_decode("1.5" + suffix), (1.5, 3))
+            self.assertEqual(json.JSONDecoder().raw_decode("12" + suffix), (12, 2))
 
     def test_unpaired_high_surrogates(self):
-        for source, expected in [(r'\ud800', '\ud800'), (r'\ud800a', '\ud800a'),
-                                 (r'\ud800\n', '\ud800\n'), (r'\ud800\ud801\udc00', '\ud800\U00010400'),
-                                 (r'\ud800a\udc00', '\ud800a\udc00')]:
+        for source, expected in [
+            (r"\ud800", "\ud800"),
+            (r"\ud800a", "\ud800a"),
+            (r"\ud800\n", "\ud800\n"),
+            (r"\ud800\ud801\udc00", "\ud800\U00010400"),
+            (r"\ud800a\udc00", "\ud800a\udc00"),
+        ]:
             self.assertEqual(json.loads('"' + source + '"'), expected)
-
 
     def test_load_duplicate_nested_keys(self):
         text = '{"a": {"old": 0}, "b": [{"x": 1}], "a": {"last": [{"y": 2}]}, "c": {}}'
         result = json.loads(text)
-        assert list(result.items()) == [("a", {"last": [{"y": 2}]}), ("b", [{"x": 1}]), ("c", {})]
+        assert list(result.items()) == [
+            ("a", {"last": [{"y": 2}]}),
+            ("b", [{"x": 1}]),
+            ("c", {}),
+        ]
         result["d"] = 3
         del result["b"]
         assert list(result) == ["a", "c", "d"]
@@ -111,13 +138,18 @@ class JsonTest(unittest.TestCase):
             keys = [key + suffix for key in keys for suffix in ("Aa", "BB")]
         pairs = [(key, i) for i, key in enumerate(keys)]
         pairs += [(key, -i) for i, key in enumerate(reversed(keys))]
-        text = "{" + ",".join(json.dumps(key) + ":" + str(value) for key, value in pairs) + "}"
+        text = (
+            "{"
+            + ",".join(json.dumps(key) + ":" + str(value) for key, value in pairs)
+            + "}"
+        )
         result = json.loads(text)
         assert list(result.items()) == list(dict(pairs).items())
         assert result == json.loads(text, object_pairs_hook=dict)
 
     def test_callable_object_hook(self):
         called = []
+
         class Hook:
             def __call__(self, obj):
                 called.append(True)
@@ -138,17 +170,17 @@ class JsonTest(unittest.TestCase):
 
     def test_dump(self):
         cwd = os.getcwd()
-        new_file_path = os.path.join(cwd, 'myFile.json')
-        with open(new_file_path, 'w') as f:
-            json.dump(['a', 'b', 'c'], f)
+        new_file_path = os.path.join(cwd, "myFile.json")
+        with open(new_file_path, "w") as f:
+            json.dump(["a", "b", "c"], f)
         with open(new_file_path) as f:
-            assert json.load(f) == ['a', 'b', 'c']
+            assert json.load(f) == ["a", "b", "c"]
         os.remove(new_file_path)
 
     def test_load_bigint(self):
         data = json.loads(BIGINT_JSON_DATA)
         assert "int_values" in data
-        int_values_ = data['int_values']
+        int_values_ = data["int_values"]
         assert isinstance(int_values_, list)
         assert set(int_values_) == {
             1521583201297000000,
@@ -163,13 +195,16 @@ class JsonTest(unittest.TestCase):
         }
 
     def test_encode_surrogate(self):
-        s = json.dumps({'foo': "\uda6a"})
+        s = json.dumps({"foo": "\uda6a"})
         assert s == '{"foo": "\\uda6a"}'
-        s = json.dumps({'foo': "\uda6a"}, ensure_ascii=False)
+        s = json.dumps({"foo": "\uda6a"}, ensure_ascii=False)
         assert s == '{"foo": "\uda6a"}'
 
     def test_dump_skipkeys_invalid_middle_key(self):
-        assert json.dumps({"first": 1, b"bad": 2, "last": 3}, skipkeys=True) == '{"first": 1, "last": 3}'
+        assert (
+            json.dumps({"first": 1, b"bad": 2, "last": 3}, skipkeys=True)
+            == '{"first": 1, "last": 3}'
+        )
 
     def test_dump_skipkeys_invalid_trailing_key(self):
         assert json.dumps({"first": 1, b"bad": 2}, skipkeys=True) == '{"first": 1}'
@@ -186,9 +221,15 @@ class JsonTest(unittest.TestCase):
                 return {"first": 1, InvalidKey(): 2, "last": 3}
             raise TypeError
 
-        assert json.dumps(Unsupported(), default=default, skipkeys=True) == '{"first": 1, "last": 3}'
+        assert (
+            json.dumps(Unsupported(), default=default, skipkeys=True)
+            == '{"first": 1, "last": 3}'
+        )
 
-    @unittest.skipUnless(sys.implementation.name == "graalpy", "fixed only in later CPython versions, bug gh-110941")
+    @unittest.skipUnless(
+        sys.implementation.name == "graalpy",
+        "fixed only in later CPython versions, bug gh-110941",
+    )
     def test_dump_empty_storage_dict_subclass_with_items(self):
         class StaticDict(dict):
             def keys(self):
@@ -209,8 +250,14 @@ class JsonTest(unittest.TestCase):
         def hook(obj):
             return "hooked"
 
-        assert json.loads('{"outer": {"inner": {"leaf": 1}}}', object_hook=hook) == "hooked"
-        assert json.loads('{"outer": {"inner": {"leaf": 1}}}', object_pairs_hook=hook) == "hooked"
+        assert (
+            json.loads('{"outer": {"inner": {"leaf": 1}}}', object_hook=hook)
+            == "hooked"
+        )
+        assert (
+            json.loads('{"outer": {"inner": {"leaf": 1}}}', object_pairs_hook=hook)
+            == "hooked"
+        )
 
     def test_object_hook_nested_list_and_object(self):
         def hook(obj):
