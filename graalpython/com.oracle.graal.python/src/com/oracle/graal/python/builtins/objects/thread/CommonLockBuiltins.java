@@ -123,6 +123,10 @@ public final class CommonLockBuiltins extends PythonBuiltins {
         boolean acBlocking(PLock self, @SuppressWarnings("unused") boolean blocking, @SuppressWarnings("unused") double timeout,
                         @Cached.Shared("g") @Cached GilNode gil) {
             // acquire lock
+            if (self.acquireNonBlocking()) {
+                // Releasing the GIL could mean waiting for another thread to give it back
+                return true;
+            }
             gil.release(true);
             try {
                 return self.acquireBlocking(this);
@@ -135,6 +139,10 @@ public final class CommonLockBuiltins extends PythonBuiltins {
         boolean acBlocking(PRLock self, @SuppressWarnings("unused") boolean blocking, @SuppressWarnings("unused") double timeout,
                         @Cached.Shared("g") @Cached GilNode gil) {
             // acquire lock
+            if (self.acquireNonBlocking()) {
+                // Releasing the GIL could mean waiting for another thread to give it back
+                return true;
+            }
             gil.release(true);
             try {
                 return self.acquireBlocking(this);
@@ -147,6 +155,10 @@ public final class CommonLockBuiltins extends PythonBuiltins {
         boolean acTimeOut(AbstractPythonLock self, @SuppressWarnings("unused") boolean blocking, double timeout,
                         @Cached.Shared("g") @Cached GilNode gil) {
             // acquire lock
+            if (self.acquireNonBlocking()) {
+                // Releasing the GIL could mean waiting for another thread to give it back
+                return true;
+            }
             gil.release(true);
             try {
                 return self.acquireTimeout(this, timeout);
