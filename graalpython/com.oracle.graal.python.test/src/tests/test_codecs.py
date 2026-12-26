@@ -3,9 +3,7 @@
 #
 # Licensed under the PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
 import importlib
-import importlib.util
 import sys
-from pathlib import Path
 
 
 def coding_checker(self, coder):
@@ -949,14 +947,96 @@ class CharmapEncodeTest(unittest.TestCase):
 
 class MultibyteCodecTest(unittest.TestCase):
 
+    def test_missing_codec(self):
+        import _multibytecodec as mbc
+        for cls in (mbc.MultibyteStreamReader, mbc.MultibyteStreamWriter):
+            with self.subTest(cls=cls):
+                self.assertRaises(AttributeError, cls, None)
+                self.assertRaises(AttributeError, cls, None, "strict")
+                self.assertRaises(TypeError, cls)
+
+    def test_constructor_arguments(self):
+        import encodings.euc_kr as codec
+        import io
+        for cls in (codec.StreamReader, codec.StreamWriter):
+            with self.subTest(cls=cls):
+                stream = io.BytesIO()
+                self.assertIs(cls(stream).stream, stream)
+                obj = cls(stream, errors="replace")
+                self.assertIs(obj.stream, stream)
+                self.assertEqual(obj.errors, "replace")
+        for cls in (codec.IncrementalEncoder, codec.IncrementalDecoder):
+            with self.subTest(cls=cls):
+                self.assertEqual(cls().errors, "strict")
+                self.assertEqual(cls("ignore").errors, "ignore")
+
+    def test_stream_and_incremental_round_trip(self):
+        import encodings.euc_kr as codec
+        import io
+        stream = io.BytesIO()
+        writer = codec.StreamWriter(stream)
+        writer.write("A")
+        writer.write("한")
+        self.assertEqual(stream.getvalue(), b"A\xc7\xd1")
+        stream.seek(0)
+        reader = codec.StreamReader(stream)
+        self.assertEqual(reader.read(1), "A")
+        self.assertEqual(reader.read(1), "한")
+        self.assertEqual(reader.read(), "")
+
+        encoder = codec.IncrementalEncoder()
+        self.assertEqual(encoder.encode("A"), b"A")
+        self.assertEqual(encoder.encode("한", final=True), b"\xc7\xd1")
+        decoder = codec.IncrementalDecoder()
+        self.assertEqual(decoder.decode(b"A\xc7"), "A")
+        self.assertEqual(decoder.decode(b"\xd1", final=True), "한")
+
+    def test_decode_buffer_and_incomplete_input(self):
+        import encodings.euc_kr as codec
+        data = bytearray(b"A\xc7\xd1")
+        self.assertEqual(codec.codec.decode(data), ("A한", 3))
+        with memoryview(data) as view:
+            self.assertEqual(codec.IncrementalDecoder().decode(view), "A한")
+        data.pop()
+        for decode in (codec.codec.decode, lambda b: codec.IncrementalDecoder().decode(b, final=True)):
+            with self.assertRaises(UnicodeDecodeError) as caught:
+                decode(data)
+            error = caught.exception
+            self.assertEqual((error.object, error.start, error.end), (b"A\xc7", 1, 2))
+        data.extend(b"more")
+
+    def test_decode_handler_position_is_relative_to_input_end(self):
+        import encodings.euc_kr as codec
+
+        codecs.register_error("test_multibyte_from_end", lambda error: ("?", -1))
+        self.assertEqual(codec.codec.decode(b"\xffAB", "test_multibyte_from_end"), ("?B", 3))
+        codecs.register_error("test_multibyte_underflow", lambda error: ("?", -100))
+        self.assertRaises(IndexError, codec.codec.decode, b"\xffAB", "test_multibyte_underflow")
+
+    def test_stream_writer_grows_for_three_byte_characters(self):
+        import encodings.euc_jp as codec
+        import io
+        stream = io.BytesIO()
+        codec.StreamWriter(stream).write("丂" * 100)
+        self.assertEqual(stream.getvalue(), b"\x8f\xb0\xa1" * 100)
+
+    def test_errors_must_be_str(self):
+        import _multibytecodec as mbc
+        for cls, args in ((mbc.MultibyteStreamReader, (None,)),
+                          (mbc.MultibyteStreamWriter, (None,)),
+                          (mbc.MultibyteIncrementalEncoder, ()),
+                          (mbc.MultibyteIncrementalDecoder, ())):
+            for errors in (None, 42):
+                with self.subTest(cls=cls, errors=errors):
+                    self.assertRaises(TypeError, cls, *args, errors)
+
     def test_missing_multibyte_codecs_raise_lookup_error(self):
         for module_name in ('_codecs_cn', '_codecs_hk', '_codecs_iso2022', '_codecs_jp', '_codecs_kr', '_codecs_tw'):
             with self.subTest(module_name=module_name):
                 module = importlib.import_module(module_name)
                 self.assertRaises(LookupError, module.getcodec, '__missing_codec__')
 
-    def test_unsupported_multibyte_codec_modules_raise_import_error_on_graalpy(self):
-        encodings_dir = Path(__file__).resolve().parents[3] / 'lib-python' / '3' / 'encodings'
+    def test_managed_multibyte_codecs_import(self):
         for module_name in (
             'encodings.euc_jis_2004',
             'encodings.euc_jisx0213',
@@ -966,13 +1046,8 @@ class MultibyteCodecTest(unittest.TestCase):
             'encodings.iso2022_jp_ext',
         ):
             with self.subTest(module_name=module_name):
-                module_path = encodings_dir / f'{module_name.rsplit(".", 1)[1]}.py'
-                spec = importlib.util.spec_from_file_location(f'test_{module_name.replace(".", "_")}', module_path)
-                module = importlib.util.module_from_spec(spec)
-                if sys.implementation.name == 'graalpy':
-                    self.assertRaises(ImportError, spec.loader.exec_module, module)
-                else:
-                    spec.loader.exec_module(module)
+                module = importlib.import_module(module_name)
+                self.assertEqual(module.getregentry().name, module_name.rsplit(".", 1)[1])
 
     def test_shift_jis_2004_codec_module_imports(self):
         import encodings.shift_jis_2004

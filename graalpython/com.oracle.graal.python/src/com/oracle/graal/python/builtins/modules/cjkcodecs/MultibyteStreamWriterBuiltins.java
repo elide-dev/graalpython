@@ -47,6 +47,7 @@ import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteCodecU
 import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibytecodecModuleBuiltins.MBENC_FLUSH;
 import static com.oracle.graal.python.nodes.ErrorMessages.ARG_MUST_BE_A_SEQUENCE_OBJECT;
 import static com.oracle.graal.python.nodes.ErrorMessages.CODEC_IS_UNEXPECTED_TYPE;
+import static com.oracle.graal.python.nodes.ErrorMessages.ERRORS_MUST_BE_A_STRING;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
@@ -61,6 +62,8 @@ import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
+import com.oracle.graal.python.builtins.objects.function.PKeyword;
+import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked0Node;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
@@ -71,10 +74,10 @@ import com.oracle.graal.python.lib.PySequenceSizeNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.StringLiterals;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
-import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonTernaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
-import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -99,21 +102,21 @@ public final class MultibyteStreamWriterBuiltins extends PythonBuiltins {
     private static final TruffleString WRITE = tsLiteral("write");
 
     @Slot(value = SlotKind.tp_new, isComplex = true)
-    @SlotSignature(minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true)
+    @SlotSignature(minNumOfPositionalArgs = 2, parameterNames = {"$cls", "stream", "errors"})
     @GenerateNodeFactory
-    protected abstract static class NewNode extends PythonBuiltinNode {
+    protected abstract static class NewNode extends PythonTernaryBuiltinNode {
 
         @Specialization
         static Object mbstreamwriterNew(VirtualFrame frame, Object type, Object stream, Object err,
                         @Bind Node inliningTarget,
-                        @Cached CastToTruffleStringNode castToStringNode,
+                        @Cached CastToTruffleStringChecked0Node castToStringNode,
                         @Cached PyObjectGetAttr getAttr,
                         @Cached TruffleString.EqualNode isEqual,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape,
                         @Cached PRaiseNode raiseNode) { // "O|s:StreamWriter"
             TruffleString errors = null;
             if (err != PNone.NO_VALUE) {
-                errors = castToStringNode.execute(inliningTarget, err);
+                errors = castToStringNode.cast(inliningTarget, err, ERRORS_MUST_BE_A_STRING);
             }
 
             MultibyteStreamWriterObject self = PFactory.createMultibyteStreamWriterObject(type, getInstanceShape.execute(type));
@@ -127,19 +130,20 @@ public final class MultibyteStreamWriterBuiltins extends PythonBuiltins {
             self.stream = stream;
             self.pending = null;
             self.errors = internalErrorCallback(errors, isEqual);
-            self.codec.encinit(self.errors);
+            self.state = self.codec.encinit(self.errors);
 
             return self;
         }
     }
 
     @Slot(value = SlotKind.tp_init, isComplex = true)
-    @SlotSignature(name = "MultibyteStreamWriter", minNumOfPositionalArgs = 1, parameterNames = {"$self"})
+    @SlotSignature(name = "MultibyteStreamWriter", minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true)
     @GenerateNodeFactory
-    public abstract static class InitNode extends PythonUnaryBuiltinNode {
+    public abstract static class InitNode extends PythonVarargsBuiltinNode {
 
         @Specialization
-        static PNone init(@SuppressWarnings("unused") MultibyteStreamWriterObject self) {
+        @SuppressWarnings("unused")
+        static PNone init(MultibyteStreamWriterObject self, Object[] args, PKeyword[] kwargs) {
             return PNone.NONE;
         }
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -78,8 +78,11 @@ public abstract class MultibyteCodecState {
                 }
 
                 if (coderResult.isUnderflow()) {
-                    buf.outputBuffer.flip();
-                    return MBERR_TOOFEW;
+                    // createPBytes reads the number of bytes written from the buffer position.
+                    if (endOfInput) {
+                        encoder.reset();
+                    }
+                    return buf.isFull() ? 0 : MBERR_TOOFEW;
                 }
 
                 if (coderResult.isOverflow()) {
@@ -92,11 +95,8 @@ public abstract class MultibyteCodecState {
         }
 
         @TruffleBoundary
-        public int encreset(MultibyteEncodeBuffer buf) {
-            int r = encode(buf, MBENC_FLUSH);
-            if (r != 0) {
-                return r;
-            }
+        public int encreset(@SuppressWarnings("unused") MultibyteEncodeBuffer buf) {
+            // encode already flushes final output. An explicit reset discards pending input.
             encoder.reset();
             return 0;
         }
@@ -114,11 +114,11 @@ public abstract class MultibyteCodecState {
         @TruffleBoundary
         protected int decode(MultibyteDecodeBuffer buf, Node raisingNode) {
             while (true) {
-                coderResult = decoder.decode(buf.inputBuffer, buf.writer, true);
+                // The caller handles incomplete input at EOF or saves it for the next chunk.
+                // Flushing here would prevent another read on the same decoder.
+                coderResult = decoder.decode(buf.inputBuffer, buf.writer, false);
                 if (coderResult.isUnderflow()) {
-                    coderResult = decoder.flush(buf.writer);
-                    buf.writer.flip();
-                    return MBERR_TOOFEW;
+                    return buf.isFull() ? 0 : MBERR_TOOFEW;
                 }
 
                 if (coderResult.isOverflow()) {

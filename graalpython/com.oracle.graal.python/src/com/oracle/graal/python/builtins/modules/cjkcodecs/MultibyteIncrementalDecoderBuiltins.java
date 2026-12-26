@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,6 +46,7 @@ import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteCodecU
 import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibyteStatefulDecoderContext.MAXDECPENDING;
 import static com.oracle.graal.python.builtins.modules.cjkcodecs.MultibytecodecModuleBuiltins.MBERR_TOOFEW;
 import static com.oracle.graal.python.nodes.ErrorMessages.CODEC_IS_UNEXPECTED_TYPE;
+import static com.oracle.graal.python.nodes.ErrorMessages.ERRORS_MUST_BE_A_STRING;
 import static com.oracle.graal.python.nodes.ErrorMessages.PENDING_BUFFER_OVERFLOW;
 import static com.oracle.graal.python.nodes.ErrorMessages.PENDING_BUFFER_TOO_LARGE;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.MemoryError;
@@ -68,7 +69,9 @@ import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.bytes.BytesNodes;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
+import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
+import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked0Node;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
@@ -81,8 +84,8 @@ import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
-import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
@@ -113,14 +116,14 @@ public final class MultibyteIncrementalDecoderBuiltins extends PythonBuiltins {
         @Specialization
         static Object mbstreamreaderNew(VirtualFrame frame, Object type, Object err,
                         @Bind Node inliningTarget,
-                        @Cached CastToTruffleStringNode castToStringNode,
+                        @Cached CastToTruffleStringChecked0Node castToStringNode,
                         @Cached PyObjectGetAttr getAttr,
                         @Cached TruffleString.EqualNode isEqual,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape,
                         @Cached PRaiseNode raiseNode) { // "|s:IncrementalDecoder"
             TruffleString errors = null;
             if (err != PNone.NO_VALUE) {
-                errors = castToStringNode.execute(inliningTarget, err);
+                errors = castToStringNode.cast(inliningTarget, err, ERRORS_MUST_BE_A_STRING);
             }
 
             MultibyteIncrementalDecoderObject self = PFactory.createMultibyteIncrementalDecoderObject(type, getInstanceShape.execute(type));
@@ -139,12 +142,13 @@ public final class MultibyteIncrementalDecoderBuiltins extends PythonBuiltins {
     }
 
     @Slot(value = SlotKind.tp_init, isComplex = true)
-    @SlotSignature(name = "MultibyteIncrementalDecoder", minNumOfPositionalArgs = 1, parameterNames = {"$self"})
+    @SlotSignature(name = "MultibyteIncrementalDecoder", minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true)
     @GenerateNodeFactory
-    public abstract static class InitNode extends PythonUnaryBuiltinNode {
+    public abstract static class InitNode extends PythonVarargsBuiltinNode {
 
         @Specialization
-        static PNone init(@SuppressWarnings("unused") MultibyteIncrementalDecoderObject self) {
+        @SuppressWarnings("unused")
+        static PNone init(MultibyteIncrementalDecoderObject self, Object[] args, PKeyword[] kwargs) {
             return PNone.NONE;
         }
     }
@@ -153,8 +157,7 @@ public final class MultibyteIncrementalDecoderBuiltins extends PythonBuiltins {
      * Utility functions for stateful codec mechanism
      */
 
-    @Builtin(name = "decode", minNumOfPositionalArgs = 1, parameterNames = {"$self", "input", "final"}, doc = "decode($self, /, input, final=False)\n--\n\n")
-    @ArgumentClinic(name = "input", conversion = ArgumentClinic.ClinicConversion.ReadableBuffer)
+    @Builtin(name = "decode", minNumOfPositionalArgs = 2, parameterNames = {"$self", "input", "final"}, doc = "decode($self, /, input, final=False)\n--\n\n")
     @ArgumentClinic(name = "final", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0", useDefaultForNone = true)
     @GenerateNodeFactory
     abstract static class DecodeNode extends PythonTernaryClinicBuiltinNode {
@@ -166,12 +169,13 @@ public final class MultibyteIncrementalDecoderBuiltins extends PythonBuiltins {
 
         // _multibytecodec_MultibyteIncrementalDecoder_decode_impl
         @Specialization
-        static Object decode(VirtualFrame frame, MultibyteIncrementalDecoderObject self, byte[] input, int end,
+        static Object decode(VirtualFrame frame, MultibyteIncrementalDecoderObject self, Object inputObj, int end,
                         @Bind Node inliningTarget,
+                        @Cached BytesNodes.ToBytesNode toBytesNode,
                         @Cached MultibyteCodecUtil.DecodeErrorNode decodeErrorNode,
                         @Cached PRaiseNode raiseNode) {
-            byte[] data = input;
-            int size = input.length;
+            byte[] data = toBytesNode.execute(frame, inputObj);
+            int size = data.length;
 
             int origpending = self.pendingsize;
 
