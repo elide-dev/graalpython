@@ -61,6 +61,10 @@ This is an implementation detail, so the magic number does not have to correspon
 The magic number of `pyc` is a function of the actual Python runtime Java code that is running.
 Changes to the magic number are communicated in the release notes so that developers or system administrators can delete old _.pyc_ files when upgrading.
 
+GraalPy bytecode format 51 uses variable-length integers for the operations and source positions saved by the Truffle bytecode DSL.
+GraalPy recompiles older caches from the corresponding Python source files.
+If you ship only _.pyc_ files or store code objects with `marshal`, regenerate them with the same GraalPy version you use at run time.
+
 Note that if you use _.pyc_ files, you must allow write-access to GraalPy at least when switching versions or modifying the original source code file.
 Otherwise, the regeneration of source code files will fail and every import will have the overhead of accessing each old _.pyc_ file, parsing the code, serializing it, and trying (and failing) to write out a new _.pyc_ file.
 

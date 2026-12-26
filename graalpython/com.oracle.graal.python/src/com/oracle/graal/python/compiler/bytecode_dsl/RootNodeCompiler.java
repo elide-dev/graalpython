@@ -70,9 +70,6 @@ import static com.oracle.graal.python.util.PythonUtils.codePointsToTruffleString
 import static com.oracle.graal.python.util.PythonUtils.shouldInternConstant;
 import static com.oracle.graal.python.util.PythonUtils.toInternedTruffleStringUncached;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -162,7 +159,6 @@ import com.oracle.truffle.api.bytecode.BytecodeLocal;
 import com.oracle.truffle.api.bytecode.BytecodeParser;
 import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
 import com.oracle.truffle.api.bytecode.StackValue;
-import com.oracle.truffle.api.bytecode.serialization.BytecodeSerializer;
 import com.oracle.truffle.api.debug.DebuggerTags;
 import com.oracle.truffle.api.instrumentation.StandardTags.StatementTag;
 import com.oracle.truffle.api.instrumentation.StandardTags.ReadVariableTag;
@@ -673,16 +669,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
         @Override
         public SerializedBytecode createSerializedBytecode(PythonLanguage language) {
-            try {
-                BytecodeSerializer serializer = new MarshalModuleBuiltins.PBytecodeDSLSerializer(language);
-                ByteArrayOutputStream builderBytes = new ByteArrayOutputStream();
-                nodes.serializeBuilderBytecode(new DataOutputStream(builderBytes), serializer);
-                ByteArrayOutputStream executionBytes = new ByteArrayOutputStream();
-                nodes.serializeExecutionBytecode(new DataOutputStream(executionBytes), INITIAL_BYTECODE_CONFIG, serializer);
-                return new SerializedBytecode(builderBytes.toByteArray(), executionBytes.toByteArray());
-            } catch (IOException e) {
-                throw CompilerDirectives.shouldNotReachHere(e);
-            }
+            return MarshalModuleBuiltins.serializeBytecode(language, nodes);
         }
     }
 
@@ -1000,6 +987,15 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     }
 
     private void beginSourceSectionInner(Builder b, SourceRange sourceRange) {
+        // A statement and its expression often cover the same text. Keep the compiler stack
+        // balanced, but share the enclosing builder section until the last matching pop.
+        SourceRange enclosing = openSourceRanges.peek();
+        if (enclosing == sourceRange || (enclosing != null && enclosing != SourceRange.ARTIFICIAL_RANGE && sourceRange != SourceRange.ARTIFICIAL_RANGE &&
+                        enclosing.startLine == sourceRange.startLine && enclosing.startColumn == sourceRange.startColumn &&
+                        enclosing.endLine == sourceRange.endLine && enclosing.endColumn == sourceRange.endColumn)) {
+            openSourceRanges.push(enclosing);
+            return;
+        }
         openSourceRanges.push(sourceRange);
         if (sourceRange.startLine >= 1 && sourceRange != SourceRange.ARTIFICIAL_RANGE) {
             if (sourceRange.startColumn >= 0 && sourceRange.endLine >= sourceRange.startLine && sourceRange.endColumn >= 0) {
@@ -1024,8 +1020,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     }
 
     void endSourceSection(Builder b) {
-        b.endSourceSection();
-        openSourceRanges.pop();
+        SourceRange range = openSourceRanges.pop();
+        if (range != openSourceRanges.peek()) {
+            b.endSourceSection();
+        }
     }
 
     void beginStatement(SSTNode node, Builder b) {

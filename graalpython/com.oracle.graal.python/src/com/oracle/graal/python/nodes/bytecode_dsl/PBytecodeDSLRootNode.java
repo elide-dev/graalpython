@@ -60,9 +60,6 @@ import static com.oracle.graal.python.util.PythonUtils.shouldInternConstant;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.math.BigInteger;
 import java.util.BitSet;
 import java.util.HashMap;
@@ -562,17 +559,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
             @Override
             public SerializedBytecode createSerializedBytecode(PythonLanguage rootLanguage) {
-                try {
-                    var nodes = createRootNode(rootLanguage).getRootNodes();
-                    var serializer = new MarshalModuleBuiltins.PBytecodeDSLSerializer(rootLanguage);
-                    ByteArrayOutputStream builderBytes = new ByteArrayOutputStream();
-                    nodes.serializeBuilderBytecode(new DataOutputStream(builderBytes), serializer);
-                    ByteArrayOutputStream executionBytes = new ByteArrayOutputStream();
-                    nodes.serializeExecutionBytecode(new DataOutputStream(executionBytes), BytecodeDSLCodeUnit.INITIAL_BYTECODE_CONFIG, serializer);
-                    return new SerializedBytecode(builderBytes.toByteArray(), executionBytes.toByteArray());
-                } catch (IOException e) {
-                    throw shouldNotReachHere(e);
-                }
+                return MarshalModuleBuiltins.serializeBytecode(rootLanguage, createRootNode(rootLanguage).getRootNodes());
             }
         };
         BytecodeDSLCodeUnit code = new BytecodeDSLCodeUnit(name, name, 0, 0, 0, 0,
