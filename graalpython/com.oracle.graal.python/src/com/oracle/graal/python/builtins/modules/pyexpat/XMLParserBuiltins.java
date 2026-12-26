@@ -1553,6 +1553,12 @@ public final class XMLParserBuiltins extends PythonBuiltins {
         return new XmlDeclInfo(version, encoding, standaloneInt);
     }
 
+    /** The encoding the document declares, or null. */
+    static String detectXmlDeclEncoding(byte[] data) {
+        XmlDeclInfo info = detectXmlDecl(data);
+        return info == null ? null : info.encoding;
+    }
+
     @TruffleBoundary
     private static String extractXmlDeclAttr(String decl, String attr) {
         String key = attr + "=";
