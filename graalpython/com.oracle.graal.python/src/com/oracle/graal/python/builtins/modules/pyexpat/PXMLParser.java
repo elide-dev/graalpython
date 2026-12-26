@@ -76,12 +76,17 @@ public final class PXMLParser extends PythonBuiltinObject {
     private boolean foreignDTD;
     private int paramEntityParsing = XML_PARAM_ENTITY_PARSING_NEVER;
     private boolean reparseDeferralEnabled = true;
-    private int deliveredEventCount;
+    /** Events other than text the program has received, and the characters of text after the last of them. */
+    private long deliveredEvents;
+    private long deliveredText;
     private boolean rootParser = true;
     private long expansionProtectionActivationThreshold = 8L * 1024 * 1024;
     private double expansionProtectionMaximumAmplification = 100.0;
 
-    private byte[] data = new byte[0];
+    private XMLFeed feed = new XMLFeed();
+    /** The error that ended parsing, null if there was none. */
+    private TruffleString errorMessage;
+    private int errorCode;
     private TruffleString base;
     private TruffleString encoding;
     private Object intern;
@@ -246,12 +251,20 @@ public final class PXMLParser extends PythonBuiltinObject {
         this.reparseDeferralEnabled = reparseDeferralEnabled;
     }
 
-    public int getDeliveredEventCount() {
-        return deliveredEventCount;
+    public long getDeliveredEvents() {
+        return deliveredEvents;
     }
 
-    public void setDeliveredEventCount(int deliveredEventCount) {
-        this.deliveredEventCount = deliveredEventCount;
+    public long getDeliveredText() {
+        return deliveredText;
+    }
+
+    /** Input that ends inside a character can fail before the events that were already received, so this never goes back. */
+    public void setDelivered(long events, long text) {
+        if (events > deliveredEvents || events == deliveredEvents && text > deliveredText) {
+            this.deliveredEvents = events;
+            this.deliveredText = text;
+        }
     }
 
     public boolean isRootParser() {
@@ -278,12 +291,26 @@ public final class PXMLParser extends PythonBuiltinObject {
         this.expansionProtectionMaximumAmplification = expansionProtectionMaximumAmplification;
     }
 
-    public byte[] getData() {
-        return data;
+    XMLFeed getFeed() {
+        return feed;
     }
 
-    public void setData(byte[] data) {
-        this.data = data;
+    /** Lets go of the input. */
+    void dropFeed() {
+        feed = null;
+    }
+
+    public TruffleString getErrorMessage() {
+        return errorMessage;
+    }
+
+    public int getErrorCode() {
+        return errorCode;
+    }
+
+    public void setError(TruffleString message, int code) {
+        this.errorMessage = message;
+        this.errorCode = code;
     }
 
     public TruffleString getBase() {
