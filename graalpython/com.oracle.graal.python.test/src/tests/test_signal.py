@@ -43,6 +43,23 @@ import unittest
 
 
 class SignalTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(signal, 'SIGUSR1'), 'POSIX signals required')
+    def test_kill_self_runs_handler_before_return(self):
+        import os
+        if sys.implementation.name == 'graalpy' and __graalpython__.posix_module_backend() != 'native':
+            self.skipTest("requires native signals")
+        seen = []
+        previous = signal.signal(signal.SIGUSR1, lambda signum, frame: seen.append(signum))
+        try:
+            for i in range(10):
+                os.kill(os.getpid(), signal.SIGUSR1)
+                self.assertEqual(seen, [signal.SIGUSR1] * (i + 1))
+            signal.signal(signal.SIGUSR1, signal.default_int_handler)
+            with self.assertRaises(KeyboardInterrupt):
+                os.kill(os.getpid(), signal.SIGUSR1)
+        finally:
+            signal.signal(signal.SIGUSR1, previous)
+
     def test_getsignal_rejects_invalid_number(self):
         with self.assertRaisesRegex(ValueError, "signal number out of range"):
             signal.getsignal(0)

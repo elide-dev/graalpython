@@ -196,46 +196,77 @@ public class DatetimeModuleBuiltins extends PythonBuiltins {
         return dayOfWeek > 0 && dayOfWeek < 8;
     }
 
+    static void appendTwoDigits(StringBuilder builder, int value) {
+        builder.append((char) ('0' + value / 10)).append((char) ('0' + value % 10));
+    }
+
+    private static void appendFraction(StringBuilder builder, int microseconds, boolean milliseconds) {
+        builder.append('.');
+        appendTwoDigits(builder, microseconds / 10_000);
+        builder.append((char) ('0' + microseconds / 1_000 % 10));
+        if (!milliseconds) {
+            builder.append((char) ('0' + microseconds / 100 % 10));
+            appendTwoDigits(builder, microseconds % 100);
+        }
+    }
+
+    static void appendIsoTime(StringBuilder builder, int hour, int minute, int second, int microsecond, String timespec, Node inliningTarget) {
+        appendTwoDigits(builder, hour);
+        if ("hours".equals(timespec)) {
+            return;
+        }
+        builder.append(':');
+        appendTwoDigits(builder, minute);
+        if ("minutes".equals(timespec)) {
+            return;
+        }
+        builder.append(':');
+        appendTwoDigits(builder, second);
+        switch (timespec) {
+            case "seconds" -> {
+            }
+            case "auto" -> {
+                if (microsecond != 0) {
+                    appendFraction(builder, microsecond, false);
+                }
+            }
+            case "milliseconds" -> appendFraction(builder, microsecond, true);
+            case "microseconds" -> appendFraction(builder, microsecond, false);
+            default -> throw PRaiseNode.raiseStatic(inliningTarget, ValueError, ErrorMessages.UNKNOWN_TIMESPEC_VALUE);
+        }
+    }
+
     // CPython: format_utcoffset()
     @TruffleBoundary
     static String formatUtcOffset(Object tzInfo, Object dateTime, boolean useSeparator, Node inliningTarget) {
-        PTimeDelta utcOffset = callUtcOffset(tzInfo, dateTime, inliningTarget);
-
-        if (utcOffset == null) {
-            return "";
-        }
-
-        long microsecondsTotal = utcOffsetToMicroseconds(utcOffset);
-        int sign = Long.signum(microsecondsTotal);
-        microsecondsTotal = Math.abs(microsecondsTotal);
-        long hours = microsecondsTotal / 1_000_000 / 3_600;
-        long minutes = microsecondsTotal / 1_000_000 / 60 % 60;
-        long seconds = microsecondsTotal / 1_000_000 % 60;
-        long microseconds = microsecondsTotal % 1_000_000;
-
-        var builder = new StringBuilder();
-
-        builder.append((sign >= 0) ? '+' : '-');
-
-        if (useSeparator) {
-            builder.append(String.format("%02d:%02d", hours, minutes));
-        } else {
-            builder.append(String.format("%02d%02d", hours, minutes));
-        }
-
-        if (seconds != 0 || microseconds != 0) {
-            if (useSeparator) {
-                builder.append(String.format(":%02d", seconds));
-            } else {
-                builder.append(String.format("%02d", seconds));
-            }
-
-            if (microseconds != 0) {
-                builder.append(String.format(".%06d", microseconds));
-            }
-        }
-
+        var builder = new StringBuilder(16);
+        appendUtcOffset(builder, tzInfo, dateTime, useSeparator, inliningTarget);
         return builder.toString();
+    }
+
+    static void appendUtcOffset(StringBuilder builder, Object tzInfo, Object dateTime, boolean useSeparator, Node inliningTarget) {
+        PTimeDelta utcOffset = callUtcOffset(tzInfo, dateTime, inliningTarget);
+        if (utcOffset == null) {
+            return;
+        }
+        long total = utcOffsetToMicroseconds(utcOffset);
+        builder.append(total >= 0 ? '+' : '-');
+        int seconds = (int) (Math.abs(total) / 1_000_000);
+        int micros = (int) (Math.abs(total) % 1_000_000);
+        appendTwoDigits(builder, seconds / 3_600);
+        if (useSeparator) {
+            builder.append(':');
+        }
+        appendTwoDigits(builder, seconds / 60 % 60);
+        if (seconds % 60 != 0 || micros != 0) {
+            if (useSeparator) {
+                builder.append(':');
+            }
+            appendTwoDigits(builder, seconds % 60);
+            if (micros != 0) {
+                appendFraction(builder, micros, false);
+            }
+        }
     }
 
     // CPython: call_tzinfo_method()

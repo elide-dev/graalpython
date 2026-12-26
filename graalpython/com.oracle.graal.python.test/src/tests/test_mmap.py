@@ -177,6 +177,16 @@ def test_getitem():
             assert False, "expected IndexError"
 
 
+def test_getitem_extended_slice():
+    data = bytes(range(10))
+    with mmap.mmap(-1, len(data)) as m:
+        m[:] = data
+        for start in (None, 0, 1, 7, 20, -1, -3, -20):
+            for stop in (None, 0, 1, 7, 20, -1, -3, -20):
+                for step in (None, 1, 2, 3, 20, -1, -2, -3, -20):
+                    assert m[start:stop:step] == data[start:stop:step], (start, stop, step)
+
+
 def test_setitem_negative_index_boundary():
     m = mmap.mmap(-1, 5)
     m[:] = b'abcde'
@@ -261,6 +271,40 @@ def test_setitem_close_reentrancy():
                 else:
                     m[slice(CloseOnIndex(), 1)] = b'x'
             assert m.closed
+
+
+def test_write_byte():
+    test_case = unittest.TestCase()
+    with mmap.mmap(-1, 2) as m:
+        for value in (-1, 256, 2**100):
+            with test_case.assertRaises(OverflowError):
+                m.write_byte(value)
+        with test_case.assertRaises(TypeError):
+            m.write_byte(b'x')
+        assert m.tell() == 0
+        assert m.write_byte(255) is None
+        m.write_byte(1)
+        assert m[:] == bytes([255, 1])
+        with test_case.assertRaises(ValueError):
+            m.write_byte(2)
+        assert m.tell() == 2
+    with test_case.assertRaises(ValueError):
+        m.write_byte(0)
+    with mmap.mmap(-1, 2, access=mmap.ACCESS_READ) as m:
+        with test_case.assertRaises(TypeError):
+            m.write_byte(0)
+        assert m.tell() == 0
+
+
+def test_write_byte_close_reentrancy():
+    class CloseOnIndex:
+        def __index__(self):
+            m.close()
+            return 0
+
+    with mmap.mmap(-1, 1) as m:
+        with unittest.TestCase().assertRaises(ValueError):
+            m.write_byte(CloseOnIndex())
 
 
 def test_readline():

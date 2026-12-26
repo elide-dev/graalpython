@@ -40,18 +40,71 @@
  */
 package com.oracle.graal.python.test.advanced;
 
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.Source;
 
 /**
- * Run once with "isolated" and once each with "site" and "held" in separate processes. Build the native image
- * with python.PreInitializeBuiltins=true, polyglot.image-build-time.PreinitializeContexts=python
- * and polyglot.python.NoSiteFlag=true.
+ * Run each of "isolated", "site" and "held" in a separate process. Use "shared-virtual" and
+ * "shared-platform" to stress simultaneous first use on a shared engine. Build the native image with
+ * python.PreInitializeBuiltins=true, polyglot.image-build-time.PreinitializeContexts=python and
+ * polyglot.python.NoSiteFlag=true.
  */
 public final class PreinitializedSysFlags {
     private PreinitializedSysFlags() {
     }
 
-    public static void main(String[] args) {
+    private static void checkSharedImports(boolean virtual) throws Exception {
+        int workers = 16;
+        Source source = Source.create("python", """
+                        import dataclasses, json, traceback, sys
+                        @dataclasses.dataclass
+                        class Item:
+                            value: int
+                        def fail():
+                            raise ValueError(Item(42))
+                        try:
+                            fail()
+                        except ValueError as error:
+                            assert error.args[0].value == 42
+                            assert sys.exception() is error
+                            assert traceback.extract_tb(error.__traceback__)[-1].name == "fail"
+                        else:
+                            raise AssertionError("missing exception")
+                        """);
+        try (Engine engine = Engine.newBuilder("python").allowExperimentalOptions(true).option("engine.DisableCodeSharing", "false").build();
+                        var executor = virtual ? Executors.newVirtualThreadPerTaskExecutor() : Executors.newFixedThreadPool(workers)) {
+            CountDownLatch ready = new CountDownLatch(workers);
+            var futures = new ArrayList<Future<?>>();
+            for (int i = 0; i < workers; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!ready.await(1, TimeUnit.MINUTES)) {
+                        throw new AssertionError("workers did not start");
+                    }
+                    try (Context context = Context.newBuilder("python").engine(engine).allowAllAccess(true).option("python.DontWriteBytecodeFlag", "true").build()) {
+                        context.eval(source);
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> future : futures) {
+                future.get(2, TimeUnit.MINUTES);
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        if ("shared-virtual".equals(args[0]) || "shared-platform".equals(args[0])) {
+            checkSharedImports("shared-virtual".equals(args[0]));
+            return;
+        }
         boolean isolated = switch (args[0]) {
             case "isolated" -> true;
             case "site", "held" -> false;

@@ -124,6 +124,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.special.LookupAndCallUnaryNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonQuaternaryBuiltinNode;
@@ -422,6 +423,7 @@ public final class MMapBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
                         @Exclusive @Cached InlinedConditionProfile emptyProfile,
+                        @Exclusive @Cached InlinedConditionProfile step1Profile,
                         @Cached CoerceToIntSlice sliceCast,
                         @Cached ComputeIndices compute,
                         @Cached LenOfRangeNode sliceLenNode,
@@ -433,10 +435,21 @@ public final class MMapBuiltins extends PythonBuiltins {
                 if (emptyProfile.profile(inliningTarget, len == 0)) {
                     return PFactory.createEmptyBytes(context.getLanguage(inliningTarget));
                 }
-                byte[] result = readBytes(frame, inliningTarget, self, context.getPosixSupport(), info.start, len, constructAndRaiseNode);
+                byte[] result;
+                if (step1Profile.profile(inliningTarget, info.step == 1)) {
+                    result = readBytes(frame, inliningTarget, self, context.getPosixSupport(), info.start, len, constructAndRaiseNode);
+                } else {
+                    result = new byte[len];
+                    for (int cur = info.start, i = 0; i < len; cur += info.step, i++) {
+                        result[i] = context.getPosixSupport().mmapReadByte(self.getPosixSupportHandle(), cur);
+                    }
+                    LoopNode.reportLoopCount(inliningTarget, len);
+                }
                 return PFactory.createBytes(context.getLanguage(inliningTarget), result);
             } catch (OverflowException e) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, e);
+            } catch (PosixException e) {
+                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
         }
     }
@@ -695,6 +708,44 @@ public final class MMapBuiltins extends PythonBuiltins {
         @Specialization
         static long readline(PMMap self) {
             return self.getPos();
+        }
+    }
+
+    @Builtin(name = "write_byte", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 2, parameterNames = {"$self", "byte"})
+    @GenerateNodeFactory
+    abstract static class WriteByteNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static PNone writeByte(VirtualFrame frame, PMMap self, Object data,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached LongIndexConverterNode indexConverter,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
+                        @Cached PRaiseNode raiseNode) {
+            if (self.isClosed()) {
+                throw raiseNode.raise(inliningTarget, ValueError, MMAP_CLOSED_OR_INVALID);
+            }
+            long value = indexConverter.executeLong(frame, data);
+            if (value < 0 || value > 255) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, value < 0 ? ErrorMessages.UNSIGNED_BYTE_LESS_THAN_MIN : ErrorMessages.UNSIGNED_BYTE_GREATER_THAN_MAX);
+            }
+            // __index__ may have closed, resized or repositioned the mapping.
+            if (self.isClosed()) {
+                throw raiseNode.raise(inliningTarget, ValueError, MMAP_CLOSED_OR_INVALID);
+            }
+            if (!self.isWriteable()) {
+                throw raiseNode.raise(inliningTarget, TypeError, MMAP_CANNOT_MODIFY_READONLY_MEMORY);
+            }
+            long pos = self.getPos();
+            if (pos >= self.getLength()) {
+                throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.WRITE_BYTE_OUT_OF_RANGE);
+            }
+            try {
+                context.getPosixSupport().mmapWriteByte(self.getPosixSupportHandle(), pos, (byte) value);
+                self.setPos(pos + 1);
+                return PNone.NONE;
+            } catch (PosixException e) {
+                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            }
         }
     }
 

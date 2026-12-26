@@ -255,6 +255,12 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
             return idx;
         }
 
+        // Powers through 10^22 have exact binary64 representations.
+        private static final double[] POWERS_OF_TEN = {
+                        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+                        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+        };
+
         private Object matchNumberUnicode(Node inliningTarget, TruffleString string, int start, int length, IntRef nextIdx,
                         Object parseFloat,
                         Object parseInt,
@@ -300,15 +306,20 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
             } else {
                 throw stopIteration(inliningTarget, errorProfile, this, start);
             }
+            int digits = idx - start - (negative ? 1 : 0);
+            int scale = 0;
             boolean isFloat = false;
 
             /* if the next char is '.' followed by a digit then read all float digits */
             if (idx < (length - 1) && codePointAtIndexNode.execute(string, idx) == '.' && isDecimalDigit(codePointAtIndexNode.execute(string, idx + 1))) {
                 isFloat = true;
-                idx += 2;
-                while (idx < length && isDecimalDigit(codePointAtIndexNode.execute(string, idx))) {
+                int fractionStart = ++idx;
+                while (idx < length && isDecimalDigit(c = codePointAtIndexNode.execute(string, idx))) {
+                    longValue = longValue * 10 + (c - '0');
                     idx++;
                 }
+                digits += idx - fractionStart;
+                scale = fractionStart - idx;
             }
 
             /* if the next char is 'e' or 'E' then maybe read the exponent (or backtrack) */
@@ -317,14 +328,19 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                 idx++;
 
                 /* read an exponent sign if present */
-                int plusMinus;
-                if (idx < (length - 1) && ((plusMinus = codePointAtIndexNode.execute(string, idx)) == '-' || plusMinus == '+')) {
+                int plusMinus = codePointAtIndexNode.execute(string, idx);
+                if (plusMinus == '-' || plusMinus == '+') {
                     idx++;
                 }
 
                 /* read all digits */
                 boolean gotDigits = false;
-                while (idx < length && isDecimalDigit(codePointAtIndexNode.execute(string, idx))) {
+                int exponent = 0;
+                while (idx < length && isDecimalDigit(c = codePointAtIndexNode.execute(string, idx))) {
+                    // A larger exponent cannot produce a fast-path scale with at most 18 digits.
+                    if (exponent < 100) {
+                        exponent = exponent * 10 + (c - '0');
+                    }
                     idx++;
                     gotDigits = true;
                 }
@@ -332,35 +348,30 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
                 /* if we got a digit, then parse as float. if not, backtrack */
                 if (gotDigits) {
                     isFloat = true;
+                    scale += plusMinus == '-' ? -exponent : exponent;
                 } else {
                     idx = e_start;
                 }
             }
 
             nextIdx.value = idx;
-            TruffleString numStr = substringByteIndexNode.execute(string, codepointIndexToByteIndex(start), codepointIndexToByteIndex(idx - start), TS_ENCODING, true);
-            if (isFloat) {
-                if (parseFloat == PNone.NONE) {
-                    return FloatUtils.parseValidString(toJavaStringNode.execute(numStr));
-                } else {
-                    /* copy the section we determined to be a number */
-                    return callParseFloat.executeObject(parseFloat, numStr);
+            // At most 18 digits guarantees that the accumulated long did not wrap. Only
+            // scale when both operands are exact so the operation rounds just once.
+            if (digits <= 18) {
+                if (!isFloat && parseInt == PNone.NONE) {
+                    long value = negative ? -longValue : longValue;
+                    return PInt.isIntRange(value) ? (int) value : value;
                 }
-            } else {
-                if (parseInt == PNone.NONE) {
-                    // long values with 18 digits or fewer cannot overflow.
-                    if (idx - start <= 18) {
-                        if (negative) {
-                            longValue = -longValue;
-                        }
-                        return PInt.isIntRange(longValue) ? (int) longValue : longValue;
-                    }
-                    return parseLongGeneric(inliningTarget, numStr, pyLongFromUnicodeObject);
-                } else {
-                    /* copy the section we determined to be a number */
-                    return callParseInt.executeObject(parseInt, numStr);
+                if (isFloat && parseFloat == PNone.NONE && longValue <= (1L << 53) && scale >= -22 && scale <= 22) {
+                    double value = scale < 0 ? longValue / POWERS_OF_TEN[-scale] : longValue * POWERS_OF_TEN[scale];
+                    return negative ? -value : value;
                 }
             }
+            TruffleString numStr = substringByteIndexNode.execute(string, codepointIndexToByteIndex(start), codepointIndexToByteIndex(idx - start), TS_ENCODING, true);
+            if (isFloat) {
+                return parseFloat == PNone.NONE ? FloatUtils.parseValidString(toJavaStringNode.execute(numStr)) : callParseFloat.executeObject(parseFloat, numStr);
+            }
+            return parseInt == PNone.NONE ? parseLongGeneric(inliningTarget, numStr, pyLongFromUnicodeObject) : callParseInt.executeObject(parseInt, numStr);
         }
 
         @InliningCutoff

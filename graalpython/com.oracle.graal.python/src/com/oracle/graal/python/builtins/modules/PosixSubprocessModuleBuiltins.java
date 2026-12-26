@@ -149,7 +149,7 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
                     throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.ARGS_CHANGED_DURING_ITERATION);
                 }
                 Object o = getItemNode.execute(argsStorage, i);
-                Object path = objectToOpaquePathNode.execute(frame, inliningTarget, o, false);
+                Object path = objectToOpaquePathNode.execute(frame, inliningTarget, o);
                 Buffer bytes = getPathAsBytesNode.execute(inliningTarget, context.getPosixSupport(), path);
                 argsArray[i] = context.getPosixSupport().createCStringFromBytes(bytes.data);
             }
@@ -279,7 +279,7 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
             }
             Object[] processArgs = args;
             int[] fdsToKeep = convertFdSequence(inliningTarget, getTupleStorage.execute(inliningTarget, fdsToKeepObj), tupleGetItem, castToIntNode, raiseNode);
-            Object cwd = PGuards.isPNone(cwdObj) ? null : objectToOpaquePathNode.execute(frame, inliningTarget, cwdObj, false);
+            Object cwd = PGuards.isPNone(cwdObj) ? null : objectToOpaquePathNode.execute(frame, inliningTarget, cwdObj);
 
             PythonContext context = PythonContext.get(inliningTarget);
             byte[] sysExecutable = fsEncode(context.getOption(PythonOptions.Executable).toJavaStringUncached());
