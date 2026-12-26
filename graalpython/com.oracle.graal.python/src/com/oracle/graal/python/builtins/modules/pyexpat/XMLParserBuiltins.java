@@ -723,19 +723,32 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             if (self.isFinished()) {
                 throw raiseExpatError(this, ErrorMessages.PARSING_FINISHED, PXMLParser.XML_ERROR_FINISHED, 0, 1, 0);
             }
-            if (isFinal && self.getData().length == 0 && PyUnicodeCheckNode.executeUncached(data)) {
+            if (self.getErrorMessage() != null) {
+                throw raiseExpatError(this, self.getErrorMessage(), self.getErrorCode(), self.getErrorByteIndex(), self.getErrorLineNumber(), self.getErrorColumnNumber());
+            }
+            XMLFeed feed = self.getFeed();
+            boolean isText = PyUnicodeCheckNode.executeUncached(data);
+            if (isFinal && feed.totalLength() == 0 && isText) {
                 TruffleString strData = CastToTruffleStringNode.castKnownStringUncached(data);
                 String javaData = strData.toJavaStringUncached();
                 byte[] prologBytes = javaData.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-                parseNow(self, false, new InputSource(new StringReader(javaData)), javaData::length,
+                parseNow(self, XMLFeed.WHOLE_DOCUMENT, new InputSource(new StringReader(javaData)), javaData::length,
                                 detectXmlDecl(prologBytes), detectDoctypeHasInternalSubset(prologBytes));
                 self.setFinished(true);
                 return;
             }
-            appendData(self, data);
-            parseNow(self, !isFinal);
+            feed.add(asByteArray(data), isText);
+            if (self.isForeignDTD()) {
+                feed.useWhole();
+            }
+            String encoding = self.getEncoding() == null ? null : self.getEncoding().toJavaStringUncached();
+            XMLFeed.Document document = isFinal ? feed.last(encoding) : feed.next(encoding, self.isReparseDeferralEnabled());
+            if (document != null) {
+                parseNow(self, document);
+            }
             if (isFinal) {
                 self.setFinished(true);
+                self.dropFeed();
             }
         }
 
@@ -771,7 +784,7 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             byte[] prologBytes = stream.getPrologBytes();
             InputSource source = new InputSource(stream);
             applyParserEncoding(self, source, detectXmlDecl(prologBytes));
-            parseNow(self, false, source, stream::getBytesRead, detectXmlDecl(prologBytes), detectDoctypeHasInternalSubset(prologBytes));
+            parseNow(self, XMLFeed.WHOLE_DOCUMENT, source, stream::getBytesRead, detectXmlDecl(prologBytes), detectDoctypeHasInternalSubset(prologBytes));
         }
     }
 
@@ -913,21 +926,6 @@ public final class XMLParserBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static int appendData(PXMLParser parser, Object data) {
-        byte[] existing = parser.getData();
-        int existingLen = existing.length;
-        byte[] chunk = asByteArray(data);
-        int chunkLen = chunk.length;
-        if (chunkLen == 0) {
-            return 0;
-        }
-        byte[] merged = Arrays.copyOf(existing, existingLen + chunkLen);
-        System.arraycopy(chunk, 0, merged, existingLen, chunkLen);
-        parser.setData(merged);
-        return chunkLen;
-    }
-
-    @TruffleBoundary
     private static byte[] asByteArray(Object data) {
         if (PyUnicodeCheckNode.executeUncached(data)) {
             TruffleString utf8 = CastToTruffleStringNode.castKnownStringUncached(data).switchEncodingUncached(TruffleString.Encoding.UTF_8);
@@ -954,18 +952,17 @@ public final class XMLParserBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static void parseNow(PXMLParser parser, boolean swallowErrors) {
-        byte[] data = parser.getData();
-        int byteLen = data.length;
+    private static void parseNow(PXMLParser parser, XMLFeed.Document document) {
+        byte[] data = Arrays.copyOf(document.bytes(), document.length());
+        int byteLen = parser.getFeed().totalLength();
         XmlDeclInfo xmlDeclInfo = detectXmlDecl(data);
         InputSource source = new InputSource(new ByteArrayInputStream(data));
-        applyParserEncoding(parser, source, xmlDeclInfo);
-        parseNow(parser, swallowErrors, source, () -> byteLen, xmlDeclInfo, detectDoctypeHasInternalSubset(data));
-    }
-
-    @TruffleBoundary
-    private static void parseNow(PXMLParser parser, boolean swallowErrors, InputSource source, ByteIndexSupplier byteIndexSupplier) {
-        parseNow(parser, swallowErrors, source, byteIndexSupplier, null, false);
+        if (parser.getFeed().isText()) {
+            source.setEncoding("UTF-8");
+        } else {
+            applyParserEncoding(parser, source, xmlDeclInfo);
+        }
+        parseNow(parser, document, source, () -> byteLen, xmlDeclInfo, document.isWhole() && detectDoctypeHasInternalSubset(data));
     }
 
     @TruffleBoundary
@@ -977,12 +974,27 @@ public final class XMLParserBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static void parseNow(PXMLParser parser, boolean swallowErrors, InputSource source, ByteIndexSupplier byteIndexSupplier, XmlDeclInfo xmlDeclInfo, boolean doctypeHasInternalSubset) {
+    private static void parseNow(PXMLParser parser, XMLFeed.Document document, InputSource source, ByteIndexSupplier byteIndexSupplier, XmlDeclInfo xmlDeclInfo,
+                    boolean doctypeHasInternalSubset) {
         final class Handler extends DefaultHandler2 {
-            int line = 1;
-            int col;
-            int eventOrdinal;
+            int line = parser.getCurrentLineNumber();
+            int col = parser.getCurrentColumnNumber();
             Locator locator;
+
+            /** Whether the parser is in the input rather than in what precedes or follows it. */
+            boolean inInput = document.firstMark() == XMLFeed.NO_MARK;
+            int instructions;
+            // Counted from the start of the program's document, as PXMLParser counts what it has received.
+            long events = inInput ? 0 : parser.getDeliveredEvents();
+            long text = inInput ? 0 : parser.getDeliveredText();
+            // The input starts at inputLine and inputColumn, and at markLine and markColumn for the locator.
+            int inputLine = inInput ? 1 : parser.getFeed().line;
+            int inputColumn = inInput ? 0 : parser.getFeed().column;
+            int markLine = 1;
+            int markColumn = 1;
+            /** The arguments of a document type declaration that may be incomplete. */
+            Object[] doctype;
+
             boolean keepCurrentPositionForNextCall;
             boolean notStandaloneDtd;
             final Map<String, ExternalEntityInfo> externalEntities = new HashMap<>();
@@ -1011,6 +1023,19 @@ public final class XMLParserBuiltins extends PythonBuiltins {
 
             @Override
             public void processingInstruction(String target, String data) {
+                instructions++;
+                if (instructions == document.firstMark()) {
+                    inInput = true;
+                    markLine = locator.getLineNumber();
+                    markColumn = locator.getColumnNumber();
+                    return;
+                } else if (instructions == document.lastMark()) {
+                    inInput = false;
+                    int feedLine = inputLine(locator.getLineNumber());
+                    parser.getFeed().column = inputColumn(locator.getLineNumber(), locator.getColumnNumber()) - XMLFeed.MARK_LENGTH;
+                    parser.getFeed().line = feedLine;
+                    return;
+                }
                 call(parser.getProcessingInstructionHandler(), toTs(target), toTs(data));
             }
 
@@ -1028,7 +1053,17 @@ public final class XMLParserBuiltins extends PythonBuiltins {
                 if (notStandaloneDtd) {
                     callInt(parser.getNotStandaloneHandler());
                 }
-                call(parser.getStartDoctypeDeclHandler(), toTs(name), systemId == null ? PNone.NONE : toTs(systemId), toOptionalTs(publicId), doctypeHasInternalSubset ? 1 : 0);
+                // Xerces reports a declaration that the input ends in, so wait for proof that it was complete.
+                doctype = new Object[]{toTs(name), systemId == null ? PNone.NONE : toTs(systemId), toOptionalTs(publicId), doctypeHasInternalSubset ? 1 : 0};
+                if (!document.truncated()) {
+                    startDoctype();
+                }
+            }
+
+            private void startDoctype() {
+                Object[] args = doctype;
+                doctype = null;
+                call(parser.getStartDoctypeDeclHandler(), args);
             }
 
             @Override
@@ -1129,8 +1164,19 @@ public final class XMLParserBuiltins extends PythonBuiltins {
 
             @Override
             public void characters(char[] ch, int start, int length) {
-                if (length > 0) {
-                    call(parser.getCharacterDataHandler(), toTs(new String(ch, start, length)));
+                if (!inInput || length == 0) {
+                    return;
+                }
+                // Text can be cut differently each time, so what the program has is counted in characters.
+                int received = 0;
+                if (events < parser.getDeliveredEvents()) {
+                    received = length;
+                } else if (events == parser.getDeliveredEvents()) {
+                    received = (int) Math.min(length, Math.max(0, parser.getDeliveredText() - text));
+                }
+                text += length;
+                if (received < length) {
+                    deliver(parser.getCharacterDataHandler(), toTs(new String(ch, start + received, length - received)));
                 }
             }
 
@@ -1151,6 +1197,9 @@ public final class XMLParserBuiltins extends PythonBuiltins {
 
             @Override
             public void skippedEntity(String name) {
+                if (!inInput) {
+                    return;
+                }
                 ExternalEntityInfo externalEntity = externalEntities.get(name);
                 if (externalEntity != null && !resolvedExternalEntities.contains(name)) {
                     call(parser.getExternalEntityRefHandler(), PNone.NONE, parser.getBase() == null ? PNone.NONE : parser.getBase(),
@@ -1160,8 +1209,8 @@ public final class XMLParserBuiltins extends PythonBuiltins {
                 call(parser.getSkippedEntityHandler(), toTs(name), 0);
                 if (locator != null) {
                     int entityLen = name.length() + 2; // '&' + ';'
-                    line = Math.max(1, locator.getLineNumber());
-                    col = Math.max(0, locator.getColumnNumber() - 1 - entityLen);
+                    line = inputLine(locator.getLineNumber());
+                    col = Math.max(0, inputColumn(locator.getLineNumber(), locator.getColumnNumber()) - entityLen);
                     parser.setCurrentLineNumber(line);
                     parser.setCurrentColumnNumber(col);
                     parser.setErrorLineNumber(line);
@@ -1205,13 +1254,23 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             }
 
             private Object call(Object handler, Object... args) {
-                boolean shouldDeliver = eventOrdinal++ >= parser.getDeliveredEventCount();
-                if (!shouldDeliver) {
+                if (!inInput) {
                     return PNone.NO_VALUE;
                 }
+                if (doctype != null) {
+                    startDoctype();
+                }
+                text = 0;
+                if (events++ < parser.getDeliveredEvents()) {
+                    return PNone.NO_VALUE;
+                }
+                return deliver(handler, args);
+            }
+
+            private Object deliver(Object handler, Object... args) {
                 if (!keepCurrentPositionForNextCall && locator != null) {
-                    line = Math.max(1, locator.getLineNumber());
-                    col = Math.max(0, locator.getColumnNumber() - 1);
+                    line = inputLine(locator.getLineNumber());
+                    col = inputColumn(locator.getLineNumber(), locator.getColumnNumber());
                     parser.setCurrentLineNumber(line);
                     parser.setCurrentColumnNumber(col);
                     parser.setErrorLineNumber(line);
@@ -1222,6 +1281,14 @@ public final class XMLParserBuiltins extends PythonBuiltins {
                     return CallNode.executeUncached(handler, args);
                 }
                 return PNone.NO_VALUE;
+            }
+
+            int inputLine(int locatorLine) {
+                return Math.max(1, inputLine + locatorLine - markLine);
+            }
+
+            int inputColumn(int locatorLine, int locatorColumn) {
+                return Math.max(0, locatorLine == markLine ? inputColumn + locatorColumn - markColumn : locatorColumn - 1);
             }
 
             private void callInt(Object handler, Object... args) {
@@ -1307,7 +1374,7 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             reader.setErrorHandler(new DefaultHandler());
             reader.parse(source);
             int byteIndex = byteIndexSupplier.get();
-            parser.setDeliveredEventCount(handler.eventOrdinal);
+            parser.setDelivered(handler.events, handler.text);
             parser.setCurrentByteIndex(byteIndex);
             parser.setCurrentLineNumber(handler.line);
             parser.setCurrentColumnNumber(handler.col);
@@ -1316,27 +1383,30 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             parser.setErrorColumnNumber(parser.getCurrentColumnNumber());
         } catch (SAXParseException e) {
             parser.setCurrentByteIndex(byteIndexSupplier.get());
-            parser.setDeliveredEventCount(handler.eventOrdinal);
-            parser.setCurrentLineNumber(e.getLineNumber());
-            parser.setCurrentColumnNumber(Math.max(0, e.getColumnNumber() - 1));
+            parser.setDelivered(handler.events, handler.text);
+            parser.setCurrentLineNumber(handler.inputLine(e.getLineNumber()));
+            parser.setCurrentColumnNumber(handler.inputColumn(e.getLineNumber(), e.getColumnNumber()));
             parser.setErrorByteIndex(parser.getCurrentByteIndex());
             parser.setErrorLineNumber(parser.getCurrentLineNumber());
             parser.setErrorColumnNumber(parser.getCurrentColumnNumber());
-            if (!swallowErrors) {
-                TruffleString msg = toTruffleStringUncached(formatErrorMessage(e));
-                throw raiseExpatError(null, msg, mapErrorCode(e), parser.getCurrentByteIndex(), parser.getCurrentLineNumber(),
+            if (!document.truncated()) {
+                TruffleString msg = toTruffleStringUncached(formatErrorMessage(e, parser.getCurrentLineNumber(), parser.getCurrentColumnNumber()));
+                parser.setError(msg, mapErrorCode(e));
+                throw raiseExpatError(null, msg, parser.getErrorCode(), parser.getCurrentByteIndex(), parser.getCurrentLineNumber(),
                                 parser.getCurrentColumnNumber());
             }
         } catch (PException e) {
+            parser.setDelivered(handler.events, handler.text);
             throw e;
         } catch (Exception e) {
             parser.setCurrentByteIndex(byteIndexSupplier.get());
-            parser.setDeliveredEventCount(handler.eventOrdinal);
+            parser.setDelivered(handler.events, handler.text);
             parser.setErrorByteIndex(parser.getCurrentByteIndex());
             parser.setErrorLineNumber(parser.getCurrentLineNumber());
             parser.setErrorColumnNumber(parser.getCurrentColumnNumber());
-            if (!swallowErrors) {
+            if (!document.truncated()) {
                 TruffleString msg = toTruffleStringUncached(e.getMessage() == null ? "unclosed token" : e.getMessage());
+                parser.setError(msg, PXMLParser.XML_ERROR_UNCLOSED_TOKEN);
                 throw raiseExpatError(null, msg, PXMLParser.XML_ERROR_UNCLOSED_TOKEN, parser.getCurrentByteIndex(),
                                 parser.getCurrentLineNumber(),
                                 parser.getCurrentColumnNumber());
@@ -1553,6 +1623,12 @@ public final class XMLParserBuiltins extends PythonBuiltins {
         return new XmlDeclInfo(version, encoding, standaloneInt);
     }
 
+    /** The encoding the document declares, or null. */
+    static String detectXmlDeclEncoding(byte[] data) {
+        XmlDeclInfo info = detectXmlDecl(data);
+        return info == null ? null : info.encoding;
+    }
+
     @TruffleBoundary
     private static String extractXmlDeclAttr(String decl, String attr) {
         String key = attr + "=";
@@ -1586,24 +1662,24 @@ public final class XMLParserBuiltins extends PythonBuiltins {
         throw PRaiseNode.raiseExceptionObjectStatic(raisingNode, exc, false);
     }
 
-    private static String formatErrorMessage(SAXParseException e) {
+    private static String formatErrorMessage(SAXParseException e, int line, int column) {
         String message = e.getMessage();
         if (message == null) {
             return "syntax error";
         }
         if (isEntityAmplificationLimitError(message)) {
-            return PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH_MESSAGE + ": line " + e.getLineNumber() + ", column " + Math.max(0, e.getColumnNumber() - 1);
+            return PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH_MESSAGE + ": line " + line + ", column " + column;
         }
         if (message.contains("entity") && message.contains("not declared")) {
             int firstQuote = message.indexOf('"');
             int secondQuote = firstQuote >= 0 ? message.indexOf('"', firstQuote + 1) : -1;
             if (firstQuote >= 0 && secondQuote > firstQuote + 1) {
                 String entity = message.substring(firstQuote + 1, secondQuote);
-                return "undefined entity &" + entity + ";: line " + e.getLineNumber() + ", column " + Math.max(0, e.getColumnNumber() - 1);
+                return "undefined entity &" + entity + ";: line " + line + ", column " + column;
             }
         }
         if (message.contains("Content is not allowed in trailing section")) {
-            return "junk after document element: line " + e.getLineNumber() + ", column " + Math.max(0, e.getColumnNumber() - 1);
+            return "junk after document element: line " + line + ", column " + column;
         }
         return message;
     }
