@@ -5647,6 +5647,11 @@ string_at(const char *ptr, int size)
     }
     if (size == -1)
         return PyBytes_FromStringAndSize(ptr, strlen(ptr));
+    // GraalPy change: use ByteArrayBuffer's managed array limit before copying.
+    // Native Image can allocate arrays that HotSpot rejects at this boundary.
+    if (size > INT_MAX - 8) {
+        return PyErr_NoMemory();
+    }
     return PyBytes_FromStringAndSize(ptr, size);
 }
 
