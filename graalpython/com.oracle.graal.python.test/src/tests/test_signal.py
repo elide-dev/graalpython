@@ -181,6 +181,36 @@ def test_emulated_timers_use_current_handler():
         signal.signal(signal.SIGALRM, old_handler)
 
 
+def test_interrupt_loop_traceback():
+    if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+        return
+    code = """import signal
+def spin():
+    while True: pass
+signal.signal(signal.SIGINT, signal.default_int_handler)
+print("ready", flush=True)
+try:
+    spin()
+except KeyboardInterrupt as exc:
+    tb = exc.__traceback__
+    while tb.tb_next:
+        tb = tb.tb_next
+    print(tb.tb_frame.f_code.co_name, tb.tb_lineno)
+"""
+    with subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            assert proc.stdout.readline().strip() == b"ready"
+            import time
+            time.sleep(0.2)
+            proc.send_signal(signal.SIGINT)
+            out, err = proc.communicate(timeout=15)
+            assert proc.returncode == 0, err
+            assert out.strip() == b"spin 3", (out, err)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def test_interrupt():
     if sys.implementation.name == 'graalpy' and __graalpython__.posix_module_backend() == 'java':
         # Sending SIGINT does not work when using the Java backend for posix
