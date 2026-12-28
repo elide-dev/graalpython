@@ -52,6 +52,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -86,6 +87,7 @@ import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.runtime.AsyncHandler;
 import com.oracle.graal.python.runtime.ElidePosixSupport;
 import com.oracle.graal.python.runtime.ElidePosixSupport.SignalDelivery;
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PosixSupport.PosixErrnoException;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PosixSupport.Timeval;
@@ -119,7 +121,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
     private static final int ITIMER_VIRTUAL = 1;
     private static final int ITIMER_PROF = 2;
     private static final TruffleString T_ITIMER_ERROR = tsLiteral("ItimerError");
-    private static final TruffleString T_SIGNAL_NUMBER_OUT_OF_RANGE = tsLiteral("signal number out of range");
+    static final TruffleString T_SIGNAL_NUMBER_OUT_OF_RANGE = tsLiteral("signal number out of range");
 
     public static final String J_DEFAULT_INT_HANDLER = "default_int_handler";
     public static final TruffleString T_DEFAULT_INT_HANDLER = tsLiteral(J_DEFAULT_INT_HANDLER);
@@ -299,10 +301,28 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         if (data == null) {
             return;
         }
-        int signum = data.signals.getOrDefault(name, -1);
+        triggerSignal(context, data, data.signals.getOrDefault(name, -1));
+    }
+
+    @TruffleBoundary
+    static void interruptMain(Node node, PythonContext context, int signum) {
+        PythonModule module = context.lookupBuiltinModule(T__SIGNAL);
+        ModuleData data = module == null ? null : module.getModuleState(ModuleData.class);
+        if (data == null || data.callableHandler(signum) == null) {
+            return;
+        }
+        if (data.hostSignals != null) {
+            context.getHostPosixSupport().raiseLocalSignal(data.hostSignals, signum);
+        } else {
+            triggerSignal(context, data, signum);
+        }
+        runPendingSignalHandlers(node, context);
+    }
+
+    private static void triggerSignal(PythonContext context, ModuleData data, int signum) {
         Object handler = data.callableHandler(signum);
         if (handler != null) {
-            data.trip(context, new SignalTriggerAction(handler, signum, data.pendingHandlers));
+            data.trip(context, new SignalTriggerAction(handler, signum, data));
         }
     }
 
@@ -325,18 +345,19 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
     private static class SignalTriggerAction extends AsyncHandler.AsyncPythonAction {
         private final Object callableObject;
         private final int signum;
-        private final AtomicInteger pendingHandlers;
+        private final ModuleData data;
 
-        SignalTriggerAction(Object callable, int signum, AtomicInteger pendingHandlers) {
+        SignalTriggerAction(Object callable, int signum, ModuleData data) {
             this.callableObject = callable;
             this.signum = signum;
-            this.pendingHandlers = pendingHandlers;
+            this.data = data;
         }
 
         @Override
         public Object callable() {
             // called once, on the main thread, when the handler is about to run
-            pendingHandlers.decrementAndGet();
+            data.tripped.set(signum, 0);
+            data.pendingHandlers.decrementAndGet();
             return callableObject;
         }
 
@@ -514,7 +535,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         static Object signal(Node raisingNode, int signum, Object handler, ModuleData data) {
             CompilerAsserts.neverPartOfCompilation();
             SignalHandler oldHandler;
-            SignalTriggerAction signalTrigger = new SignalTriggerAction(handler, signum, data.pendingHandlers);
+            SignalTriggerAction signalTrigger = new SignalTriggerAction(handler, signum, data);
             PythonContext context = PythonContext.get(null);
             try {
                 // runs on the JVM's signal dispatcher thread
@@ -624,10 +645,21 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         static PNone doInt(VirtualFrame frame, int signum,
                         @Bind PythonContext context,
                         @Bind Node inliningTarget,
+                        @Cached GilNode gil,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
-            long receivedBefore = receivedBeforeRaise(context, signum);
+            boolean main = Thread.currentThread() == context.getMainThread();
+            long receivedBefore = main ? receivedBeforeRaise(context, signum) : -1;
             try {
-                context.getPosixSupport().raise(signum);
+                if (main) {
+                    context.getPosixSupport().raise(signum);
+                } else {
+                    gil.release(true);
+                    try {
+                        context.getPosixSupport().raise(signum);
+                    } finally {
+                        gil.acquire();
+                    }
+                }
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
@@ -782,7 +814,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
             if (handler instanceof Integer) {
                 return SignalDelivery.IGNORED;
             }
-            data.trip(context, new SignalTriggerAction(handler, signum, data.pendingHandlers));
+            data.trip(context, new SignalTriggerAction(handler, signum, data));
             return SignalDelivery.QUEUED;
         }
 
@@ -814,6 +846,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         final AtomicLong received = new AtomicLong();
         /** Python handlers queued but not yet run on the main thread. */
         final AtomicInteger pendingHandlers = new AtomicInteger();
+        final AtomicIntegerArray tripped = new AtomicIntegerArray(Signals.SIGMAX + 1);
 
         void reportHostHandlers(ElidePosixSupport host, boolean handled) {
             if (!signalHandlers.isEmpty()) {
@@ -846,8 +879,13 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
          * (asyncio relies on it to wake its event loop for SIGCHLD).
          */
         void trip(PythonContext context, SignalTriggerAction trigger) {
+            // Like CPython, keep one pending callback per signal number. A worker can
+            // otherwise flood the main thread with safepoint actions before it gets the GIL.
+            boolean enqueue = tripped.compareAndSet(trigger.signum, 0, 1);
+            if (enqueue) {
+                pendingHandlers.incrementAndGet();
+            }
             received.incrementAndGet();
-            pendingHandlers.incrementAndGet();
             // The wakeup byte goes first, as in CPython's trip_signal(): a failed write is
             // reported from the main thread before the handler runs.
             int fd = wakeupFd;
@@ -861,8 +899,10 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
                     }
                 }
             }
-            signalQueue.add(trigger);
-            signalSema.release();
+            if (enqueue) {
+                signalQueue.add(trigger);
+                signalSema.release();
+            }
         }
     }
 

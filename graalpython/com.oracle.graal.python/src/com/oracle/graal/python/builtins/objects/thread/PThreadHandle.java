@@ -44,6 +44,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
+import com.oracle.graal.python.runtime.NativeThreadAffinity;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.nodes.Node;
@@ -93,7 +94,9 @@ public final class PThreadHandle extends PythonBuiltinObject {
 
     @TruffleBoundary
     public synchronized void setDone() {
-        assert state >= RUNNING : "thread not started";
+        if (state < RUNNING) {
+            throw new IllegalStateException();
+        }
         exiting = true;
         state = DONE;
         done.countDown();
@@ -116,10 +119,23 @@ public final class PThreadHandle extends PythonBuiltinObject {
 
     @TruffleBoundary
     public void join(Node node, long timeoutMillis) {
-        assert state >= RUNNING : "thread not started";
-        assert exiting || ident != Thread.currentThread().threadId() : "Cannot join current thread";
-
-        Thread threadToJoin = thread;
+        Thread threadToJoin;
+        synchronized (this) {
+            if (state < RUNNING) {
+                throw new IllegalStateException();
+            }
+            if (state == DONE) {
+                return;
+            }
+            if (!exiting && ident == NativeThreadAffinity.logicalThread().threadId()) {
+                throw new IllegalThreadStateException();
+            }
+            threadToJoin = thread;
+        }
+        // Thread.join(0) waits forever. Python treats zero as a nonblocking poll.
+        if (timeoutMillis == 0) {
+            return;
+        }
         if (threadToJoin != null) {
             if (timeoutMillis < 0) {
                 TruffleSafepoint.setBlockedThreadInterruptible(node, Thread::join, threadToJoin);

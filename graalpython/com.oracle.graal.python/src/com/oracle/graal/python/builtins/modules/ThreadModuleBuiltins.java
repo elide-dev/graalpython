@@ -475,9 +475,13 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         static final int SIGINT = 2;
 
         @Specialization
-        @SuppressWarnings("unused")
-        Object getCount(@SuppressWarnings("unused") int signum) {
-            // TODO: implement me
+        static Object interrupt(int signum,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context) {
+            if (signum < 1 || signum > Signals.SIGMAX) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, SignalModuleBuiltins.T_SIGNAL_NUMBER_OUT_OF_RANGE);
+            }
+            SignalModuleBuiltins.interruptMain(inliningTarget, context, signum);
             return PNone.NONE;
         }
 
