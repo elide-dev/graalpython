@@ -4938,7 +4938,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             b.emitLabel(continueLabel);
             // The backwards branch polls for signals without storing its location.
             // Make the interrupted frame readable even in loops with no Python calls.
-            b.emitStatementNop();
+            b.emitLoopBackedge();
             b.endBlock();
 
             b.endWhile();
@@ -7212,7 +7212,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             b.emitLabel(continueLabel);
             // The backwards branch polls for signals without storing its location.
             // Make the interrupted frame readable even in loops with no Python calls.
-            b.emitStatementNop();
+            b.emitLoopBackedge();
             b.endBlock();
 
             b.endWhile();

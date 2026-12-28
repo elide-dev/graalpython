@@ -190,7 +190,7 @@ public final class PCode extends PythonBuiltinObject {
     private static int extractFirstLineno(PBytecodeDSLRootNode rootNode) {
         BytecodeDSLCodeUnit co = rootNode.getCodeUnit();
         if ((co.flags & CO_GRAALPYHON_MODULE) != 0) {
-            return 1;
+            return co.startLine == 0 ? 0 : 1;
         }
         return co.startLine;
     }

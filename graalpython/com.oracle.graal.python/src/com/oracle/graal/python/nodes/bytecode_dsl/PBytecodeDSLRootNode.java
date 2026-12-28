@@ -6014,7 +6014,17 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
     }
 
-    @Operation(storeBytecodeIndex = true)
+    @Operation(storeBytecodeIndex = false)
+    public static final class LoopBackedge {
+        @Specialization
+        public static void recordLocation(VirtualFrame frame,
+                        @Bind BytecodeNode bytecode,
+                        @Bind("$bytecodeIndex") int bci) {
+            bytecode.setBytecodeIndex(frame, bci);
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
     public static final class StatementNop {
         @Specialization
         public static void doNop() {
