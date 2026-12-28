@@ -129,9 +129,8 @@ def test_string_at_size_overflow():
     import ctypes
     assert ctypes.string_at(b"abc") == b"abc"
     assert ctypes.string_at(b"abc", 2) == b"ab"
-    try:
-        ctypes.string_at(b"foo", sys.maxsize - 1)
-    except MemoryError:
-        pass
-    else:
-        raise AssertionError("oversized string_at succeeded")
+    assert ctypes.string_at(b"abc", 0) == b""
+    assert ctypes.string_at(b"abc", ctypes.c_int(2)) == b"ab"
+    for size in (sys.maxsize - 1, sys.maxsize, sys.maxsize + 1, ctypes.c_int(sys.maxsize - 1)):
+        with unittest.TestCase().assertRaises(MemoryError):
+            ctypes.string_at(b"foo", size)
