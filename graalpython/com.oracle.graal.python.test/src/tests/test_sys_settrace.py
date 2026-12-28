@@ -50,6 +50,26 @@ GRAALPY_POSIX_BACKEND_IS_JAVA = (
 )
 
 
+def test_empty_module_line():
+    for source in ("", "# comment\n"):
+        code = compile(source, "empty.py", "exec")
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is code:
+                events.append((event, frame.f_lineno))
+            return trace
+
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            exec(code, {})
+        finally:
+            sys.settrace(previous)
+        assert code.co_firstlineno == 0
+        assert events == [("call", 0), ("line", 0), ("return", 0)], events
+
+
 def basic():
     return 'return value'
 

@@ -1502,6 +1502,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @TruffleBoundary
     public int bciToLine(int bci, BytecodeNode bytecodeNode) {
+        if (co.startLine == 0) {
+            return 0;
+        }
         SourceSection sourceSection = getSourceSectionForLocation(bci, bytecodeNode);
         if (sourceSection != null) {
             return sourceSection.getStartLine();
@@ -6008,6 +6011,16 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 return true;
             }
             return false;
+        }
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    public static final class LoopBackedge {
+        @Specialization
+        public static void recordLocation(VirtualFrame frame,
+                        @Bind BytecodeNode bytecode,
+                        @Bind("$bytecodeIndex") int bci) {
+            bytecode.setBytecodeIndex(frame, bci);
         }
     }
 

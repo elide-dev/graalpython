@@ -639,7 +639,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             orderedTruffleStringArray(cellvars),
                             orderedTruffleStringArray(freevars),
                             orderedKeys(constants, new Object[0]),
-                            sourceRange.startLine,
+                            isEmptyModule(node) ? 0 : sourceRange.startLine,
                             sourceRange.startColumn,
                             sourceRange.endLine,
                             sourceRange.endColumn,
@@ -1065,10 +1065,18 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
     // --------------------- visitor ---------------------------
 
+    private static boolean isEmptyModule(SSTNode node) {
+        return node instanceof ModTy.Module module && (module.body == null || module.body.length == 0);
+    }
+
     @Override
     public BytecodeDSLCompilerResult visit(ModTy.Module node) {
         return compileRootNode("<module>", ArgumentInfo.NO_ARGS, node, b -> {
             beginRootNode(node, null, b);
+            if (isEmptyModule(node)) {
+                // Give the implicit return a traceable line even without a source statement.
+                b.emitTraceLine(0);
+            }
             visitModuleBody(node.body, b, true);
             endRootNode(b);
         });
@@ -4982,6 +4990,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             visitSequence(node.body);
             leaveJumpBlock();
             b.emitLabel(continueLabel);
+            // The backwards branch polls for signals without storing its location.
+            // Make the interrupted frame readable even in loops with no Python calls.
+            b.emitLoopBackedge();
             b.endBlock();
 
             b.endWhile();
@@ -7253,6 +7264,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             continueLabel = b.createLabel();
             visitStatements(node.body);
             b.emitLabel(continueLabel);
+            // The backwards branch polls for signals without storing its location.
+            // Make the interrupted frame readable even in loops with no Python calls.
+            b.emitLoopBackedge();
             b.endBlock();
 
             b.endWhile();
