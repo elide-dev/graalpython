@@ -55,6 +55,7 @@ import com.oracle.graal.python.builtins.objects.memoryview.CExtPyBuffer;
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes;
 import com.oracle.graal.python.builtins.objects.memoryview.NativeBufferLifecycleManager.NativeBufferLifecycleManagerFromSlot;
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
+import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.HiddenAttr;
 import com.oracle.graal.python.nodes.PNodeWithContext;
@@ -123,6 +124,21 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.OP_FORBIDDEN_ON_OBJECT, "PickleBuffer");
         }
         return recursive.execute(frame, owner);
+    }
+
+    @Specialization
+    static PMemoryView fromMMap(PMMap object,
+                    @Bind Node inliningTarget,
+                    @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                    @Exclusive @Cached PRaiseNode raiseNode) {
+        if (object.isClosed()) {
+            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MMAP_CLOSED_OR_INVALID);
+        }
+        PythonContext context = PythonContext.get(inliningTarget);
+        int length = bufferLib.getBufferLength(object);
+        return PFactory.createMemoryView(context.getLanguage(inliningTarget), context, object.getBufferLifecycle(), object, object, length,
+                        !object.isWriteable(), 1, BufferFormat.UINT_8, bufferLib.getFormatString(object), 1, 0, 0,
+                        new int[]{length}, new int[]{1}, null, PMemoryView.FLAG_C | PMemoryView.FLAG_FORTRAN);
     }
 
     @Fallback

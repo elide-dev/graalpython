@@ -1628,10 +1628,25 @@ public final class PythonCextBuiltins {
             if (!posix.getCapabilities().nativeMmap()) {
                 throw new PosixSupport.UnsupportedPosixFeatureException("Feature not supported on '" + posix.getBackend().toJavaStringUncached() + "' POSIX backend: obtaining mmap pointer");
             }
-            return posix.mmapGetPointer(object.getPosixSupportHandle());
+            if (object.isClosed()) {
+                throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.ValueError, ErrorMessages.MMAP_CLOSED_OR_INVALID);
+            }
+            long pointer = posix.mmapGetPointer(object.getPosixSupportHandle());
+            if (pointer == 0) {
+                throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_NO_WRITABLE_POINTER);
+            }
+            object.getBufferLifecycle().incrementExports();
+            return pointer;
         } catch (PosixSupport.UnsupportedPosixFeatureException e) {
             throw PConstructAndRaiseNode.getUncached().raiseOSErrorUnsupported(null, e);
         }
+    }
+
+    @CApiBuiltin(ret = Void, args = {PyObject}, call = Ignored, retConversion = void.class, argConversions = {long.class})
+    static void GraalPyPrivate_MMap_ReleaseBuffer(long objectPtr) {
+        PMMap object = (PMMap) NativeToPythonInternalNode.executeUncached(objectPtr, false);
+        int remaining = object.getBufferLifecycle().decrementExports();
+        assert remaining >= 0;
     }
 
     @CApiBuiltin(ret = Int, args = {PyObject}, call = Ignored, retConversion = int.class, argConversions = {long.class})

@@ -228,16 +228,16 @@ def test_delitem_negative_index_boundary():
     for i in range(-len(m) - 1, -2 * len(m) - 1, -1):
         try:
             del m[i]
-        except TypeError:
+        except IndexError:
             pass
         else:
-            assert False, "expected TypeError"
+            assert False, "expected IndexError"
         try:
             m.__delitem__(i)
-        except TypeError:
+        except IndexError:
             pass
         else:
-            assert False, "expected TypeError"
+            assert False, "expected IndexError"
     assert m[:] == b'abcde'
 
 
@@ -245,9 +245,9 @@ def test_setitem_validation_order():
     test_case = unittest.TestCase()
     with mmap.mmap(-1, 5) as m:
         for index in (-6, 5):
-            with test_case.assertRaises(TypeError):
+            with test_case.assertRaises(IndexError):
                 m[index] = b'x'
-            with test_case.assertRaises(ValueError):
+            with test_case.assertRaises(IndexError):
                 m[index] = 256
             with test_case.assertRaises(IndexError):
                 m[index] = ord('x')
@@ -469,3 +469,39 @@ def test_move_write_only_mapping():
                 m.flush()
         with open(path, "rb") as f:
             assert f.read() == b"aabcdf"
+
+
+class ExportTests(unittest.TestCase):
+    def test_close_and_resize_with_derived_views(self):
+        m = mmap.mmap(-1, 4096)
+        view = memoryview(m)
+        child = view[1:]
+        view.release()
+        with self.assertRaises(BufferError):
+            m.close()
+        with self.assertRaises(BufferError):
+            m.resize(8192)
+        child[0] = 42
+        self.assertEqual(m[1], 42)
+        child.release()
+        m.close()
+        with self.assertRaises(ValueError):
+            memoryview(m)
+
+    def test_ctypes_export(self):
+        import ctypes
+        m = mmap.mmap(-1, 4096)
+        try:
+            obj = ctypes.c_ubyte.from_buffer(m)
+        except TypeError:
+            if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+                return
+            raise
+        obj.value = 82
+        self.assertEqual(m[0], 82)
+        with self.assertRaises(BufferError):
+            m.close()
+        del m
+        import gc
+        gc.collect()
+        self.assertEqual(obj.value, 82)

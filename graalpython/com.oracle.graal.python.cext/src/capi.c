@@ -302,11 +302,23 @@ static void initialize_builtin_types_and_structs() {
  }
 
 static int mmap_getbuffer(PyObject *self, Py_buffer *view, int flags) {
+    Py_ssize_t size = PyObject_Size(self);
+    if (size < 0) {
+        return -1;
+    }
     char* data = GraalPyPrivate_GetMMapData(self);
     if (!data) {
         return -1;
     }
-    return PyBuffer_FillInfo(view, (PyObject*)self, data, PyObject_Size((PyObject *)self), GraalPyPrivate_MMap_IsReadonly(self), flags);
+    int result = PyBuffer_FillInfo(view, self, data, size, GraalPyPrivate_MMap_IsReadonly(self), flags);
+    if (result < 0) {
+        GraalPyPrivate_MMap_ReleaseBuffer(self);
+    }
+    return result;
+}
+
+static void mmap_releasebuffer(PyObject *self, Py_buffer *view) {
+    GraalPyPrivate_MMap_ReleaseBuffer(self);
 }
 
 GraalPy_CAPI_HELPER_SYMBOL void GraalPyPrivate_MMap_InitBufferProtocol(PyObject* mmap_type) {
@@ -315,7 +327,7 @@ GraalPy_CAPI_HELPER_SYMBOL void GraalPyPrivate_MMap_InitBufferProtocol(PyObject*
 
 	static PyBufferProcs mmap_as_buffer = {
 	    (getbufferproc)mmap_getbuffer,
-	    (releasebufferproc)NULL,
+	    (releasebufferproc)mmap_releasebuffer,
 	};
 	GraalPyPrivate_Type_SetBufferProcs((PyTypeObject *) mmap_type, &mmap_as_buffer);
 	((PyTypeObject*) mmap_type)->tp_as_buffer = &mmap_as_buffer;
