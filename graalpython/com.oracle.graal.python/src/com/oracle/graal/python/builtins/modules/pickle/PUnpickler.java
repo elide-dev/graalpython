@@ -137,6 +137,7 @@ import org.graalvm.collections.Pair;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.Python3Core;
+import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.BufferFlags;
@@ -412,6 +413,7 @@ public class PUnpickler extends PythonBuiltinObject {
         @Child private PyBufferRelease releaseBufferNode;
         @Child private PythonBufferAccessLibrary bufferAccessLibrary;
 
+        private static final TruffleString T_PICKLE_FIND_CLASS = PythonUtils.tsLiteral("pickle.find_class");
         @Child private TruffleString.ParseLongNode tsParseLongNode;
 
         @Child private TruffleString.ParseIntNode tsParseIntNode;
@@ -462,6 +464,7 @@ public class PUnpickler extends PythonBuiltinObject {
         }
 
         public Object findClass(VirtualFrame frame, Python3Core core, PUnpickler self, TruffleString moduleName, TruffleString globalName) {
+            SysModuleBuiltins.AuditNode.auditUncached(T_PICKLE_FIND_CLASS, moduleName, globalName);
             // Try to map the old names used in Python 2.x to the new ones used in Python 3.x. We do
             // this only with old pickle protocols and when the user has not disabled the feature.
             TruffleString mName = moduleName;

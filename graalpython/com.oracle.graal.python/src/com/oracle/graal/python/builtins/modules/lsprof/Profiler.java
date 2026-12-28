@@ -41,6 +41,8 @@
 package com.oracle.graal.python.builtins.modules.lsprof;
 
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
+import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.instrumentation.SourceSectionFilter;
 import com.oracle.truffle.api.object.Shape;
 import com.oracle.truffle.tools.profiler.CPUSampler;
@@ -52,11 +54,54 @@ public class Profiler extends PythonBuiltinObject {
     Object externalTimer;
     double time;
     final CPUSampler sampler;
+    private final SamplingSession session;
+
+    // The sampler belongs to the engine. Only the profiler that started collection
+    // may stop it, even if another profiler is disabled or collected in the meantime.
+    private static final class SamplingSession extends AsyncHandler.SharedFinalizer.FinalizableReference {
+        private boolean active;
+
+        SamplingSession(Profiler profiler, CPUSampler sampler) {
+            super(profiler, sampler, PythonContext.get(null).getSharedFinalizer());
+        }
+
+        void stop() {
+            CPUSampler sampler = (CPUSampler) getReference();
+            synchronized (sampler) {
+                if (active) {
+                    sampler.setCollecting(false);
+                    active = false;
+                }
+            }
+        }
+
+        @Override
+        public AsyncHandler.AsyncAction release() {
+            stop();
+            return null;
+        }
+    }
+
+    boolean start() {
+        synchronized (sampler) {
+            if (sampler.isCollecting()) {
+                return session.active;
+            }
+            sampler.setFilter(SourceSectionFilter.newBuilder().includeInternal(true).build());
+            sampler.setPeriod(1);
+            sampler.setCollecting(true);
+            session.active = true;
+            return true;
+        }
+    }
+
+    void stop() {
+        session.stop();
+    }
 
     public Profiler(Object cls, Shape instanceShape, CPUSampler sampler) {
         super(cls, instanceShape);
         this.sampler = sampler;
-        this.sampler.setFilter(SourceSectionFilter.newBuilder().includeInternal(true).build());
-        this.sampler.setPeriod(1);
+        this.session = new SamplingSession(this, sampler);
     }
 }
