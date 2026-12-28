@@ -60,6 +60,59 @@ class SignalTests(unittest.TestCase):
         finally:
             signal.signal(signal.SIGUSR1, previous)
 
+    def test_interrupt_main(self):
+        import _thread
+        for number in (0, -1, signal.NSIG):
+            with self.assertRaisesRegex(ValueError, "signal number out of range"):
+                _thread.interrupt_main(number)
+        seen = []
+        previous = signal.signal(signal.SIGINT, lambda n, f: seen.append(n))
+        try:
+            _thread.interrupt_main()
+            self.assertEqual(seen, [signal.SIGINT])
+            for disposition in (signal.SIG_IGN, signal.SIG_DFL):
+                signal.signal(signal.SIGINT, disposition)
+                _thread.interrupt_main(signal.SIGINT)
+            self.assertEqual(seen, [signal.SIGINT])
+        finally:
+            signal.signal(signal.SIGINT, previous)
+
+    @unittest.skipUnless(hasattr(signal, "SIGUSR1"), "requires SIGUSR1")
+    def test_worker_signal_delivery(self):
+        import _thread
+        import threading
+        import time
+
+        if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+            self.skipTest("requires native signals")
+        delivered = threading.Event()
+        seen = []
+
+        def handler(n, f):
+            seen.append((n, threading.get_ident()))
+            delivered.set()
+
+        previous = signal.signal(signal.SIGUSR1, handler)
+        try:
+            for send in (_thread.interrupt_main, signal.raise_signal):
+                delivered.clear()
+                durations = []
+
+                def worker():
+                    start = time.monotonic()
+                    send(signal.SIGUSR1)
+                    durations.append(time.monotonic() - start)
+
+                thread = threading.Thread(target=worker)
+                thread.start()
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
+                self.assertLess(durations[0], 1.5)
+                self.assertTrue(delivered.wait(5))
+            self.assertEqual(seen, [(signal.SIGUSR1, threading.get_ident())] * 2)
+        finally:
+            signal.signal(signal.SIGUSR1, previous)
+
     def test_getsignal_rejects_invalid_number(self):
         with self.assertRaisesRegex(ValueError, "signal number out of range"):
             signal.getsignal(0)

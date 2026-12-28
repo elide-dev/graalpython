@@ -119,7 +119,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
     private static final int ITIMER_VIRTUAL = 1;
     private static final int ITIMER_PROF = 2;
     private static final TruffleString T_ITIMER_ERROR = tsLiteral("ItimerError");
-    private static final TruffleString T_SIGNAL_NUMBER_OUT_OF_RANGE = tsLiteral("signal number out of range");
+    static final TruffleString T_SIGNAL_NUMBER_OUT_OF_RANGE = tsLiteral("signal number out of range");
 
     public static final String J_DEFAULT_INT_HANDLER = "default_int_handler";
     public static final TruffleString T_DEFAULT_INT_HANDLER = tsLiteral(J_DEFAULT_INT_HANDLER);
@@ -299,7 +299,25 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
         if (data == null) {
             return;
         }
-        int signum = data.signals.getOrDefault(name, -1);
+        triggerSignal(context, data, data.signals.getOrDefault(name, -1));
+    }
+
+    @TruffleBoundary
+    static void interruptMain(Node node, PythonContext context, int signum) {
+        PythonModule module = context.lookupBuiltinModule(T__SIGNAL);
+        ModuleData data = module == null ? null : module.getModuleState(ModuleData.class);
+        if (data == null || data.callableHandler(signum) == null) {
+            return;
+        }
+        if (data.hostSignals != null) {
+            context.getHostPosixSupport().raiseLocalSignal(data.hostSignals, signum);
+        } else {
+            triggerSignal(context, data, signum);
+        }
+        runPendingSignalHandlers(node, context);
+    }
+
+    private static void triggerSignal(PythonContext context, ModuleData data, int signum) {
         Object handler = data.callableHandler(signum);
         if (handler != null) {
             data.trip(context, new SignalTriggerAction(handler, signum, data.pendingHandlers));
@@ -625,7 +643,7 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
                         @Bind PythonContext context,
                         @Bind Node inliningTarget,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
-            long receivedBefore = receivedBeforeRaise(context, signum);
+            long receivedBefore = Thread.currentThread() == context.getMainThread() ? receivedBeforeRaise(context, signum) : -1;
             try {
                 context.getPosixSupport().raise(signum);
             } catch (PosixException e) {

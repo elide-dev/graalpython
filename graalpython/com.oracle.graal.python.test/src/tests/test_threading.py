@@ -218,3 +218,32 @@ def test_rlock_new_ignores_arguments():
 
     assert type(_thread.RLock(0)) is _thread.RLock
     assert type(_thread.RLock(x=1)) is _thread.RLock
+
+
+class ThreadHandleTests(unittest.TestCase):
+    def test_invalid_joins(self):
+        import _thread
+        import threading
+
+        handle = _thread._ThreadHandle()
+        with self.assertRaisesRegex(RuntimeError, "thread not started"):
+            handle.join(0.01)
+        with self.assertRaisesRegex(RuntimeError, "thread not started"):
+            handle._set_done()
+
+        ready = threading.Event()
+        errors = []
+
+        def worker():
+            ready.wait(5)
+            try:
+                handle.join(0.05)
+            except RuntimeError as exc:
+                errors.append(str(exc))
+
+        handle = _thread.start_joinable_thread(worker)
+        ready.set()
+        handle.join(5)
+        self.assertTrue(handle.is_done())
+        self.assertEqual(errors, ["Cannot join current thread"])
+        handle.join(0)

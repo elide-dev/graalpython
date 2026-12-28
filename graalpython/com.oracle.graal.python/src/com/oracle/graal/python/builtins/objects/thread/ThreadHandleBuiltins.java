@@ -126,15 +126,17 @@ public final class ThreadHandleBuiltins extends PythonBuiltins {
                 long timeoutNs = pyTimeFromObjectNode.fromSeconds(frame, inliningTarget, timeout, RoundType.TIMEOUT);
                 timeoutMillis = timeoutNs <= 0 ? 0 : (timeoutNs + TimeUtils.MS_TO_NS - 1) / TimeUtils.MS_TO_NS;
             }
-            gil.release(true);
             try {
-                self.join(inliningTarget, timeoutMillis);
+                gil.release(true);
+                try {
+                    self.join(inliningTarget, timeoutMillis);
+                } finally {
+                    gil.acquire();
+                }
             } catch (IllegalStateException e) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.THREAD_NOT_STARTED);
             } catch (IllegalThreadStateException e) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.CANNOT_JOIN_CURRENT_THREAD);
-            } finally {
-                gil.acquire();
             }
             return PNone.NONE;
         }

@@ -205,6 +205,16 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
     public void handlerChanged(SignalSink sink, int signum, boolean handled) {
     }
 
+    /**
+     * Simulate a signal for _thread.interrupt_main without signalling the process. Hosts can
+     * override this to wake a blocked main thread after the sink reports QUEUED. Deliver only
+     * to the supplied context and never apply an OS default disposition.
+     */
+    @TruffleBoundary
+    public void raiseLocalSignal(SignalSink sink, int signum) {
+        sink.deliver(signum);
+    }
+
     /** Unregister this context's signal sink. Do not throw or enter Python. */
     @TruffleBoundary
     public void detachSignals(SignalSink sink) {
