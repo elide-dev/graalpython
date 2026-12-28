@@ -699,3 +699,12 @@ def test_memory_error():
     result = subprocess.check_output([sys.executable, '-S', *compiler_options, '--vm.Xmx400m', file], text=True)
     assert 'ERROR' not in result, result
     assert 'DONE' in result, result
+
+
+def test_delete_suppress_context():
+    try:
+        del Exception().__suppress_context__
+    except TypeError as exc:
+        assert str(exc) == "can't delete numeric/char attribute"
+    else:
+        raise AssertionError("deleted __suppress_context__")

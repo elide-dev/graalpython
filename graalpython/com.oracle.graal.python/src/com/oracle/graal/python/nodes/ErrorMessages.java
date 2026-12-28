@@ -892,7 +892,7 @@ public abstract class ErrorMessages {
     public static final TruffleString NTOHS_PYTHON_INT_TOO_LARGE_TO_CONVERT = tsLiteral("ntohs: Python int too large to convert to C 16-bit unsigned integer");
     public static final TruffleString ARG_1_MUST_BE_UNICODE_NOT_P = tsLiteral("array() argument 1 must be a unicode character, not %p");
     public static final TruffleString LINE_BUFFERING_ISNT_SUPPORTED = tsLiteral("line buffering (buffering=1) isn't supported in binary mode, the default buffer size will be used");
-    public static final TruffleString UNCLOSED_FILE = tsLiteral("unclosed file %r");
+    public static final TruffleString UNCLOSED_FILE = tsLiteral("unclosed file %s");
     public static final TruffleString MAXIMUM_RECURSION_DEPTH_EXCEEDED = tsLiteral("maximum recursion depth exceeded");
     public static final TruffleString MAXIMUM_RECURSION_DEPTH_EXCEEDED_WHILE_GETTING_REPR_OF_AN_OBJECT = tsLiteral("maximum recursion depth exceeded while getting the repr of an object");
     public static final TruffleString MAXIMUM_RECURSION_DEPTH_EXCEEDED_WHILE_GETTING_STR_OF_AN_OBJECT = tsLiteral("maximum recursion depth exceeded while getting the str of an object");

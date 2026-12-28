@@ -68,6 +68,7 @@ import static com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.EAG
 import static com.oracle.graal.python.nodes.BuiltinNames.T_OPEN;
 import static com.oracle.graal.python.nodes.ErrorMessages.BAD_MODE;
 import static com.oracle.graal.python.nodes.ErrorMessages.CANNOT_USE_CLOSEFD;
+import static com.oracle.graal.python.nodes.ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE;
 import static com.oracle.graal.python.nodes.ErrorMessages.EMBEDDED_NULL_BYTE;
 import static com.oracle.graal.python.nodes.ErrorMessages.EXPECTED_INT_FROM_OPENER;
 import static com.oracle.graal.python.nodes.ErrorMessages.FILE_NOT_OPEN_FOR_S;
@@ -116,6 +117,7 @@ import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum;
+import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
@@ -827,7 +829,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                     WarningsModuleBuiltins.WarnNode warn) {
         if (self.getFD() >= 0 && self.isCloseFD()) {
             try {
-                warn.resourceWarning(frame, self, 1, UNCLOSED_FILE, self);
+                warn.resourceWarning(frame, self, 1, UNCLOSED_FILE, PyObjectReprAsTruffleStringNode.executeUncached(self));
             } catch (AbstractTruffleException e) {
                 /* Spurious errors can appear at shutdown */
                 /* (mq) we aren't doing WriteUnraisable as WarnNode will take care of it */
@@ -934,7 +936,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J__BLKSIZE, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J__BLKSIZE, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     abstract static class BlksizeNode extends PythonBinaryBuiltinNode {
         @Specialization(guards = "isNoValue(v)")
@@ -942,7 +944,13 @@ public final class FileIOBuiltins extends PythonBuiltins {
             return self.getBlksize();
         }
 
-        @Specialization(guards = "!isNoValue(v)")
+        @Specialization
+        static Object delete(@SuppressWarnings("unused") PFileIO self, @SuppressWarnings("unused") DescriptorDeleteMarker marker,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
+
+        @Specialization(guards = {"!isNoValue(v)", "!isDeleteMarker(v)"})
         static Object doit(VirtualFrame frame, PFileIO self, Object v,
                         @Bind Node inliningTarget,
                         @Cached PyNumberAsSizeNode asSizeNode) {
@@ -951,7 +959,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J__FINALIZING, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J__FINALIZING, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     abstract static class FinalizingNode extends PythonBinaryBuiltinNode {
         @Specialization(guards = "isNoValue(v)")
@@ -959,7 +967,13 @@ public final class FileIOBuiltins extends PythonBuiltins {
             return self.isFinalizing();
         }
 
-        @Specialization(guards = "!isNoValue(v)")
+        @Specialization
+        static Object delete(@SuppressWarnings("unused") PFileIO self, @SuppressWarnings("unused") DescriptorDeleteMarker marker,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
+
+        @Specialization(guards = {"!isNoValue(v)", "!isDeleteMarker(v)"})
         static Object doit(VirtualFrame frame, PFileIO self, Object v,
                         @Cached PyObjectIsTrueNode isTrueNode) {
             self.setFinalizing(isTrueNode.execute(frame, v));

@@ -49,6 +49,18 @@ class IOBaseTests(unittest.TestCase):
     def run_in_subprocess(code):
         return subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    def test_finalizing_file(self):
+        with _io.FileIO(os.devnull, "w") as f:
+            for name in ("_finalizing", "_blksize"):
+                with self.assertRaisesRegex(TypeError, "can't delete numeric/char attribute"):
+                    delattr(f, name)
+            f._finalizing = True
+            expected = "unclosed file " + repr(f)
+            with self.assertWarns(ResourceWarning) as cm:
+                f.close()
+            self.assertEqual(str(cm.warning), expected)
+            self.assertTrue(f.closed)
+
     def test_unclosed_file_writes(self):
         with tempfile.TemporaryDirectory() as root:
             for collect in (False, True):

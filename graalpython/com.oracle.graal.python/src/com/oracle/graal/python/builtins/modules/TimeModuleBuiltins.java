@@ -723,6 +723,10 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
                 // - (dash) Do not pad a numeric result string.
                 boolean pad = true;
                 if (i < format.length() - 1 && format.charAt(i + 1) == '-') {
+                    if (i + 2 == format.length()) {
+                        s = s + "%-";
+                        break;
+                    }
                     pad = false;
                     i++;
                 }
