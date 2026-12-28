@@ -1502,6 +1502,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @TruffleBoundary
     public int bciToLine(int bci, BytecodeNode bytecodeNode) {
+        if (co.startLine == 0) {
+            return 0;
+        }
         SourceSection sourceSection = getSourceSectionForLocation(bci, bytecodeNode);
         if (sourceSection != null) {
             return sourceSection.getStartLine();
@@ -6011,7 +6014,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
     }
 
-    @Operation(storeBytecodeIndex = false)
+    @Operation(storeBytecodeIndex = true)
     public static final class StatementNop {
         @Specialization
         public static void doNop() {
