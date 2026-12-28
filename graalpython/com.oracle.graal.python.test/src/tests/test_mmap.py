@@ -228,16 +228,16 @@ def test_delitem_negative_index_boundary():
     for i in range(-len(m) - 1, -2 * len(m) - 1, -1):
         try:
             del m[i]
-        except TypeError:
+        except IndexError:
             pass
         else:
-            assert False, "expected TypeError"
+            assert False, "expected IndexError"
         try:
             m.__delitem__(i)
-        except TypeError:
+        except IndexError:
             pass
         else:
-            assert False, "expected TypeError"
+            assert False, "expected IndexError"
     assert m[:] == b'abcde'
 
 
@@ -245,9 +245,9 @@ def test_setitem_validation_order():
     test_case = unittest.TestCase()
     with mmap.mmap(-1, 5) as m:
         for index in (-6, 5):
-            with test_case.assertRaises(TypeError):
+            with test_case.assertRaises(IndexError):
                 m[index] = b'x'
-            with test_case.assertRaises(ValueError):
+            with test_case.assertRaises(IndexError):
                 m[index] = 256
             with test_case.assertRaises(IndexError):
                 m[index] = ord('x')
@@ -503,9 +503,3 @@ class ExportTests(unittest.TestCase):
             m.close()
         del m
         self.assertEqual(obj.value, 82)
-
-    def test_index_precedes_value(self):
-        with mmap.mmap(-1, 4) as m:
-            for index in (4, -5):
-                with self.assertRaises(IndexError):
-                    m[index] = b"x"
