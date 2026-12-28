@@ -54,6 +54,8 @@ class IOBaseTests(unittest.TestCase):
             for name in ("_finalizing", "_blksize"):
                 with self.assertRaisesRegex(TypeError, "can't delete numeric/char attribute"):
                     delattr(f, name)
+            with self.assertRaisesRegex(TypeError, "attribute value type must be bool"):
+                f._finalizing = 1
             f._finalizing = True
             expected = "unclosed file " + repr(f)
             with self.assertWarns(ResourceWarning) as cm:

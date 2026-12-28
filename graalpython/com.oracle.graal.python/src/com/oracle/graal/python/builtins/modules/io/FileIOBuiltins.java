@@ -66,6 +66,7 @@ import static com.oracle.graal.python.builtins.objects.bytes.BytesUtils.createOu
 import static com.oracle.graal.python.builtins.objects.bytes.BytesUtils.toByteArray;
 import static com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.EAGAIN;
 import static com.oracle.graal.python.nodes.BuiltinNames.T_OPEN;
+import static com.oracle.graal.python.nodes.ErrorMessages.ATTR_VALUE_MUST_BE_BOOL;
 import static com.oracle.graal.python.nodes.ErrorMessages.BAD_MODE;
 import static com.oracle.graal.python.nodes.ErrorMessages.CANNOT_USE_CLOSEFD;
 import static com.oracle.graal.python.nodes.ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE;
@@ -124,7 +125,6 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyIndexCheckNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
-import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
@@ -140,6 +140,8 @@ import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
+import com.oracle.graal.python.nodes.util.CannotCastException;
+import com.oracle.graal.python.nodes.util.CastToJavaBooleanNode;
 import com.oracle.graal.python.nodes.util.PosixSupportNodes;
 import com.oracle.graal.python.runtime.AsyncHandler;
 import com.oracle.graal.python.runtime.GilNode;
@@ -974,9 +976,14 @@ public final class FileIOBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"!isNoValue(v)", "!isDeleteMarker(v)"})
-        static Object doit(VirtualFrame frame, PFileIO self, Object v,
-                        @Cached PyObjectIsTrueNode isTrueNode) {
-            self.setFinalizing(isTrueNode.execute(frame, v));
+        static Object doit(PFileIO self, Object v,
+                        @Bind Node inliningTarget,
+                        @Cached CastToJavaBooleanNode castToBoolean) {
+            try {
+                self.setFinalizing(castToBoolean.execute(inliningTarget, v));
+            } catch (CannotCastException e) {
+                throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ATTR_VALUE_MUST_BE_BOOL);
+            }
             return PNone.NONE;
         }
     }
