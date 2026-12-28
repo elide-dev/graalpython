@@ -184,6 +184,9 @@ class StructTimeTests(unittest.TestCase):
         self.assertEqual(t.tm_gmtoff, 21)
 
 class StrftimeTests(unittest.TestCase):
+    def test_trailing_dash_flag(self):
+        self.assertEqual(time.strftime(" %-"), " %-")
+
 
     def check_format(self, format, date, expectedStr):
         st = time.struct_time(date);

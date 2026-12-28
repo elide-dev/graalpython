@@ -57,6 +57,7 @@ import static com.oracle.graal.python.runtime.PosixConstants.AI_NUMERICHOST;
 import static com.oracle.graal.python.runtime.PosixConstants.INADDR_ANY;
 import static com.oracle.graal.python.runtime.PosixConstants.NI_DGRAM;
 import static com.oracle.graal.python.runtime.PosixConstants.NI_NAMEREQD;
+import static com.oracle.graal.python.runtime.PosixConstants.NI_NUMERICHOST;
 import static com.oracle.graal.python.runtime.PosixConstants.SOCK_DGRAM;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
@@ -520,7 +521,8 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                 gil.release(true);
                 try {
                     UniversalSockAddr addr = getPosixSupport().createUniversalSockAddrInet4(new Inet4SockAddr(port, INADDR_ANY.value));
-                    int flags = 0;
+                    // Only the service is needed. Do not resolve the placeholder address.
+                    int flags = NI_NUMERICHOST.value;
                     if (protocolName != null && equalNode.execute(protocolName, T_UDP, TS_ENCODING)) {
                         flags |= NI_DGRAM.value;
                     }

@@ -71,6 +71,7 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.Hashi
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
+import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.traceback.PTraceback;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
@@ -332,7 +333,7 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J___SUPPRESS_CONTEXT__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J___SUPPRESS_CONTEXT__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class SuppressContextNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(value)")
@@ -342,7 +343,13 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
             return getSuppressContextNode.execute(inliningTarget, self);
         }
 
-        @Specialization(guards = "!isNoValue(valueObj)")
+        @Specialization
+        static Object delete(@SuppressWarnings("unused") Object self, @SuppressWarnings("unused") DescriptorDeleteMarker marker,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
+
+        @Specialization(guards = {"!isNoValue(valueObj)", "!isDeleteMarker(valueObj)"})
         static Object setSuppressContext(Object self, Object valueObj,
                         @Bind Node inliningTarget,
                         @Cached ExceptionNodes.SetSuppressContextNode setSuppressContextNode,
