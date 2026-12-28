@@ -149,7 +149,9 @@ public class ProfilerBuiltins extends PythonBuiltins {
             self.builtins = builtins > 0;
             // TODO: deal with any arguments
             self.time = System.currentTimeMillis();
-            self.sampler.setCollecting(true);
+            if (!self.start()) {
+                throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.ValueError, ErrorMessages.PROFILER_ALREADY_ACTIVE);
+            }
             return PNone.NONE;
         }
 
@@ -175,7 +177,7 @@ public class ProfilerBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         PNone doit(Profiler self) {
-            self.sampler.setCollecting(false);
+            self.stop();
             self.time = (System.currentTimeMillis() - self.time) / 1000D;
             return PNone.NONE;
         }
@@ -230,7 +232,6 @@ public class ProfilerBuiltins extends PythonBuiltins {
                 }
             }
 
-            self.sampler.close();
             return PFactory.createList(PythonLanguage.get(null), entries.toArray());
         }
 

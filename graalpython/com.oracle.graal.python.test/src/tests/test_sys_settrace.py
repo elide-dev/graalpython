@@ -1716,3 +1716,30 @@ class AnnotationsEvents(TracingEventsUnitTest):
             (3, 'klass', 'return'),
         ]
         self.assert_events(self.events, events)
+
+
+def test_nested_call_tracing():
+    events = []
+
+    def nested(value):
+        return value
+
+    def outer():
+        pass
+
+    def trace(frame, event, arg):
+        if event == "call":
+            if frame.f_code is outer.__code__:
+                assert sys.call_tracing(nested, (42,)) == 42
+                nested(None)
+            elif frame.f_code is nested.__code__:
+                events.append(event)
+        return trace
+
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        outer()
+    finally:
+        sys.settrace(previous)
+    assert events == ["call"]

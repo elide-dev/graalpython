@@ -68,6 +68,18 @@ class AuditHookTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             sys.audit("graalpy.test_sys_audit_error", 42)
 
+    def test_pickle_find_class(self):
+        import _pickle
+        seen = []
+
+        def hook(event, args):
+            if event == "pickle.find_class" and args[0] == "__builtin__":
+                seen.append(args)
+
+        sys.addaudithook(hook)
+        self.assertIs(_pickle.loads(b"c__builtin__\nset\n."), set)
+        self.assertEqual(seen, [("__builtin__", "set")])
+
     def test_java_audit_site_calls_registered_hook(self):
         seen = []
 

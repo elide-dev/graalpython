@@ -235,6 +235,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.StringLiterals;
+import com.oracle.graal.python.nodes.argument.positional.ExecutePositionalStarargsNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.call.special.LookupAndCallUnaryNode;
 import com.oracle.graal.python.nodes.call.special.SpecialMethodNotFound;
@@ -1378,6 +1379,43 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         @Specialization
         boolean doGeneric() {
             return getContext().isFinalizing();
+        }
+    }
+
+    @Builtin(name = "call_tracing", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 2, parameterNames = {"func", "args"})
+    @GenerateNodeFactory
+    abstract static class CallTracing extends PythonBuiltinNode {
+        @Specialization
+        static Object call(VirtualFrame frame, Object func, PTuple args,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached ExecutePositionalStarargsNode expand,
+                        @Cached CallNode callNode) {
+            Object[] arguments = expand.executeWith(frame, args);
+            PythonContext.PythonThreadState state = context.getThreadState(context.getLanguage(inliningTarget));
+            boolean tracing = state.isTracing();
+            boolean profiling = state.isProfiling();
+            PythonContext.TraceEvent event = state.getTracingWhat();
+            state.tracingStop();
+            state.profilingStop();
+            try {
+                return callNode.execute(frame, func, arguments);
+            } finally {
+                if (tracing) {
+                    state.tracingStart(event);
+                } else {
+                    state.setTracingWhat(event);
+                }
+                if (profiling) {
+                    state.profilingStart();
+                }
+            }
+        }
+
+        @Fallback
+        static Object invalid(@SuppressWarnings("unused") Object func, @SuppressWarnings("unused") Object args,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.SECOND_ARG_MUST_BE_TUPLE);
         }
     }
 

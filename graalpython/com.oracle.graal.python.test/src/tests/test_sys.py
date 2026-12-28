@@ -139,3 +139,25 @@ class SysFlagsTests(unittest.TestCase):
     def test_debug_is_zero_by_default(self):
         # CPython sets sys.flags.debug only when -d is given, not from -O.
         self.assertEqual(sys.flags.debug, 0)
+
+
+class ProfilerTests(unittest.TestCase):
+    def test_sampler_ownership(self):
+        import cProfile
+        try:
+            first = cProfile.Profile()
+        except NotImplementedError:
+            self.skipTest("CPU sampler unavailable")
+        first.enable()
+        try:
+            second = cProfile.Profile()
+            with self.assertRaises(ValueError):
+                second.enable()
+            second.disable()
+            with self.assertRaises(ValueError):
+                second.enable()
+        finally:
+            first.disable()
+        first.getstats()
+        second.enable()
+        second.disable()
