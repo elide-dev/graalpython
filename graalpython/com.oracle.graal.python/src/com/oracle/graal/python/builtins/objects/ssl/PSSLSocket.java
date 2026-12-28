@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.ssl;
 
+import java.security.cert.PKIXBuilderParameters;
+
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 
@@ -63,6 +65,8 @@ public final class PSSLSocket extends PythonBuiltinObject {
     // need to store it
     private SSLException exception;
 
+    final PKIXBuilderParameters chainParameters;
+    long handshakeTime;
     private boolean handshakeComplete = false;
 
     public PSSLSocket(Object cls, Shape instanceShape, PSSLContext context, SSLEngine engine, PSocket socket, PMemoryBIO networkInboundBIO, PMemoryBIO networkOutboundBIO,
@@ -70,6 +74,7 @@ public final class PSSLSocket extends PythonBuiltinObject {
         super(cls, instanceShape);
         this.context = context;
         this.engine = engine;
+        this.chainParameters = context.getChainParameters();
         this.socket = socket;
         this.networkInboundBIO = networkInboundBIO;
         this.networkOutboundBIO = networkOutboundBIO;
@@ -94,6 +99,9 @@ public final class PSSLSocket extends PythonBuiltinObject {
 
     public void setHandshakeComplete(boolean handshakeComplete) {
         this.handshakeComplete = handshakeComplete;
+        if (handshakeComplete) {
+            handshakeTime = System.currentTimeMillis();
+        }
     }
 
     public PMemoryBIO getNetworkInboundBIO() {

@@ -51,6 +51,7 @@ import static java.security.cert.PKIXRevocationChecker.Option.PREFER_CRLS;
 
 import java.io.IOException;
 import java.net.Socket;
+import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.KeyManagementException;
 import java.security.KeyStore;
@@ -63,6 +64,7 @@ import java.security.cert.CertStore;
 import java.security.cert.CertificateException;
 import java.security.cert.CollectionCertStoreParameters;
 import java.security.cert.PKIXBuilderParameters;
+import java.security.cert.PKIXCertPathBuilderResult;
 import java.security.cert.PKIXRevocationChecker;
 import java.security.cert.X509CRL;
 import java.security.cert.X509CertSelector;
@@ -109,6 +111,7 @@ public final class PSSLContext extends PythonBuiltinObject {
     private String[] alpnProtocols;
 
     private KeyStore caKeystore;
+    private PKIXBuilderParameters chainParameters;
     private KeyStore chainKeystore;
     private Set<X509CRL> crls;
 
@@ -172,6 +175,7 @@ public final class PSSLContext extends PythonBuiltinObject {
 
     @TruffleBoundary
     void setCAEntries(Collection<? extends Object> list) throws KeyStoreException, IOException, NoSuchAlgorithmException, CertificateException {
+        chainParameters = null;
         for (Object obj : list) {
             if (obj instanceof X509Certificate) {
                 X509Certificate cert = (X509Certificate) obj;
@@ -255,56 +259,110 @@ public final class PSSLContext extends PythonBuiltinObject {
     }
 
     @TruffleBoundary
-    private X509ExtendedTrustManager getTrustManager(KeyStore ks) throws InvalidAlgorithmParameterException, NoSuchAlgorithmException, KeyStoreException {
-        TrustManagerFactory tmf = getTrustManagerFactory();
+    private PKIXBuilderParameters pathParameters(KeyStore ks) throws InvalidAlgorithmParameterException, NoSuchAlgorithmException, KeyStoreException {
         boolean crlCheck = (verifyFlags & X509_V_FLAG_CRL_CHECK) != 0;
         boolean crlCheckAll = (verifyFlags & X509_V_FLAG_CRL_CHECK_ALL) != 0;
         boolean partialChain = (verifyFlags & X509_V_FLAG_PARTIAL_CHAIN) != 0;
         LOGGER.fine(() -> String.format("PSSLContext.getTrustManager() crlCheck: %b, crlCheckAll: %b, partialChain: %b", crlCheck, crlCheckAll, partialChain));
-        if (crlCheck || crlCheckAll || !partialChain) {
-            KeyStore trustAnchors = ks;
-            Collection<Object> additionalCertificates = new ArrayList<>();
-            if (!partialChain) {
-                trustAnchors = KeyStore.getInstance("JKS");
-                try {
-                    trustAnchors.load(null);
-                } catch (IOException | CertificateException e) {
-                    throw new KeyStoreException(e);
-                }
-                Enumeration<String> aliases = ks.aliases();
-                while (aliases.hasMoreElements()) {
-                    String alias = aliases.nextElement();
-                    X509Certificate cert = (X509Certificate) ks.getCertificate(alias);
-                    if (CertUtils.isSelfSigned(cert)) {
-                        trustAnchors.setCertificateEntry(alias, cert);
-                    } else {
-                        additionalCertificates.add(cert);
-                    }
-                }
-                if (trustAnchors.size() == 0) {
-                    // Without PARTIAL_CHAIN a store containing only intermediates must not
-                    // authenticate anything.
-                    return null;
+        KeyStore trustAnchors = ks;
+        Collection<Object> additionalCertificates = new ArrayList<>();
+        if (!partialChain) {
+            trustAnchors = KeyStore.getInstance("JKS");
+            try {
+                trustAnchors.load(null);
+            } catch (IOException | CertificateException e) {
+                throw new KeyStoreException(e);
+            }
+            Enumeration<String> aliases = ks.aliases();
+            while (aliases.hasMoreElements()) {
+                String alias = aliases.nextElement();
+                X509Certificate cert = (X509Certificate) ks.getCertificate(alias);
+                if (CertUtils.isSelfSigned(cert)) {
+                    trustAnchors.setCertificateEntry(alias, cert);
+                } else {
+                    additionalCertificates.add(cert);
                 }
             }
-            PKIXBuilderParameters params = new PKIXBuilderParameters(trustAnchors, new X509CertSelector());
-            params.setRevocationEnabled(crlCheck || crlCheckAll);
-            if (crlCheck || crlCheckAll) {
-                PKIXRevocationChecker rc = (PKIXRevocationChecker) CertPathBuilder.getInstance("PKIX").getRevocationChecker();
-                EnumSet<PKIXRevocationChecker.Option> opt = EnumSet.of(PREFER_CRLS, NO_FALLBACK);
-                if (crlCheck) {
-                    opt.add(ONLY_END_ENTITY);
+            if (trustAnchors.size() == 0) {
+                // Without PARTIAL_CHAIN a store containing only intermediates must not
+                // authenticate anything.
+                return null;
+            }
+        }
+        PKIXBuilderParameters params = new PKIXBuilderParameters(trustAnchors, new X509CertSelector());
+        params.setRevocationEnabled(crlCheck || crlCheckAll);
+        if (crlCheck || crlCheckAll) {
+            PKIXRevocationChecker rc = (PKIXRevocationChecker) CertPathBuilder.getInstance("PKIX").getRevocationChecker();
+            EnumSet<PKIXRevocationChecker.Option> opt = EnumSet.of(PREFER_CRLS, NO_FALLBACK);
+            if (crlCheck) {
+                opt.add(ONLY_END_ENTITY);
+            }
+            rc.setOptions(opt);
+            params.addCertPathChecker(rc);
+        }
+        if (crls != null && !crls.isEmpty()) {
+            additionalCertificates.addAll(crls);
+            LOGGER.fine("PSSLContext.getTrustManager() adding crls");
+        }
+        if (!additionalCertificates.isEmpty()) {
+            CertStore certStore = CertStore.getInstance("Collection", new CollectionCertStoreParameters(additionalCertificates));
+            params.addCertStore(certStore);
+        }
+        return params;
+    }
+
+    // SSLEngine exposes the peer list but not the verified path. Snapshot the same trust
+    // settings at wrap time, so later changes to the context cannot confer trust retroactively.
+    @TruffleBoundary
+    PKIXBuilderParameters getChainParameters() {
+        if (verifyMode == SSLModuleBuiltins.SSL_CERT_NONE) {
+            return null;
+        }
+        if (chainParameters == null) {
+            try {
+                KeyStore store = KeyStore.getInstance("JKS");
+                store.load(null);
+                int index = 0;
+                for (X509Certificate cert : getCACerts()) {
+                    store.setCertificateEntry(Integer.toString(index++), cert);
                 }
-                rc.setOptions(opt);
-                params.addCertPathChecker(rc);
+                chainParameters = pathParameters(store);
+            } catch (GeneralSecurityException | IOException e) {
+                // The engine still performs its own verification. No path is available.
+                return null;
             }
-            if (crls != null && !crls.isEmpty()) {
-                additionalCertificates.addAll(crls);
-                LOGGER.fine("PSSLContext.getTrustManager() adding crls");
-            }
-            if (!additionalCertificates.isEmpty()) {
-                CertStore certStore = CertStore.getInstance("Collection", new CollectionCertStoreParameters(additionalCertificates));
-                params.addCertStore(certStore);
+        }
+        return chainParameters;
+    }
+
+    @TruffleBoundary
+    static X509Certificate[] verifiedChain(PKIXBuilderParameters snapshot, java.security.cert.Certificate[] peer, long handshakeTime) {
+        if (snapshot == null || peer.length == 0 || !(peer[0] instanceof X509Certificate leaf)) {
+            return null;
+        }
+        try {
+            PKIXBuilderParameters params = (PKIXBuilderParameters) snapshot.clone();
+            X509CertSelector selector = new X509CertSelector();
+            selector.setCertificate(leaf);
+            params.setTargetCertConstraints(selector);
+            params.setDate(new java.util.Date(handshakeTime));
+            params.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(Arrays.asList(peer))));
+            PKIXCertPathBuilderResult result = (PKIXCertPathBuilderResult) CertPathBuilder.getInstance("PKIX").build(params);
+            List<? extends java.security.cert.Certificate> path = result.getCertPath().getCertificates();
+            X509Certificate[] chain = path.toArray(new X509Certificate[path.size() + 1]);
+            chain[path.size()] = result.getTrustAnchor().getTrustedCert();
+            return chain;
+        } catch (GeneralSecurityException e) {
+            return null;
+        }
+    }
+
+    private X509ExtendedTrustManager getTrustManager(KeyStore ks) throws InvalidAlgorithmParameterException, NoSuchAlgorithmException, KeyStoreException {
+        TrustManagerFactory tmf = getTrustManagerFactory();
+        if ((verifyFlags & (X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL | X509_V_FLAG_PARTIAL_CHAIN)) != X509_V_FLAG_PARTIAL_CHAIN) {
+            PKIXBuilderParameters params = pathParameters(ks);
+            if (params == null) {
+                return null;
             }
             tmf.init(new CertPathTrustManagerParameters(params));
         } else {
@@ -345,6 +403,7 @@ public final class PSSLContext extends PythonBuiltinObject {
     }
 
     public void setUseDefaultTrustStore(boolean useDefaultTrustStore) {
+        chainParameters = null;
         this.useDefaultTrustStore = useDefaultTrustStore;
     }
 
@@ -387,6 +446,7 @@ public final class PSSLContext extends PythonBuiltinObject {
 
     void setVerifyFlags(int flags) {
         LOGGER.fine(() -> String.format("PSSLContext.setVerifyFlags: %d", flags));
+        chainParameters = null;
         this.verifyFlags = flags;
     }
 

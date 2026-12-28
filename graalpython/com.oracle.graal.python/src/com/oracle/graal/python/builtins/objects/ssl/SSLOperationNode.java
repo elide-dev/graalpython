@@ -345,6 +345,9 @@ public abstract class SSLOperationNode extends PNodeWithContext {
         }
         SSLEngine engine = socket.getEngine();
         PSocket pSocket = socket.getSocket();
+        if (op == SSLOperation.WRITE && engine.isOutboundDone()) {
+            throw raiseNode.get(inliningTarget).raiseSSLError(null, SSLErrorCode.ERROR_ZERO_RETURN, ErrorMessages.SSL_SESSION_CLOSED);
+        }
         // Whether we can write directly to targetBuffer
         boolean writeDirectlyToTarget = true;
         boolean currentlyWrapping;
@@ -418,8 +421,13 @@ public abstract class SSLOperationNode extends PNodeWithContext {
             if (pSocket != null && networkOutboundBIO.getPending() > 0) {
                 return SSLOperationStatus.WANTS_WRITE;
             }
-            // Handle possible closure
+            // TLS 1.3 close_notify ends only the sender's direction. A read sees EOF
+            // without sending our own alert. Explicit shutdown still calls closeOutbound.
             if (result.getStatus() == SSLEngineResult.Status.CLOSED) {
+                if (op == SSLOperation.READ && engine.isInboundDone() && !engine.isOutboundDone() &&
+                                !socket.hasSavedException() && "TLSv1.3".equals(engine.getSession().getProtocol())) {
+                    break transmissionLoop;
+                }
                 engine.closeOutbound();
             }
             if (engine.isOutboundDone() && engine.isInboundDone()) {
