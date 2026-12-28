@@ -366,3 +366,14 @@ def test_args_kwargs_eval_order():
         pass
     f(a1(), a2(), k1=k1(), k2=k2(), k3=k3())
     assert l == [101, 102, 201, 202, 203]
+
+
+def test_docstring_indentation():
+    doc = "  first\n\tsecond\n   \n          third\n"
+    namespace = {}
+    exec(f"{doc!r}\nclass C:\n    {doc!r}\ndef f():\n    {doc!r}\n    return {doc!r}", namespace)
+    for actual in (namespace["__doc__"], namespace["C"].__doc__, namespace["f"].__doc__):
+        assert actual == "first\nsecond\n\n  third\n"
+    assert namespace["f"]() == doc
+    exec(repr("  😀\tend\n  "), namespace)
+    assert namespace["__doc__"] == "😀     end\n  "

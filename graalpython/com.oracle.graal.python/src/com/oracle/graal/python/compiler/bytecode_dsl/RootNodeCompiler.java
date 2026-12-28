@@ -149,6 +149,7 @@ import com.oracle.graal.python.pegparser.sst.TypeParamTy.TypeVar;
 import com.oracle.graal.python.pegparser.sst.TypeParamTy.TypeVarTuple;
 import com.oracle.graal.python.pegparser.sst.UnaryOpTy;
 import com.oracle.graal.python.pegparser.sst.WithItemTy;
+import com.oracle.graal.python.pegparser.tokenizer.CodePoints;
 import com.oracle.graal.python.pegparser.tokenizer.SourceRange;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.util.PythonUtils;
@@ -1165,13 +1166,66 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         }
     }
 
+    // CPython's _PyCompile_CleanDoc preserves blank lines and trailing whitespace.
+    private static CodePoints cleanDoc(CodePoints doc) {
+        if (doc.contains('\t')) {
+            CodePoints.Builder expanded = new CodePoints.Builder(doc.getLength());
+            int column = 0;
+            for (int i = 0; i < doc.getLength(); i++) {
+                int c = doc.get(i);
+                if (c == '\t') {
+                    do {
+                        expanded.appendCodePoint(' ');
+                    } while (++column % 8 != 0);
+                } else {
+                    expanded.appendCodePoint(c);
+                    column = c == '\n' || c == '\r' ? 0 : column + 1;
+                }
+            }
+            doc = expanded.build();
+        }
+
+        int first = 0;
+        int length = doc.getLength();
+        while (first < length && doc.get(first) == ' ') {
+            first++;
+        }
+        int margin = Integer.MAX_VALUE;
+        for (int i = first; i < length && margin != 0; i++) {
+            if (doc.get(i) == '\n') {
+                int start = ++i;
+                while (i < length && doc.get(i) == ' ') {
+                    i++;
+                }
+                if (i < length && doc.get(i) != '\n') {
+                    margin = Math.min(margin, i - start);
+                }
+                i--;
+            }
+        }
+        if (margin == 0 || margin == Integer.MAX_VALUE) {
+            return CodePoints.fromBuffer(doc.getBuffer(), doc.getOffset() + first, length - first);
+        }
+        CodePoints.Builder result = new CodePoints.Builder(length - first);
+        for (int i = first; i < length; i++) {
+            int c = doc.get(i);
+            result.appendCodePoint(c);
+            if (c == '\n') {
+                for (int n = 0; n < margin && i + 1 < length && doc.get(i + 1) == ' '; n++) {
+                    i++;
+                }
+            }
+        }
+        return result.build();
+    }
+
     private static TruffleString getDocstring(StmtTy[] body) {
         if (body != null && body.length > 0) {
             StmtTy stmt = body[0];
             if (stmt instanceof StmtTy.Expr expr //
                             && expr.value instanceof ExprTy.Constant constant //
                             && constant.value.kind == ConstantValue.Kind.CODEPOINTS) {
-                return internConstant(codePointsToTruffleString(constant.value.getCodePoints()));
+                return internConstant(codePointsToTruffleString(cleanDoc(constant.value.getCodePoints())));
             }
         }
         return null;
