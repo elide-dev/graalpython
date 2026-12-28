@@ -493,7 +493,7 @@ class ExportTests(unittest.TestCase):
         m = mmap.mmap(-1, 4096)
         try:
             obj = ctypes.c_ubyte.from_buffer(m)
-        except BufferError:
+        except TypeError:
             if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
                 return
             raise
@@ -502,4 +502,6 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(BufferError):
             m.close()
         del m
+        import gc
+        gc.collect()
         self.assertEqual(obj.value, 82)

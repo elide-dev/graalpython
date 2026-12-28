@@ -804,6 +804,17 @@ CDataType_from_buffer_impl(PyObject *type, PyTypeObject *cls, PyObject *obj,
     if (mv == NULL)
         return NULL;
 
+    // GraalPy change: check for a writable native export before using the
+    // unchecked macro, which may otherwise allocate a detached snapshot.
+    Py_buffer writable;
+    if (PyObject_GetBuffer(mv, &writable, PyBUF_FULL) < 0) {
+        if (PyErr_ExceptionMatches(PyExc_BufferError)) {
+            PyErr_SetString(PyExc_TypeError, "underlying buffer is not writable");
+        }
+        Py_DECREF(mv);
+        return NULL;
+    }
+    PyBuffer_Release(&writable);
     buffer = PyMemoryView_GET_BUFFER(mv);
 
     if (buffer->readonly) {
@@ -835,15 +846,6 @@ CDataType_from_buffer_impl(PyObject *type, PyTypeObject *cls, PyObject *obj,
         Py_DECREF(mv);
         return NULL;
     }
-
-    // GraalPy change: the unchecked macro can provide a snapshot. Require a
-    // writable native export before retaining an address for from_buffer.
-    Py_buffer writable;
-    if (PyObject_GetBuffer(mv, &writable, PyBUF_FULL) < 0) {
-        Py_DECREF(mv);
-        return NULL;
-    }
-    PyBuffer_Release(&writable);
 
     if (PySys_Audit("ctypes.cdata/buffer", "nnn",
                     (Py_ssize_t)buffer->buf, buffer->len, offset) < 0) {

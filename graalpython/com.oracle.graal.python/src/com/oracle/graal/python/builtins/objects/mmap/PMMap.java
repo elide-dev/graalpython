@@ -68,6 +68,9 @@ public final class PMMap extends PythonObject {
     public static final int ACCESS_COPY = 3;
 
     private final MMapRef ref;
+    private long pos;
+    private final int access;
+
     // Views share this counter, including derived and cast views. The manager has no
     // reference back to the mapping, so unreachable views can be finalized normally.
     private final BufferLifecycleManager exports = new BufferLifecycleManager();
@@ -79,9 +82,6 @@ public final class PMMap extends PythonObject {
     boolean hasExports() {
         return exports.getExports().get() != 0;
     }
-
-    private long pos;
-    private final int access;
 
     public PMMap(Object pythonClass, Shape instanceShape, PythonContext context, Object handle, int fd, long length, int access, boolean trackFd) {
         super(pythonClass, instanceShape);
