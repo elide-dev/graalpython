@@ -515,6 +515,11 @@ public final class MMapBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, MMAP_INDICES_MUST_BE_INTEGER);
             }
             long idx = asSizeNode.executeExact(frame, inliningTarget, idxObj, PythonBuiltinClassType.IndexError);
+            if (self.isClosed()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, MMAP_CLOSED_OR_INVALID);
+            }
+            long before = self.getLength();
+            checkBounds(inliningTarget, raiseNode, MMAP_INDEX_OUT_OF_RANGE, idx < 0 ? idx + before : idx, before);
             if (valueObj == PNone.NO_VALUE) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, MMAP_OBJECT_DOESNT_SUPPORT_ITEM_DELETION);
             }
@@ -640,7 +645,11 @@ public final class MMapBuiltins extends PythonBuiltins {
 
         @Specialization
         static PNone close(PMMap self,
+                        @Bind Node inliningTarget,
                         @Bind PythonContext context) {
+            if (self.hasExports()) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_CLOSE_EXPORTED);
+            }
             self.close(context.getPosixSupport());
             return PNone.NONE;
         }
@@ -690,6 +699,9 @@ public final class MMapBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget) {
             if (self.isClosed()) {
                 throw PRaiseNode.raiseStatic(inliningTarget, ValueError, MMAP_CLOSED_OR_INVALID);
+            }
+            if (self.hasExports()) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_RESIZE_EXPORTED);
             }
             if (!self.tracksFd()) {
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.MMAP_CANNOT_RESIZE_WITH_TRACKFD_FALSE);

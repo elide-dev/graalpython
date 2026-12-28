@@ -552,6 +552,10 @@ def string_at(ptr, size=-1):
     """string_at(ptr[, size]) -> string
 
     Return the byte string at void *ptr."""
+    # GraalPy change: reject sizes that cannot fit a managed bytes object
+    # before the native c_int conversion truncates them.
+    if isinstance(size, int) and size > 0x7fffffff:
+        raise MemoryError
     return _string_at(ptr, size)
 
 try:

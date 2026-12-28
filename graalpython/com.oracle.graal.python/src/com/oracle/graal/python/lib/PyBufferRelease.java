@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes.ReleaseNode;
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
+import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -72,6 +73,12 @@ public abstract class PyBufferRelease extends PNodeWithContext {
             long exports = buffer.getExports().decrementAndGet();
             assert exports >= 0;
         }
+    }
+
+    @Specialization
+    static void doMMap(PMMap buffer) {
+        int remaining = buffer.getBufferLifecycle().decrementExports();
+        assert remaining >= 0;
     }
 
     @Fallback

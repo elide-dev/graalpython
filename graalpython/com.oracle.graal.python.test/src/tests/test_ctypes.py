@@ -123,3 +123,15 @@ class TestCtypesInterop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_string_at_size_overflow():
+    import ctypes
+    assert ctypes.string_at(b"abc") == b"abc"
+    assert ctypes.string_at(b"abc", 2) == b"ab"
+    try:
+        ctypes.string_at(b"foo", sys.maxsize - 1)
+    except MemoryError:
+        pass
+    else:
+        raise AssertionError("oversized string_at succeeded")

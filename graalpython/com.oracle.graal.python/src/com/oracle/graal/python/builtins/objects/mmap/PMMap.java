@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.mmap;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
+import com.oracle.graal.python.builtins.objects.memoryview.BufferLifecycleManager;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
@@ -67,6 +68,18 @@ public final class PMMap extends PythonObject {
     public static final int ACCESS_COPY = 3;
 
     private final MMapRef ref;
+    // Views share this counter, including derived and cast views. The manager has no
+    // reference back to the mapping, so unreachable views can be finalized normally.
+    private final BufferLifecycleManager exports = new BufferLifecycleManager();
+
+    public BufferLifecycleManager getBufferLifecycle() {
+        return exports;
+    }
+
+    boolean hasExports() {
+        return exports.getExports().get() != 0;
+    }
+
     private long pos;
     private final int access;
 
@@ -85,7 +98,7 @@ public final class PMMap extends PythonObject {
         ref.close(posix);
     }
 
-    boolean isClosed() {
+    public boolean isClosed() {
         return ref.isReleased();
     }
 

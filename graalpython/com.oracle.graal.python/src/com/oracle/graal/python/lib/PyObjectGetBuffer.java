@@ -119,7 +119,16 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
     }
 
     @Specialization
-    static Object doPMMap(PMMap object, @SuppressWarnings("unused") int flags) {
+    static Object doPMMap(PMMap object, int flags,
+                    @Bind Node inliningTarget,
+                    @Exclusive @Cached PRaiseNode raiseNode) {
+        if (object.isClosed()) {
+            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MMAP_CLOSED_OR_INVALID);
+        }
+        if (BufferFlags.requestsWritable(flags) && !object.isWriteable()) {
+            throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.OBJ_IS_NOT_WRITABLE);
+        }
+        object.getBufferLifecycle().incrementExports();
         return object;
     }
 

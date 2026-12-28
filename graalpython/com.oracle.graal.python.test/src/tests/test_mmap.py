@@ -469,3 +469,43 @@ def test_move_write_only_mapping():
                 m.flush()
         with open(path, "rb") as f:
             assert f.read() == b"aabcdf"
+
+
+class ExportTests(unittest.TestCase):
+    def test_close_and_resize_with_derived_views(self):
+        m = mmap.mmap(-1, 4096)
+        view = memoryview(m)
+        child = view[1:]
+        view.release()
+        with self.assertRaises(BufferError):
+            m.close()
+        with self.assertRaises(BufferError):
+            m.resize(8192)
+        child[0] = 42
+        self.assertEqual(m[1], 42)
+        child.release()
+        m.close()
+        with self.assertRaises(ValueError):
+            memoryview(m)
+
+    def test_ctypes_export(self):
+        import ctypes
+        m = mmap.mmap(-1, 4096)
+        try:
+            obj = ctypes.c_ubyte.from_buffer(m)
+        except BufferError:
+            if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+                return
+            raise
+        obj.value = 82
+        self.assertEqual(m[0], 82)
+        with self.assertRaises(BufferError):
+            m.close()
+        del m
+        self.assertEqual(obj.value, 82)
+
+    def test_index_precedes_value(self):
+        with mmap.mmap(-1, 4) as m:
+            for index in (4, -5):
+                with self.assertRaises(IndexError):
+                    m[index] = b"x"

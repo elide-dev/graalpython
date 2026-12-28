@@ -1121,6 +1121,9 @@ public abstract class ErrorMessages {
     public static final TruffleString MMAP_CANNOT_RESIZE_READONLY_OR_COPY_ON_WRITE = tsLiteral("mmap can't resize a readonly or copy-on-write memory map.");
     public static final TruffleString MMAP_CANNOT_RESIZE_WITH_TRACKFD_FALSE = tsLiteral("mmap can't resize with trackfd=False.");
     public static final TruffleString DATA_OUT_OF_RANGE = tsLiteral("data out of range");
+    public static final TruffleString MMAP_CLOSE_EXPORTED = tsLiteral("cannot close exported pointers exist");
+    public static final TruffleString MMAP_RESIZE_EXPORTED = tsLiteral("mmap can't resize with extant buffers exported.");
+    public static final TruffleString MMAP_NO_WRITABLE_POINTER = tsLiteral("mmap has no writable native buffer");
     public static final TruffleString MMAP_CLOSED_OR_INVALID = tsLiteral("mmap closed or invalid");
     public static final TruffleString MMAP_OBJECT_DOESNT_SUPPORT_ITEM_DELETION = tsLiteral("mmap object doesn't support item deletion");
     public static final TruffleString MMAP_OBJECT_DOESNT_SUPPORT_SLICE_DELETION = tsLiteral("mmap object doesn't support slice deletion");

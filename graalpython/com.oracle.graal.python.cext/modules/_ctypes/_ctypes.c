@@ -836,6 +836,15 @@ CDataType_from_buffer_impl(PyObject *type, PyTypeObject *cls, PyObject *obj,
         return NULL;
     }
 
+    // GraalPy change: the unchecked macro can provide a snapshot. Require a
+    // writable native export before retaining an address for from_buffer.
+    Py_buffer writable;
+    if (PyObject_GetBuffer(mv, &writable, PyBUF_FULL) < 0) {
+        Py_DECREF(mv);
+        return NULL;
+    }
+    PyBuffer_Release(&writable);
+
     if (PySys_Audit("ctypes.cdata/buffer", "nnn",
                     (Py_ssize_t)buffer->buf, buffer->len, offset) < 0) {
         Py_DECREF(mv);

@@ -62,6 +62,7 @@ import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiTern
 import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiUnaryBuiltinNode;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.BufferFlags;
+import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeNewRefNode;
@@ -73,6 +74,8 @@ import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltins.Co
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltins.ToBytesNode;
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes.ReleaseNode;
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
+import com.oracle.graal.python.builtins.objects.mmap.PMMap;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.lib.PyMemoryViewFromObject;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.nodes.PRaiseNode;
@@ -117,6 +120,10 @@ public final class PythonCextMemoryViewBuiltins {
         @Specialization
         static int get(PMemoryView self, long view, int flags,
                         @Cached PyObjectGetBuffer getBuffer) {
+            if (BufferFlags.requestsWritable(flags) && self.getBuffer() instanceof PMMap && self.getBufferPointer() == NULLPTR &&
+                            PythonBufferAccessLibrary.getUncached().getNativePointer(self.getBuffer()) == NULLPTR) {
+                throw PRaiseNode.raiseStatic(null, BufferError, ErrorMessages.MMAP_NO_WRITABLE_POINTER);
+            }
             getBuffer.execute(null, self, flags);
             boolean success = false;
             try {
