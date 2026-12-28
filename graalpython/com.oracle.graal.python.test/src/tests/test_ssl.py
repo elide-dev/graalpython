@@ -549,3 +549,53 @@ class CipherTests(unittest.TestCase):
         if sys.implementation.name == "graalpy":
             with self.assertRaisesRegex(NotImplementedError, "only @SECLEVEL=1 is supported"):
                 get_cipher_list("@SECLEVEL=2:ALL")
+
+
+class MemoryBIOPeerTests(unittest.TestCase):
+    def connect(self, version, require_client=True):
+        client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        for ctx in (client, server):
+            ctx.load_cert_chain(cpython_cert_data("keycert3.pem"))
+            ctx.load_verify_locations(cpython_cert_data("capath/ceff1710.0"))
+            ctx.maximum_version = ctx.minimum_version = version
+        if require_client:
+            server.verify_mode = ssl.CERT_REQUIRED
+        ci, co, si, so = [ssl.MemoryBIO() for _ in range(4)]
+        c = client.wrap_bio(ci, co, server_hostname="localhost")
+        s = server.wrap_bio(si, so, server_side=True)
+        for _ in range(10):
+            for obj, out, peer in [(c, co, si), (s, so, ci)]:
+                try:
+                    obj.do_handshake()
+                except ssl.SSLWantReadError:
+                    pass
+                if out.pending:
+                    peer.write(out.read())
+            if c.version() and s.version():
+                return c, s, ci, co, si, so
+        self.fail("handshake did not complete")
+
+    def test_verified_client_chain(self):
+        c, s, *_ = self.connect(ssl.TLSVersion.TLSv1_2)
+        for peer in (c, s):
+            chain = peer._sslobj.get_verified_chain()
+            self.assertEqual(len(chain), 2)
+            self.assertEqual(chain[0].public_bytes(), peer._sslobj.get_unverified_chain()[0].public_bytes())
+            self.assertNotEqual(chain[0].public_bytes(), chain[1].public_bytes())
+        _, server, *_ = self.connect(ssl.TLSVersion.TLSv1_2, require_client=False)
+        self.assertIsNone(server._sslobj.get_verified_chain())
+
+    def test_write_after_peer_shutdown(self):
+        c, s, ci, co, si, so = self.connect(ssl.TLSVersion.TLSv1_3)
+        with self.assertRaises(ssl.SSLWantReadError):
+            s.unwrap()
+        ci.write(so.read())
+        self.assertEqual(c.read(1), b"")
+        self.assertEqual(co.pending, 0)
+        self.assertEqual(c.write(b"tail"), 4)
+        si.write(co.read())
+        self.assertEqual(s.read(4), b"tail")
+        c.unwrap()
+        si.write(co.read())
+        s.unwrap()

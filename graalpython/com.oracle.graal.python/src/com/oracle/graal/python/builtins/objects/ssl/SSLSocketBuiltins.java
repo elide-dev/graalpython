@@ -379,8 +379,21 @@ public final class SSLSocketBuiltins extends PythonBuiltins {
         @TruffleBoundary
         static Object getCertificateChain(PSSLSocket self,
                         @Bind PythonLanguage language) {
+            return certificateChain(self, language, false);
+        }
+
+        static Object certificateChain(PSSLSocket self, PythonLanguage language, boolean verified) {
             try {
                 Certificate[] certificates = self.getEngine().getSession().getPeerCertificates();
+                if (verified) {
+                    if (!self.isHandshakeComplete()) {
+                        return PNone.NONE;
+                    }
+                    certificates = PSSLContext.verifiedChain(self.chainParameters, certificates, self.handshakeTime);
+                    if (certificates == null) {
+                        return PNone.NONE;
+                    }
+                }
                 Object[] result = new Object[certificates.length];
                 for (int i = 0; i < certificates.length; i++) {
                     if (!(certificates[i] instanceof X509Certificate)) {
@@ -399,10 +412,10 @@ public final class SSLSocketBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class GetVerifiedChainNode extends PythonUnaryBuiltinNode {
         @Specialization
-        static Object getVerifiedChain(@SuppressWarnings("unused") PSSLSocket self,
-                        @Bind Node inliningTarget) {
-            /* Doesn't seem possible to implement on JSSE */
-            throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError);
+        @TruffleBoundary
+        static Object getVerifiedChain(PSSLSocket self,
+                        @Bind PythonLanguage language) {
+            return GetUnverifiedChainNode.certificateChain(self, language, true);
         }
     }
 
