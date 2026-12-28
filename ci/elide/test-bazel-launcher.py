@@ -53,13 +53,13 @@ class BazelLauncherTest(unittest.TestCase):
         with patch.dict(os.environ, GRAAL_BAZEL_REMOTE="off"):
             self.assertIsNone(launcher["remote_profile"]("test-key"))
 
-    def test_only_project_credentials_are_used(self):
+    def test_only_organization_credentials_are_used(self):
         key = launcher["project_key"]
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, clear=True):
             rc = Path(directory) / "user.bazelrc"
             with patch.dict(key.__globals__, ROOT=rc.parent), patch("subprocess.run") as config:
                 config.return_value.stdout = ""
-                os.environ["BUILDBUDDY_API_KEY"] = "other-organization"
+                os.environ["GRAAL_BUILDBUDDY_API_KEY"] = "other-organization"
                 self.assertEqual(key(), "")
                 for prefix in ("", "x-buildbuddy-api-key="):
                     rc.write_text(f"common --remote_header={prefix}project-key\n")
@@ -79,16 +79,44 @@ class BazelLauncherTest(unittest.TestCase):
             self.assertIn("--build_metadata=TAG_VERSION=25.7.0-elide.5", options)
             self.assertFalse(any("BRANCH_NAME=" in flag for flag in options))
 
+    def test_ci_metadata_on_detached_heads(self):
+        env = dict(GITHUB_SHA="sha", GITHUB_ACTOR="builder", GITHUB_REPOSITORY="elide-dev/project", GITHUB_RUN_ID="123")
+        for refs, expected in (
+            (dict(GITHUB_HEAD_REF="feature/one", GITHUB_REF_NAME="1/merge"), "feature/one"),
+            (dict(GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="elide-25.7.x"), "elide-25.7.x"),
+            (dict(GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="release"), None),
+        ):
+            with self.subTest(refs=refs), patch.dict(os.environ, {**env, **refs}, clear=True), \
+                    patch("subprocess.run") as git, patch("subprocess.check_output", side_effect=["sha", ""]):
+                git.return_value.returncode = 0
+                metadata = dict(shlex.split(line)[1].split("=", 1)[1].split("=", 1)
+                                for line in launcher["build_metadata"](Path("checkout")))
+                self.assertEqual(metadata.get("BRANCH_NAME"), expected)
+                self.assertEqual(metadata["USER"], "builder")
+                self.assertEqual(metadata["GIT_TREE_STATUS"], "Clean")
+                self.assertEqual(metadata["BUILDBUDDY_LINKS"], "[GraalVM Dashboard](https://graalvm.elide.dev),"
+                                 "[GitHub Actions](https://github.com/elide-dev/project/actions/runs/123)")
+
+    def test_outer_invocation_logs(self):
+        outer = (launcher["ROOT"] / "ci/elide/target.bazelrc").read_text().splitlines()
+        self.assertIn("build --build_event_binary_file=build_events.binpb", outer)
+        self.assertIn("test --build_event_binary_file=test_events.binpb", outer)
+        self.assertIn("info --build_event_binary_file=", outer)
+        self.assertIn("build --execution_log_compact_file=execution_log.binpb.zst", outer)
+        self.assertFalse(any("--execution_log_binary_file=" in line for line in outer))
+
     def test_auth_is_private_and_removed_after_failure(self):
         main = launcher["main"]
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             rc = work / "user.bazelrc"
             env = dict(BAZEL_REAL="/bin/bazel", BAZEL_OUTPUT_USER_ROOT=directory,
-                       GRAAL_BAZEL_REMOTE="rbe", GRAAL_BUILDBUDDY_API_KEY="test-key", CI="true")
+                       GRAAL_BAZEL_REMOTE="rbe", BUILDBUDDY_API_KEY="test-key",
+                       GRAAL_BUILDBUDDY_API_KEY="former-tenant", CI="true")
 
             def run(args, cwd):
                 self.assertEqual(cwd, work)
+                self.assertNotIn("BUILDBUDDY_API_KEY", os.environ)
                 self.assertNotIn("GRAAL_BUILDBUDDY_API_KEY", os.environ)
                 self.assertEqual(os.environ["USE_BAZEL_VERSION"], env["BAZEL_REAL"])
                 self.assertNotIn("test-key", str(args))
@@ -101,12 +129,27 @@ class BazelLauncherTest(unittest.TestCase):
                 defaults = settings.read_text()
                 self.assertIn("build --build_metadata=REPO_URL=https://github.com/elide-dev/graalpython", defaults.splitlines())
                 self.assertIn("build --build_metadata=VISIBILITY=PUBLIC", defaults.splitlines())
-                self.assertIn("build:remote --remote_executor=grpcs://graalvm.buildbuddy.io", defaults)
-                self.assertIn("build:remote --jobs=32", defaults)
-                self.assertIn("x-buildbuddy-platform.use-self-hosted-executors=false", defaults)
-                self.assertNotIn("elide-dev.buildbuddy.io", defaults)
+                for line in (
+                    "startup --experimental_remote_repo_contents_cache",
+                    "build:remote --nobuild_runfile_links",
+                    "build:download --build_runfile_links",
+                    "build:graal-cache --bes_results_url=https://app.buildbuddy.io/invocation/",
+                    "build:graal-cache --bes_backend=grpcs://remote.buildbuddy.io",
+                    "build:graal-cache --remote_cache=grpcs://remote.buildbuddy.io",
+                    "build:graal-cache --experimental_remote_downloader=grpcs://remote.buildbuddy.io",
+                    "build:remote --remote_executor=grpcs://rbe.elide.dev",
+                    "build:remote --remote_exec_header=x-buildbuddy-platform.use-self-hosted-executors=true",
+                    "build:remote --remote_exec_header=x-buildbuddy-platform.Pool=bb-native-standard",
+                    "build:remote --jobs=100",
+                    "build:bb-direct --remote_executor=grpcs://remote.buildbuddy.io",
+                ):
+                    self.assertIn(line, defaults.splitlines())
+                self.assertNotIn("graalvm.buildbuddy.io", defaults)
                 self.assertEqual(self.auth.stat().st_mode & 0o077, 0)
-                self.assertEqual(self.auth.read_text().count("test-key"), 2)
+                self.assertEqual(self.auth.read_text().splitlines(), [
+                    "build:graal-cache --remote_header=x-buildbuddy-api-key=test-key",
+                    "build:graal-cache --bes_header=x-buildbuddy-api-key=test-key",
+                ])
                 return 1
 
             with patch.dict(os.environ, env, clear=True), patch("subprocess.call", run), \

@@ -1,6 +1,10 @@
 # Only the outer invocation builds the live graph. Nested builds must not overwrite its logs.
 common --config=dev
+# Capture the BEP separately for each CI step. The compact execution log is also protobuf.
+build --build_event_binary_file=build_events.binpb
+test --build_event_binary_file=test_events.binpb
 build --remote_grpc_log=bazel-remote-grpc.log
 build --execution_log_compact_file=execution_log.binpb.zst
 # info inherits build options. Looking up bazel-bin must preserve the preceding build's log.
+info --build_event_binary_file=
 info --remote_grpc_log=

@@ -24,7 +24,7 @@ jobs:
       - name: Build and test GraalPy
         shell: bash
         env:
-          GRAAL_BUILDBUDDY_API_KEY: ${{ secrets.GRAAL_BUILDBUDDY_API_KEY }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           bazelisk build "--build_metadata=COMMIT_STATUS_LABEL=GraalPy" //graal/graalpy:build
           bazelisk test "--build_metadata=COMMIT_STATUS_LABEL=GraalPy smoke tests" //graal/graalpy:test

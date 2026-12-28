@@ -52,9 +52,9 @@ def workspace(cache, override):
 
 
 def project_key():
-    # The generic key can belong to another BuildBuddy organization.
-    os.environ.pop("BUILDBUDDY_API_KEY", None)
-    key = os.environ.pop("GRAAL_BUILDBUDDY_API_KEY", "")
+    # Builds use the elide-dev organization. The former GraalVM tenant key selects another one.
+    os.environ.pop("GRAAL_BUILDBUDDY_API_KEY", None)
+    key = os.environ.pop("BUILDBUDDY_API_KEY", "")
     if key or os.getenv("CI") or os.getenv("GRAAL_BAZEL_REMOTE") == "off":
         return key
     configured = subprocess.run(
@@ -80,9 +80,18 @@ def build_metadata(source):
 
     commit = git("rev-parse", "HEAD")
     branch = git("branch", "--show-current")
-    if os.getenv("GITHUB_SHA") == commit and os.getenv("GITHUB_REF_TYPE") == "branch":
-        branch = os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME") or branch
-    metadata = {"COMMIT_SHA": commit}
+    links = ["[GraalVM Dashboard](https://graalvm.elide.dev)"]
+    if os.getenv("GITHUB_SHA") == commit:
+        # A detached PR checkout has a head ref even if the checkout ref is a merge or tag.
+        if head := os.getenv("GITHUB_HEAD_REF"):
+            branch = head
+        elif os.getenv("GITHUB_REF_TYPE") == "branch":
+            branch = os.getenv("GITHUB_REF_NAME") or branch
+        repo = os.getenv("GITHUB_REPOSITORY", "")
+        run = os.getenv("GITHUB_RUN_ID", "")
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) and re.fullmatch(r"[0-9]+", run):
+            links.append(f"[GitHub Actions](https://github.com/{repo}/actions/runs/{run})")
+    metadata = {"COMMIT_SHA": commit, "BUILDBUDDY_LINKS": ",".join(links)}
     if branch:
         metadata["BRANCH_NAME"] = branch
     if os.getenv("GITHUB_ACTOR"):
@@ -110,7 +119,7 @@ def remote_profile(key):
     if mode not in ("rbe", "cache"):
         sys.exit("GRAAL_BAZEL_REMOTE must be auto, rbe, cache, or off")
     if not re.fullmatch(r"[a-zA-Z0-9_.=-]+", key):
-        sys.exit(f"GRAAL_BAZEL_REMOTE={mode} requires a valid GRAAL_BUILDBUDDY_API_KEY")
+        sys.exit(f"GRAAL_BAZEL_REMOTE={mode} requires a valid BUILDBUDDY_API_KEY")
     return "remote" if mode == "rbe" else "graal-cache"
 
 

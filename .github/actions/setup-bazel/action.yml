@@ -21,7 +21,7 @@ runs:
         # Bazelisk checks the digest on download. Use a fresh cache on shared runners.
         {
           echo "BAZELISK_HOME_LINUX=${root}/bazelisk"
-          echo "BAZELISK_VERIFY_SHA256=58fefe25a874cbe651d789e3f835f5a0eb5c6f7bd500730079eb6f524340ef5d"
+          echo "BAZELISK_VERIFY_SHA256=730cf9df36630a86bd3deacee2b82fbbdc4f5336e817813978c63930dff04e69"
           echo "BAZEL_OUTPUT_USER_ROOT=${root}/output"
           echo "GRAAL_BAZEL_REMOTE=rbe"
         } >> "${GITHUB_ENV}"
@@ -31,4 +31,4 @@ runs:
       run: |
         # Read .bazelversion and .bazeliskrc from the checkout that supplied this action.
         cd "${GITHUB_ACTION_PATH}/../../.." || exit 1
-        BAZELISK_SKIP_WRAPPER=true bazelisk --version | grep -Fx 'bazel 9.3.3-trufflestar.4'
+        BAZELISK_SKIP_WRAPPER=true bazelisk --version | grep -Fx 'bazel 9.4.0-trufflestar.9'
