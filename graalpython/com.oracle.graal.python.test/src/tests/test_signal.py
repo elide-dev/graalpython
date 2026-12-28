@@ -70,12 +70,22 @@ class SignalTests(unittest.TestCase):
         try:
             _thread.interrupt_main()
             self.assertEqual(seen, [signal.SIGINT])
-            for disposition in (signal.SIG_IGN, signal.SIG_DFL):
-                signal.signal(signal.SIGINT, disposition)
-                _thread.interrupt_main(signal.SIGINT)
-            self.assertEqual(seen, [signal.SIGINT])
         finally:
             signal.signal(signal.SIGINT, previous)
+
+    @unittest.skipUnless(hasattr(signal, "SIGUSR1"), "requires SIGUSR1")
+    def test_interrupt_main_ignored(self):
+        import _thread
+        # Changing the OS disposition of SIGINT to SIG_IGN also affects child JVMs.
+        seen = []
+        previous = signal.signal(signal.SIGUSR1, lambda n, f: seen.append(n))
+        try:
+            for disposition in (signal.SIG_IGN, signal.SIG_DFL):
+                signal.signal(signal.SIGUSR1, disposition)
+                _thread.interrupt_main(signal.SIGUSR1)
+            self.assertEqual(seen, [])
+        finally:
+            signal.signal(signal.SIGUSR1, previous)
 
     @unittest.skipUnless(hasattr(signal, "SIGUSR1"), "requires SIGUSR1")
     def test_worker_signal_delivery(self):
