@@ -436,7 +436,7 @@ per-context output redirection. It continues to use real process descriptors.
 
 ### Bind a Myna operation
 
-Generate the platform bindings in your host build. For example, this Myna 0.28.0 seam declares
+Generate the platform bindings in your host build. For example, this Myna 0.31.0 seam declares
 a Linux x64 process ID query.
 
 ```text
@@ -445,9 +445,9 @@ import getpid symbol=getpid return=i32 error=no_failure native_leaf=false@explic
 end
 ```
 
-Run `myna generate host.seam --out generated` and compile the generated Java 25 FFM class with
-JSpecify 1.0.1 on the classpath. Resolve the binding once at run time. The following override
-belongs in the host implementation.
+Run `myna generate host.seam --out generated` and compile the generated Java 25 FFM class.
+Resolve the binding once at run time so that native addresses stay out of the image heap.
+The following override belongs in the host implementation.
 
 ```java
 private final ProcessNativesFFM.LibraryBinding libc =
