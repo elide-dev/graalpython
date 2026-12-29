@@ -67,3 +67,35 @@ def test_tuplegetter_arguments():
     assert_raises(TypeError, _tuplegetter, 0, doc=None)
     assert_raises(TypeError, _tuplegetter, index=0, doc=None)
     assert _tuplegetter(1, 'doc').__get__((10, 20)) == 20
+
+
+def test_count_elements_iterator_order():
+    from collections import Counter, _count_elements
+
+    class Invalid:
+        def __iter__(self):
+            raise ValueError("iterator first")
+
+    assert_raises(ValueError, _count_elements, object(), Invalid())
+
+    class Items:
+        def __init__(self):
+            self.values = iter("aba")
+            self.calls = 0
+
+        def __iter__(self):
+            self.calls += 1
+            return self
+
+        def __next__(self):
+            return next(self.values)
+
+    items = Items()
+    assert Counter(items) == {"a": 2, "b": 1}
+    assert items.calls == 1
+
+    class Mapping(dict):
+        def get(self, key, default):
+            raise StopIteration
+
+    assert_raises(StopIteration, _count_elements, Mapping(), "a")

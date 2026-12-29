@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,18 +40,74 @@
  */
 package com.oracle.graal.python.builtins.modules;
 
-import java.util.Collections;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T_GET;
+
 import java.util.List;
 
+import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.lib.IteratorExhausted;
+import com.oracle.graal.python.lib.PyIterNextNode;
+import com.oracle.graal.python.lib.PyNumberAddNode;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
+import com.oracle.graal.python.lib.PyObjectGetIter;
+import com.oracle.graal.python.lib.PyObjectSetItem;
+import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.dsl.Bind;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
+import com.oracle.truffle.api.nodes.Node;
 
 @CoreFunctions(defineModule = "_collections")
 public final class CollectionsModuleBuiltins extends PythonBuiltins {
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
-        return Collections.emptyList();
+        return CollectionsModuleBuiltinsFactory.getFactories();
+    }
+
+    @Builtin(name = "_count_elements", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 2, parameterNames = {"mapping", "iterable"},
+                    doc = "Count elements in the iterable, updating the mapping")
+    @GenerateNodeFactory
+    abstract static class CountElementsNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static PNone count(VirtualFrame frame, Object mapping, Object iterable,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetIter getIter,
+                        @Cached PyObjectGetAttr getAttr,
+                        @Cached PyIterNextNode next,
+                        @Cached CallBinaryMethodNode callGet,
+                        @Cached PyNumberAddNode add,
+                        @Cached PyObjectSetItem setItem) {
+            // Both operations can run user code. Get the iterator exactly once, before mapping.get.
+            Object iterator = getIter.execute(frame, inliningTarget, iterable);
+            Object get = getAttr.execute(frame, inliningTarget, mapping, T_GET);
+            int count = 0;
+            try {
+                while (true) {
+                    Object key;
+                    try {
+                        key = next.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return PNone.NONE;
+                    }
+                    Object previous = callGet.executeObject(frame, get, key, 0);
+                    setItem.execute(frame, inliningTarget, mapping, key, add.execute(frame, previous, 1));
+                    if (CompilerDirectives.hasNextTier() && count < Integer.MAX_VALUE) {
+                        count++;
+                    }
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, count);
+            }
+        }
     }
 }
