@@ -345,7 +345,9 @@ public abstract class SSLOperationNode extends PNodeWithContext {
         }
         SSLEngine engine = socket.getEngine();
         PSocket pSocket = socket.getSocket();
-        if (op == SSLOperation.WRITE && engine.isOutboundDone()) {
+        if (op == SSLOperation.WRITE && engine.isOutboundDone() && !socket.hasSavedException()) {
+            // A failed handshake also closes the outbound side. Its saved exception is raised
+            // below, so that the caller sees the cause and not a clean close.
             throw raiseNode.get(inliningTarget).raiseSSLError(null, SSLErrorCode.ERROR_ZERO_RETURN, ErrorMessages.SSL_SESSION_CLOSED);
         }
         // Whether we can write directly to targetBuffer

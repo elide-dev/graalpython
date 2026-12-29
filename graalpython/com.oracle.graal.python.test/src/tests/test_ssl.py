@@ -599,3 +599,60 @@ class MemoryBIOPeerTests(unittest.TestCase):
         c.unwrap()
         si.write(co.read())
         s.unwrap()
+
+    def test_write_reports_failed_implicit_handshake(self):
+        # A failed handshake closes the outbound side of the engine. A write that performs the
+        # handshake must report the verification error, not a clean close
+        # (elide-dev/graalpython#129).
+        server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_context.load_cert_chain(data_file("signed_cert.pem"))
+        client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+        # Memory BIOs
+        ci, co, si, so = (ssl.MemoryBIO() for _ in range(4))
+        client = client_context.wrap_bio(ci, co, server_hostname="localhost")
+        server = server_context.wrap_bio(si, so, server_side=True)
+        error = None
+        for _ in range(10):
+            try:
+                client.write(b"x")
+                self.fail("the write must not succeed")
+            except (ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                pass
+            except ssl.SSLError as e:
+                error = e
+                break
+            if co.pending:
+                si.write(co.read())
+            try:
+                server.do_handshake()
+            except ssl.SSLError:
+                pass
+            if so.pending:
+                ci.write(so.read())
+        self.assertIsInstance(error, ssl.SSLCertVerificationError)
+
+        # Sockets
+        import socket
+        import threading
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            try:
+                connection, _ = listener.accept()
+                with connection:
+                    try:
+                        server_context.wrap_socket(connection, server_side=True).close()
+                    except (ssl.SSLError, OSError):
+                        pass
+            except OSError:
+                pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        with socket.create_connection(listener.getsockname(), timeout=30) as raw:
+            tls = client_context.wrap_socket(raw, server_hostname="localhost", do_handshake_on_connect=False)
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                tls.send(b"x")
+        thread.join(30)
