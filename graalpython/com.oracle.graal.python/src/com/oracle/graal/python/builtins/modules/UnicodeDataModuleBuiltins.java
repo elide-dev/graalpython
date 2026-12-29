@@ -256,8 +256,9 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         static Object lookup(VirtualFrame frame, TruffleString name,
                         @Bind PythonLanguage lang,
                         @Bind Node inliningTarget,
-                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
-            String nameString = ToJavaStringNode.getUncached().execute(name);
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached ToJavaStringNode toJavaString) {
+            String nameString = toJavaString.execute(name);
             if (nameString.length() > NAME_MAX_LENGTH) {
                 throw PRaiseNode.raiseStatic(inliningTarget, KeyError, ErrorMessages.NAME_TOO_LONG);
             }

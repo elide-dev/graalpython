@@ -1131,6 +1131,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
         @SuppressWarnings("truffle-static-method")
         Object generic(VirtualFrame frame, Object wSource, TruffleString filename, TruffleString mode, int flags, boolean dontInherit, int optimize, int featureVersion,
                         @Cached PyObjectGetBuffer getBuffer,
+                        @Cached PyBufferRelease releaseBuffer,
                         @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                         @Bind PythonContext context,
                         @Bind Node inliningTarget,
@@ -1165,7 +1166,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
                     RootCallTarget rootCallTarget = context.getLanguage(inliningTarget).compileModule(context, mod, source, false, optimize, null, null, flags);
                     return wrapRootCallTarget(rootCallTarget, filename);
                 }
-                TruffleString source = sourceAsString(frame, inliningTarget, wSource, filename, interopLib, getBuffer, bufferLib, switchEncodingNode, raiseNode);
+                TruffleString source = sourceAsString(frame, inliningTarget, wSource, filename, interopLib, getBuffer, releaseBuffer, bufferLib, switchEncodingNode, raiseNode);
                 checkSource(source);
                 return compile(source, filename, mode, flags, dontInherit, optimize, featureVersion);
             } finally {
@@ -1233,7 +1234,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
 
         // modeled after _Py_SourceAsString
         TruffleString sourceAsString(VirtualFrame frame, Node inliningTarget, Object source, TruffleString filename, InteropLibrary interopLib, PyObjectGetBuffer getBuffer,
-                        PythonBufferAccessLibrary bufferLib, TruffleString.SwitchEncodingNode switchEncodingNode, PRaiseNode raiseNode) {
+                        PyBufferRelease releaseBuffer, PythonBufferAccessLibrary bufferLib, TruffleString.SwitchEncodingNode switchEncodingNode, PRaiseNode raiseNode) {
             if (interopLib.isString(source)) {
                 try {
                     return switchEncodingNode.execute(interopLib.asTruffleString(source), TS_ENCODING);
@@ -1254,7 +1255,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
                     int bytesLen = bufferLib.getBufferLength(source);
                     return doDecodeSource(getContext(), source, filename, bytes, bytesLen);
                 } finally {
-                    PyBufferRelease.getUncached().execute(frame, buffer);
+                    releaseBuffer.execute(frame, buffer);
                 }
             }
         }
