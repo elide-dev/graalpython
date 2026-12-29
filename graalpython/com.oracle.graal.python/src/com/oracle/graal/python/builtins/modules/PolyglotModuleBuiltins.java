@@ -301,6 +301,7 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private String toJavaString(Object object, String parameterName) {
             try {
                 return CastToJavaStringNode.getUncached().execute(object);
@@ -309,12 +310,11 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static String findLanguageByMimeType(Map<String, LanguageInfo> languages, String mimeType) {
-            for (String language : languages.keySet()) {
-                for (String registeredMimeType : languages.get(language).getMimeTypes()) {
-                    if (mimeType.equals(registeredMimeType)) {
-                        return language;
-                    }
+            for (var language : languages.entrySet()) {
+                if (language.getValue().getMimeTypes().contains(mimeType)) {
+                    return language.getKey();
                 }
             }
             return null;
@@ -583,9 +583,9 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
     @Builtin(name = J_FITS_IN_FLOAT, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class FitsInFloatNode extends FitsInNumberNode {
-        static int PRECISION = 24;
-        static long MIN = -(long) Math.pow(2, PRECISION);
-        static long MAX = (long) Math.pow(2, PRECISION) - 1;
+        static final int PRECISION = 24;
+        static final long MIN = -(long) Math.pow(2, PRECISION);
+        static final long MAX = (long) Math.pow(2, PRECISION) - 1;
 
         static boolean fits(long number) {
             return number >= MIN && number <= MAX;
@@ -616,9 +616,9 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
     @Builtin(name = J_FITS_IN_DOUBLE, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class FitsInDoubleNode extends FitsInNumberNode {
-        static int PRECISION = 53;
-        static long MIN = -(long) Math.pow(2, PRECISION);
-        static long MAX = (long) Math.pow(2, PRECISION) - 1;
+        static final int PRECISION = 53;
+        static final long MIN = -(long) Math.pow(2, PRECISION);
+        static final long MAX = (long) Math.pow(2, PRECISION) - 1;
 
         static boolean fits(long number) {
             return number >= MIN && number <= MAX;
