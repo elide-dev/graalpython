@@ -3698,6 +3698,7 @@ public abstract class SequenceStorageNodes {
         }
     }
 
+    @GenerateUncached
     @GenerateInline
     @GenerateCached(false)
     public abstract static class DeleteSliceNode extends SequenceStorageBaseNode {

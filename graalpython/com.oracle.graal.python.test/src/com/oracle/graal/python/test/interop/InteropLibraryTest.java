@@ -48,6 +48,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -61,10 +62,12 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.oracle.graal.python.builtins.objects.array.PArray;
 import com.oracle.graal.python.nodes.util.CastToByteNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.test.PythonTests;
 import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.source.Source;
 
 public class InteropLibraryTest extends PythonTests {
@@ -171,6 +174,98 @@ public class InteropLibraryTest extends PythonTests {
             assertEquals(1, sequence.getArraySize());
             assertEquals(1, sequence.getArrayElement(0).asInt());
         }
+    }
+
+    @Test
+    public void testIntegerArrayElementsAndBuffer() {
+        Value values = v("import array\nvalues = array.array('i', [0x01020304, -4000, 70000])\nvalues");
+        assertTrue(values.hasArrayElements());
+        assertEquals(3, values.getArraySize());
+        assertEquals(0x01020304, values.getArrayElement(0).asInt());
+        assertEquals(-4000, values.getArrayElement(1).asInt());
+        assertTrue(values.hasBufferElements());
+        assertEquals(3 * Integer.BYTES, values.getBufferSize());
+
+        values.setArrayElement(1, -12345);
+        assertEquals(-12345, values.readBufferInt(ByteOrder.nativeOrder(), Integer.BYTES));
+        values.writeBufferInt(ByteOrder.nativeOrder(), 2 * Integer.BYTES, 67890);
+        assertEquals(67890, values.getArrayElement(2).asInt());
+
+        assertTrue(values.removeArrayElement(0));
+        assertEquals(2, values.getArraySize());
+        assertEquals(2 * Integer.BYTES, values.getBufferSize());
+        assertTrue(v("values.tolist() == [-12345, 67890]").asBoolean());
+    }
+
+    @Test
+    public void testDoubleArrayElements() {
+        Value values = v("import array\nvalues = array.array('d', [1.25, -2.5])\nvalues");
+        assertEquals(2, values.getArraySize());
+        assertEquals(-2.5, values.getArrayElement(1).asDouble(), 0);
+        values.setArrayElement(1, 3.75);
+        assertEquals(3.75, v("values[1]").asDouble(), 0);
+        assertTrue(values.removeArrayElement(0));
+        assertEquals(1, values.getArraySize());
+        assertEquals(3.75, values.getArrayElement(0).asDouble(), 0);
+        assertEquals(Double.BYTES, values.getBufferSize());
+    }
+
+    @Test
+    public void testSignedArrayElementConversion() {
+        Value values = v("import array\narray.array('b', [-1])");
+        assertEquals(-1, values.getArrayElement(0).asInt());
+        values.setArrayElement(0, -128);
+        assertThrows(ClassCastException.class, () -> values.setArrayElement(0, 128));
+        assertThrows(ClassCastException.class, () -> values.setArrayElement(0, "invalid"));
+        assertEquals(-128, values.getArrayElement(0).asInt());
+    }
+
+    @Test
+    public void testUncachedArrayElementsWithNativeExport() throws Exception {
+        context.initialize("python");
+        context.enter();
+        try {
+            var env = PythonContext.get(null).getEnv();
+            InteropLibrary interop = InteropLibrary.getUncached();
+            String code = "import array\na = array.array('H', [1000, 2000])\na.buffer_info()\na";
+            PArray values = (PArray) env.parsePublic(Source.newBuilder("python", code, "array.py").build()).call();
+            values.getExports().incrementAndGet();
+            try {
+                assertFalse(interop.isArrayElementRemovable(values, 0));
+                assertThrows(UnsupportedMessageException.class, () -> interop.removeArrayElement(values, 0));
+                assertEquals(2, interop.getArraySize(values));
+                assertTrue(interop.isArrayElementModifiable(values, 1));
+                interop.writeArrayElement(values, 1, 65535);
+            } finally {
+                values.getExports().decrementAndGet();
+            }
+            assertTrue(interop.isArrayElementRemovable(values, 0));
+            interop.removeArrayElement(values, 0);
+            assertEquals(1, interop.getArraySize(values));
+            assertEquals(65535, interop.readArrayElement(values, 0));
+        } finally {
+            context.leave();
+        }
+    }
+
+    @Test
+    public void testTypedArrayElementBounds() {
+        Value values = v("import array\narray.array('i', [1000])");
+        Value info = v("import polyglot\npolyglot.__element_info__");
+        assertTrue(info.execute(values, 0, "readable").asBoolean());
+        assertTrue(info.execute(values, 0, "modifiable").asBoolean());
+        assertTrue(info.execute(values, 0, "removable").asBoolean());
+        assertFalse(info.execute(values, 0, "insertable").asBoolean());
+        for (long index : new long[]{-1, 1, 1L << 32}) {
+            assertFalse(info.execute(values, index, "readable").asBoolean());
+            assertFalse(info.execute(values, index, "writable").asBoolean());
+            assertFalse(info.execute(values, index, "removable").asBoolean());
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> values.getArrayElement(index));
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> values.setArrayElement(index, 42));
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> values.removeArrayElement(index));
+        }
+        assertEquals(1, values.getArraySize());
+        assertEquals(1000, values.getArrayElement(0).asInt());
     }
 
     @Test

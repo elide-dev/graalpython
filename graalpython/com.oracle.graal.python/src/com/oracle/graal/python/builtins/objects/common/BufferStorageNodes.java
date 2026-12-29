@@ -67,6 +67,7 @@ import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
+import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
@@ -79,6 +80,7 @@ public abstract class BufferStorageNodes {
 
     @ImportStatic(BufferFormat.class)
     @GenerateInline
+    @GenerateUncached
     @GenerateCached(false)
     public abstract static class UnpackValueNode extends Node {
         public abstract Object execute(Node inliningTarget, BufferFormat format, Object buffer, int offset);
@@ -183,6 +185,7 @@ public abstract class BufferStorageNodes {
     }
 
     @GenerateInline
+    @GenerateUncached
     @GenerateCached(false)
     @ImportStatic({BufferFormat.class, PGuards.class})
     public abstract static class PackValueNode extends Node {
