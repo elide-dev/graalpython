@@ -80,7 +80,6 @@ import static com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctio
 import static com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol.FUN_PY_DEALLOC;
 import static com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol.FUN_PY_TYPE_GENERIC_ALLOC;
 import static com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess.readLongField;
-import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.free;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.readPtrArrayElement;
@@ -207,6 +206,9 @@ public abstract class ExternalFunctionNodes {
     static final TruffleString[] KEYWORDS_HIDDEN_CALLABLE = new TruffleString[]{KW_CALLABLE};
     static final TruffleString[] KEYWORDS_HIDDEN_CALLABLE_AND_CLOSURE = new TruffleString[]{KW_CALLABLE, KW_CLOSURE};
 
+    // The second slot is supplied by the descriptor or bound method, never by the caller.
+    public static final Signature METH_METHOD_SIGNATURE = createSignature(true, 1, tsArray("self", "cls"), true, true);
+
     public static PKeyword[] createKwDefaults(NativeFunctionPointer callable) {
         return new PKeyword[]{new PKeyword(KW_CALLABLE, callable)};
     }
@@ -228,12 +230,11 @@ public abstract class ExternalFunctionNodes {
              * In this case, it is not necessary to explicitly keep the promoted object alive
              * because this node is only used to hand out borrowed references which means that the
              * returned object must either be owned by a container object (e.g. a list) or be directly
-             * encodable as a tagged native handle. We still need to promote some objects because it
-             * could be, e.g., Java primitive 'true' which will be promoted to an immortal object.
+             * encodable as a tagged native handle or be immortal.
              */
             PythonContext ctx = PythonContext.get(this);
             Object promoted = ensurePythonObjectNode.execute(ctx, object, false);
-            assert promoted == object || PythonToNativeInternalNode.isImmortal(ctx, promoted);
+            assert promoted == object || PythonToNativeInternalNode.isImmortal(promoted);
             return toNative.execute(promoted);
         }
 
@@ -494,11 +495,11 @@ public abstract class ExternalFunctionNodes {
     }
 
     private static Signature createSignature(boolean takesVarKeywordArgs, int varArgIndex, TruffleString[] parameters, boolean checkEnclosingType, boolean hidden) {
-        return new Signature(-1, takesVarKeywordArgs, varArgIndex, parameters, KEYWORDS_HIDDEN_CALLABLE, checkEnclosingType, T_EMPTY_STRING, hidden);
+        return Signature.forNativeWrapper(takesVarKeywordArgs, varArgIndex, parameters, KEYWORDS_HIDDEN_CALLABLE, checkEnclosingType, hidden);
     }
 
     private static Signature createSignatureWithClosure(boolean takesVarKeywordArgs, int varArgIndex, TruffleString[] parameters, boolean checkEnclosingType, boolean hidden) {
-        return new Signature(-1, takesVarKeywordArgs, varArgIndex, parameters, KEYWORDS_HIDDEN_CALLABLE_AND_CLOSURE, checkEnclosingType, T_EMPTY_STRING, hidden);
+        return Signature.forNativeWrapper(takesVarKeywordArgs, varArgIndex, parameters, KEYWORDS_HIDDEN_CALLABLE_AND_CLOSURE, checkEnclosingType, hidden);
     }
 
     public abstract static class WrapperBase extends PythonBuiltinFrameArgsNode {
@@ -1260,7 +1261,7 @@ public abstract class ExternalFunctionNodes {
     }
 
     static final class MethMethod extends MethodDescriptor {
-        static final Signature SIGNATURE = createSignature(true, 1, tsArray("self", "cls"), true, true);
+        static final Signature SIGNATURE = METH_METHOD_SIGNATURE;
 
         @Child private ReadIndexedArgumentNode readClsNode;
         @Child private ReadVarArgsNode readVarargsNode;
@@ -1316,6 +1317,7 @@ public abstract class ExternalFunctionNodes {
                 return nativeToPython(context, l);
             } finally {
                 MethFastcall.freeFastcallArgsArray(nativeFastcallArgs);
+                Reference.reachabilityFence(cls);
                 Reference.reachabilityFence(self);
                 Reference.reachabilityFence(fastcallArgs);
                 Reference.reachabilityFence(kwnamesTuple);

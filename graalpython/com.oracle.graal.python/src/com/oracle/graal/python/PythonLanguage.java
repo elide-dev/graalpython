@@ -375,8 +375,8 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     private final Shape emptyShape = Shape.newBuilder().allowImplicitCastIntToDouble(false).allowImplicitCastIntToLong(true).shapeFlags(0).propertyAssumptions(true).build();
     @CompilationFinal(dimensions = 1) private final Shape[] builtinTypeInstanceShapes = new Shape[PythonBuiltinClassType.VALUES.length];
 
-    @CompilationFinal(dimensions = 1) public static final PythonAbstractObject[] CONTEXT_INSENSITIVE_SINGLETONS = new PythonAbstractObject[]{PNone.NONE, PEllipsis.INSTANCE,
-                    PNotImplemented.NOT_IMPLEMENTED, PNoDefault.NO_DEFAULT};
+    @CompilationFinal(dimensions = 1) public static final Object[] CONTEXT_INSENSITIVE_SINGLETONS = new Object[]{PNone.NONE, PEllipsis.INSTANCE,
+                    PNotImplemented.NOT_IMPLEMENTED, PNoDefault.NO_DEFAULT, Boolean.TRUE, Boolean.FALSE};
 
     @CompilationFinal(dimensions = 1) private volatile Object[] engineOptionsStorage;
     @CompilationFinal private volatile OptionValues engineOptions;
@@ -786,11 +786,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
         PythonLanguage language = context.getLanguage();
         try {
             if (interopLib.isBoolean(value)) {
-                if (interopLib.asBoolean(value)) {
-                    return context.getTrue();
-                } else {
-                    return context.getFalse();
-                }
+                return new ForeignLanguageView(interopLib.asBoolean(value));
             } else if (interopLib.isString(value)) {
                 return PFactory.createString(language, interopLib.asTruffleString(value).switchEncodingUncached(TS_ENCODING));
             } else if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
@@ -817,8 +813,8 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     }
 
     @ExportLibrary(value = InteropLibrary.class, delegateTo = "delegate")
-    static final class ForeignLanguageView implements TruffleObject {
-        final Object delegate;
+    public static final class ForeignLanguageView implements TruffleObject {
+        public final Object delegate;
 
         ForeignLanguageView(Object delegate) {
             this.delegate = delegate;
@@ -828,7 +824,20 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
         @TruffleBoundary
         String toDisplayString(boolean allowSideEffects,
                         @CachedLibrary("this.delegate") InteropLibrary lib) {
+            if (delegate instanceof Boolean b) {
+                return b ? "True" : "False";
+            }
             return "<foreign '" + lib.toDisplayString(delegate, allowSideEffects) + "'>";
+        }
+
+        @ExportMessage
+        boolean hasMetaObject(@CachedLibrary("this.delegate") InteropLibrary lib) {
+            return delegate instanceof Boolean || lib.hasMetaObject(delegate);
+        }
+
+        @ExportMessage
+        Object getMetaObject(@CachedLibrary("this.delegate") InteropLibrary lib) throws UnsupportedMessageException {
+            return delegate instanceof Boolean ? PythonBuiltinClassType.Boolean : lib.getMetaObject(delegate);
         }
 
         @ExportMessage
@@ -932,6 +941,9 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
                         if (src.length() == truffleFile.size() || src.getBytes().length == truffleFile.size()) {
                             sourceBuilder = Source.newBuilder(ID, truffleFile);
                             sourceBuilder.content(src);
+                            // The path of the source is canonical; SyntaxError.filename uses the
+                            // given name, like co_filename.
+                            sourceBuilder.option("python.Filename", name.toJavaStringUncached());
                         }
                     }
                 } catch (SecurityException | IOException | InvalidPathException e) {

@@ -329,12 +329,6 @@ public abstract class CApiTransitions {
     }
 
     /**
-     * Marker interface for types that can be looked up.
-     */
-    public interface CApiNativeStub {
-    }
-
-    /**
      * A managed object's weak reference and optional native-ownership root. Table stubs and full
      * replacement structures share this lifetime machinery, but keep their storage-specific data
      * and collection handling in separate subclasses.
@@ -1251,11 +1245,11 @@ public abstract class CApiTransitions {
     @ImportStatic({CApiContext.class, PGuards.class})
     public abstract static class FirstToNativeNode extends Node {
 
-        public static long executeUncached(PythonAbstractObject object, long initialRefCount) {
+        public static long executeUncached(Object object, long initialRefCount) {
             return FirstToNativeNodeGen.getUncached().execute(null, object, initialRefCount);
         }
 
-        public abstract long execute(Node inliningTarget, PythonAbstractObject object, long initialRefCount);
+        public abstract long execute(Node inliningTarget, Object object, long initialRefCount);
 
         @Specialization
         @TruffleBoundary
@@ -1293,7 +1287,7 @@ public abstract class CApiTransitions {
 
         @Specialization(guards = "isSpecialSingleton(singletonObject)")
         @TruffleBoundary
-        static long doSpecialSingleton(@SuppressWarnings("unused") Node inliningTarget, PythonAbstractObject singletonObject, long initialRefCount) {
+        static long doSpecialSingleton(@SuppressWarnings("unused") Node inliningTarget, Object singletonObject, long initialRefCount) {
             assert initialRefCount == IMMORTAL_REFCNT;
             assert !PythonToNativeInternalNode.mapsToNull(singletonObject);
             Object type = GetClassNode.executeUncached(singletonObject);
@@ -1625,7 +1619,7 @@ public abstract class CApiTransitions {
         }
 
         @Specialization(guards = "isSpecialSingleton(singleton)")
-        static long doSpecialSingletons(Node inliningTarget, PythonAbstractObject singleton, boolean needsTransfer) {
+        static long doSpecialSingletons(Node inliningTarget, Object singleton, boolean needsTransfer) {
             long pointer = PythonContext.get(inliningTarget).getCApiContext().getSingletonNativeWrapper(singleton);
             assert HandlePointerConverter.pointsToPyHandleSpace(pointer);
             // special singletons (e.g. PNone, PEllipsis, ..) are always immortal
@@ -1645,7 +1639,7 @@ public abstract class CApiTransitions {
             long pointer;
             if (!pythonObject.isNative()) {
                 assert !CApiContext.isSpecialSingleton(pythonObject);
-                boolean immortal = isImmortalPythonObject(context, pythonObject);
+                boolean immortal = pythonObject instanceof PythonBuiltinClass;
                 pointer = firstToNativeNode.execute(inliningTarget, pythonObject, FirstToNativeNode.getInitialRefcnt(needsTransfer, immortal));
                 pythonObject.setNativePointer(pointer);
             } else {
@@ -1712,7 +1706,7 @@ public abstract class CApiTransitions {
              */
             long pointer;
             if (CApiContext.isSpecialSingleton(profiled)) {
-                pointer = context.getCApiContext().getSingletonNativeWrapper((PythonAbstractObject) profiled);
+                pointer = context.getCApiContext().getSingletonNativeWrapper(profiled);
                 assert HandlePointerConverter.pointsToPyHandleSpace(pointer);
                 // special singletons (e.g. PNone, PEllipsis, ..) are always immortal
                 assert CApiTransitions.readNativeRefCount(HandlePointerConverter.pointerToStub(pointer)) == IMMORTAL_REFCNT;
@@ -1733,7 +1727,7 @@ public abstract class CApiTransitions {
              * if the reference count is increased.
              */
             if (!pythonObject.isNative()) {
-                boolean immortal = isImmortalPythonObject(context, pythonObject);
+                boolean immortal = pythonObject instanceof PythonBuiltinClass;
                 pointer = firstToNativeNode.execute(inliningTarget, pythonObject, FirstToNativeNode.getInitialRefcnt(needsTransfer, immortal));
                 pythonObject.setNativePointer(pointer);
             } else {
@@ -1763,23 +1757,14 @@ public abstract class CApiTransitions {
         /**
          * Determines if an arbitrary object is immortal.
          */
-        public static boolean isImmortal(PythonContext context, Object object) {
+        public static boolean isImmortal(Object object) {
             // boxable int/float values and any special singletons are immortal
             return object instanceof Integer ||
                             object instanceof Long l && PInt.fitsInInt(l) ||
                             object instanceof Float ||
                             object instanceof Double d && PFloat.fitsInFloat(d) ||
                             CApiContext.isSpecialSingleton(object) ||
-                            object instanceof PythonObject pythonObject && isImmortalPythonObject(context, pythonObject);
-        }
-
-        /**
-         * Static native classes, built-in classes, and singletons True/False are
-         * immortal.
-         */
-        private static boolean isImmortalPythonObject(PythonContext context, PythonObject pythonObject) {
-            assert !CApiContext.isSpecialSingleton(pythonObject);
-            return pythonObject instanceof PythonBuiltinClass || context.getTrue() == pythonObject || context.getFalse() == pythonObject;
+                            object instanceof PythonBuiltinClass;
         }
 
         /**
@@ -1920,7 +1905,7 @@ public abstract class CApiTransitions {
             HandleContext handleContext = pythonContext.handleContext;
 
             assert pythonContext.ownsGil();
-            PythonAbstractObject result;
+            Object result;
             if (isHandleSpaceProfile.profile(inliningTarget, HandlePointerConverter.pointsToPyHandleSpace(pointer))) {
                 if (HandlePointerConverter.pointsToPyIntHandle(pointer)) {
                     return HandlePointerConverter.pointerToLong(pointer);
@@ -1946,7 +1931,7 @@ public abstract class CApiTransitions {
                         return ref;
                     } else {
                         assert ref instanceof PythonAbstractObject;
-                        result = (PythonAbstractObject) ref;
+                        result = ref;
                     }
                 } else {
                     return createAbstractNativeObject(pythonContext, threadState, handleContext, needsTransfer, pointer);
@@ -1964,9 +1949,9 @@ public abstract class CApiTransitions {
          * @param object The native object to unwrap.
          * @return The Python value contained in the native object.
          */
-        static PythonAbstractObject updateRef(Node node, InlinedExactClassProfile wrapperProfile, UpdateNativeOwnershipNode updateRefNode, boolean transfer, boolean release,
-                        PythonAbstractObject object) {
-            PythonAbstractObject profiled = wrapperProfile.profile(node, object);
+        static Object updateRef(Node node, InlinedExactClassProfile wrapperProfile, UpdateNativeOwnershipNode updateRefNode, boolean transfer, boolean release,
+                        Object object) {
+            Object profiled = wrapperProfile.profile(node, object);
             assert !(profiled instanceof PythonAbstractNativeObject);
             if (transfer && profiled instanceof PythonObject pythonObject) {
                 /*
@@ -2089,7 +2074,7 @@ public abstract class CApiTransitions {
 
             assert PythonContext.get(null).ownsGil();
             CompilerAsserts.partialEvaluationConstant(stealing);
-            PythonAbstractObject pythonAbstractObject;
+            Object result;
 
             PythonContext pythonContext = PythonContext.get(inliningTarget);
             HandleContext handleContext = pythonContext.handleContext;
@@ -2104,7 +2089,7 @@ public abstract class CApiTransitions {
                 } else if (HandlePointerConverter.pointsToPyFloatHandle(pointer)) {
                     return HandlePointerConverter.pointerToDouble(pointer);
                 }
-                pythonAbstractObject = NativeCompanions.get().resolve(pythonContext, pointer);
+                result = NativeCompanions.get().resolve(pythonContext, pointer);
             } else {
                 IdReference<?> lookup = nativeLookupGet(handleContext, pointer);
                 PythonThreadState threadState = pythonContext.getThreadState(pythonContext.getLanguage());
@@ -2123,13 +2108,13 @@ public abstract class CApiTransitions {
                         return ref;
                     } else {
                         assert ref instanceof PythonAbstractObject;
-                        pythonAbstractObject = (PythonAbstractObject) ref;
+                        result = ref;
                     }
                 } else {
                     return createAbstractNativeObject(pythonContext, threadState, handleContext, stealing, pointer);
                 }
             }
-            return NativeToPythonInternalNode.updateRef(inliningTarget, wrapperProfile, updateRefNode, stealing, false, pythonAbstractObject);
+            return NativeToPythonInternalNode.updateRef(inliningTarget, wrapperProfile, updateRefNode, stealing, false, result);
         }
     }
 

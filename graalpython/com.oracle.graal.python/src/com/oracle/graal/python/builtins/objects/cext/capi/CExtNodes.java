@@ -1412,8 +1412,8 @@ public abstract class CExtNodes {
     public abstract static class EnsurePythonObjectNode extends Node {
 
         @TruffleBoundary
-        public static PythonAbstractObject executeUncached(PythonContext context, Object object) {
-            return (PythonAbstractObject) EnsurePythonObjectNodeGen.getUncached().execute(context, object, true);
+        public static Object executeUncached(PythonContext context, Object object) {
+            return EnsurePythonObjectNodeGen.getUncached().execute(context, object, true);
         }
 
         @TruffleBoundary
@@ -1448,8 +1448,6 @@ public abstract class CExtNodes {
                 return d;
             } else if (profiled instanceof Double d) {
                 return promoteBoxable || !PFloat.fitsInFloat(d) ? PFactory.createFloat(context.getLanguage(), d) : d;
-            } else if (profiled instanceof Boolean b) {
-                return b ? context.getTrue() : context.getFalse();
             } else if (profiled instanceof TruffleString s) {
                 return PFactory.createString(context.getLanguage(), s);
             } else if (profiled instanceof PythonBuiltinClassType pbct) {
