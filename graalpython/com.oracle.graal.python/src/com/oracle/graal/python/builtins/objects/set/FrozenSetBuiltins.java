@@ -315,7 +315,7 @@ public final class FrozenSetBuiltins extends PythonBuiltins {
     @Slot(value = SlotKind.tp_hash, isComplex = true)
     @GenerateNodeFactory
     public abstract static class HashNode extends HashBuiltinNode {
-        protected static long HASH_UNSET = -1;
+        protected static final long HASH_UNSET = -1;
 
         @Specialization(guards = {"self.getHash() != HASH_UNSET"})
         public static long getHash(@SuppressWarnings("unused") VirtualFrame frame, PFrozenSet self) {
