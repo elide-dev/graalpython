@@ -43,7 +43,6 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -190,7 +189,6 @@ public final class PByteArray extends PBytesLike {
             try {
                 setItem.execute(inliningTarget, store, PInt.intValueExact(index), convert.executeConvert(value));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {
@@ -208,7 +206,6 @@ public final class PByteArray extends PBytesLike {
             try {
                 delItem.execute(inliningTarget, store, PInt.intValueExact(index));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {

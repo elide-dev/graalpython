@@ -49,7 +49,6 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.BufferFormat;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -342,7 +341,6 @@ public final class PArray extends PythonBuiltinObject {
             try {
                 return getItem.execute(inliningTarget, storage, PInt.intValueExact(index));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {
@@ -361,7 +359,6 @@ public final class PArray extends PythonBuiltinObject {
             try {
                 setItem.execute(inliningTarget, storage, PInt.intValueExact(index), convert.executeConvert(value));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {
@@ -379,7 +376,6 @@ public final class PArray extends PythonBuiltinObject {
             try {
                 delItem.execute(inliningTarget, storage, PInt.intValueExact(index));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {

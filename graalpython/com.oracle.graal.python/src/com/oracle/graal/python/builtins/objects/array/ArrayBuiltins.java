@@ -246,7 +246,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 try {
                     array = PFactory.createArray(cls, getInstanceShape.execute(cls), typeCode, format, range.getIntLength());
                 } catch (OverflowException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                 }
 
@@ -304,7 +303,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     LoopNode.reportLoopCount(inliningTarget, length);
                     return array;
                 } catch (OverflowException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                 }
             }
@@ -326,7 +324,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     LoopNode.reportLoopCount(inliningTarget, length);
                     return array;
                 } catch (OverflowException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                 }
             }
@@ -352,7 +349,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                             length = PythonUtils.addExact(length, 1);
                             ensureCapacityNode.execute(inliningTarget, array, length);
                         } catch (OverflowException e) {
-                            CompilerDirectives.transferToInterpreterAndInvalidate();
                             throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                         }
                         putValueNode.execute(frame, inliningTarget, array, length - 1, nextValue);
@@ -383,7 +379,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 bufferLib.readIntoBuffer(right.getBuffer(), 0, newArray.getBuffer(), left.getLength() << itemShift, right.getLength() << itemShift, bufferLib);
                 return newArray;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(this, MemoryError);
             }
         }
@@ -445,7 +440,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 LoopNode.reportLoopCount(inliningTarget, value);
                 return newArray;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }
@@ -480,7 +474,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 LoopNode.reportLoopCount(inliningTarget, value > 0 ? value : 0);
                 return self;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }
@@ -1040,7 +1033,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 putValueNode.execute(frame, inliningTarget, self, index, value);
                 return PNone.NONE;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }
@@ -1067,7 +1059,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }
@@ -1090,7 +1081,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     ensureCapacityNode.execute(inliningTarget, self, newLength);
                 }
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
             int length = self.getLength();
@@ -1130,7 +1120,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     self.checkCanResize(inliningTarget, raiseNode);
                     ensureCapacityNode.execute(inliningTarget, self, length);
                 } catch (OverflowException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                 }
                 putValueNode.execute(frame, inliningTarget, self, length - 1, nextValue);
@@ -1263,7 +1252,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     setLengthNode.execute(inliningTarget, self, newLength);
                     bufferLib.readIntoBuffer(buffer, 0, self.getBuffer(), oldSize << itemShift, bufferLength, bufferLib);
                 } catch (OverflowException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
                     throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
                 }
                 return PNone.NONE;
@@ -1340,7 +1328,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }
@@ -1386,7 +1373,6 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
         }

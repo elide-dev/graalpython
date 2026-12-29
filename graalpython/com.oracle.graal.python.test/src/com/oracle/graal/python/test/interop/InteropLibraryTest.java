@@ -61,6 +61,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.oracle.graal.python.nodes.util.CastToByteNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.test.PythonTests;
 import com.oracle.truffle.api.interop.InteropLibrary;
@@ -118,6 +119,58 @@ public class InteropLibraryTest extends PythonTests {
         somePStr = context.eval("python", "2**63 - 1");
         assertTrue(somePStr.fitsInLong());
         assertFalse(somePStr.fitsInInt());
+    }
+
+    @Test
+    public void testIntegerSubclassInteropLimits() {
+        Value make = v("class I(int): pass\nI");
+        for (int n : new int[]{-32769, -32768, -129, -128, 127, 128, 32767, 32768}) {
+            Value value = make.execute(n);
+            assertEquals(n, value.asInt());
+            assertEquals(n, value.asLong());
+            assertEquals(n, value.asFloat(), 0);
+            assertEquals(n, value.asDouble(), 0);
+            if (n == (byte) n) {
+                assertEquals(n, value.asByte());
+            } else {
+                assertThrows(ClassCastException.class, value::asByte);
+            }
+            if (n == (short) n) {
+                assertEquals(n, value.asShort());
+            } else {
+                assertThrows(ClassCastException.class, value::asShort);
+            }
+        }
+        Value large = v("I(2**100 + 1)");
+        assertThrows(ClassCastException.class, large::asInt);
+        assertThrows(ClassCastException.class, large::asLong);
+        assertThrows(ClassCastException.class, large::asFloat);
+        assertThrows(ClassCastException.class, large::asDouble);
+    }
+
+    @Test
+    public void testUncachedByteConversion() {
+        CastToByteNode uncached = CastToByteNode.getUncached();
+        assertFalse(uncached.isAdoptable());
+        assertSame(uncached, CastToByteNode.getUncached());
+        assertEquals((byte) -1, uncached.execute(null, 255));
+        assertEquals((byte) -128, uncached.execute(null, 128L));
+        assertEquals((byte) 1, uncached.execute(null, true));
+        assertEquals((byte) 2, uncached.execute(null, (short) 2));
+        assertEquals((byte) -1, uncached.execute(null, (byte) -1));
+        assertFalse(uncached.getChildren().iterator().hasNext());
+    }
+
+    @Test
+    public void testOversizedArrayIndices() {
+        for (String expression : List.of("[1]", "bytearray([1])", "__import__('array').array('B', [1])")) {
+            Value sequence = v(expression);
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> sequence.getArrayElement(1L << 32));
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> sequence.setArrayElement(1L << 32, 2));
+            assertThrows(ArrayIndexOutOfBoundsException.class, () -> sequence.removeArrayElement(1L << 32));
+            assertEquals(1, sequence.getArraySize());
+            assertEquals(1, sequence.getArrayElement(0).asInt());
+        }
     }
 
     @Test
