@@ -373,6 +373,28 @@ class InteropTests(unittest.TestCase):
                 polyglot.__remove__(values, 0)
             self.assertEqual(len(values), 0)
 
+    def test_typed_array_integer_indices(self):
+        import array
+
+        class Index(int):
+            pass
+
+        values = array.array('i', [1000])
+        for index in (1 << 32, 1 << 64, -(1 << 64)):
+            self.assertFalse(polyglot.__element_info__(values, index, "readable"))
+            with self.assertRaises(AttributeError):
+                polyglot.__read__(values, index)
+            with self.assertRaises(AttributeError):
+                polyglot.__write__(values, index, 0)
+            with self.assertRaises(AttributeError):
+                polyglot.__remove__(values, index)
+        self.assertTrue(polyglot.__element_info__(values, Index(0), "readable"))
+        self.assertEqual(polyglot.__read__(values, Index(0)), 1000)
+        polyglot.__write__(values, Index(0), 2000)
+        self.assertEqual(values.tolist(), [2000])
+        polyglot.__remove__(values, Index(0))
+        self.assertEqual(len(values), 0)
+
     def test_bytearray_removal_during_export(self):
         import re
 
