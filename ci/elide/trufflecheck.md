@@ -9,7 +9,7 @@ python3 ci/elide/trufflecheck.py --report /path/to/findings.txt
 
 Omit `--report` for just the rule counts and new findings. Set `TRUFFLECHECK_CACHE` to reuse a local jar cache. The runner verifies both downloaded and cached jars against pinned SHA-256 digests.
 
-The GitHub workflow runs on relevant pull requests, pushes to `elide-25.7.x` and manual dispatch. The mx build runs the DSL processor. A second javac pass checks hand-written Java under `graalpython/com.oracle.graal.python/src` against that build's classpath. It stops after flow analysis, with annotation processing disabled. It reads the runtime's native-image initialization policy from the same source tree.
+The GitHub workflow runs on relevant non-draft pull requests from this repository, pushes to `elide-25.7.x` and manual dispatch. The mx build runs the DSL processor. A second javac pass checks hand-written Java under `graalpython/com.oracle.graal.python/src` against that build's classpath. It stops after flow analysis, with annotation processing disabled. It reads the runtime's native-image initialization policy from the same source tree.
 
 The runner enables the 36 standard JVM rules from [TruffleCheck 0.2.0](https://github.com/elide-dev/trufflecheck/releases/tag/v0.2.0). The two upstream opt-ins, `TruffleCallWithoutLocation` and `TruffleMutableNodeField`, stay off. Every enabled rule, including performance checks, can fail CI.
 

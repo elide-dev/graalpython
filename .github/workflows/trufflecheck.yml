@@ -1,6 +1,7 @@
 name: TruffleCheck
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'graalpython/com.oracle.graal.python*/**'
       - 'mx.graalpython/**'
@@ -19,6 +20,11 @@ concurrency:
 
 jobs:
   graalpython:
+    # The self-hosted runners keep state between jobs.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: linux-amd64-cipool
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
