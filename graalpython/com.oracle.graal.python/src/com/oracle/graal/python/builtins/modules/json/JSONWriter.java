@@ -885,10 +885,6 @@ final class JSONWriter extends JSONText {
 
     private void writeBigInteger(PInt value) {
         PythonContext context = PythonContext.get(raisingNode);
-        if (value == context.getTrue() || value == context.getFalse()) {
-            writeOther(value == context.getTrue());
-            return;
-        }
         int maxDigits = context.getIntMaxStrDigits();
         boolean tooLong = maxDigits > 0 && value.abs().bitLength() > context.getMinIntBitLengthOverLimit();
         if (!tooLong) {
