@@ -58,6 +58,7 @@ public interface PythonClock {
     void sleepNanos(long nanos);
 
     /** Initialize Python with this clock. The caller owns the returned context. */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder) {
         return createContext(builder, Context.Builder::build);
     }
@@ -66,6 +67,7 @@ public interface PythonClock {
      * Compose this clock with another context initializer. The callback must build the supplied
      * builder once on the calling thread and return that context.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder, Function<Context.Builder, Context> build) {
         return createContext(builder, null, build);
     }
@@ -74,6 +76,7 @@ public interface PythonClock {
      * Supply a Python integer seed for each implicit seed of the ordinary random generator.
      * Explicit seeds, subsequent draws and system randomness do not use the supplier.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder, LongSupplier randomSeeds) {
         return createContext(builder, randomSeeds, Context.Builder::build);
     }
@@ -83,6 +86,7 @@ public interface PythonClock {
      * {@code null} for the normal seeding behavior. The callback must build the supplied builder
      * once on the calling thread and return that context.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder, LongSupplier randomSeeds, Function<Context.Builder, Context> build) {
         return PythonContext.createContextWithClock(() -> build.apply(builder), this, randomSeeds);
     }

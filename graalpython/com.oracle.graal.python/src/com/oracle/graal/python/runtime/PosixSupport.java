@@ -505,7 +505,7 @@ public abstract class PosixSupport {
 
         private static final long serialVersionUID = 3603545222627858084L;
 
-        public static InvalidUnixSocketPathException INSTANCE = new InvalidUnixSocketPathException();
+        public static final InvalidUnixSocketPathException INSTANCE = new InvalidUnixSocketPathException();
 
         private InvalidUnixSocketPathException() {
         }
