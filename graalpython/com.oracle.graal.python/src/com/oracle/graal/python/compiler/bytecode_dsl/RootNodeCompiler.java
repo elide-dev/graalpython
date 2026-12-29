@@ -1397,7 +1397,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             // Associate the implicit return with the final statement.
             boolean implicitReturn = body.length > 0 && !(body[body.length - 1] instanceof StmtTy.Return);
             if (implicitReturn) {
-                beginSourceSection(body[body.length - 1], b);
+                // Parentheses can start on a separate line from the expression that actually ran.
+                SSTNode last = body[body.length - 1];
+                beginSourceSection(last instanceof StmtTy.Expr expr ? expr.value : last, b);
             }
             beginReturn(b);
             emitPythonConstant(PNone.NONE, b);
@@ -4920,7 +4922,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
 
         @Override
         public Void visit(StmtTy.Expr node) {
-            beginStatement(node, b);
+            beginStatement(node.value, b);
             if (isInteractive) {
                 b.beginPrintExpr();
                 node.value.accept(this);
@@ -4928,7 +4930,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             } else if (!(node.value instanceof ExprTy.Constant)) {
                 node.value.accept(this);
             }
-            emitTraceLineChecked(node, b);
+            emitTraceLineChecked(node.value, b);
             if (!isInteractive && node.value instanceof ExprTy.Constant) {
                 b.emitStatementNop();
             }
