@@ -129,6 +129,8 @@ public final class PickleModuleBuiltins extends PythonBuiltins {
         }
 
         @Override
+        // The size profile is reset on the unpublished clone.
+        @SuppressWarnings("TruffleCompilationFinalWrite")
         public Node copy() {
             ProfiledPickleDumpNode copy = (ProfiledPickleDumpNode) super.copy();
             copy.sizes = new PicklerSizeProfile();

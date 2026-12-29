@@ -220,6 +220,16 @@ def test_rlock_new_ignores_arguments():
     assert type(_thread.RLock(x=1)) is _thread.RLock
 
 
+class ThreadExceptHookTests(unittest.TestCase):
+    def test_argument_type(self):
+        import _thread
+
+        with self.assertRaises(TypeError):
+            _thread._excepthook(1)
+        args = _thread._ExceptHookArgs((SystemExit, SystemExit(), None, None))
+        self.assertIsNone(_thread._excepthook(args))
+
+
 class ThreadHandleTests(unittest.TestCase):
     def test_invalid_joins(self):
         import _thread

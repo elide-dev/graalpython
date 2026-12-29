@@ -474,6 +474,8 @@ public abstract class SortNodes {
             }
         }
 
+        // Both callers are Arrays.sort callbacks inside a Truffle boundary.
+        @TruffleBoundary
         private static int compare(RootCallTarget callTarget, Object[] arguments, PFrame.Reference callerInfo, Object a, Object b) {
             // Callee entry overwrites the frame slot in the reused argument array.
             PArguments.setFrameInfo(arguments, callerInfo);

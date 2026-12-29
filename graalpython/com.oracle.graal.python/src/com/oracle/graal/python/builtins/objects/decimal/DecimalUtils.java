@@ -141,6 +141,7 @@ public final class DecimalUtils {
         final DecimalExceptionTypes condition;
 
         ConversionException(DecimalExceptionTypes condition) {
+            super(null, null, false, false);
             this.condition = condition;
         }
     }
