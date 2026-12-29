@@ -360,12 +360,32 @@ class InteropTests(unittest.TestCase):
         assert polyglot.__read__(o, 10) == o[10]
 
     def test_array_removal_bounds(self):
-        values = [10, 20]
+        for values in ([10, 20], bytearray([10, 20])):
+            for index in (len(values), -len(values) - 1):
+                self.assertFalse(polyglot.__element_info__(values, index, "removable"))
+                with self.assertRaises(AttributeError):
+                    polyglot.__remove__(values, index)
+                self.assertEqual(list(values), [10, 20])
+            polyglot.__remove__(values, -1)
+            self.assertEqual(list(values), [10])
+            polyglot.__remove__(values, 0)
+            with self.assertRaises(AttributeError):
+                polyglot.__remove__(values, 0)
+            self.assertEqual(len(values), 0)
+
+    def test_bytearray_removal_during_export(self):
+        import re
+
+        values = bytearray(b'abc')
+        matches = re.finditer(b'.', values)
+        self.assertFalse(polyglot.__element_info__(values, 0, "removable"))
         with self.assertRaises(AttributeError):
-            polyglot.__remove__(values, len(values))
-        self.assertEqual(values, [10, 20])
-        polyglot.__remove__(values, -1)
-        self.assertEqual(values, [10])
+            polyglot.__remove__(values, 0)
+        self.assertEqual(values, b'abc')
+        list(matches)
+        self.assertTrue(polyglot.__element_info__(values, 0, "removable"))
+        polyglot.__remove__(values, 0)
+        self.assertEqual(values, b'bc')
 
     def test_write(self):
         o = CustomMutable()
