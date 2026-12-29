@@ -58,6 +58,7 @@ import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -101,6 +102,7 @@ public final class CollectionsModuleBuiltins extends PythonBuiltins {
                     }
                     Object previous = callGet.executeObject(frame, get, key, 0);
                     setItem.execute(frame, inliningTarget, mapping, key, add.execute(frame, previous, 1));
+                    TruffleSafepoint.poll(inliningTarget);
                     if (CompilerDirectives.hasNextTier() && count < Integer.MAX_VALUE) {
                         count++;
                     }
