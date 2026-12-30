@@ -444,14 +444,7 @@ public class AsyncHandler {
             pendingRelease = ctx.getEnv().submitThreadLocal(new Thread[]{gilOwner}, new ThreadLocalAction(true, false) {
                 @Override
                 protected void perform(ThreadLocalAction.Access access) {
-                    // Only release the GIL in ordinary Python code.
-                    RootNode rootNode = access.getLocation().getRootNode();
-                    if (rootNode instanceof PRootNode pythonRoot && !pythonRoot.isInternal() && !pythonRoot.isPythonInternal()) {
-                        GilNode gil = GilNode.getUncached();
-                        if (gil.tryRelease()) {
-                            gil.acquire(PythonContext.get(gil), access.getLocation());
-                        }
-                    }
+                    ctx.requestGilRelease(access.getLocation());
                 }
             });
             requestedOwner = gilOwner;

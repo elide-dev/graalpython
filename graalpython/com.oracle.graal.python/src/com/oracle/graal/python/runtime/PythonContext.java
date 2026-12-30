@@ -145,6 +145,7 @@ import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.PRootNode;
 import com.oracle.graal.python.nodes.SpecialAttributeNames;
 import com.oracle.graal.python.nodes.SpecialMethodNames;
 import com.oracle.graal.python.nodes.WriteUnraisableNode;
@@ -894,6 +895,8 @@ public final class PythonContext extends Python3Core {
     }
 
     @CompilationFinal private PythonLock globalInterpreterLock = new PlatformLock(true);
+    // Only the owner sets this, and unlocking satisfies any outstanding request.
+    private boolean gilReleaseDeferred;
     @CompilationFinal private ThreadFactory nativeThreadFactory;
 
     public boolean hasNativeThreadAffinity() {
@@ -2747,6 +2750,27 @@ public final class PythonContext extends Python3Core {
         return globalInterpreterLock.hasQueuedThreads();
     }
 
+    @TruffleBoundary
+    void requestGilRelease(Node location) {
+        if (!ownsGil()) {
+            return;
+        }
+        // Only release the GIL in ordinary Python code. A tight loop calling a builtin
+        // can consume every request at the builtin's internal return safepoint.
+        if (location.getRootNode() instanceof PRootNode root && !root.isInternal() && !root.isPythonInternal()) {
+            releaseGil();
+            GilNode.getUncached().acquire(this, location);
+        } else {
+            gilReleaseDeferred = true;
+        }
+    }
+
+    public void pollDeferredGilRelease(Node location) {
+        if (gilReleaseDeferred) {
+            requestGilRelease(location);
+        }
+    }
+
     /**
      * Should not be called directly.
      *
@@ -2797,6 +2821,9 @@ public final class PythonContext extends Python3Core {
         assert globalInterpreterLock.getHoldCount() == 1 || (env.getContext().isCancelling() && globalInterpreterLock.getHoldCount() == 0) : dumpStackOnAssertionHelper(
                         "trying to release the GIL with invalid hold count " + globalInterpreterLock.getHoldCount());
         try {
+            if (ownsGil()) {
+                gilReleaseDeferred = false;
+            }
             globalInterpreterLock.unlock();
         } catch (IllegalMonitorStateException ex) {
             // IllegalMonitorStateException is thrown if the lock is not owned by this thread, see

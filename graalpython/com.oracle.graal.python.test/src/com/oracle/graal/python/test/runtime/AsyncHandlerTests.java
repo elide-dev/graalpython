@@ -66,19 +66,20 @@ public class AsyncHandlerTests {
             for (Context context : new Context[]{first, second}) {
                 assertTrue(context.eval("python", """
                                 import threading, time
-                                start = threading.Event()
-                                finished = False
+                                # Require multiple handoffs so a lucky start cannot hide starvation.
+                                request = reply = 0
+                                deadline = time.monotonic() + 5
                                 def work():
-                                    global finished
-                                    start.wait()
-                                    finished = True
+                                    global reply
+                                    while reply < 3 and time.monotonic() < deadline:
+                                        if request != reply:
+                                            reply = request
                                 worker = threading.Thread(target=work)
                                 worker.start()
-                                start.set()
-                                deadline = time.monotonic() + 5
-                                while not finished and time.monotonic() < deadline:
-                                    pass
-                                rescheduled = finished
+                                while reply < 3 and time.monotonic() < deadline:
+                                    if request == reply:
+                                        request += 1
+                                rescheduled = reply == 3
                                 worker.join()
                                 rescheduled
                                 """).asBoolean());

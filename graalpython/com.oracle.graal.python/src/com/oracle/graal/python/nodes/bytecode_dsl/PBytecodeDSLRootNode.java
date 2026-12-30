@@ -6023,9 +6023,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     public static final class LoopBackedge {
         @Specialization
         public static void recordLocation(VirtualFrame frame,
+                        @Bind PythonLanguage language,
                         @Bind BytecodeNode bytecode,
                         @Bind("$bytecodeIndex") int bci) {
             bytecode.setBytecodeIndex(frame, bci);
+            if (!language.singleThreadedAssumption.isValid()) {
+                PythonContext.get(bytecode).pollDeferredGilRelease(bytecode);
+            }
         }
     }
 
