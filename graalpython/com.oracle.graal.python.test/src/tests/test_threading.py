@@ -65,6 +65,60 @@ del threading._shutdown
     assert not output, "No output expected"
 
 
+def test_interrupt_main_during_recursive_exception_handling():
+    import subprocess
+
+    if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+        return
+
+    # A stalled GIL handoff must not hang the test runner. Wait until the main
+    # thread is handling recursion errors before requesting the interrupt.
+    script = dedent("""
+        import _thread
+        import signal
+        import sys
+        import threading
+        import time
+
+        def handle_interrupt(signum, frame):
+            raise KeyboardInterrupt
+
+        # A Python signal handler must still be entered at the call limit.
+        if sys.implementation.name == "graalpy":
+            signal.signal(signal.SIGINT, handle_interrupt)
+        sys.setrecursionlimit(200)
+        hit_limit = False
+
+        def recurse():
+            global hit_limit
+            try:
+                recurse()
+            except RecursionError:
+                hit_limit = True
+                recurse()
+
+        def interrupt():
+            while not hit_limit:
+                time.sleep(0.01)
+            _thread.interrupt_main()
+
+        worker = threading.Thread(target=interrupt)
+        worker.start()
+        try:
+            try:
+                raise ValueError
+            except* ValueError:
+                recurse()
+        except KeyboardInterrupt:
+            worker.join()
+            print("interrupted")
+    """)
+
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-2000:]
+    assert result.stdout.strip() == b"interrupted"
+
+
 def test_threads_joining_main_thread_at_shutdown():
     import subprocess
 

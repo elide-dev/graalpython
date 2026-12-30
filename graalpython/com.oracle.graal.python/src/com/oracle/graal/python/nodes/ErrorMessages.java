@@ -430,6 +430,7 @@ public abstract class ErrorMessages {
     public static final TruffleString INT_MISSING_STRING_ARGUMENT = tsLiteral("int() missing string argument");
     public static final TruffleString INTEGER_DIVISION_RESULT_TOO_LARGE = tsLiteral("integer division result too large for a float");
     public static final TruffleString S_EXPECTED_GOT_P = tsLiteral("%s argument expected, got %p");
+    public static final TruffleString REC_LIMIT_TOO_LOW = tsLiteral("cannot set the recursion limit to %d at the recursion depth %d: the limit is too low");
     public static final TruffleString REC_LIMIT_GREATER_THAN_1 = tsLiteral("recursion limit must be greater or equal than 1");
     public static final TruffleString INTEGER_REQUIRED = tsLiteral("an integer is required");
     public static final TruffleString INTEGER_REQUIRED_GOT = tsLiteral("an integer is required (got type %p)");

@@ -28,6 +28,7 @@ package com.oracle.graal.python.runtime;
 import static com.oracle.graal.python.PythonLanguage.getPythonOS;
 import static com.oracle.graal.python.PythonLanguage.throwIfUnsupported;
 import static com.oracle.graal.python.annotations.PythonOS.PLATFORM_WIN32;
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.RecursionError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SystemError;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_CLOSED;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_FLUSH;
@@ -454,6 +455,10 @@ public final class PythonContext extends Python3Core {
          */
         public int recursionDepth;
 
+        // Python calls and the C API's Py_EnterRecursiveCall have independent budgets.
+        public int pythonCallDepth;
+        int asyncCallDepth = -1;
+
         /*
          * The constructor needs to have this particular signature such that we can use it for
          * ContextThreadLocal.
@@ -602,6 +607,8 @@ public final class PythonContext extends Python3Core {
                 runningEventLoop = null;
                 asyncgenFirstIter = null;
                 recursionDepth = 0;
+                pythonCallDepth = 0;
+                asyncCallDepth = -1;
             }
 
             /*
@@ -2905,6 +2912,27 @@ public final class PythonContext extends Python3Core {
         synchronized (this) {
             return threadStateMapping.keySet().toArray(new Thread[0]);
         }
+    }
+
+    /**
+     * Check the depth at Python call dispatch. Leave builtins such as the default SIGINT
+     * handler callable at the limit. Callers must restore the saved depth on every exit,
+     * including a yield or exceptional return.
+     */
+    public PythonThreadState checkPythonCall(Node inliningTarget) {
+        PythonThreadState threadState = getThreadState(getLanguage(inliningTarget));
+        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, threadState.pythonCallDepth >= getSysModuleState().getRecursionLimit())) {
+            // Allow entry to an asynchronous callback even if we interrupted a call at
+            // the limit. Calls made by that callback still have to pass the depth check.
+            if (threadState.pythonCallDepth != threadState.asyncCallDepth) {
+                // Repeated retries never enter the call target to poll for pending actions.
+                if (inliningTarget != null) {
+                    TruffleSafepoint.poll(inliningTarget);
+                }
+                throw PRaiseNode.raiseStatic(inliningTarget, RecursionError, ErrorMessages.MAXIMUM_RECURSION_DEPTH_EXCEEDED);
+            }
+        }
+        return threadState;
     }
 
     public PythonThreadState getThreadState(PythonLanguage lang) {

@@ -215,11 +215,14 @@ public class AsyncHandler {
                         // after CallRootNode has requested it.
                         threadState.setTopFrameInfo(injectedCallerInfo);
                     }
+                    int previousAsyncDepth = threadState.asyncCallDepth;
+                    threadState.asyncCallDepth = threadState.pythonCallDepth;
                     try {
                         CallDispatchers.SimpleGenericIndirectInvokeNode.executeUncached(asyncHandler.getCallTarget(), args);
                     } catch (PException e) {
                         handleException(e);
                     } finally {
+                        threadState.asyncCallDepth = previousAsyncDepth;
                         if (injectedCallerInfo != null) {
                             PFrame.Reference restoredCallerInfo = threadState.popTopFrameInfo();
                             assert restoredCallerInfo == injectedCallerInfo;
