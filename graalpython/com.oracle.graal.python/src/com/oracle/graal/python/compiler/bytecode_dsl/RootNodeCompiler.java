@@ -1848,10 +1848,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         // We are doing this dance, because we cannot pass `null` local, so if boths locals are the
         // same, it means by convention that the second one is in fact "null".
         BytecodeLocal savedExLocal = generatorExceptionStateLocal;
-        if (inTopMostSaveExceptionBlock()) {
-            // If we are in a top most except block, what we saved is caller exception state, so we
-            // will need to refresh it on next resume according to the new caller
-            savedExLocal = currentSaveExceptionLocal;
+        // Only the outermost handler saved the caller's exception. Refresh that local even
+        // when the yield is nested inside another handler that saved a generator exception.
+        for (JumpBlock block : jumpBlocks) {
+            if (block.kind() == LineJump.EXCEPT) {
+                savedExLocal = block.saved();
+                break;
+            }
         }
 
         statementCompiler.b.beginResumeYield();

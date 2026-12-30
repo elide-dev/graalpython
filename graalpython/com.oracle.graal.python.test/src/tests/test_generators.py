@@ -104,6 +104,29 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(next(fresh), 1)
         self.assertEqual(next(suspended), 2)
 
+    def test_resume_inside_nested_handlers(self):
+        def gen():
+            try:
+                raise LookupError
+            except LookupError as outer:
+                try:
+                    raise ValueError
+                except ValueError as inner:
+                    yield
+                    self.assertIs(sys.exception(), inner)
+                self.assertIs(sys.exception(), outer)
+            yield sys.exception()
+
+        g = gen()
+        try:
+            raise IndexError
+        except IndexError:
+            next(g)
+        try:
+            raise OSError
+        except OSError as caller:
+            self.assertIs(next(g), caller)
+
     def test_except_next(self):
         def gen():
             self.assertEqual(sys.exc_info()[0], ValueError)
