@@ -45,7 +45,6 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SystemErro
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.T_GENERIC_ALIAS;
-import static com.oracle.graal.python.nodes.BuiltinNames.T_EXCEPTION_GROUP;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___ANNOTATIONS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DOC__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___AENTER__;
@@ -5998,15 +5997,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Shared @Cached IsSubtypeNode isSubtypeNode,
                         @Cached ExceptMatchNode exceptMatchNode,
                         @Exclusive @Cached SequenceStorageNodes.GetItemScalarNode getItemNode,
-                        @Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode,
-                        @Cached PyObjectGetAttr getAttr) {
+                        @Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode) {
             raiseIfNoException(inliningTarget, clause, isValidException, isSubtypeNode, getItemNode);
             if (exceptMatchNode.executeMatch(exception, clause)) {
                 PythonLanguage language = PythonLanguage.get(inliningTarget);
                 PBaseExceptionGroup group = exceptionGroupNode.execute(frame,
-                                getAttr.execute(inliningTarget, PythonContext.get(inliningTarget).getBuiltins(), T_EXCEPTION_GROUP),
+                                PythonBuiltinClassType.PBaseExceptionGroup,
                                 StringLiterals.T_EMPTY_STRING,
-                                PFactory.createList(PythonLanguage.get(inliningTarget), new Object[]{exception.getUnreifiedException()}));
+                                PFactory.createList(language, new Object[]{exception.getUnreifiedException()}));
                 group.setParent(exceptionOrig);
                 matchedGroup.setObject(bytecode, frame, PException.fromExceptionInfo(group, PythonOptions.isPExceptionWithJavaStacktrace(language)));
                 unmatchedGroup.setObject(bytecode, frame, PNone.NONE);
