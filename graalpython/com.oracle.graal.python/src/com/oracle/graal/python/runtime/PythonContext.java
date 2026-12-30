@@ -174,6 +174,7 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.ShutdownHook;
 import com.oracle.graal.python.util.Supplier;
 import com.oracle.graal.python.util.SuppressFBWarnings;
+import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -235,6 +236,7 @@ public final class PythonContext extends Python3Core {
     private List<Long> nativeResources;
 
     private volatile boolean finalizing;
+    private final Assumption noForcedThreadShutdown = Assumption.create("No running Python thread has been shut down");
 
     /* Counter used to give code compiled from interactive sources unique filenames. */
     private long interactiveSourceCount;
@@ -2920,7 +2922,15 @@ public final class PythonContext extends Python3Core {
      * including a yield or exceptional return.
      */
     public PythonThreadState checkPythonCall(Node inliningTarget) {
-        PythonThreadState threadState = getThreadState(getLanguage(inliningTarget));
+        PythonLanguage lang = getLanguage(inliningTarget);
+        PythonThreadState threadState;
+        if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this) && noForcedThreadShutdown.isValid()) {
+            // Ordinary thread disposal happens after the last guest call. Until we need to stop
+            // a running thread, avoid a volatile shutdown check at every inlined Python call.
+            threadState = lang.getThreadStateLocal().get();
+        } else {
+            threadState = getThreadState(lang);
+        }
         if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, threadState.pythonCallDepth >= getSysModuleState().getRecursionLimit())) {
             // Allow entry to an asynchronous callback even if we interrupted a call at
             // the limit. Calls made by that callback still have to pass the depth check.
@@ -3058,6 +3068,10 @@ public final class PythonContext extends Python3Core {
      */
     public void disposeThread(Thread thread, boolean canRunGuestCode, boolean markShuttingDown) {
         CompilerAsserts.neverPartOfCompilation();
+        if (markShuttingDown && canRunGuestCode) {
+            // Invalidate before publishing shutdown to a thread that can still enter Python.
+            noForcedThreadShutdown.invalidate();
+        }
         PythonThreadState ts;
         synchronized (this) {
             // check if there is a live sentinel lock

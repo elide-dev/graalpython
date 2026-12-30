@@ -65,6 +65,38 @@ del threading._shutdown
     assert not output, "No output expected"
 
 
+def test_shutdown_with_daemon_making_python_calls():
+    import subprocess
+
+    if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+        return
+
+    # Finalization must stop a daemon even if its call sites were compiled before shutdown.
+    script = dedent("""
+        import threading
+
+        ready = threading.Event()
+
+        def leaf(n):
+            return n + 1
+
+        def batch():
+            for i in range(100000):
+                leaf(i)
+
+        def busy():
+            batch()
+            ready.set()
+            while True:
+                batch()
+
+        threading.Thread(target=busy, daemon=True).start()
+        assert ready.wait(20)
+    """)
+    result = subprocess.run([sys.executable, "-c", script], stderr=subprocess.PIPE, check=True, timeout=60)
+    assert b"Could not stop thread" not in result.stderr, result.stderr
+
+
 def test_interrupt_main_during_recursive_exception_handling():
     import subprocess
 
