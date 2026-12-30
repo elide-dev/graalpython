@@ -86,7 +86,6 @@ def test_interrupt_main_during_recursive_exception_handling():
         # A Python signal handler must still be entered at the call limit.
         if sys.implementation.name == "graalpy":
             signal.signal(signal.SIGINT, handle_interrupt)
-        sys.setrecursionlimit(200)
         hit_limit = False
 
         def recurse():

@@ -1737,6 +1737,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             PFunction generatorFunction = PArguments.getFunctionObject(arguments);
             assert generatorFunction != null;
             PythonLanguage language = PythonLanguage.get(inliningTarget);
+            // The first resume will supply its own caller's exception state.
+            PArguments.setException(arguments, null);
             PArguments.setFrameInfo(continuationFrame, new PFrame.Reference(innerRoot, PFrame.Reference.EMPTY));
             if (innerRoot.getCodeUnit().isGenerator()) {
                 return PFactory.createGenerator(language, generatorFunction, innerRoot, continuationRootNode, continuationFrame);
@@ -1793,6 +1795,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             PArguments.getFrameInfo(frame.getArguments()).setCallerInfo(PFrame.Reference.EMPTY);
             // we may need to synchronize the generator's frame locals to the PFrame if it escaped
             root.calleeContext.exit(frame, root, bytecode);
+            // Release the caller's exception while suspended. PreResumeYield restores the
+            // generator's own active exception from its local on the next resume.
+            PArguments.setException(frame, null);
             return ContinuationResult.create(continuationRootNode, frame, value);
         }
     }
