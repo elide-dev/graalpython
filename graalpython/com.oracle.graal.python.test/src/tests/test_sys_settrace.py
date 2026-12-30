@@ -333,6 +333,31 @@ class TraceCallLocationTests(unittest.TestCase):
             self.assertEqual(lineno, code.co_firstlineno)
             self.assertEqual([line for start, end, line in code.co_lines() if start <= lasti < end], [lineno])
 
+    def test_implicit_return_after_parenthesized_call(self):
+        def call():
+            (
+                len(())
+            )
+
+        code = call.__code__
+        events = []
+
+        def trace(frame, event, arg):
+            if frame.f_code is code and event == 'line':
+                events.append(frame.f_lineno)
+            return trace
+
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            call()
+            lines = [line for _, _, line in code.co_lines()]
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(events, [code.co_firstlineno + 2])
+        self.assertNotIn(code.co_firstlineno + 1, lines)
+        self.assertEqual(lines[-1], code.co_firstlineno + 2)
+
     def test_statement_and_implicit_return_offsets(self):
         def simple():
             pass
