@@ -43,10 +43,15 @@ package com.oracle.graal.python.test.runtime;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.junit.Test;
 
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 
 public class AsyncHandlerTests {
@@ -76,6 +81,56 @@ public class AsyncHandlerTests {
                                 rescheduled
                                 """).asBoolean());
             }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    public void testGILReleaseAfterOwnerReentersContext() throws Exception {
+        assumeTrue(PythonOptions.AUTOMATIC_ASYNC_ACTIONS);
+        try (Context context = Context.newBuilder("python").allowCreateThread(true).build()) {
+            context.eval("python", "import time; finished = False");
+            CountDownLatch ready = new CountDownLatch(1);
+            CountDownLatch start = new CountDownLatch(1);
+            FutureTask<Void> worker = new FutureTask<>(() -> {
+                context.enter();
+                try {
+                    ready.countDown();
+                    start.await();
+                    context.eval("python", "finished = True");
+                } finally {
+                    context.leave();
+                }
+                return null;
+            });
+            boolean rescheduled;
+            context.enter();
+            try {
+                Thread.startVirtualThread(worker);
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                try (GilNode.UncachedAcquire ignored = GilNode.uncachedAcquire()) {
+                    // A native call can temporarily leave the context while retaining the GIL.
+                    context.leave();
+                    try {
+                        start.countDown();
+                        // Give the scheduler several 50 ms ticks to target the absent owner.
+                        Thread.sleep(400);
+                    } finally {
+                        context.enter();
+                    }
+                    rescheduled = context.eval("python", """
+                                    deadline = time.monotonic() + 5
+                                    while not finished and time.monotonic() < deadline:
+                                        pass
+                                    finished
+                                    """).asBoolean();
+                }
+            } finally {
+                start.countDown();
+                context.leave();
+            }
+            worker.get(10, TimeUnit.SECONDS);
+            assertTrue("Worker did not acquire the GIL after the owner returned", rescheduled);
         }
     }
 }
