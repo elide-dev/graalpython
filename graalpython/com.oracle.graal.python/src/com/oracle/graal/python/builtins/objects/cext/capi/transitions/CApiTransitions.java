@@ -647,9 +647,10 @@ public abstract class CApiTransitions {
                             }
                             handleContext.referenceQueueReferencesDrained += count;
                             if (count > 0) {
+                                context.getGcState().recordCollectorSideEffect();
                                 logReferenceQueueDrain(handleContext, watcherHandoff, count, start);
                             }
-                            return 0;
+                            return count;
                         }
                         if (count == 0) {
                             assert handleContext.referenceQueuePollingState == RQ_READY;

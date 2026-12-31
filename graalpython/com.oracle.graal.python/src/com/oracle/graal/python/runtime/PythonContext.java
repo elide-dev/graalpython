@@ -361,11 +361,23 @@ public final class PythonContext extends Python3Core {
         private boolean enabled = true;
         private int debug;
 
-        private int[] thresholds = {
+        private final int[] thresholds = {
                         700, // { .threshold = 700, },
                         10, // { .threshold = 10, },
                         10, // { .threshold = 10, },
         };
+
+        private final AtomicLong sideEffectEpoch = new AtomicLong();
+        private volatile boolean hasFullGc;
+        private volatile long lastFullGcEndNanos;
+        private volatile long heapUsedAfterLastFullGc;
+        private volatile long lastCollectSideEffectEpoch = -1L;
+        private volatile long lastCollectThreadId = -1L;
+        private volatile int lastCollectRootHash;
+        private volatile int lastCollectSourceHash;
+        private volatile int lastCollectCharEnd = -1;
+        private volatile int lastCollectEndLine = -1;
+        private volatile int lastCollectStartColumn = -1;
 
         public boolean isEnabled() {
             return enabled;
@@ -385,6 +397,74 @@ public final class PythonContext extends Python3Core {
 
         public int[] getThresholds() {
             return thresholds;
+        }
+
+        public long getSideEffectEpoch() {
+            return sideEffectEpoch.get();
+        }
+
+        public void recordCollectorSideEffect() {
+            sideEffectEpoch.incrementAndGet();
+        }
+
+        public boolean hasFullGc() {
+            return hasFullGc;
+        }
+
+        public long getLastFullGcEndNanos() {
+            return lastFullGcEndNanos;
+        }
+
+        public long getHeapUsedAfterLastFullGc() {
+            return heapUsedAfterLastFullGc;
+        }
+
+        public boolean hasSideEffectsSinceLastFullGc() {
+            return !hasFullGc || sideEffectEpoch.get() != lastCollectSideEffectEpoch;
+        }
+
+        public long getLastCollectThreadId() {
+            return lastCollectThreadId;
+        }
+
+        public int getLastCollectRootHash() {
+            return lastCollectRootHash;
+        }
+
+        public int getLastCollectSourceHash() {
+            return lastCollectSourceHash;
+        }
+
+        public int getLastCollectCharEnd() {
+            return lastCollectCharEnd;
+        }
+
+        public int getLastCollectEndLine() {
+            return lastCollectEndLine;
+        }
+
+        public int getLastCollectStartColumn() {
+            return lastCollectStartColumn;
+        }
+
+        public void recordFullGc(long endNanos, long heapUsed, boolean hadSideEffects, long epochAfter,
+                        long threadId, int rootHash, int sourceHash, int charEnd, int endLine, int startColumn) {
+            this.lastFullGcEndNanos = endNanos;
+            this.heapUsedAfterLastFullGc = heapUsed;
+            this.lastCollectSideEffectEpoch = hadSideEffects ? -1L : epochAfter;
+            this.lastCollectThreadId = threadId;
+            this.lastCollectRootHash = rootHash;
+            this.lastCollectSourceHash = sourceHash;
+            this.lastCollectCharEnd = charEnd;
+            this.lastCollectEndLine = endLine;
+            this.lastCollectStartColumn = startColumn;
+            this.hasFullGc = true;
+        }
+
+        public void advanceCoalescedCallerSite(int charEnd, int endLine, int startColumn) {
+            this.lastCollectCharEnd = charEnd;
+            this.lastCollectEndLine = endLine;
+            this.lastCollectStartColumn = startColumn;
         }
     }
 
@@ -2403,10 +2483,15 @@ public final class PythonContext extends Python3Core {
 
     private void flushPendingWriters(boolean collectedOnly, long[] stat) {
         // A text writer flushes its underlying buffer, which may also be in the snapshot.
+        boolean flushed = false;
         for (PendingWriter writer : pendingWriters.toArray(PendingWriter[]::new)) {
             if ((!collectedOnly || writer.refersTo(null)) && (stat == null || writer.sameFile(stat)) && pendingWriters.remove(writer)) {
                 writer.flush(this);
+                flushed = true;
             }
+        }
+        if (flushed && collectedOnly) {
+            gcState.recordCollectorSideEffect();
         }
     }
 

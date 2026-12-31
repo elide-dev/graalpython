@@ -97,6 +97,10 @@ public class AsyncHandler {
      */
     public interface AsyncAction {
         void execute(PythonContext context, Access access);
+
+        default boolean mayReleaseUserObjects() {
+            return true;
+        }
     }
 
     public abstract static class AsyncPythonAction implements AsyncAction {
@@ -282,6 +286,9 @@ public class AsyncHandler {
 
     private void submitAction(PythonContext ctx, AsyncAction asyncAction, Thread targetThread) {
         if (targetThread != null) {
+            if (asyncAction.mayReleaseUserObjects()) {
+                ctx.getGcState().recordCollectorSideEffect();
+            }
             ctx.getEnv().submitThreadLocal(new Thread[]{targetThread}, new ThreadLocalAction(true, false) {
                 @Override
                 @SuppressWarnings("try")
@@ -305,6 +312,9 @@ public class AsyncHandler {
                                 try {
                                     action.execute(ctx, access);
                                 } finally {
+                                    if (action.mayReleaseUserObjects()) {
+                                        ctx.getGcState().recordCollectorSideEffect();
+                                    }
                                     gil.release(mustRelease);
                                 }
                             } finally {
@@ -622,13 +632,20 @@ public class AsyncHandler {
 
         private void collectAction(FinalizableReference object, ArrayList<AsyncAction> actions) {
             try {
-                if (liveReferencesSet.remove(object) != null && !object.isReleased()) {
-                    AsyncAction action = object.release();
-                    if (action != null) {
-                        actions.add(action);
+                if (liveReferencesSet.remove(object) != null) {
+                    AsyncAction action = null;
+                    if (!object.isReleased()) {
+                        action = object.release();
+                        if (action != null) {
+                            actions.add(action);
+                        }
+                    }
+                    if (action != null || object.getReference() != null) {
+                        pythonContext.getGcState().recordCollectorSideEffect();
                     }
                 }
             } catch (Exception e) {
+                pythonContext.getGcState().recordCollectorSideEffect();
                 actions.add(new SharedFinalizerErrorCallback(object, e));
             }
         }
