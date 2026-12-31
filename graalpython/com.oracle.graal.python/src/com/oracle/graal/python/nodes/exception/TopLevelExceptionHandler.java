@@ -64,6 +64,7 @@ import com.oracle.graal.python.nodes.statement.AbstractImportNode;
 import com.oracle.graal.python.runtime.ExecutionContext.IndirectCalleeContext;
 import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.PythonSourceOptions;
 import com.oracle.graal.python.runtime.exception.ExceptionUtils;
@@ -286,7 +287,9 @@ public final class TopLevelExceptionHandler extends RootNode {
         }
         // At the top level we don't have a real Python frame at hand, so we go through
         // IndirectCalleeContext
-        Object state = IndirectCalleeContext.enter(pythonContext.getThreadState(language), arguments);
+        PythonThreadState threadState = pythonContext.checkPythonCall(this);
+        Object state = IndirectCalleeContext.enter(threadState, arguments);
+        int previousDepth = threadState.pythonCallDepth++;
         try {
             if (registerSource) {
                 registerSource(code, originalFilename);
@@ -298,7 +301,8 @@ public final class TopLevelExceptionHandler extends RootNode {
                 return result;
             }
         } finally {
-            IndirectCalleeContext.exit(language, pythonContext, state);
+            threadState.pythonCallDepth = previousDepth;
+            IndirectCalleeContext.exit(threadState, state);
         }
     }
 

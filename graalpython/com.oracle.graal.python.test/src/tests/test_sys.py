@@ -135,6 +135,62 @@ class WindowsVersionTests(unittest.TestCase):
                 self.assertEqual(result.stdout.splitlines(), [str(expected), str(expected)])
 
 
+class RecursionLimitTests(unittest.TestCase):
+    def test_python_call_limit_and_recovery(self):
+        def recurse(n):
+            if n:
+                return recurse(n - 1)
+            return 42
+
+        previous = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(100)
+            for _ in range(3):
+                with self.assertRaises(RecursionError):
+                    recurse(150)
+                self.assertEqual(recurse(10), 42)
+            sys.setrecursionlimit(300)
+            self.assertEqual(recurse(150), 42)
+        finally:
+            sys.setrecursionlimit(previous)
+
+    def test_cannot_lower_limit_to_module_depth(self):
+        script = """
+import sys
+previous = sys.getrecursionlimit()
+try:
+    sys.setrecursionlimit(1)
+except RecursionError as exc:
+    assert "at the recursion depth 1: the limit is too low" in str(exc), exc
+    assert sys.getrecursionlimit() == previous
+else:
+    raise AssertionError("accepted a limit equal to the current depth")
+"""
+        subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
+
+    def test_issubclass_cycle_and_tuple_recursion_respect_limit(self):
+        class CyclicBases:
+            @property
+            def __bases__(self):
+                return (self, self, self)
+
+        previous = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(50)
+            with self.assertRaises(RecursionError):
+                issubclass(CyclicBases(), int)
+
+            nested = (str,)
+            for _ in range(100):
+                nested = (nested,)
+            with self.assertRaises(RecursionError):
+                isinstance("", nested)
+            with self.assertRaises(RecursionError):
+                issubclass(str, nested)
+        finally:
+            sys.setrecursionlimit(previous)
+
+
 class SysFlagsTests(unittest.TestCase):
     def test_debug_is_zero_by_default(self):
         # CPython sets sys.flags.debug only when -d is given, not from -O.
