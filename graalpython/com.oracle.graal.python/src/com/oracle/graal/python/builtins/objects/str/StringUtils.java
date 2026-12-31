@@ -46,9 +46,11 @@ import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
 import java.util.Iterator;
 import java.util.Locale;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.lang.UCharacter;
 import org.graalvm.shadowed.com.ibm.icu.lang.UCharacterCategory;
 import org.graalvm.shadowed.com.ibm.icu.lang.UProperty;
+import org.graalvm.shadowed.com.ibm.icu.util.ValueIterator;
 
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
@@ -546,21 +548,529 @@ public final class StringUtils {
         return SimpleTruffleStringFormatNode.getUncached().format(format, args);
     }
 
+    private static final int MAX_CHARACTER_NAME_LENGTH = 256;
+    private static volatile UnicodeNameIndex unicodeNameIndex;
+
     @TruffleBoundary
     public static int getCodePoint(String characterName) {
-        // CPython's logic for resolving these character names goes like this:
-        // 1) handle Hangul Syllables in region AC00-D7A3
-        // 2) handle CJK Ideographs
-        // 3) handle character names as given in UnicodeData.txt
-        // 4) handle all aliases as given in NameAliases.txt
-        // With ICU's UCharacter, we get cases 1), 2) and 3). As for 4), the aliases, ICU only
-        // handles aliases of type 'correction'. Therefore, we extract the contents of
-        // NameAliases.txt and handle aliases by ourselves.
-        String normalizedName = characterName.toUpperCase(Locale.ROOT);
-        if (UnicodeCharacterAliases.CHARACTER_ALIASES.containsKey(normalizedName)) {
-            return UnicodeCharacterAliases.CHARACTER_ALIASES.get(normalizedName);
-        } else {
-            return UCharacter.getCharFromName(characterName);
+        // CPython's logic for resolving character names handles:
+        // 1) Hangul Syllables in region AC00-D7A3 and algorithmic hex-derived ranges (CJK, Tangut,
+        // Egyptian Hieroglyphs, Khitan Small Script, Nushu)
+        // 2) All aliases as given in NameAliases.txt
+        // 3) Explicit character names as given in UnicodeData.txt
+        // Avoid UCharacter.getCharFromName, which linearly decompresses and scans all ~1,400 ICU4J
+        // 32-entry character name groups (~35,000 names) on every call.
+        String normalizedName = normalizeCharacterName(characterName);
+        if (normalizedName == null) {
+            return -1;
+        }
+        int algorithmic = UnicodeNameIndex.lookupAlgorithmic(normalizedName);
+        if (algorithmic != UnicodeNameIndex.NOT_ALGORITHMIC) {
+            return algorithmic;
+        }
+        Integer alias = UnicodeCharacterAliases.CHARACTER_ALIASES.get(normalizedName);
+        if (alias != null) {
+            return alias.intValue();
+        }
+        return getUnicodeNameIndex().lookup(normalizedName);
+    }
+
+    private static UnicodeNameIndex getUnicodeNameIndex() {
+        UnicodeNameIndex index = unicodeNameIndex;
+        if (index != null) {
+            return index;
+        }
+        if (ImageInfo.inImageBuildtimeCode()) {
+            return UnicodeNameIndex.build();
+        }
+        synchronized (UnicodeNameIndex.class) {
+            index = unicodeNameIndex;
+            if (index == null) {
+                index = UnicodeNameIndex.build();
+                unicodeNameIndex = index;
+            }
+            return index;
+        }
+    }
+
+    /**
+     * Normalizes an ASCII Unicode character name to uppercase without allocating when the input is
+     * already uppercase, or returns {@code null} if empty, overlong, or containing characters
+     * outside the normative Unicode character name alphabet {@code [A-Z0-9 -]}.
+     */
+    private static String normalizeCharacterName(String name) {
+        if (name == null) {
+            return null;
+        }
+        int len = name.length();
+        if (len == 0 || len > MAX_CHARACTER_NAME_LENGTH) {
+            return null;
+        }
+        for (int i = 0; i < len; i++) {
+            char c = name.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || c == ' ' || c == '-' || (c >= '0' && c <= '9')) {
+                continue;
+            }
+            if (c >= 'a' && c <= 'z') {
+                return normalizeCharacterNameLower(name, i, len);
+            }
+            return null;
+        }
+        return name;
+    }
+
+    private static String normalizeCharacterNameLower(String name, int firstLower, int len) {
+        char[] chars = new char[len];
+        name.getChars(0, firstLower, chars, 0);
+        for (int i = firstLower; i < len; i++) {
+            char c = name.charAt(i);
+            if (c >= 'a' && c <= 'z') {
+                chars[i] = (char) (c - ('a' - 'A'));
+            } else if ((c >= 'A' && c <= 'Z') || c == ' ' || c == '-' || (c >= '0' && c <= '9')) {
+                chars[i] = c;
+            } else {
+                return null;
+            }
+        }
+        return new String(chars);
+    }
+
+    private static final class UnicodeNameIndex {
+        static final int NOT_ALGORITHMIC = -2;
+
+        private static final String PREFIX_CJK_UNIFIED = "CJK UNIFIED IDEOGRAPH-";
+        private static final String PREFIX_CJK_COMPAT = "CJK COMPATIBILITY IDEOGRAPH-";
+        private static final String PREFIX_HANGUL = "HANGUL SYLLABLE ";
+        private static final String PREFIX_TANGUT = "TANGUT IDEOGRAPH-";
+        private static final String PREFIX_EGYPTIAN = "EGYPTIAN HIEROGLYPH-";
+        private static final String PREFIX_KHITAN = "KHITAN SMALL SCRIPT CHARACTER-";
+        private static final String PREFIX_NUSHU = "NUSHU CHARACTER-";
+
+        // Sorted inclusive [start, end] ranges skipped when populating the explicit name hash table
+        // (algorithmic prefixes + surrogates/BMP PUA; Planes 15-16 >= 0xF0000 have no names).
+        private static final int[] SKIP_RANGES = {
+                        0x3400, 0x4DBF,
+                        0x4E00, 0x9FFF,
+                        0xAC00, 0xD7A3,
+                        0xD800, 0xFA6D,
+                        0xFA70, 0xFAD9,
+                        0x13460, 0x143FA,
+                        0x17000, 0x187FF,
+                        0x18B00, 0x18CD5,
+                        0x18CFF, 0x18CFF,
+                        0x18D00, 0x18D1E,
+                        0x1B170, 0x1B2FB,
+                        0x20000, 0x2A6DF,
+                        0x2A700, 0x2B81D,
+                        0x2B820, 0x2CEAD,
+                        0x2CEB0, 0x2EBE0,
+                        0x2EBF0, 0x2EE5D,
+                        0x2F800, 0x2FA1D,
+                        0x30000, 0x3134A,
+                        0x31350, 0x33479,
+        };
+
+        private final String[] keys;
+        private final int[] codePoints;
+        private final int shift;
+
+        private UnicodeNameIndex(String[] keys, int[] codePoints, int shift) {
+            this.keys = keys;
+            this.codePoints = codePoints;
+            this.shift = shift;
+        }
+
+        private static int slot(String key, int shift) {
+            return (key.hashCode() * 0x9E3779B9) >>> shift;
+        }
+
+        static UnicodeNameIndex build() {
+            int capacity = 1 << 16; // 65,536 slots (~53% load for ~34.6k explicit names)
+            int shift = 32 - 16;
+            int mask = capacity - 1;
+            int maxLoad = (capacity * 7) / 10;
+            String[] keys = new String[capacity];
+            int[] codePoints = new int[capacity];
+            int size = 0;
+
+            ValueIterator it = UCharacter.getNameIterator();
+            ValueIterator.Element elem = new ValueIterator.Element();
+            int rangeStart = 0x0020;
+            for (int i = 0; i <= SKIP_RANGES.length; i += 2) {
+                int rangeLimit = (i < SKIP_RANGES.length) ? SKIP_RANGES[i] : 0xF0000;
+                if (rangeStart < rangeLimit) {
+                    it.setRange(rangeStart, rangeLimit);
+                    while (it.next(elem)) {
+                        String name = (String) elem.value;
+                        int cp = elem.integer;
+                        if (size >= maxLoad) {
+                            capacity <<= 1;
+                            shift--;
+                            mask = capacity - 1;
+                            maxLoad = (capacity * 7) / 10;
+                            String[] newKeys = new String[capacity];
+                            int[] newCps = new int[capacity];
+                            for (int j = 0; j < keys.length; j++) {
+                                String k = keys[j];
+                                if (k != null) {
+                                    int idx = slot(k, shift);
+                                    while (newKeys[idx] != null) {
+                                        idx = (idx + 1) & mask;
+                                    }
+                                    newKeys[idx] = k;
+                                    newCps[idx] = codePoints[j];
+                                }
+                            }
+                            keys = newKeys;
+                            codePoints = newCps;
+                        }
+                        int idx = slot(name, shift);
+                        while (keys[idx] != null) {
+                            idx = (idx + 1) & mask;
+                        }
+                        keys[idx] = name;
+                        codePoints[idx] = cp;
+                        size++;
+                    }
+                }
+                if (i < SKIP_RANGES.length) {
+                    rangeStart = SKIP_RANGES[i + 1] + 1;
+                }
+            }
+            return new UnicodeNameIndex(keys, codePoints, shift);
+        }
+
+        int lookup(String normalizedName) {
+            String[] ks = this.keys;
+            int mask = ks.length - 1;
+            int idx = slot(normalizedName, this.shift);
+            while (true) {
+                String k = ks[idx];
+                if (k == null) {
+                    return -1;
+                }
+                if (k.equals(normalizedName)) {
+                    return this.codePoints[idx];
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        static int lookupAlgorithmic(String name) {
+            switch (name.charAt(0)) {
+                case 'C':
+                    if (name.startsWith(PREFIX_CJK_UNIFIED)) {
+                        int cp = parseCanonicalHex(name, PREFIX_CJK_UNIFIED.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (isKnownCjkUnifiedIdeograph(cp) && UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    if (name.startsWith(PREFIX_CJK_COMPAT)) {
+                        int cp = parseCanonicalHex(name, PREFIX_CJK_COMPAT.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (isKnownCjkCompatibilityIdeograph(cp) && UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    return NOT_ALGORITHMIC;
+                case 'H':
+                    if (name.startsWith(PREFIX_HANGUL)) {
+                        return parseHangulSyllable(name);
+                    }
+                    return NOT_ALGORITHMIC;
+                case 'T':
+                    if (name.startsWith(PREFIX_TANGUT)) {
+                        int cp = parseCanonicalHex(name, PREFIX_TANGUT.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (((cp >= 0x17000 && cp <= 0x187FF) || (cp >= 0x18D00 && cp <= 0x18D1E)) &&
+                                        UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    return NOT_ALGORITHMIC;
+                case 'E':
+                    if (name.startsWith(PREFIX_EGYPTIAN)) {
+                        int cp = parseCanonicalHex(name, PREFIX_EGYPTIAN.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (cp >= 0x13460 && cp <= 0x143FA && UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    return NOT_ALGORITHMIC;
+                case 'K':
+                    if (name.startsWith(PREFIX_KHITAN)) {
+                        int cp = parseCanonicalHex(name, PREFIX_KHITAN.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (((cp >= 0x18B00 && cp <= 0x18CD5) || cp == 0x18CFF) &&
+                                        UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    return NOT_ALGORITHMIC;
+                case 'N':
+                    if (name.startsWith(PREFIX_NUSHU)) {
+                        int cp = parseCanonicalHex(name, PREFIX_NUSHU.length());
+                        if (cp < 0) {
+                            return -1;
+                        }
+                        if (cp >= 0x1B170 && cp <= 0x1B2FB && UCharacter.getType(cp) != UCharacter.UNASSIGNED) {
+                            return cp;
+                        }
+                        return matchesIcuName(cp, name) ? cp : -1;
+                    }
+                    return NOT_ALGORITHMIC;
+                default:
+                    return NOT_ALGORITHMIC;
+            }
+        }
+
+        private static int parseCanonicalHex(String s, int start) {
+            int hexLen = s.length() - start;
+            if (hexLen < 4 || hexLen > 6 || s.charAt(start) == '0') {
+                return -1;
+            }
+            int cp = 0;
+            for (int i = start; i < s.length(); i++) {
+                char c = s.charAt(i);
+                int digit;
+                if (c >= '0' && c <= '9') {
+                    digit = c - '0';
+                } else if (c >= 'A' && c <= 'F') {
+                    digit = c - 'A' + 10;
+                } else {
+                    return -1;
+                }
+                cp = (cp << 4) | digit;
+            }
+            return cp <= 0x10FFFF ? cp : -1;
+        }
+
+        private static boolean isKnownCjkUnifiedIdeograph(int cp) {
+            if (cp <= 0x9FFF) {
+                return (cp >= 0x3400 && cp <= 0x4DBF) || cp >= 0x4E00;
+            }
+            if (cp < 0x20000 || cp > 0x33479) {
+                return false;
+            }
+            return cp <= 0x2A6DF ||
+                            (cp >= 0x2A700 && cp <= 0x2B81D) ||
+                            (cp >= 0x2B820 && cp <= 0x2CEAD) ||
+                            (cp >= 0x2CEB0 && cp <= 0x2EBE0) ||
+                            (cp >= 0x2EBF0 && cp <= 0x2EE5D) ||
+                            (cp >= 0x30000 && cp <= 0x3134A) ||
+                            cp >= 0x31350;
+        }
+
+        private static boolean isKnownCjkCompatibilityIdeograph(int cp) {
+            return (cp >= 0xF900 && cp <= 0xFA6D) ||
+                            (cp >= 0xFA70 && cp <= 0xFAD9) ||
+                            (cp >= 0x2F800 && cp <= 0x2FA1D);
+        }
+
+        private static boolean matchesIcuName(int cp, String normalizedName) {
+            int type = UCharacter.getType(cp);
+            if (type == UCharacter.UNASSIGNED || type == UCharacter.CONTROL ||
+                            type == UCharacter.PRIVATE_USE || type == UCharacter.SURROGATE) {
+                return false;
+            }
+            return normalizedName.equals(UCharacter.getName(cp));
+        }
+
+        private static boolean isHangulVowelChar(char c) {
+            return c == 'A' || c == 'E' || c == 'I' || c == 'O' || c == 'U' || c == 'W' || c == 'Y';
+        }
+
+        private static int parseHangulSyllable(String s) {
+            int prefixLen = PREFIX_HANGUL.length();
+            int end = s.length();
+            if (end <= prefixLen || end > prefixLen + 7) {
+                return -1;
+            }
+            int vStart = prefixLen;
+            while (vStart < end && !isHangulVowelChar(s.charAt(vStart))) {
+                vStart++;
+            }
+            if (vStart == end || vStart - prefixLen > 2) {
+                return -1;
+            }
+            int l = parseHangulLead(s, prefixLen, vStart);
+            if (l < 0) {
+                return -1;
+            }
+            int tStart = vStart + 1;
+            while (tStart < end && isHangulVowelChar(s.charAt(tStart))) {
+                tStart++;
+            }
+            if (tStart - vStart > 3 || end - tStart > 2) {
+                return -1;
+            }
+            int v = parseHangulVowel(s, vStart, tStart);
+            if (v < 0) {
+                return -1;
+            }
+            int t = parseHangulTrail(s, tStart, end);
+            if (t < 0) {
+                return -1;
+            }
+            return 0xAC00 + ((l * 21) + v) * 28 + t;
+        }
+
+        private static int parseHangulLead(String s, int start, int end) {
+            int len = end - start;
+            if (len == 0) {
+                return 11;
+            }
+            char c0 = s.charAt(start);
+            if (len == 1) {
+                return switch (c0) {
+                    case 'G' -> 0;
+                    case 'N' -> 2;
+                    case 'D' -> 3;
+                    case 'R' -> 5;
+                    case 'M' -> 6;
+                    case 'B' -> 7;
+                    case 'S' -> 9;
+                    case 'J' -> 12;
+                    case 'C' -> 14;
+                    case 'K' -> 15;
+                    case 'T' -> 16;
+                    case 'P' -> 17;
+                    case 'H' -> 18;
+                    default -> -1;
+                };
+            }
+            if (len == 2 && s.charAt(start + 1) == c0) {
+                return switch (c0) {
+                    case 'G' -> 1;
+                    case 'D' -> 4;
+                    case 'B' -> 8;
+                    case 'S' -> 10;
+                    case 'J' -> 13;
+                    default -> -1;
+                };
+            }
+            return -1;
+        }
+
+        private static int parseHangulVowel(String s, int start, int end) {
+            int len = end - start;
+            char c0 = s.charAt(start);
+            if (len == 1) {
+                return switch (c0) {
+                    case 'A' -> 0;
+                    case 'E' -> 5;
+                    case 'O' -> 8;
+                    case 'U' -> 13;
+                    case 'I' -> 20;
+                    default -> -1;
+                };
+            }
+            char c1 = s.charAt(start + 1);
+            if (len == 2) {
+                return switch (c0) {
+                    case 'A' -> c1 == 'E' ? 1 : -1;
+                    case 'Y' -> switch (c1) {
+                        case 'A' -> 2;
+                        case 'E' -> 7;
+                        case 'O' -> 12;
+                        case 'U' -> 17;
+                        case 'I' -> 19;
+                        default -> -1;
+                    };
+                    case 'E' -> switch (c1) {
+                        case 'O' -> 4;
+                        case 'U' -> 18;
+                        default -> -1;
+                    };
+                    case 'W' -> switch (c1) {
+                        case 'A' -> 9;
+                        case 'E' -> 15;
+                        case 'I' -> 16;
+                        default -> -1;
+                    };
+                    case 'O' -> c1 == 'E' ? 11 : -1;
+                    default -> -1;
+                };
+            }
+            if (len == 3) {
+                char c2 = s.charAt(start + 2);
+                if (c0 == 'Y' && c1 == 'A' && c2 == 'E') {
+                    return 3;
+                }
+                if (c0 == 'Y' && c1 == 'E' && c2 == 'O') {
+                    return 6;
+                }
+                if (c0 == 'W' && c1 == 'A' && c2 == 'E') {
+                    return 10;
+                }
+                if (c0 == 'W' && c1 == 'E' && c2 == 'O') {
+                    return 14;
+                }
+            }
+            return -1;
+        }
+
+        private static int parseHangulTrail(String s, int start, int end) {
+            int len = end - start;
+            if (len == 0) {
+                return 0;
+            }
+            char c0 = s.charAt(start);
+            if (len == 1) {
+                return switch (c0) {
+                    case 'G' -> 1;
+                    case 'N' -> 4;
+                    case 'D' -> 7;
+                    case 'L' -> 8;
+                    case 'M' -> 16;
+                    case 'B' -> 17;
+                    case 'S' -> 19;
+                    case 'J' -> 22;
+                    case 'C' -> 23;
+                    case 'K' -> 24;
+                    case 'T' -> 25;
+                    case 'P' -> 26;
+                    case 'H' -> 27;
+                    default -> -1;
+                };
+            }
+            if (len == 2) {
+                char c1 = s.charAt(start + 1);
+                return switch (c0) {
+                    case 'G' -> c1 == 'G' ? 2 : (c1 == 'S' ? 3 : -1);
+                    case 'N' -> c1 == 'J' ? 5 : (c1 == 'H' ? 6 : (c1 == 'G' ? 21 : -1));
+                    case 'L' -> switch (c1) {
+                        case 'G' -> 9;
+                        case 'M' -> 10;
+                        case 'B' -> 11;
+                        case 'S' -> 12;
+                        case 'T' -> 13;
+                        case 'P' -> 14;
+                        case 'H' -> 15;
+                        default -> -1;
+                    };
+                    case 'B' -> c1 == 'S' ? 18 : -1;
+                    case 'S' -> c1 == 'S' ? 20 : -1;
+                    default -> -1;
+                };
+            }
+            return -1;
         }
     }
 
