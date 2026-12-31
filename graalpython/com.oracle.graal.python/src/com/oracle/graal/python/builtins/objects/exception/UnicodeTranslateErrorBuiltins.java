@@ -48,6 +48,7 @@ import static com.oracle.graal.python.builtins.objects.exception.UnicodeErrorBui
 import static com.oracle.graal.python.builtins.objects.exception.UnicodeErrorBuiltins.getArgAsLong;
 import static com.oracle.graal.python.builtins.objects.exception.UnicodeErrorBuiltins.getArgAsString;
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
+import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import java.util.List;
@@ -101,6 +102,9 @@ public final class UnicodeTranslateErrorBuiltins extends PythonBuiltins {
                         @Cached CastToJavaLongExactNode toJavaLongExactNode,
                         @Cached BaseExceptionBuiltins.BaseExceptionInitNode baseInitNode,
                         @Cached PRaiseNode raiseNode) {
+            if (keywords.length > 0 || args.length != 4) {
+                throw raiseNode.raise(inliningTarget, TypeError);
+            }
             baseInitNode.execute(frame, self, args, keywords);
             // PyArg_ParseTuple(args, "UnnU"), TODO: add proper error messages
             self.setExceptionAttributes(new Object[]{

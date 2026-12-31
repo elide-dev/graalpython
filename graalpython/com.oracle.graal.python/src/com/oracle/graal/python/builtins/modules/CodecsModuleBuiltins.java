@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.builtins.modules;
 
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.DeprecationWarning;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.NotImplementedError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.RuntimeWarning;
 import static com.oracle.graal.python.builtins.objects.bytes.BytesUtils.HEXDIGITS;
@@ -57,11 +58,9 @@ import static com.oracle.graal.python.nodes.ErrorMessages.CODEC_SEARCH_MUST_RETU
 import static com.oracle.graal.python.nodes.ErrorMessages.ENCODING_ERROR_WITH_CODE;
 import static com.oracle.graal.python.nodes.ErrorMessages.INVALID_ESCAPE_AT;
 import static com.oracle.graal.python.nodes.ErrorMessages.S_MUST_RETURN_TUPLE;
-import static com.oracle.graal.python.nodes.ErrorMessages.UNKNOWN_ENCODING;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J_DECODE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.nodes.StringLiterals.T_IGNORE;
-import static com.oracle.graal.python.nodes.StringLiterals.T_NAMEREPLACE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_REPLACE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_STRICT;
 import static com.oracle.graal.python.nodes.StringLiterals.T_SURROGATEESCAPE;
@@ -84,11 +83,13 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
@@ -105,19 +106,28 @@ import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlersFactory.Call
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.bytes.ByteArrayBuffer;
+import com.oracle.graal.python.builtins.objects.bytes.BytesUtils;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.bytes.PBytesLike;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetInternalByteArrayNode;
+import com.oracle.graal.python.builtins.objects.exception.PBaseException;
+import com.oracle.graal.python.builtins.objects.exception.UnicodeEncodeErrorBuiltinsFactory.MakeEncodeExceptionNodeGen;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
+import com.oracle.graal.python.builtins.objects.str.StringUtils;
+import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyCallableCheckNode;
+import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
+import com.oracle.graal.python.lib.PyObjectIsTrueNode;
+import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectSizeNode;
 import com.oracle.graal.python.lib.PyObjectTypeCheck;
+import com.oracle.graal.python.lib.PyTupleGetItem;
+import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
-import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
@@ -132,7 +142,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuilti
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
-import com.oracle.graal.python.nodes.util.CastToJavaStringNode;
+import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
@@ -144,7 +154,6 @@ import com.oracle.graal.python.util.CharsetMapping;
 import com.oracle.graal.python.util.CharsetMapping.NormalizeEncodingNameNode;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.HostCompilerDirectives;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -162,6 +171,8 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.InternalByteArray;
 import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 
 @CoreFunctions(defineModule = J__CODECS)
 public final class CodecsModuleBuiltins extends PythonBuiltins {
@@ -175,7 +186,49 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
     public static final TruffleString T_UTF_32_BE = tsLiteral("utf-32-be");
     public static final TruffleString T_RAW_UNICODE_ESCAPE = tsLiteral("raw_unicode_escape");
     public static final TruffleString T_UNICODE_ESCAPE = tsLiteral("unicode_escape");
+    public static final TruffleString T_UNICODE_ESCAPE_HYPHEN = tsLiteral("unicode-escape");
+    public static final TruffleString T_RAW_UNICODE_ESCAPE_HYPHEN = tsLiteral("raw-unicode-escape");
     public static final TruffleString T_LATIN_1 = tsLiteral("latin_1");
+    public static final TruffleString T_LATIN_1_HYPHEN = tsLiteral("latin-1");
+
+    private static final TruffleString T_UNKNOWN_ENCODING = tsLiteral("unknown encoding: %s");
+    private static final TruffleString T_CODECS_ENCODE = tsLiteral("codecs.encode()");
+    private static final TruffleString T_CODECS_DECODE = tsLiteral("codecs.decode()");
+    private static final TruffleString T_ENCODING_OP = tsLiteral("encoding");
+    private static final TruffleString T_DECODING_OP = tsLiteral("decoding");
+    private static final TruffleString T_ADD_NOTE = tsLiteral("add_note");
+    private static final TruffleString T_INVALID_ESCAPE_SEQUENCE = tsLiteral("invalid escape sequence '\\%s'");
+    private static final TruffleString T_INVALID_OCTAL_ESCAPE_SEQUENCE = tsLiteral("invalid octal escape sequence '\\%s'");
+    private static final TruffleString T_READBUFFER_ARG2_ERR = tsLiteral("readbuffer_encode() argument 2 must be str or None, not %p");
+    private static final TruffleString T_ERRORS_MUST_BE_STR_OR_NONE = tsLiteral("argument 'errors' must be str or None, not %p");
+
+    private static final TruffleString T_UTF7_UNEXPECTED_SPECIAL = tsLiteral("unexpected special character");
+    private static final TruffleString T_UTF7_ILL_FORMED = tsLiteral("ill-formed sequence");
+    private static final TruffleString T_UTF7_UNTERMINATED = tsLiteral("unterminated shift sequence");
+    private static final TruffleString T_UTF7_PARTIAL = tsLiteral("partial character in shift sequence");
+    private static final TruffleString T_UTF7_NONZERO_PADDING = tsLiteral("non-zero padding bits in shift sequence");
+
+    private static final TruffleString T_UE_END_OF_STRING = tsLiteral("\\ at end of string");
+    private static final TruffleString T_UE_TRUNCATED_X = tsLiteral("truncated \\xXX escape");
+    private static final TruffleString T_UE_TRUNCATED_U4 = tsLiteral("truncated \\uXXXX escape");
+    private static final TruffleString T_UE_TRUNCATED_U8 = tsLiteral("truncated \\UXXXXXXXX escape");
+    private static final TruffleString T_UE_ILLEGAL_UNICODE = tsLiteral("illegal Unicode character");
+    private static final TruffleString T_RUE_OUT_OF_RANGE = tsLiteral("\\Uxxxxxxxx out of range");
+    private static final TruffleString T_UE_MALFORMED_N = tsLiteral("malformed \\N character escape");
+    private static final TruffleString T_UE_UNKNOWN_NAME = tsLiteral("unknown Unicode character name");
+
+    private static final TruffleString T_NORM_UTF_8 = tsLiteral("utf_8");
+    private static final TruffleString T_NORM_UTF8 = tsLiteral("utf8");
+    private static final TruffleString T_NORM_LATIN1 = tsLiteral("latin1");
+    private static final TruffleString T_NORM_ISO_8859_1 = tsLiteral("iso_8859_1");
+    private static final TruffleString T_NORM_ISO8859_1 = tsLiteral("iso8859_1");
+    private static final TruffleString T_NORM_US_ASCII = tsLiteral("us_ascii");
+    private static final TruffleString T_NORM_USASCII = tsLiteral("usascii");
+    private static final TruffleString T_NORM_UTF_16 = tsLiteral("utf_16");
+    private static final TruffleString T_NORM_UTF16 = tsLiteral("utf16");
+    private static final TruffleString T_NORM_UTF_32 = tsLiteral("utf_32");
+    private static final TruffleString T_NORM_UTF32 = tsLiteral("utf32");
+    private static final TruffleString T_NORM_UNICODEESCAPE = tsLiteral("unicodeescape");
 
     public static CodingErrorAction convertCodingErrorAction(TruffleString errors, TruffleString.EqualNode equalNode) {
         // TODO: see [GR-10256] to implement the correct handling mechanics
@@ -183,10 +236,26 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         if (equalNode.execute(T_IGNORE, errors, TS_ENCODING)) {
             return CodingErrorAction.IGNORE;
         }
-        if (equalNode.execute(T_REPLACE, errors, TS_ENCODING) || equalNode.execute(T_NAMEREPLACE, errors, TS_ENCODING)) {
+        if (equalNode.execute(T_REPLACE, errors, TS_ENCODING)) {
             return CodingErrorAction.REPLACE;
         }
         return CodingErrorAction.REPORT;
+    }
+
+    static boolean isShortcutTextEncodingNormalized(TruffleString normalized, TruffleString.EqualNode equalNode) {
+        return equalNode.execute(T_NORM_UTF_8, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_UTF8, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_LATIN_1, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_LATIN1, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_ISO_8859_1, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_ISO8859_1, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_ASCII, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_US_ASCII, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_USASCII, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_UTF_16, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_UTF16, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_UTF_32, normalized, TS_ENCODING) ||
+                        equalNode.execute(T_NORM_UTF32, normalized, TS_ENCODING);
     }
 
     @Override
@@ -246,20 +315,14 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         @Cached InlinedConditionProfile fastPathProfile,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached TruffleString.CopyToByteArrayNode copyToByteArrayNode,
-                        @Cached TruffleString.ToJavaStringNode toJavaStringNode,
-                        @Cached TruffleString.EqualNode equalNode,
-                        @Cached ErrorHandlers.CallEncodingErrorHandlerNode errorHandler,
-                        @Cached PyBufferRelease releaseBuffer,
-                        @Cached PyObjectGetBuffer getBuffer,
-                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
-                        @Cached CastToJavaStringNode castToJavaStringNode,
                         @Cached PRaiseNode raiseNode,
-                        @Cached EncodeUtf8WithSurrogatesNode encodeSurrogates,
+                        @Cached EncodeUtfWithSurrogatesNode encodeSurrogates,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
                         @Cached(inline = true) CharsetLookupNode charsetLookupNode) {
             TruffleString input = castTruffleStr.castKnownString(inliningTarget, self);
             CharsetMapping.CharsetWrapper charsetWrapper = charsetLookupNode.execute(inliningTarget, encoding);
             if (charsetWrapper == null) {
-                throw raiseNode.raise(inliningTarget, LookupError, ErrorMessages.UNKNOWN_ENCODING, encoding);
+                throw raiseNode.raise(inliningTarget, LookupError, T_UNKNOWN_ENCODING, encoding);
             }
             TruffleString.Encoding targetTStringEncoding = charsetWrapper.tStringEncoding();
             if (fastPathProfile.profile(inliningTarget, isValidNode.execute(input, TS_ENCODING) && targetTStringEncoding != null)) {
@@ -268,11 +331,25 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                     return ret;
                 }
             }
-            if (targetTStringEncoding == TruffleString.Encoding.UTF_8) {
-                return encodeSurrogates.execute(frame, inliningTarget, input, errors);
+            if (isUtfEncoding(targetTStringEncoding)) {
+                return encodeSurrogates.execute(frame, inliningTarget, input, errors, charsetWrapper);
             }
-            return slowPath(frame, encoding, errors, inliningTarget, toJavaStringNode, equalNode, errorHandler, getBuffer, releaseBuffer, bufferLib, castToJavaStringNode, raiseNode, input,
-                            charsetWrapper);
+            Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                return encodeCharsetSlowPath(inliningTarget, input, encoding, errors, charsetWrapper);
+            } catch (OutOfMemoryError e) {
+                throw raiseNode.raise(inliningTarget, MemoryError);
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+            }
+        }
+
+        private static boolean isUtfEncoding(TruffleString.Encoding enc) {
+            return enc == TruffleString.Encoding.UTF_8 ||
+                            enc == TruffleString.Encoding.UTF_16LE ||
+                            enc == TruffleString.Encoding.UTF_16BE ||
+                            enc == TruffleString.Encoding.UTF_32LE ||
+                            enc == TruffleString.Encoding.UTF_32BE;
         }
 
         private static byte[] fastPath(TruffleString input,
@@ -296,70 +373,221 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
             if (bom == null) {
                 startIndex = 0;
             } else {
-                System.arraycopy(bom.bytes, 0, ret, 0, bom.bytes.length);
+                PythonUtils.arraycopy(bom.bytes, 0, ret, 0, bom.bytes.length);
                 startIndex = bom.bytes.length;
             }
             copyToByteArrayNode.execute(transcoded, 0, ret, startIndex, transcoded.byteLength(targetTStringEncoding), targetTStringEncoding);
             return ret;
         }
 
-        @HostCompilerDirectives.InliningCutoff
-        private byte[] slowPath(VirtualFrame frame, TruffleString encoding, TruffleString errors,
-                        Node inliningTarget,
-                        TruffleString.ToJavaStringNode toJavaStringNode,
-                        TruffleString.EqualNode equalNode,
-                        ErrorHandlers.CallEncodingErrorHandlerNode errorHandler,
-                        PyObjectGetBuffer getBuffer,
-                        PyBufferRelease releaseBuffer,
-                        PythonBufferAccessLibrary bufferLib,
-                        CastToJavaStringNode castToJavaStringNode,
-                        PRaiseNode raiseNode,
-                        TruffleString input,
-                        CharsetMapping.CharsetWrapper charsetWrapper) {
-            String inputStr = toJavaStringNode.execute(input);
-            CodingErrorAction errorAction = convertCodingErrorAction(errors, equalNode);
-            TruffleEncoder encoder;
-            ErrorHandlers.ErrorHandlerCache errorHandlerCache = new ErrorHandlers.ErrorHandlerCache();
+        @TruffleBoundary
+        private static byte[] encodeCharsetSlowPath(Node node, TruffleString input, TruffleString encoding, TruffleString errors, CharsetMapping.CharsetWrapper charsetWrapper) {
+            CodingErrorAction errorAction = convertCodingErrorAction(errors, TruffleString.EqualNode.getUncached());
             Charset charset = charsetWrapper.charset();
-            try {
-                encoder = new TruffleEncoder(charset, inputStr, errorAction);
-                while (!encoder.encodingStep()) {
-                    int pos = encoder.getInputPosition();
-                    ErrorHandlers.EncodingErrorHandlerResult result = errorHandler.execute(frame, inliningTarget, errorHandlerCache, errors, encoding, input,
-                                    pos, pos + encoder.getErrorLength(), encoder.getErrorReason());
-                    encoder.setInputPosition(result.newPos);
-                    if (result.isUnicode) {
-                        String replacementStr = castToJavaStringNode.execute(result.replacement);
-                        encoder.replace(replacementStr, charset);
+            TruffleString errorEncoding = encoding;
+            if (charsetWrapper.tStringEncoding() == TruffleString.Encoding.US_ASCII) {
+                errorEncoding = T_ASCII;
+            } else if (charsetWrapper.tStringEncoding() == TruffleString.Encoding.ISO_8859_1) {
+                errorEncoding = T_LATIN_1_HYPHEN;
+            }
+            CharsetEncoder encoder = charset.newEncoder().onMalformedInput(errorAction).onUnmappableCharacter(errorAction);
+            boolean singleByte = encoder.maxBytesPerChar() == 1.0f;
+            int length = input.codePointLengthUncached(TS_ENCODING);
+            ByteBuffer outputBuffer = ByteBuffer.allocate(Math.max(16, (int) (length * encoder.averageBytesPerChar())));
+            CharBuffer inCharBuf = CharBuffer.allocate(2);
+            ErrorHandlers.ErrorHandlerCache errorHandlerCache = new ErrorHandlers.ErrorHandlerCache();
+
+            int pos = 0;
+            while (pos < length) {
+                int cp = input.codePointAtIndexUncached(pos, TS_ENCODING);
+                TruffleString reason = null;
+                if (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE) {
+                    if (errorAction == CodingErrorAction.IGNORE) {
+                        pos++;
+                        continue;
+                    } else if (errorAction == CodingErrorAction.REPLACE) {
+                        byte[] rep = encoder.replacement();
+                        outputBuffer = ensureRemaining(outputBuffer, rep.length);
+                        outputBuffer.put(rep);
+                        pos++;
+                        continue;
+                    }
+                    reason = ErrorMessages.UNMAPPABLE_CHARACTER;
+                } else {
+                    inCharBuf.clear();
+                    if (cp <= 0xFFFF) {
+                        inCharBuf.put((char) cp);
                     } else {
-                        Object buffer = getBuffer.executeReadonly(frame, result.replacement);
-                        try {
-                            encoder.replace(bufferLib.getInternalOrCopiedByteArray(buffer), 0, bufferLib.getBufferLength(buffer));
-                        } finally {
-                            releaseBuffer.execute(frame, buffer);
+                        inCharBuf.put(Character.highSurrogate(cp));
+                        inCharBuf.put(Character.lowSurrogate(cp));
+                    }
+                    inCharBuf.flip();
+                    while (true) {
+                        CoderResult cr = encoder.encode(inCharBuf, outputBuffer, false);
+                        if (cr.isUnderflow()) {
+                            break;
+                        }
+                        if (cr.isOverflow()) {
+                            outputBuffer = growByteBuffer(outputBuffer);
+                        } else if (cr.isError()) {
+                            reason = cr.isMalformed() ? ErrorMessages.MALFORMED_INPUT : ErrorMessages.UNMAPPABLE_CHARACTER;
+                            break;
                         }
                     }
+                    if (reason == null) {
+                        pos++;
+                        continue;
+                    }
                 }
-            } catch (OutOfMemoryError e) {
-                throw raiseNode.raise(inliningTarget, MemoryError);
+
+                int start = pos;
+                int end = start + 1;
+                if (singleByte) {
+                    while (end < length) {
+                        int nextCp = input.codePointAtIndexUncached(end, TS_ENCODING);
+                        if (nextCp <= 0xFFFF && !(nextCp >= Character.MIN_SURROGATE && nextCp <= Character.MAX_SURROGATE) && encoder.canEncode((char) nextCp)) {
+                            break;
+                        }
+                        end++;
+                    }
+                }
+
+                ErrorHandlers.EncodingErrorHandlerResult result = CallEncodingErrorHandlerNodeGen.getUncached().execute(null, node, errorHandlerCache, errors, errorEncoding, input,
+                                start, end, reason);
+                if (result.isUnicode) {
+                    TruffleString replStr = CastToTruffleStringNode.getUncached().castKnownString(null, result.replacement);
+                    byte[] replBytes = encodeReplacementStrict(charset, replStr);
+                    if (replBytes == null) {
+                        PBaseException exc = MakeEncodeExceptionNodeGen.getUncached().execute(null, node, errorHandlerCache.exceptionObject, errorEncoding, input, start, end, reason);
+                        throw PRaiseNode.raiseExceptionObjectStatic(node, exc);
+                    }
+                    outputBuffer = ensureRemaining(outputBuffer, replBytes.length);
+                    outputBuffer.put(replBytes);
+                } else {
+                    Object buffer = PyObjectGetBuffer.getUncached().executeReadonly(null, result.replacement);
+                    try {
+                        PythonBufferAccessLibrary lib = PythonBufferAccessLibrary.getUncached();
+                        int bufLen = lib.getBufferLength(buffer);
+                        outputBuffer = ensureRemaining(outputBuffer, bufLen);
+                        outputBuffer.put(lib.getInternalOrCopiedByteArray(buffer), 0, bufLen);
+                    } finally {
+                        PyBufferRelease.getUncached().execute(null, buffer);
+                    }
+                }
+                pos = result.newPos;
+                encoder.reset();
             }
-            return encoder.getBytes();
+
+            inCharBuf.clear();
+            inCharBuf.flip();
+            while (true) {
+                CoderResult cr = encoder.encode(inCharBuf, outputBuffer, true);
+                if (cr.isUnderflow()) {
+                    cr = encoder.flush(outputBuffer);
+                }
+                if (cr.isUnderflow()) {
+                    break;
+                }
+                if (cr.isOverflow()) {
+                    outputBuffer = growByteBuffer(outputBuffer);
+                } else {
+                    break;
+                }
+            }
+            outputBuffer.flip();
+            byte[] data = new byte[outputBuffer.remaining()];
+            outputBuffer.get(data);
+            return data;
+        }
+
+        private static byte[] encodeReplacementStrict(Charset charset, TruffleString repl) {
+            int replLen = repl.codePointLengthUncached(TS_ENCODING);
+            if (replLen == 0) {
+                return PythonUtils.EMPTY_BYTE_ARRAY;
+            }
+            CharsetEncoder replEncoder = charset.newEncoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
+            ByteBuffer out = ByteBuffer.allocate(Math.max(8, (int) (replLen * replEncoder.maxBytesPerChar())));
+            CharBuffer cb = CharBuffer.allocate(2);
+            for (int i = 0; i < replLen; i++) {
+                int cp = repl.codePointAtIndexUncached(i, TS_ENCODING);
+                if (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE) {
+                    return null;
+                }
+                cb.clear();
+                if (cp <= 0xFFFF) {
+                    cb.put((char) cp);
+                } else {
+                    cb.put(Character.highSurrogate(cp));
+                    cb.put(Character.lowSurrogate(cp));
+                }
+                cb.flip();
+                while (true) {
+                    CoderResult cr = replEncoder.encode(cb, out, false);
+                    if (cr.isUnderflow()) {
+                        break;
+                    }
+                    if (cr.isOverflow()) {
+                        out = growByteBuffer(out);
+                    } else {
+                        return null;
+                    }
+                }
+            }
+            cb.clear();
+            cb.flip();
+            while (true) {
+                CoderResult cr = replEncoder.encode(cb, out, true);
+                if (cr.isUnderflow()) {
+                    cr = replEncoder.flush(out);
+                }
+                if (cr.isUnderflow()) {
+                    break;
+                }
+                if (cr.isOverflow()) {
+                    out = growByteBuffer(out);
+                } else {
+                    return null;
+                }
+            }
+            out.flip();
+            byte[] bytes = new byte[out.remaining()];
+            out.get(bytes);
+            return bytes;
+        }
+
+        private static ByteBuffer ensureRemaining(ByteBuffer buf, int needed) {
+            ByteBuffer current = buf;
+            while (current.remaining() < needed) {
+                current = growByteBuffer(current);
+            }
+            return current;
+        }
+
+        private static ByteBuffer growByteBuffer(ByteBuffer buf) {
+            int newCapacity = 2 * buf.capacity() + 1;
+            if (newCapacity < 0) {
+                throw new OutOfMemoryError();
+            }
+            ByteBuffer newBuffer = ByteBuffer.allocate(newCapacity);
+            buf.flip();
+            newBuffer.put(buf);
+            return newBuffer;
         }
     }
 
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
-    abstract static class EncodeUtf8WithSurrogatesNode extends Node {
-        abstract byte[] execute(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors);
+    abstract static class EncodeUtfWithSurrogatesNode extends Node {
+        abstract byte[] execute(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors, CharsetMapping.CharsetWrapper charsetWrapper);
 
         @Specialization
-        static byte[] encode(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors,
+        static byte[] encode(VirtualFrame frame, Node inliningTarget, TruffleString input, TruffleString errors, CharsetMapping.CharsetWrapper charsetWrapper,
                         @Cached("createFor($node)") BoundaryCallData boundaryCallData,
                         @Cached PRaiseNode raiseNode) {
             Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
             try {
-                return encodeUtf8WithSurrogates(inliningTarget, input, errors);
+                return encodeUtfWithSurrogates(inliningTarget, input, errors, charsetWrapper);
             } catch (OutOfMemoryError e) {
                 throw raiseNode.raise(inliningTarget, MemoryError);
             } finally {
@@ -370,51 +598,80 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         // Python strings retain each surrogate as its own code point. Converting the input to
         // UTF-16 before looking for errors would silently join adjacent high and low surrogates.
         @TruffleBoundary
-        private static byte[] encodeUtf8WithSurrogates(Node node, TruffleString input, TruffleString errors) {
+        private static byte[] encodeUtfWithSurrogates(Node node, TruffleString input, TruffleString errors, CharsetMapping.CharsetWrapper charsetWrapper) {
+            TruffleString.Encoding targetEncoding = charsetWrapper.tStringEncoding();
+            boolean isUtf8 = targetEncoding == TruffleString.Encoding.UTF_8;
+            CharsetMapping.BOM bom = charsetWrapper.bom();
+            TruffleString canonicalEncoding;
+            if (isUtf8) {
+                canonicalEncoding = T_UTF8;
+            } else if (targetEncoding == TruffleString.Encoding.UTF_16LE || targetEncoding == TruffleString.Encoding.UTF_16BE) {
+                canonicalEncoding = bom != null ? T_UTF_16 : (targetEncoding == TruffleString.Encoding.UTF_16LE ? T_UTF_16_LE : T_UTF_16_BE);
+            } else {
+                canonicalEncoding = bom != null ? T_UTF_32 : (targetEncoding == TruffleString.Encoding.UTF_32LE ? T_UTF_32_LE : T_UTF_32_BE);
+            }
+            int stride = charsetWrapper.stride();
             int length = input.codePointLengthUncached(TS_ENCODING);
-            boolean escape = errors.equals(T_SURROGATEESCAPE);
+            boolean escape = isUtf8 && T_SURROGATEESCAPE.equalsUncached(errors, TS_ENCODING);
             var cache = new ErrorHandlers.ErrorHandlerCache();
             var output = new ByteArrayOutputStream();
+            if (bom != null) {
+                output.write(bom.bytes, 0, bom.bytes.length);
+            }
             int pos = 0;
             while (pos < length) {
                 int byteIndex = TruffleString.ByteIndexOfCodePointSetNode.getUncached().execute(input, codepointIndexToByteIndex(pos), input.byteLength(TS_ENCODING), SURROGATE_CODE_POINT_SET);
                 int start = byteIndex < 0 ? length : byteIndexToCodepointIndex(byteIndex);
                 if (pos < start) {
-                    appendUtf8(output, input.substringUncached(pos, start - pos, TS_ENCODING, true));
+                    appendTranscoded(output, input.substringUncached(pos, start - pos, TS_ENCODING, true), targetEncoding);
                 }
                 if (start == length) {
                     break;
                 }
-                int end = start;
-                while (end < length) {
-                    int cp = input.codePointAtIndexUncached(end, TS_ENCODING);
-                    if (cp < Character.MIN_SURROGATE || cp > Character.MAX_SURROGATE) {
-                        break;
+                int end;
+                if (isUtf8) {
+                    end = start;
+                    while (end < length) {
+                        int cp = input.codePointAtIndexUncached(end, TS_ENCODING);
+                        if (cp < Character.MIN_SURROGATE || cp > Character.MAX_SURROGATE) {
+                            break;
+                        }
+                        // surrogateescape consumes a prefix of escaped bytes before reporting an
+                        // error.
+                        if (escape && start == end && cp >= 0xdc80 && cp <= 0xdcff) {
+                            output.write(cp - 0xdc00);
+                            start++;
+                        }
+                        end++;
                     }
-                    // surrogateescape consumes a prefix of escaped bytes before reporting an error.
-                    if (escape && start == end && cp >= 0xdc80 && cp <= 0xdcff) {
-                        output.write(cp - 0xdc00);
-                        start++;
+                    if (start == end) {
+                        pos = end;
+                        continue;
                     }
-                    end++;
+                } else {
+                    end = start + 1;
                 }
-                if (start == end) {
-                    pos = end;
-                    continue;
-                }
-                ErrorHandlers.EncodingErrorHandlerResult result = CallEncodingErrorHandlerNodeGen.getUncached().execute(null, node, cache, errors, T_UTF8, input,
+                ErrorHandlers.EncodingErrorHandlerResult result = CallEncodingErrorHandlerNodeGen.getUncached().execute(null, node, cache, errors, canonicalEncoding, input,
                                 start, end, ErrorMessages.SURROGATES_NOT_ALLOWED);
                 if (result.isUnicode) {
                     TruffleString replacement = CastToTruffleStringNode.getUncached().castKnownString(null, result.replacement);
                     if (replacement.getCodeRangeUncached(TS_ENCODING) != TruffleString.CodeRange.ASCII) {
-                        throw PConstructAndRaiseNode.getUncached().raiseUnicodeEncodeError(null, "utf-8", input, start, end, "surrogates not allowed");
+                        PBaseException exc = MakeEncodeExceptionNodeGen.getUncached().execute(null, node, cache.exceptionObject, canonicalEncoding, input, start, end,
+                                        ErrorMessages.SURROGATES_NOT_ALLOWED);
+                        throw PRaiseNode.raiseExceptionObjectStatic(node, exc);
                     }
-                    appendUtf8(output, replacement);
+                    appendTranscoded(output, replacement, targetEncoding);
                 } else {
                     Object buffer = PyObjectGetBuffer.getUncached().executeReadonly(null, result.replacement);
                     try {
                         PythonBufferAccessLibrary lib = PythonBufferAccessLibrary.getUncached();
-                        output.write(lib.getInternalOrCopiedByteArray(buffer), 0, lib.getBufferLength(buffer));
+                        int bufLen = lib.getBufferLength(buffer);
+                        if ((bufLen & (stride - 1)) != 0) {
+                            PBaseException exc = MakeEncodeExceptionNodeGen.getUncached().execute(null, node, cache.exceptionObject, canonicalEncoding, input, start, end,
+                                            ErrorMessages.SURROGATES_NOT_ALLOWED);
+                            throw PRaiseNode.raiseExceptionObjectStatic(node, exc);
+                        }
+                        output.write(lib.getInternalOrCopiedByteArray(buffer), 0, bufLen);
                     } finally {
                         PyBufferRelease.getUncached().execute(null, buffer);
                     }
@@ -424,8 +681,8 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
             return output.toByteArray();
         }
 
-        private static void appendUtf8(ByteArrayOutputStream output, TruffleString text) {
-            InternalByteArray bytes = text.switchEncodingUncached(TruffleString.Encoding.UTF_8).getInternalByteArrayUncached(TruffleString.Encoding.UTF_8);
+        private static void appendTranscoded(ByteArrayOutputStream output, TruffleString text, TruffleString.Encoding targetEncoding) {
+            InternalByteArray bytes = text.switchEncodingUncached(targetEncoding).getInternalByteArrayUncached(targetEncoding);
             output.write(bytes.getArray(), bytes.getOffset(), bytes.getLength());
         }
     }
@@ -498,7 +755,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 byte[] bytes = bufferLib.getInternalOrCopiedByteArray(buffer);
                 CharsetMapping.CharsetWrapper charset = charsetLookupNode.execute(inliningTarget, encoding);
                 if (charset == null) {
-                    throw raiseNode.raise(inliningTarget, LookupError, ErrorMessages.UNKNOWN_ENCODING, encoding);
+                    throw raiseNode.raise(inliningTarget, LookupError, T_UNKNOWN_ENCODING, encoding);
                 }
                 CharsetMapping.BOM bom = charset.bom();
                 int offset = 0;
@@ -562,39 +819,46 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         public static Object[] decodeSlowPath(Object input, TruffleString encoding, TruffleString errors, boolean finalData, CharsetMapping.CharsetWrapper charset, Object buffer,
                         int initialPosition) {
             boolean releaseBuffer = false;
-            PythonBufferAccessLibrary bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(buffer);
+            Object currentBuffer = buffer;
+            Object currentSrcObj = input;
+            PythonBufferAccessLibrary bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
             try {
-                int len = bufferLib.getBufferLength(buffer);
-                byte[] bytes = bufferLib.getInternalOrCopiedByteArray(buffer);
+                final int originalLen = bufferLib.getBufferLength(currentBuffer);
+                byte[] bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
                 CodingErrorAction errorAction = convertCodingErrorAction(errors, TruffleString.EqualNode.getUncached());
                 ErrorHandlers.ErrorHandlerCache handlerCache = new ErrorHandlers.ErrorHandlerCache();
                 TruffleDecoder decoder;
                 try {
-                    decoder = new TruffleDecoder(charset.charset(), bytes, len, errorAction);
+                    decoder = new TruffleDecoder(charset.charset(), bytes, originalLen, errorAction);
                     if (initialPosition > 0) {
                         decoder.setInputPosition(initialPosition);
                     }
                     while (!decoder.decodingStep(finalData)) {
                         int pos = decoder.getInputPosition();
-                        ErrorHandlers.DecodingErrorHandlerResult result = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, null, handlerCache, errors, encoding, input,
+                        ErrorHandlers.DecodingErrorHandlerResult result = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, null, handlerCache, errors, encoding, currentSrcObj,
                                         pos, pos + decoder.getErrorLength(), decoder.getErrorReason());
-                        if (result.newSrcObj != input) {
-                            buffer = PyObjectGetBuffer.getUncached().executeReadonly(null, result.newSrcObj);
+                        if (result.srcObjChanged) {
+                            Object newBuffer = PyObjectGetBuffer.getUncached().executeReadonly(null, result.newSrcObj);
+                            if (releaseBuffer) {
+                                PyBufferRelease.getUncached().execute(null, currentBuffer);
+                            }
+                            currentBuffer = newBuffer;
                             releaseBuffer = true;
-                            bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(buffer);
-                            decoder.setNewInput(bufferLib.getInternalOrCopiedByteArray(result.newSrcObj), 0, bufferLib.getBufferLength(result.newSrcObj), result.newPos);
+                            currentSrcObj = result.newSrcObj;
+                            bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                            decoder.setNewInput(bufferLib.getInternalOrCopiedByteArray(currentBuffer), 0, bufferLib.getBufferLength(currentBuffer), result.newPos);
                         } else {
                             decoder.setInputPosition(result.newPos);
                         }
-                        decoder.replace(result.str.toJavaStringUncached());
+                        decoder.replace(result.str);
                     }
                 } catch (OutOfMemoryError e) {
                     throw PRaiseNode.raiseStatic(null, MemoryError);
                 }
-                return new Object[]{decoder.getString(), decoder.getInputPosition()};
+                return new Object[]{decoder.getString(), finalData ? originalLen : decoder.getInputPosition()};
             } finally {
                 if (releaseBuffer) {
-                    PyBufferRelease.getUncached().execute(null, buffer);
+                    PyBufferRelease.getUncached().execute(null, currentBuffer);
                 }
             }
         }
@@ -613,34 +877,40 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         public abstract Object execute(VirtualFrame frame, byte[] bytes, TruffleString errors);
 
         @Specialization
-        Object decodeByteArray(byte[] bytes, TruffleString errors,
-                        @Bind PythonLanguage language) {
-            return decodeBytes(bytes, bytes.length, errors, language);
+        Object decodeByteArray(VirtualFrame frame, byte[] bytes, TruffleString errors,
+                        @Bind PythonLanguage language,
+                        @Cached WarnNode warnNode) {
+            return decodeBytes(frame, bytes, bytes.length, errors, language, warnNode);
         }
 
         @Specialization(limit = "3")
         Object decode(VirtualFrame frame, Object buffer, TruffleString errors,
                         @Bind PythonLanguage language,
                         @CachedLibrary("buffer") PythonBufferAccessLibrary bufferLib,
+                        @Cached WarnNode warnNode,
                         @Cached PyBufferRelease releaseBuffer) {
             try {
                 int len = bufferLib.getBufferLength(buffer);
-                return decodeBytes(bufferLib.getInternalOrCopiedByteArray(buffer), len, errors, language);
+                return decodeBytes(frame, bufferLib.getInternalOrCopiedByteArray(buffer), len, errors, language, warnNode);
             } finally {
                 releaseBuffer.execute(frame, buffer);
             }
         }
 
-        private Object decodeBytes(byte[] bytes, int len, TruffleString errors, PythonLanguage language) {
-            ByteArrayBuffer result = doDecode(bytes, len, errors);
+        private Object decodeBytes(VirtualFrame frame, byte[] bytes, int len, TruffleString errors, PythonLanguage language, WarnNode warnNode) {
+            int[] invalidEscape = new int[]{-1, 0};
+            ByteArrayBuffer result = doDecode(bytes, len, errors, invalidEscape);
+            if (invalidEscape[0] != -1) {
+                emitInvalidEscapeWarning(frame, warnNode, invalidEscape[0], invalidEscape[1] != 0);
+            }
             return PFactory.createTuple(language, new Object[]{PFactory.createBytes(language, result.getInternalBytes(), result.getLength()), len});
         }
 
         @TruffleBoundary
-        private ByteArrayBuffer doDecode(byte[] bytes, int bytesLen, TruffleString errors) {
+        private ByteArrayBuffer doDecode(byte[] bytes, int bytesLen, TruffleString errors, int[] invalidEscape) {
             ByteArrayBuffer buffer = new ByteArrayBuffer(bytesLen);
             for (int i = 0; i < bytesLen; i++) {
-                char chr = (char) bytes[i];
+                char chr = (char) (bytes[i] & 0xFF);
                 if (chr != '\\') {
                     buffer.append(chr);
                     continue;
@@ -651,7 +921,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                     throw PRaiseNode.raiseStatic(this, ValueError, ErrorMessages.TRAILING_S_IN_STR, "\\");
                 }
 
-                chr = (char) bytes[i];
+                chr = (char) (bytes[i] & 0xFF);
                 switch (chr) {
                     case '\n':
                         break;
@@ -695,19 +965,23 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                     case '7':
                         int code = chr - '0';
                         if (i + 1 < bytesLen) {
-                            char nextChar = (char) bytes[i + 1];
+                            char nextChar = (char) (bytes[i + 1] & 0xFF);
                             if ('0' <= nextChar && nextChar <= '7') {
                                 code = (code << 3) + nextChar - '0';
                                 i++;
 
                                 if (i + 1 < bytesLen) {
-                                    nextChar = (char) bytes[i + 1];
+                                    nextChar = (char) (bytes[i + 1] & 0xFF);
                                     if ('0' <= nextChar && nextChar <= '7') {
                                         code = (code << 3) + nextChar - '0';
                                         i++;
                                     }
                                 }
                             }
+                        }
+                        if (code > 0377 && invalidEscape[0] == -1) {
+                            invalidEscape[0] = code;
+                            invalidEscape[1] = 1;
                         }
                         buffer.append((char) code);
                         break;
@@ -723,7 +997,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         }
                         // invalid hexadecimal digits
                         if (T_STRICT.equalsUncached(errors, TS_ENCODING)) {
-                            throw PRaiseNode.raiseStatic(this, ValueError, INVALID_ESCAPE_AT, "\\x", i - 2);
+                            throw PRaiseNode.raiseStatic(this, ValueError, INVALID_ESCAPE_AT, "\\x", i - 1);
                         }
                         if (T_REPLACE.equalsUncached(errors, TS_ENCODING)) {
                             buffer.append('?');
@@ -734,12 +1008,16 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         }
 
                         // skip \x
-                        if (i + 1 < bytesLen && isHexDigit((char) bytes[i + 1])) {
+                        if (i + 1 < bytesLen && isHexDigit((char) (bytes[i + 1] & 0xFF))) {
                             i++;
                         }
                         break;
 
                     default:
+                        if (invalidEscape[0] == -1) {
+                            invalidEscape[0] = chr;
+                            invalidEscape[1] = 0;
+                        }
                         buffer.append('\\');
                         buffer.append(chr);
                 }
@@ -826,7 +1104,25 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    private static void emitInvalidEscapeWarning(VirtualFrame frame, WarnNode warnNode, int invalidEscape, boolean isOctal) {
+        TruffleString arg = formatInvalidEscapeArg(invalidEscape, isOctal);
+        warnNode.execute(frame, null, DeprecationWarning, isOctal ? T_INVALID_OCTAL_ESCAPE_SEQUENCE : T_INVALID_ESCAPE_SEQUENCE, 1, arg);
+    }
+
+    @TruffleBoundary
+    private static TruffleString formatInvalidEscapeArg(int invalidEscape, boolean isOctal) {
+        if (isOctal) {
+            return toTruffleStringUncached(Integer.toOctalString(invalidEscape));
+        }
+        return TruffleString.fromCodePointUncached(invalidEscape & 0xFF, TS_ENCODING, true);
+    }
+
     private static boolean hasTruffleEncodingNormalized(TruffleString normalizedEncoding) {
+        if (T_RAW_UNICODE_ESCAPE.equalsUncached(normalizedEncoding, TS_ENCODING) ||
+                        T_UNICODE_ESCAPE.equalsUncached(normalizedEncoding, TS_ENCODING) ||
+                        T_NORM_UNICODEESCAPE.equalsUncached(normalizedEncoding, TS_ENCODING)) {
+            return false;
+        }
         CharsetMapping.CharsetWrapper charset = CharsetMapping.getCharsetNormalized(normalizedEncoding);
         return charset != null && charset.bom() == null;
     }
@@ -882,7 +1178,8 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 PythonModule codecs = context.lookupBuiltinModule(T__CODECS_TRUFFLE);
                 Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
                 try {
-                    result = CodecsTruffleModuleBuiltins.codecsInfo(codecs, encoding, context);
+                    TruffleString canonicalName = CharsetMapping.getCanonicalPythonEncodingName(normalizedEncoding);
+                    result = CodecsTruffleModuleBuiltins.codecsInfo(codecs, canonicalName, context);
                 } finally {
                     BoundaryCallContext.exit(frame, boundaryCallData, savedState);
                 }
@@ -905,7 +1202,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 putSearchPath(context, normalizedEncoding, result);
                 return result;
             }
-            throw raiseNode.raise(inliningTarget, LookupError, UNKNOWN_ENCODING, encoding);
+            throw raiseNode.raise(inliningTarget, LookupError, T_UNKNOWN_ENCODING, encoding);
         }
 
         @TruffleBoundary
@@ -986,7 +1283,9 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         Object forget(TruffleString encoding) {
-            PythonContext.get(this).getCodecSearchCache().remove(encoding);
+            var cache = PythonContext.get(this).getCodecSearchCache();
+            cache.remove(encoding);
+            cache.remove(CharsetMapping.normalizeUncached(encoding));
             return PNone.NONE;
         }
     }
@@ -1028,6 +1327,104 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    @GenerateInline
+    @GenerateCached(false)
+    abstract static class AddCodecExceptionNoteNode extends Node {
+        abstract void execute(VirtualFrame frame, Node inliningTarget, PException exception, TruffleString operation, TruffleString encoding);
+
+        @Specialization
+        static void addNote(VirtualFrame frame, Node inliningTarget, PException exception, TruffleString operation, TruffleString encoding,
+                        @Cached PyObjectReprAsTruffleStringNode reprNode,
+                        @Cached(inline = false) SimpleTruffleStringFormatNode formatNode,
+                        @Cached PyObjectCallMethodObjArgs callMethodNode) {
+            TruffleString encodingRepr = reprNode.execute(frame, inliningTarget, encoding);
+            TruffleString note = formatNode.format("%s with %s codec failed", operation, encodingRepr);
+            callMethodNode.execute(frame, inliningTarget, exception.getUnreifiedException(), T_ADD_NOTE, note);
+        }
+    }
+
+    @GenerateInline
+    @GenerateCached(false)
+    public abstract static class PyCodecEncodeTextNode extends Node {
+        public abstract Object execute(VirtualFrame frame, Node inliningTarget, TruffleString self, TruffleString encoding, TruffleString errors);
+
+        @Specialization
+        static Object encodeText(VirtualFrame frame, Node inliningTarget, TruffleString self, TruffleString encoding, TruffleString errors,
+                        @Bind PythonLanguage language,
+                        @Cached NormalizeEncodingNameNode normalizeNode,
+                        @Cached TruffleString.EqualNode equalNode,
+                        @Cached InlinedConditionProfile shortcutProfile,
+                        @Cached(inline = false) CodecsEncodeToJavaBytesNode fastEncodeNode,
+                        @Cached(inline = false) CodecsTruffleModuleBuiltins.LookupTextEncoding lookupTextEncodingNode,
+                        @Cached PyTupleGetItem getCodecItemNode,
+                        @Cached(inline = false) CallBinaryMethodNode callEncoderNode,
+                        @Cached AddCodecExceptionNoteNode addNoteNode,
+                        @Cached PyObjectTypeCheck typeCheck,
+                        @Cached(inline = false) PyObjectSizeNode sizeNode,
+                        @Cached InlinedConditionProfile isTupleProfile,
+                        @Cached PyTupleGetItem getResultItemNode,
+                        @Cached PRaiseNode raiseNode) {
+            TruffleString normalized = normalizeNode.execute(inliningTarget, encoding);
+            if (shortcutProfile.profile(inliningTarget, isShortcutTextEncodingNormalized(normalized, equalNode))) {
+                return PFactory.createBytes(language, fastEncodeNode.execute(frame, self, encoding, errors));
+            }
+            Object codecInfo = lookupTextEncodingNode.execute(frame, encoding, T_CODECS_ENCODE);
+            Object encoder = getCodecItemNode.execute(inliningTarget, codecInfo, 0);
+            Object result;
+            try {
+                result = callEncoderNode.executeObject(frame, encoder, self, errors);
+            } catch (PException e) {
+                addNoteNode.execute(frame, inliningTarget, e, T_ENCODING_OP, encoding);
+                throw e;
+            }
+            if (isTupleProfile.profile(inliningTarget, !isTupleInstanceCheck(frame, inliningTarget, result, 2, typeCheck, sizeNode))) {
+                throw raiseNode.raise(inliningTarget, TypeError, S_MUST_RETURN_TUPLE, "encoder");
+            }
+            return getResultItemNode.execute(inliningTarget, result, 0);
+        }
+    }
+
+    @GenerateInline
+    @GenerateCached(false)
+    public abstract static class PyCodecDecodeTextNode extends Node {
+        public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object self, TruffleString encoding, TruffleString errors);
+
+        @Specialization
+        static Object decodeText(VirtualFrame frame, Node inliningTarget, Object self, TruffleString encoding, TruffleString errors,
+                        @Cached NormalizeEncodingNameNode normalizeNode,
+                        @Cached TruffleString.EqualNode equalNode,
+                        @Cached InlinedConditionProfile shortcutProfile,
+                        @Cached(inline = false) CodecsDecodeNode fastDecodeNode,
+                        @Cached(inline = false) CodecsTruffleModuleBuiltins.LookupTextEncoding lookupTextEncodingNode,
+                        @Cached PyTupleGetItem getCodecItemNode,
+                        @Cached(inline = false) CallBinaryMethodNode callDecoderNode,
+                        @Cached AddCodecExceptionNoteNode addNoteNode,
+                        @Cached PyObjectTypeCheck typeCheck,
+                        @Cached(inline = false) PyObjectSizeNode sizeNode,
+                        @Cached InlinedConditionProfile isTupleProfile,
+                        @Cached PyTupleGetItem getResultItemNode,
+                        @Cached PRaiseNode raiseNode) {
+            TruffleString normalized = normalizeNode.execute(inliningTarget, encoding);
+            if (shortcutProfile.profile(inliningTarget, isShortcutTextEncodingNormalized(normalized, equalNode))) {
+                Object tuple = fastDecodeNode.execute(frame, self, encoding, errors, true);
+                return getResultItemNode.execute(inliningTarget, tuple, 0);
+            }
+            Object codecInfo = lookupTextEncodingNode.execute(frame, encoding, T_CODECS_DECODE);
+            Object decoder = getCodecItemNode.execute(inliningTarget, codecInfo, 1);
+            Object result;
+            try {
+                result = callDecoderNode.executeObject(frame, decoder, self, errors);
+            } catch (PException e) {
+                addNoteNode.execute(frame, inliningTarget, e, T_DECODING_OP, encoding);
+                throw e;
+            }
+            if (isTupleProfile.profile(inliningTarget, !isTupleInstanceCheck(frame, inliningTarget, result, 2, typeCheck, sizeNode))) {
+                throw raiseNode.raise(inliningTarget, TypeError, S_MUST_RETURN_TUPLE, "decoder");
+            }
+            return getResultItemNode.execute(inliningTarget, result, 0);
+        }
+    }
+
     @Builtin(name = J_ENCODE, minNumOfPositionalArgs = 1, parameterNames = {"obj", "encoding", "errors"})
     @ArgumentClinic(name = "encoding", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_UTF8")
     @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT")
@@ -1046,12 +1443,19 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         @Cached SequenceStorageNodes.GetItemNode getResultItemNode,
                         @Cached PyCodecLookupNode lookupNode,
                         @Cached CallBinaryMethodNode callEncoderNode,
+                        @Cached AddCodecExceptionNoteNode addNoteNode,
                         @Cached PyObjectSizeNode sizeNode,
                         @Cached PyObjectTypeCheck typeCheck,
                         @Cached InlinedConditionProfile isTupleProfile,
                         @Cached PRaiseNode raiseNode) {
             Object encoder = CodecsModuleBuiltins.encoder(frame, inliningTarget, encoding, lookupNode, getItemNode);
-            Object result = callEncoderNode.executeObject(frame, encoder, obj, errors);
+            Object result;
+            try {
+                result = callEncoderNode.executeObject(frame, encoder, obj, errors);
+            } catch (PException e) {
+                addNoteNode.execute(frame, inliningTarget, e, T_ENCODING_OP, encoding);
+                throw e;
+            }
             if (isTupleProfile.profile(inliningTarget, !isTupleInstanceCheck(frame, inliningTarget, result, 2, typeCheck, sizeNode))) {
                 throw raiseNode.raise(inliningTarget, TypeError, S_MUST_RETURN_TUPLE, "encoder");
             }
@@ -1081,12 +1485,19 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                         @Cached SequenceStorageNodes.GetItemNode getResultItemNode,
                         @Cached PyCodecLookupNode lookupNode,
                         @Cached CallBinaryMethodNode callEncoderNode,
+                        @Cached AddCodecExceptionNoteNode addNoteNode,
                         @Cached PyObjectSizeNode sizeNode,
                         @Cached PyObjectTypeCheck typeCheck,
                         @Cached InlinedConditionProfile isTupleProfile,
                         @Cached PRaiseNode raiseNode) {
             Object decoder = CodecsModuleBuiltins.decoder(frame, inliningTarget, encoding, lookupNode, getItemNode);
-            Object result = callEncoderNode.executeObject(frame, decoder, obj, errors);
+            Object result;
+            try {
+                result = callEncoderNode.executeObject(frame, decoder, obj, errors);
+            } catch (PException e) {
+                addNoteNode.execute(frame, inliningTarget, e, T_DECODING_OP, encoding);
+                throw e;
+            }
             if (isTupleProfile.profile(inliningTarget, !isTupleInstanceCheck(frame, inliningTarget, result, 2, typeCheck, sizeNode))) {
                 throw raiseNode.raise(inliningTarget, TypeError, S_MUST_RETURN_TUPLE, "decoder");
             }
@@ -1127,23 +1538,425 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "utf_7_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
-    @GenerateNodeFactory
-    abstract static class UTF7EncodeNode extends PythonBinaryBuiltinNode {
-        @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors,
-                        @Cached CodecsEncodeNode encode) {
-            return encode.execute(frame, obj, T_UTF_7, errors);
+    private static final byte[] UTF7_BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".getBytes(StandardCharsets.US_ASCII);
+
+    private static boolean isUtf7Direct(int cp) {
+        return cp == '\t' || cp == '\n' || cp == '\r' || (cp >= 0x20 && cp <= 0x7D && cp != '+' && cp != '\\');
+    }
+
+    private static boolean isUtf7Base64(int ch) {
+        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/';
+    }
+
+    private static int fromUtf7Base64(int ch) {
+        if (ch >= 'A' && ch <= 'Z') {
+            return ch - 'A';
+        }
+        if (ch >= 'a' && ch <= 'z') {
+            return ch - 'a' + 26;
+        }
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0' + 52;
+        }
+        if (ch == '+') {
+            return 62;
+        }
+        if (ch == '/') {
+            return 63;
+        }
+        return -1;
+    }
+
+    private static TruffleString checkErrorsOrDefault(Node inliningTarget, Object errors, CastToTruffleStringNode castErrorsNode, PRaiseNode raiseNode) {
+        if (errors == PNone.NO_VALUE || errors == PNone.NONE) {
+            return T_STRICT;
+        }
+        try {
+            return castErrorsNode.execute(inliningTarget, errors);
+        } catch (CannotCastException e) {
+            throw raiseNode.raise(inliningTarget, TypeError, T_ERRORS_MUST_BE_STR_OR_NONE, errors);
         }
     }
 
-    @Builtin(name = "utf_7_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "final"})
+    @Builtin(name = "utf_7_encode", minNumOfPositionalArgs = 1, parameterNames = {"str", "errors"})
+    @GenerateNodeFactory
+    abstract static class UTF7EncodeNode extends PythonBinaryBuiltinNode {
+        @Specialization(guards = "isString(obj)")
+        static Object encode(Object obj, Object errors,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached CastToTruffleStringNode castStrNode,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PRaiseNode raiseNode) {
+            checkErrorsOrDefault(inliningTarget, errors, castErrorsNode, raiseNode);
+            TruffleString input = castStrNode.execute(inliningTarget, obj);
+            Object[] items = encodeUtf7(input);
+            return PFactory.createTuple(language, new Object[]{PFactory.createBytes(language, (byte[]) items[0]), items[1]});
+        }
+
+        @Fallback
+        static Object fallback(Object obj, @SuppressWarnings("unused") Object errors,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CANT_CONVERT_TO_STR_IMPLICITLY, obj);
+        }
+
+        @TruffleBoundary
+        private static Object[] encodeUtf7(TruffleString input) {
+            int len = input.codePointLengthUncached(TS_ENCODING);
+            if (len == 0) {
+                return new Object[]{PythonUtils.EMPTY_BYTE_ARRAY, 0};
+            }
+            ByteArrayBuffer out = new ByteArrayBuffer(len);
+            boolean inShift = false;
+            int base64bits = 0;
+            long base64buffer = 0;
+            for (int i = 0; i < len; i++) {
+                int cp = input.codePointAtIndexUncached(i, TS_ENCODING);
+                if (!inShift) {
+                    if (cp == '+') {
+                        out.append('+');
+                        out.append('-');
+                    } else if (isUtf7Direct(cp)) {
+                        out.append(cp);
+                    } else {
+                        out.append('+');
+                        inShift = true;
+                        long state = feedUtf7CodePoint(out, cp, base64bits, base64buffer);
+                        base64bits = (int) (state >>> 32);
+                        base64buffer = state & 0xFFFFFFFFL;
+                    }
+                } else {
+                    if (isUtf7Direct(cp)) {
+                        if (base64bits > 0) {
+                            out.append(UTF7_BASE64[(int) ((base64buffer << (6 - base64bits)) & 0x3F)]);
+                            base64bits = 0;
+                            base64buffer = 0;
+                        }
+                        if (isUtf7Base64(cp) || cp == '-') {
+                            out.append('-');
+                        }
+                        out.append(cp);
+                        inShift = false;
+                    } else {
+                        long state = feedUtf7CodePoint(out, cp, base64bits, base64buffer);
+                        base64bits = (int) (state >>> 32);
+                        base64buffer = state & 0xFFFFFFFFL;
+                    }
+                }
+            }
+            if (inShift) {
+                if (base64bits > 0) {
+                    out.append(UTF7_BASE64[(int) ((base64buffer << (6 - base64bits)) & 0x3F)]);
+                }
+                out.append('-');
+            }
+            return new Object[]{out.getByteArray(), len};
+        }
+
+        private static long feedUtf7CodePoint(ByteArrayBuffer out, int cp, int bitsIn, long bufIn) {
+            int bits = bitsIn;
+            long buf = bufIn;
+            if (cp <= 0xFFFF) {
+                buf = (buf << 16) | (cp & 0xFFFFL);
+                bits += 16;
+            } else {
+                buf = (buf << 16) | (Character.highSurrogate(cp) & 0xFFFFL);
+                bits += 16;
+                while (bits >= 6) {
+                    out.append(UTF7_BASE64[(int) ((buf >> (bits - 6)) & 0x3F)]);
+                    bits -= 6;
+                }
+                buf &= (1L << bits) - 1;
+                buf = (buf << 16) | (Character.lowSurrogate(cp) & 0xFFFFL);
+                bits += 16;
+            }
+            while (bits >= 6) {
+                out.append(UTF7_BASE64[(int) ((buf >> (bits - 6)) & 0x3F)]);
+                bits -= 6;
+            }
+            buf &= (1L << bits) - 1;
+            return (((long) bits) << 32) | (buf & 0xFFFFFFFFL);
+        }
+    }
+
+    @Builtin(name = "utf_7_decode", minNumOfPositionalArgs = 1, parameterNames = {"data", "errors", "final"})
     @GenerateNodeFactory
     abstract static class UTF7DecodeNode extends PythonTernaryBuiltinNode {
         @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors, Object ffinal,
-                        @Cached CodecsDecodeNode decode) {
-            return decode.execute(frame, obj, T_UTF_7, errors, ffinal);
+        static Object decode(VirtualFrame frame, Object obj, Object errorsObj, Object ffinal,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PyObjectIsTrueNode isTrueNode,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PyBufferRelease releaseBuffer,
+                        @Cached PRaiseNode raiseNode) {
+            TruffleString errors = checkErrorsOrDefault(inliningTarget, errorsObj, castErrorsNode, raiseNode);
+            boolean finalData = ffinal != PNone.NO_VALUE && isTrueNode.execute(frame, ffinal);
+            Object buffer = getBuffer.executeReadonly(frame, obj);
+            try {
+                Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    Object[] items = decodeUtf7Stateful(inliningTarget, obj, buffer, errors, finalData);
+                    return PFactory.createTuple(language, items);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+                }
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+        }
+
+        @TruffleBoundary
+        private static Object[] decodeUtf7Stateful(Node node, Object initialInput, Object initialBuffer, TruffleString errors, boolean finalData) {
+            boolean releaseBuffer = false;
+            Object currentBuffer = initialBuffer;
+            Object currentSrcObj = initialInput;
+            PythonBufferAccessLibrary bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+            try {
+                final int originalLen = bufferLib.getBufferLength(currentBuffer);
+                int len = originalLen;
+                byte[] bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                TruffleStringBuilderUTF32 out = TruffleStringBuilder.createUTF32();
+                ErrorHandlers.ErrorHandlerCache handlerCache = new ErrorHandlers.ErrorHandlerCache();
+
+                boolean inShift = false;
+                int shiftStart = 0;
+                int base64bits = 0;
+                long base64buffer = 0;
+                int surrogate = 0;
+                int[] shiftOut = new int[16];
+                int shiftOutLen = 0;
+
+                int p = 0;
+                while (p < len) {
+                    int ch = bytes[p] & 0xFF;
+                    if (inShift) {
+                        int b64 = fromUtf7Base64(ch);
+                        if (b64 >= 0) {
+                            base64buffer = (base64buffer << 6) | b64;
+                            base64bits += 6;
+                            p++;
+                            if (base64bits >= 16) {
+                                int outCh = (int) ((base64buffer >> (base64bits - 16)) & 0xFFFF);
+                                base64bits -= 16;
+                                base64buffer &= (1L << base64bits) - 1;
+                                if (surrogate != 0) {
+                                    if (outCh >= 0xDC00 && outCh <= 0xDFFF) {
+                                        shiftOut = appendShiftCp(shiftOut, shiftOutLen++, Character.toCodePoint((char) surrogate, (char) outCh));
+                                        surrogate = 0;
+                                    } else {
+                                        shiftOut = appendShiftCp(shiftOut, shiftOutLen++, surrogate);
+                                        surrogate = 0;
+                                        if (outCh >= 0xD800 && outCh <= 0xDBFF) {
+                                            surrogate = outCh;
+                                        } else {
+                                            shiftOut = appendShiftCp(shiftOut, shiftOutLen++, outCh);
+                                        }
+                                    }
+                                } else if (outCh >= 0xD800 && outCh <= 0xDBFF) {
+                                    surrogate = outCh;
+                                } else {
+                                    shiftOut = appendShiftCp(shiftOut, shiftOutLen++, outCh);
+                                }
+                            }
+                        } else {
+                            inShift = false;
+                            p++;
+                            if (p == shiftStart + 2) {
+                                if (ch == '-') {
+                                    TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '+', 1, true);
+                                } else {
+                                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                                    shiftStart, p, T_UTF7_ILL_FORMED);
+                                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                    p = res.newPos;
+                                    if (res.srcObjChanged) {
+                                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                        if (releaseBuffer) {
+                                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                        }
+                                        currentBuffer = newBuf;
+                                        releaseBuffer = true;
+                                        currentSrcObj = res.newSrcObj;
+                                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                        len = bufferLib.getBufferLength(currentBuffer);
+                                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                    }
+                                }
+                                shiftOutLen = 0;
+                                surrogate = 0;
+                                base64bits = 0;
+                                base64buffer = 0;
+                                continue;
+                            }
+
+                            flushShiftOut(out, shiftOut, shiftOutLen);
+                            shiftOutLen = 0;
+
+                            if (base64bits >= 6 || (base64bits > 0 && base64buffer != 0)) {
+                                TruffleString reason = base64bits >= 6 ? T_UTF7_PARTIAL : T_UTF7_NONZERO_PADDING;
+                                surrogate = 0;
+                                base64bits = 0;
+                                base64buffer = 0;
+                                ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                                shiftStart, p, reason);
+                                TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                p = res.newPos;
+                                if (res.srcObjChanged) {
+                                    Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                    if (releaseBuffer) {
+                                        PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                    }
+                                    currentBuffer = newBuf;
+                                    releaseBuffer = true;
+                                    currentSrcObj = res.newSrcObj;
+                                    bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                    len = bufferLib.getBufferLength(currentBuffer);
+                                    bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                }
+                                continue;
+                            }
+
+                            base64bits = 0;
+                            base64buffer = 0;
+
+                            if (surrogate != 0) {
+                                if (ch >= 0x80) {
+                                    surrogate = 0;
+                                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                                    p - 1, p, T_UTF7_UNEXPECTED_SPECIAL);
+                                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                    p = res.newPos;
+                                    if (res.srcObjChanged) {
+                                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                        if (releaseBuffer) {
+                                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                        }
+                                        currentBuffer = newBuf;
+                                        releaseBuffer = true;
+                                        currentSrcObj = res.newSrcObj;
+                                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                        len = bufferLib.getBufferLength(currentBuffer);
+                                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                    }
+                                    continue;
+                                }
+                                TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, surrogate, 1, true);
+                                surrogate = 0;
+                            }
+
+                            if (ch != '-') {
+                                if (ch >= 0x80) {
+                                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                                    p - 1, p, T_UTF7_UNEXPECTED_SPECIAL);
+                                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                    p = res.newPos;
+                                    if (res.srcObjChanged) {
+                                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                        if (releaseBuffer) {
+                                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                        }
+                                        currentBuffer = newBuf;
+                                        releaseBuffer = true;
+                                        currentSrcObj = res.newSrcObj;
+                                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                        len = bufferLib.getBufferLength(currentBuffer);
+                                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                    }
+                                } else {
+                                    TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, ch, 1, true);
+                                }
+                            }
+                        }
+                    } else if (ch == '+') {
+                        shiftStart = p;
+                        inShift = true;
+                        base64bits = 0;
+                        base64buffer = 0;
+                        surrogate = 0;
+                        shiftOutLen = 0;
+                        p++;
+                    } else if (ch < 0x80) {
+                        TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, ch, 1, true);
+                        p++;
+                    } else {
+                        p++;
+                        ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                        p - 1, p, T_UTF7_UNEXPECTED_SPECIAL);
+                        TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                        p = res.newPos;
+                        if (res.srcObjChanged) {
+                            Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                            if (releaseBuffer) {
+                                PyBufferRelease.getUncached().execute(null, currentBuffer);
+                            }
+                            currentBuffer = newBuf;
+                            releaseBuffer = true;
+                            currentSrcObj = res.newSrcObj;
+                            bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                            len = bufferLib.getBufferLength(currentBuffer);
+                            bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                        }
+                    }
+
+                    if (p == len && inShift) {
+                        if (!finalData) {
+                            p = shiftStart;
+                            break;
+                        }
+                        inShift = false;
+                        flushShiftOut(out, shiftOut, shiftOutLen);
+                        shiftOutLen = 0;
+                        if (surrogate != 0 || base64bits >= 6 || (base64bits > 0 && base64buffer != 0)) {
+                            surrogate = 0;
+                            base64bits = 0;
+                            base64buffer = 0;
+                            ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, T_UTF_7, currentSrcObj,
+                                            shiftStart, len, T_UTF7_UNTERMINATED);
+                            TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                            p = res.newPos;
+                            if (res.srcObjChanged) {
+                                Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                if (releaseBuffer) {
+                                    PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                }
+                                currentBuffer = newBuf;
+                                releaseBuffer = true;
+                                currentSrcObj = res.newSrcObj;
+                                bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                len = bufferLib.getBufferLength(currentBuffer);
+                                bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                            }
+                        }
+                    }
+                }
+
+                TruffleString decoded = TruffleStringBuilder.ToStringNode.getUncached().execute(out, false);
+                return new Object[]{decoded, finalData ? originalLen : p};
+            } finally {
+                if (releaseBuffer) {
+                    PyBufferRelease.getUncached().execute(null, currentBuffer);
+                }
+            }
+        }
+
+        private static int[] appendShiftCp(int[] arr, int idx, int cp) {
+            int[] target = arr;
+            if (idx >= target.length) {
+                int[] next = new int[target.length * 2];
+                PythonUtils.arraycopy(target, 0, next, 0, target.length);
+                target = next;
+            }
+            target[idx] = cp;
+            return target;
+        }
+
+        private static void flushShiftOut(TruffleStringBuilderUTF32 out, int[] shiftOut, int shiftOutLen) {
+            for (int i = 0; i < shiftOutLen; i++) {
+                TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, shiftOut[i], 1, true);
+            }
         }
     }
 
@@ -1419,43 +2232,478 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "raw_unicode_escape_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @TruffleBoundary
+    private static Object[] decodeUnicodeEscapeCommon(Node node, Object initialInput, Object initialBuffer, TruffleString errors, boolean finalData, boolean rawMode, int[] invalidEscape) {
+        boolean releaseBuffer = false;
+        Object currentBuffer = initialBuffer;
+        Object currentSrcObj = initialInput;
+        PythonBufferAccessLibrary bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+        TruffleString encodingName = rawMode ? T_RAW_UNICODE_ESCAPE_HYPHEN : T_UNICODE_ESCAPE_HYPHEN;
+        try {
+            final int originalLen = bufferLib.getBufferLength(currentBuffer);
+            int len = originalLen;
+            byte[] bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+            TruffleStringBuilderUTF32 out = TruffleStringBuilder.createUTF32();
+            ErrorHandlers.ErrorHandlerCache handlerCache = new ErrorHandlers.ErrorHandlerCache();
+
+            int p = 0;
+            while (p < len) {
+                int ch = bytes[p] & 0xFF;
+                if (ch != '\\') {
+                    TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, ch, 1, true);
+                    p++;
+                    continue;
+                }
+
+                int backslashPos = p;
+                p++;
+                if (p >= len) {
+                    if (!finalData) {
+                        p = backslashPos;
+                        break;
+                    }
+                    if (rawMode) {
+                        TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\\', 1, true);
+                        break;
+                    }
+                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                    backslashPos, p, T_UE_END_OF_STRING);
+                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                    p = res.newPos;
+                    if (res.srcObjChanged) {
+                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                        if (releaseBuffer) {
+                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                        }
+                        currentBuffer = newBuf;
+                        releaseBuffer = true;
+                        currentSrcObj = res.newSrcObj;
+                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                        len = bufferLib.getBufferLength(currentBuffer);
+                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                    }
+                    continue;
+                }
+
+                int esc = bytes[p] & 0xFF;
+                p++;
+                if (rawMode) {
+                    if (esc != 'u' && esc != 'U') {
+                        TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\\', 1, true);
+                        TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, esc, 1, true);
+                        continue;
+                    }
+                } else {
+                    switch (esc) {
+                        case '\n':
+                            continue;
+                        case '\\':
+                        case '\'':
+                        case '\"':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, esc, 1, true);
+                            continue;
+                        case 'a':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\u0007', 1, true);
+                            continue;
+                        case 'b':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\b', 1, true);
+                            continue;
+                        case 'f':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\f', 1, true);
+                            continue;
+                        case 'n':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\n', 1, true);
+                            continue;
+                        case 'r':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\r', 1, true);
+                            continue;
+                        case 't':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\t', 1, true);
+                            continue;
+                        case 'v':
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\u000b', 1, true);
+                            continue;
+                        case '0':
+                        case '1':
+                        case '2':
+                        case '3':
+                        case '4':
+                        case '5':
+                        case '6':
+                        case '7': {
+                            int code = esc - '0';
+                            if (p < len) {
+                                int c1 = bytes[p] & 0xFF;
+                                if (c1 >= '0' && c1 <= '7') {
+                                    code = (code << 3) + (c1 - '0');
+                                    p++;
+                                    if (p < len) {
+                                        int c2 = bytes[p] & 0xFF;
+                                        if (c2 >= '0' && c2 <= '7') {
+                                            code = (code << 3) + (c2 - '0');
+                                            p++;
+                                        }
+                                    }
+                                }
+                            }
+                            if (code > 0377 && invalidEscape != null && invalidEscape[0] == -1) {
+                                invalidEscape[0] = code;
+                                invalidEscape[1] = 1;
+                            }
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, code, 1, true);
+                            continue;
+                        }
+                        case 'N': {
+                            if (p >= len) {
+                                if (!finalData) {
+                                    p = backslashPos;
+                                    break;
+                                }
+                                ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                                backslashPos, p, T_UE_MALFORMED_N);
+                                TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                p = res.newPos;
+                                if (res.srcObjChanged) {
+                                    Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                    if (releaseBuffer) {
+                                        PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                    }
+                                    currentBuffer = newBuf;
+                                    releaseBuffer = true;
+                                    currentSrcObj = res.newSrcObj;
+                                    bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                    len = bufferLib.getBufferLength(currentBuffer);
+                                    bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                }
+                                continue;
+                            }
+                            if ((bytes[p] & 0xFF) != '{') {
+                                ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                                backslashPos, p, T_UE_MALFORMED_N);
+                                TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                p = res.newPos;
+                                if (res.srcObjChanged) {
+                                    Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                    if (releaseBuffer) {
+                                        PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                    }
+                                    currentBuffer = newBuf;
+                                    releaseBuffer = true;
+                                    currentSrcObj = res.newSrcObj;
+                                    bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                    len = bufferLib.getBufferLength(currentBuffer);
+                                    bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                }
+                                continue;
+                            }
+                            p++;
+                            int nameStart = p;
+                            while (p < len && (bytes[p] & 0xFF) != '}') {
+                                p++;
+                            }
+                            if (p >= len) {
+                                if (!finalData) {
+                                    p = backslashPos;
+                                    break;
+                                }
+                                ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                                backslashPos, p, T_UE_MALFORMED_N);
+                                TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                p = res.newPos;
+                                if (res.srcObjChanged) {
+                                    Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                    if (releaseBuffer) {
+                                        PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                    }
+                                    currentBuffer = newBuf;
+                                    releaseBuffer = true;
+                                    currentSrcObj = res.newSrcObj;
+                                    bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                    len = bufferLib.getBufferLength(currentBuffer);
+                                    bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                }
+                                continue;
+                            }
+                            int nameLen = p - nameStart;
+                            p++; // consume '}'
+                            TruffleString errorReason = null;
+                            int resolvedCp = -1;
+                            if (nameLen == 0) {
+                                errorReason = T_UE_MALFORMED_N;
+                            } else {
+                                resolvedCp = StringUtils.getCodePoint(new String(bytes, nameStart, nameLen, StandardCharsets.US_ASCII));
+                                if (resolvedCp < 0) {
+                                    errorReason = T_UE_UNKNOWN_NAME;
+                                }
+                            }
+                            if (errorReason != null) {
+                                ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                                backslashPos, p, errorReason);
+                                TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                                p = res.newPos;
+                                if (res.srcObjChanged) {
+                                    Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                                    if (releaseBuffer) {
+                                        PyBufferRelease.getUncached().execute(null, currentBuffer);
+                                    }
+                                    currentBuffer = newBuf;
+                                    releaseBuffer = true;
+                                    currentSrcObj = res.newSrcObj;
+                                    bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                                    len = bufferLib.getBufferLength(currentBuffer);
+                                    bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                                }
+                                continue;
+                            }
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, resolvedCp, 1, true);
+                            continue;
+                        }
+                        case 'x':
+                        case 'u':
+                        case 'U':
+                            break;
+                        default:
+                            if (invalidEscape != null && invalidEscape[0] == -1) {
+                                invalidEscape[0] = esc;
+                                invalidEscape[1] = 0;
+                            }
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, '\\', 1, true);
+                            TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, esc, 1, true);
+                            continue;
+                    }
+                    if (p == backslashPos) {
+                        break;
+                    }
+                }
+
+                // Hex escape: 'x' (2), 'u' (4), 'U' (8)
+                int digits = esc == 'x' ? 2 : (esc == 'u' ? 4 : 8);
+                long value = 0;
+                int found = 0;
+                while (found < digits && p < len) {
+                    int d = digitValue(bytes[p]);
+                    if (d >= 16) {
+                        break;
+                    }
+                    value = (value << 4) | d;
+                    found++;
+                    p++;
+                }
+                if (found < digits) {
+                    if (p >= len && !finalData) {
+                        p = backslashPos;
+                        break;
+                    }
+                    TruffleString reason = digits == 2 ? T_UE_TRUNCATED_X : (digits == 4 ? T_UE_TRUNCATED_U4 : T_UE_TRUNCATED_U8);
+                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                    backslashPos, p, reason);
+                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                    p = res.newPos;
+                    if (res.srcObjChanged) {
+                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                        if (releaseBuffer) {
+                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                        }
+                        currentBuffer = newBuf;
+                        releaseBuffer = true;
+                        currentSrcObj = res.newSrcObj;
+                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                        len = bufferLib.getBufferLength(currentBuffer);
+                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                    }
+                    continue;
+                }
+                if (value > 0x10FFFFL) {
+                    TruffleString reason = rawMode ? T_RUE_OUT_OF_RANGE : T_UE_ILLEGAL_UNICODE;
+                    ErrorHandlers.DecodingErrorHandlerResult res = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, node, handlerCache, errors, encodingName, currentSrcObj,
+                                    backslashPos, p, reason);
+                    TruffleStringBuilder.AppendStringNode.getUncached().execute(out, res.str);
+                    p = res.newPos;
+                    if (res.srcObjChanged) {
+                        Object newBuf = PyObjectGetBuffer.getUncached().executeReadonly(null, res.newSrcObj);
+                        if (releaseBuffer) {
+                            PyBufferRelease.getUncached().execute(null, currentBuffer);
+                        }
+                        currentBuffer = newBuf;
+                        releaseBuffer = true;
+                        currentSrcObj = res.newSrcObj;
+                        bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(currentBuffer);
+                        len = bufferLib.getBufferLength(currentBuffer);
+                        bytes = bufferLib.getInternalOrCopiedByteArray(currentBuffer);
+                    }
+                    continue;
+                }
+                TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, (int) value, 1, true);
+            }
+
+            TruffleString decoded = TruffleStringBuilder.ToStringNode.getUncached().execute(out, false);
+            return new Object[]{decoded, finalData ? originalLen : p};
+        } finally {
+            if (releaseBuffer) {
+                PyBufferRelease.getUncached().execute(null, currentBuffer);
+            }
+        }
+    }
+
+    @Builtin(name = "raw_unicode_escape_encode", minNumOfPositionalArgs = 1, parameterNames = {"str", "errors"})
     @GenerateNodeFactory
     abstract static class RawUnicodeEscapeEncodeNode extends PythonBinaryBuiltinNode {
-        @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors,
-                        @Cached CodecsEncodeNode encode) {
-            return encode.execute(frame, obj, T_RAW_UNICODE_ESCAPE, errors);
+        @Specialization(guards = "isString(obj)")
+        static Object encode(Object obj, Object errors,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached CastToTruffleStringNode castStrNode,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PRaiseNode raiseNode) {
+            checkErrorsOrDefault(inliningTarget, errors, castErrorsNode, raiseNode);
+            TruffleString input = castStrNode.execute(inliningTarget, obj);
+            Object[] items = encodeRawUnicodeEscape(input);
+            return PFactory.createTuple(language, new Object[]{PFactory.createBytes(language, (byte[]) items[0]), items[1]});
+        }
+
+        @Fallback
+        static Object fallback(Object obj, @SuppressWarnings("unused") Object errors,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CANT_CONVERT_TO_STR_IMPLICITLY, obj);
+        }
+
+        @TruffleBoundary
+        private static Object[] encodeRawUnicodeEscape(TruffleString input) {
+            int len = input.codePointLengthUncached(TS_ENCODING);
+            if (len == 0) {
+                return new Object[]{PythonUtils.EMPTY_BYTE_ARRAY, 0};
+            }
+            ByteArrayBuffer out = new ByteArrayBuffer(len);
+            byte[] tmp = new byte[10];
+            for (int i = 0; i < len; i++) {
+                int cp = input.codePointAtIndexUncached(i, TS_ENCODING);
+                if (cp <= 0xFF) {
+                    out.append(cp);
+                } else {
+                    int n = BytesUtils.unicodeNonAsciiEscape(cp, 0, tmp, true);
+                    for (int j = 0; j < n; j++) {
+                        out.append(tmp[j]);
+                    }
+                }
+            }
+            return new Object[]{out.getByteArray(), len};
         }
     }
 
-    @Builtin(name = "raw_unicode_escape_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "raw_unicode_escape_decode", minNumOfPositionalArgs = 1, parameterNames = {"data", "errors", "final"})
     @GenerateNodeFactory
-    abstract static class RawUnicodeEscapeDecodeNode extends PythonBinaryBuiltinNode {
+    abstract static class RawUnicodeEscapeDecodeNode extends PythonTernaryBuiltinNode {
         @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors,
-                        @Cached CodecsDecodeNode decode) {
-            return decode.execute(frame, obj, T_RAW_UNICODE_ESCAPE, errors, true);
+        static Object decode(VirtualFrame frame, Object obj, Object errorsObj, Object ffinal,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyUnicodeCheckNode unicodeCheckNode,
+                        @Cached CodecsEncodeToJavaBytesNode encodeUtf8Node,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PyObjectIsTrueNode isTrueNode,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PyBufferRelease releaseBuffer,
+                        @Cached PRaiseNode raiseNode) {
+            TruffleString errors = checkErrorsOrDefault(inliningTarget, errorsObj, castErrorsNode, raiseNode);
+            boolean finalData = ffinal == PNone.NO_VALUE || isTrueNode.execute(frame, ffinal);
+            Object targetObj = unicodeCheckNode.execute(inliningTarget, obj)
+                            ? PFactory.createBytes(language, encodeUtf8Node.execute(frame, obj, T_UTF8, T_STRICT))
+                            : obj;
+            Object buffer = getBuffer.executeReadonly(frame, targetObj);
+            try {
+                Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    Object[] items = decodeUnicodeEscapeCommon(inliningTarget, targetObj, buffer, errors, finalData, true, null);
+                    return PFactory.createTuple(language, items);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+                }
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
         }
     }
 
-    @Builtin(name = "unicode_escape_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "unicode_escape_encode", minNumOfPositionalArgs = 1, parameterNames = {"str", "errors"})
     @GenerateNodeFactory
     public abstract static class UnicodeEscapeEncodeNode extends PythonBinaryBuiltinNode {
-        @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors,
-                        @Cached CodecsEncodeNode encode) {
-            return encode.execute(frame, obj, T_UNICODE_ESCAPE, errors);
+        @Specialization(guards = "isString(obj)")
+        static Object encode(Object obj, Object errors,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached CastToTruffleStringNode castStrNode,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PRaiseNode raiseNode) {
+            checkErrorsOrDefault(inliningTarget, errors, castErrorsNode, raiseNode);
+            TruffleString input = castStrNode.execute(inliningTarget, obj);
+            Object[] items = encodeUnicodeEscape(input);
+            return PFactory.createTuple(language, new Object[]{PFactory.createBytes(language, (byte[]) items[0]), items[1]});
+        }
+
+        @Fallback
+        static Object fallback(Object obj, @SuppressWarnings("unused") Object errors,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CANT_CONVERT_TO_STR_IMPLICITLY, obj);
+        }
+
+        @TruffleBoundary
+        private static Object[] encodeUnicodeEscape(TruffleString input) {
+            int len = input.codePointLengthUncached(TS_ENCODING);
+            if (len == 0) {
+                return new Object[]{PythonUtils.EMPTY_BYTE_ARRAY, 0};
+            }
+            ByteArrayBuffer out = new ByteArrayBuffer(len);
+            byte[] tmp = new byte[10];
+            for (int i = 0; i < len; i++) {
+                int cp = input.codePointAtIndexUncached(i, TS_ENCODING);
+                int n = BytesUtils.unicodeEscape(cp, 0, tmp);
+                for (int j = 0; j < n; j++) {
+                    out.append(tmp[j]);
+                }
+            }
+            return new Object[]{out.getByteArray(), len};
         }
     }
 
-    @Builtin(name = "unicode_escape_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "unicode_escape_decode", minNumOfPositionalArgs = 1, parameterNames = {"data", "errors", "final"})
     @GenerateNodeFactory
-    abstract static class UnicodeEscapeDecodeNode extends PythonBinaryBuiltinNode {
+    abstract static class UnicodeEscapeDecodeNode extends PythonTernaryBuiltinNode {
         @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors,
-                        @Cached CodecsDecodeNode decode) {
-            return decode.execute(frame, obj, T_UNICODE_ESCAPE, errors, true);
+        static Object decode(VirtualFrame frame, Object obj, Object errorsObj, Object ffinal,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyUnicodeCheckNode unicodeCheckNode,
+                        @Cached CodecsEncodeToJavaBytesNode encodeUtf8Node,
+                        @Cached CastToTruffleStringNode castErrorsNode,
+                        @Cached PyObjectIsTrueNode isTrueNode,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached WarnNode warnNode,
+                        @Cached PyBufferRelease releaseBuffer,
+                        @Cached PRaiseNode raiseNode) {
+            TruffleString errors = checkErrorsOrDefault(inliningTarget, errorsObj, castErrorsNode, raiseNode);
+            boolean finalData = ffinal == PNone.NO_VALUE || isTrueNode.execute(frame, ffinal);
+            Object targetObj = unicodeCheckNode.execute(inliningTarget, obj)
+                            ? PFactory.createBytes(language, encodeUtf8Node.execute(frame, obj, T_UTF8, T_STRICT))
+                            : obj;
+            Object buffer = getBuffer.executeReadonly(frame, targetObj);
+            int[] invalidEscape = new int[]{-1, 0};
+            Object[] items;
+            try {
+                Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    items = decodeUnicodeEscapeCommon(inliningTarget, targetObj, buffer, errors, finalData, false, invalidEscape);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+                }
+            } finally {
+                releaseBuffer.execute(frame, buffer);
+            }
+            if (invalidEscape[0] != -1) {
+                emitInvalidEscapeWarning(frame, warnNode, invalidEscape[0], invalidEscape[1] != 0);
+            }
+            return PFactory.createTuple(language, items);
         }
     }
 
@@ -1552,30 +2800,52 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "readbuffer_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "readbuffer_encode", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2)
     @GenerateNodeFactory
     abstract static class ReadbufferEncodeNode extends PythonBinaryBuiltinNode {
-        @SuppressWarnings("unused")
         @Specialization
-        @TruffleBoundary
-        Object encode(Object obj, Object errors) {
-            throw PRaiseNode.raiseStatic(this, NotImplementedError, toTruffleStringUncached("readbuffer_encode"));
+        static Object encode(VirtualFrame frame, Object obj, Object errors,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyUnicodeCheckNode unicodeCheckNode,
+                        @Cached PyUnicodeCheckNode errorsCheckNode,
+                        @Cached CodecsEncodeToJavaBytesNode encodeUtf8Node,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached PyBufferRelease releaseBuffer,
+                        @Cached PRaiseNode raiseNode) {
+            if (errors != PNone.NO_VALUE && errors != PNone.NONE && !errorsCheckNode.execute(inliningTarget, errors)) {
+                throw raiseNode.raise(inliningTarget, TypeError, T_READBUFFER_ARG2_ERR, errors);
+            }
+            byte[] resultBytes;
+            if (unicodeCheckNode.execute(inliningTarget, obj)) {
+                resultBytes = encodeUtf8Node.execute(frame, obj, T_UTF8, T_STRICT);
+            } else {
+                Object buffer = getBuffer.executeReadonly(frame, obj);
+                try {
+                    resultBytes = bufferLib.getCopiedByteArray(buffer);
+                } finally {
+                    releaseBuffer.execute(frame, buffer);
+                }
+            }
+            return PFactory.createTuple(language, new Object[]{PFactory.createBytes(language, resultBytes), resultBytes.length});
         }
     }
 
-    @Builtin(name = "mbcs_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "mbcs_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class MBCSEncodeNode extends PythonBinaryBuiltinNode {
         @Specialization
         Object encode(VirtualFrame frame, Object obj, Object errors,
                         @Cached CodecsEncodeNode encode,
                         @Cached WarnNode warnNode) {
+            Object res = encode.execute(frame, obj, T_CP437, errors);
             warnNode.execute(frame, null, RuntimeWarning, toTruffleStringUncached("mbcs_encode assumes cp437"), 1);
-            return encode.execute(frame, obj, T_CP437, errors);
+            return res;
         }
     }
 
-    @Builtin(name = "mbcs_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "ffinal"})
+    @Builtin(name = "mbcs_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "ffinal"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class MBCSDecodeNode extends PythonTernaryBuiltinNode {
         @SuppressWarnings("unused")
@@ -1583,12 +2853,13 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         Object decode(VirtualFrame frame, Object obj, Object errors, Object ffinal,
                         @Cached CodecsDecodeNode decode,
                         @Cached WarnNode warnNode) {
+            Object res = decode.execute(frame, obj, T_CP437, errors, ffinal);
             warnNode.execute(frame, null, RuntimeWarning, toTruffleStringUncached("mbcs_decode assumes cp437"), 1);
-            return decode.execute(frame, obj, T_CP437, errors, ffinal);
+            return res;
         }
     }
 
-    @Builtin(name = "oem_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"})
+    @Builtin(name = "oem_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class OEMEncodeNode extends PythonBinaryBuiltinNode {
         @SuppressWarnings("unused")
@@ -1599,7 +2870,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "oem_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "ffinal"})
+    @Builtin(name = "oem_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "ffinal"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class OEMDecodeNode extends PythonTernaryBuiltinNode {
         @SuppressWarnings("unused")
@@ -1610,7 +2881,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "code_page_encode", minNumOfPositionalArgs = 1, parameterNames = {"code_page", "string", "errors"})
+    @Builtin(name = "code_page_encode", minNumOfPositionalArgs = 1, parameterNames = {"code_page", "string", "errors"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class CodePageEncodeNode extends PythonTernaryBuiltinNode {
         @SuppressWarnings("unused")
@@ -1621,7 +2892,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "code_page_decode", minNumOfPositionalArgs = 1, parameterNames = {"code_page", "string", "errors", "ffinal"})
+    @Builtin(name = "code_page_decode", minNumOfPositionalArgs = 1, parameterNames = {"code_page", "string", "errors", "ffinal"}, os = PythonOS.PLATFORM_WIN32)
     @GenerateNodeFactory
     abstract static class CodePageDecodeNode extends PythonQuaternaryBuiltinNode {
         @SuppressWarnings("unused")
@@ -1650,114 +2921,29 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    static class TruffleEncoder {
-        private final CharsetEncoder encoder;
-        private final String inputString;
-        private final CharBuffer inputBuffer;
-        private ByteBuffer outputBuffer;
-        private CoderResult coderResult;
-
-        @TruffleBoundary
-        public TruffleEncoder(Charset charset, String input, CodingErrorAction errorAction) {
-            this.inputString = input;
-            this.inputBuffer = CharBuffer.wrap(input);
-            this.encoder = charset.newEncoder().onMalformedInput(errorAction).onUnmappableCharacter(errorAction);
-            this.outputBuffer = ByteBuffer.allocate((int) (input.length() * encoder.averageBytesPerChar()));
-        }
-
-        @TruffleBoundary
-        public boolean encodingStep() {
-            while (true) {
-                coderResult = encoder.encode(inputBuffer, outputBuffer, true);
-                if (coderResult.isUnderflow()) {
-                    coderResult = encoder.flush(outputBuffer);
-                }
-
-                if (coderResult.isUnderflow()) {
-                    outputBuffer.flip();
-                    return true;
-                }
-
-                if (coderResult.isOverflow()) {
-                    grow();
-                } else if (coderResult.isError()) {
-                    return false;
-                }
-            }
-        }
-
-        private void grow() {
-            int newCapacity = 2 * outputBuffer.capacity() + 1;
-            // Overflow check - (2 * Integer.MAX_VALUE + 1 == -1) => overflown result cannot be
-            // positive
-            if (newCapacity < 0) {
-                throw new OutOfMemoryError();
-            }
-            ByteBuffer newBuffer = ByteBuffer.allocate(newCapacity);
-            outputBuffer.flip();
-            newBuffer.put(outputBuffer);
-            outputBuffer = newBuffer;
-        }
-
-        @TruffleBoundary
-        private TruffleString getErrorReason() {
-            if (coderResult.isMalformed()) {
-                return ErrorMessages.MALFORMED_INPUT;
-            } else if (coderResult.isUnmappable()) {
-                return ErrorMessages.UNMAPPABLE_CHARACTER;
-            } else {
-                throw new IllegalArgumentException("Unicode error constructed from non-error result");
-            }
-        }
-
-        @TruffleBoundary
-        public int getInputPosition() {
-            return inputString.codePointCount(0, inputBuffer.position());
-        }
-
-        @TruffleBoundary
-        public void setInputPosition(int position) {
-            inputBuffer.position(inputString.offsetByCodePoints(0, position));
-        }
-
-        @TruffleBoundary
-        public int getErrorLength() {
-            return inputString.codePointCount(inputBuffer.position(), inputBuffer.position() + coderResult.length());
-        }
-
-        @TruffleBoundary
-        public byte[] getBytes() {
-            byte[] data = new byte[outputBuffer.remaining()];
-            outputBuffer.get(data);
-            return data;
-        }
-
-        @TruffleBoundary
-        public void replace(byte[] replacement, int offset, int length) {
-            while (outputBuffer.remaining() < replacement.length) {
-                grow();
-            }
-            outputBuffer.put(replacement, offset, length);
-        }
-
-        @TruffleBoundary
-        public void replace(String replacement, Charset charset) {
-            byte[] replacementBytes = replacement.getBytes(charset);
-            replace(replacementBytes, 0, replacementBytes.length);
-        }
-    }
-
     static class TruffleDecoder {
         private final CharsetDecoder decoder;
         private ByteBuffer inputBuffer;
         private CharBuffer outputBuffer;
+        private final TruffleStringBuilderUTF32 resultBuilder;
         private CoderResult coderResult;
+        private boolean flushed;
 
         @TruffleBoundary
         public TruffleDecoder(Charset charset, byte[] input, int inputLen, CodingErrorAction errorAction) {
             this.inputBuffer = ByteBuffer.wrap(input, 0, inputLen);
             this.decoder = charset.newDecoder().onMalformedInput(errorAction).onUnmappableCharacter(errorAction);
-            this.outputBuffer = CharBuffer.allocate((int) (inputLen * decoder.averageCharsPerByte()));
+            this.outputBuffer = CharBuffer.allocate(Math.max(16, (int) (inputLen * decoder.averageCharsPerByte())));
+            this.resultBuilder = TruffleStringBuilder.createUTF32();
+        }
+
+        private void flushOutputCharsToBuilder() {
+            if (outputBuffer.position() > 0) {
+                outputBuffer.flip();
+                TruffleString chunk = toTruffleStringUncached(outputBuffer.toString());
+                TruffleStringBuilder.AppendStringNode.getUncached().execute(resultBuilder, chunk);
+                outputBuffer.clear();
+            }
         }
 
         @TruffleBoundary
@@ -1765,17 +2951,19 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
             while (true) {
                 coderResult = decoder.decode(inputBuffer, outputBuffer, finalData);
                 if (finalData && coderResult.isUnderflow()) {
+                    flushed = true;
                     coderResult = decoder.flush(outputBuffer);
                 }
 
                 if (coderResult.isUnderflow()) {
-                    outputBuffer.flip();
+                    flushOutputCharsToBuilder();
                     return true;
                 }
 
                 if (coderResult.isOverflow()) {
                     grow();
                 } else if (coderResult.isError()) {
+                    flushOutputCharsToBuilder();
                     return false;
                 }
             }
@@ -1807,7 +2995,8 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         public TruffleString getString() {
-            return toTruffleStringUncached(outputBuffer.toString());
+            flushOutputCharsToBuilder();
+            return TruffleStringBuilder.ToStringNode.getUncached().execute(resultBuilder, false);
         }
 
         @TruffleBoundary
@@ -1824,6 +3013,8 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         public void setNewInput(byte[] bytes, int offset, int length, int newPosition) {
             inputBuffer = ByteBuffer.wrap(bytes, offset, length);
             inputBuffer.position(newPosition);
+            decoder.reset();
+            flushed = false;
         }
 
         public void replace(int skipInput, char[] chars) {
@@ -1833,22 +3024,26 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         public void setInputPosition(int position) {
             inputBuffer.position(position);
+            if (flushed) {
+                decoder.reset();
+                flushed = false;
+            }
+        }
+
+        @TruffleBoundary
+        public void replace(TruffleString str) {
+            flushOutputCharsToBuilder();
+            TruffleStringBuilder.AppendStringNode.getUncached().execute(resultBuilder, str);
         }
 
         @TruffleBoundary
         public void replace(String str) {
-            while (outputBuffer.remaining() < str.length()) {
-                grow();
-            }
-            outputBuffer.put(str);
+            replace(toTruffleStringUncached(str));
         }
 
         @TruffleBoundary
         public void replace(int skipInput, char[] chars, int offset, int length) {
-            while (outputBuffer.remaining() < chars.length) {
-                grow();
-            }
-            outputBuffer.put(chars, offset, length);
+            replace(toTruffleStringUncached(new String(chars, offset, length)));
             inputBuffer.position(inputBuffer.position() + skipInput);
         }
 

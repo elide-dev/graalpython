@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -85,6 +85,8 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.GetBaseClassNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotVarargs;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
+import com.oracle.graal.python.lib.PyObjectIsTrueNode;
+import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
 import com.oracle.graal.python.lib.PyObjectStrAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyTupleGetItem;
@@ -423,11 +425,12 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         Object lookup(VirtualFrame frame, TruffleString encoding, TruffleString alternateCommand,
                         @Bind Node inliningTarget,
                         @Cached CodecsModuleBuiltins.PyCodecLookupNode lookupNode,
-                        @Cached PyObjectGetAttr getAttributeNode,
+                        @Cached PyObjectLookupAttr lookupAttributeNode,
+                        @Cached PyObjectIsTrueNode isTrueNode,
                         @Cached PRaiseNode raiseNode) {
             PTuple codecInfo = lookupNode.execute(frame, inliningTarget, encoding);
-            Object isTextObj = getAttributeNode.execute(frame, inliningTarget, codecInfo, T_IS_TEXT_ENCODING);
-            if (!((isTextObj instanceof Boolean) && (boolean) isTextObj)) {
+            Object isTextObj = lookupAttributeNode.execute(frame, inliningTarget, codecInfo, T_IS_TEXT_ENCODING);
+            if (isTextObj != PNone.NO_VALUE && !isTrueNode.execute(frame, isTextObj)) {
                 throw raiseNode.raise(inliningTarget, LookupError, IS_NOT_TEXT_ENCODING, encoding, alternateCommand);
             }
             return codecInfo;

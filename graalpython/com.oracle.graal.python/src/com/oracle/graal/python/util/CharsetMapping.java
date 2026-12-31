@@ -58,6 +58,7 @@ import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.charset.CharsetICU;
 
 import com.oracle.graal.python.charset.PythonRawUnicodeEscapeCharset;
+import com.oracle.graal.python.charset.PythonUTF16CharsetWrapper;
 import com.oracle.graal.python.charset.PythonUTF32CharsetWrapper;
 import com.oracle.graal.python.charset.PythonUnicodeEscapeCharset;
 import com.oracle.graal.python.util.CharsetMappingFactory.NormalizeEncodingNameNodeGen;
@@ -91,19 +92,24 @@ public class CharsetMapping {
         }
     }
 
-    public static final CharsetWrapper UTF_16LE_BOM = new CharsetWrapper(Charset.forName("UnicodeLittle"), TruffleString.Encoding.UTF_16LE, BOM.UTF_16LE, 2);
-    public static final CharsetWrapper UTF_16BE_BOM = new CharsetWrapper(StandardCharsets.UTF_16, TruffleString.Encoding.UTF_16BE, BOM.UTF_16BE, 2);
+    public static final CharsetWrapper UTF_16LE = new CharsetWrapper(new PythonUTF16CharsetWrapper(StandardCharsets.UTF_16LE, ByteOrder.LITTLE_ENDIAN, false), TruffleString.Encoding.UTF_16LE, null, 2);
+    public static final CharsetWrapper UTF_16LE_BOM = new CharsetWrapper(new PythonUTF16CharsetWrapper(Charset.forName("UnicodeLittle"), ByteOrder.LITTLE_ENDIAN, true), TruffleString.Encoding.UTF_16LE,
+                    BOM.UTF_16LE, 2);
+    public static final CharsetWrapper UTF_16BE = new CharsetWrapper(new PythonUTF16CharsetWrapper(StandardCharsets.UTF_16BE, ByteOrder.BIG_ENDIAN, false), TruffleString.Encoding.UTF_16BE, null, 2);
+    public static final CharsetWrapper UTF_16BE_BOM = new CharsetWrapper(new PythonUTF16CharsetWrapper(StandardCharsets.UTF_16, ByteOrder.BIG_ENDIAN, true), TruffleString.Encoding.UTF_16BE,
+                    BOM.UTF_16BE, 2);
 
-    public static final CharsetWrapper UTF_32LE = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32LE"), ByteOrder.LITTLE_ENDIAN), TruffleString.Encoding.UTF_32LE, null, 4);
-    public static final CharsetWrapper UTF_32LE_BOM = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32LE-BOM"), ByteOrder.LITTLE_ENDIAN), TruffleString.Encoding.UTF_32LE,
+    public static final CharsetWrapper UTF_32LE = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32LE"), ByteOrder.LITTLE_ENDIAN, false), TruffleString.Encoding.UTF_32LE, null, 4);
+    public static final CharsetWrapper UTF_32LE_BOM = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32LE-BOM"), ByteOrder.LITTLE_ENDIAN, true), TruffleString.Encoding.UTF_32LE,
                     BOM.UTF_32LE, 4);
-    public static final CharsetWrapper UTF_32BE = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32BE"), ByteOrder.BIG_ENDIAN), TruffleString.Encoding.UTF_32BE, null, 4);
-    public static final CharsetWrapper UTF_32BE_BOM = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32BE-BOM"), ByteOrder.BIG_ENDIAN), TruffleString.Encoding.UTF_32BE,
+    public static final CharsetWrapper UTF_32BE = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32BE"), ByteOrder.BIG_ENDIAN, false), TruffleString.Encoding.UTF_32BE, null, 4);
+    public static final CharsetWrapper UTF_32BE_BOM = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32BE-BOM"), ByteOrder.BIG_ENDIAN, true), TruffleString.Encoding.UTF_32BE,
                     BOM.UTF_32BE, 4);
 
     private static final ConcurrentMap<String, CharsetWrapper> JAVA_CHARSETS = new ConcurrentHashMap<>();
     // Name maps are populated by static initializer and are immutable afterwards
     private static final Map<TruffleString, String> CHARSET_NAME_MAP = new HashMap<>();
+    private static final Map<TruffleString, TruffleString> CANONICAL_PYTHON_NAME_MAP = new HashMap<>();
     private static final Map<String, TruffleString> CHARSET_NAME_MAP_REVERSE = new HashMap<>();
 
     public record CharsetWrapper(Charset charset, TruffleString.Encoding tStringEncoding, BOM bom, int stride) {
@@ -121,6 +127,11 @@ public class CharsetMapping {
     @TruffleBoundary
     public static TruffleString getPythonEncodingNameFromJavaName(String javaEncodingName) {
         return CHARSET_NAME_MAP_REVERSE.get(javaEncodingName.toLowerCase());
+    }
+
+    @TruffleBoundary
+    public static TruffleString getCanonicalPythonEncodingName(TruffleString normalizedEncoding) {
+        return CANONICAL_PYTHON_NAME_MAP.getOrDefault(normalizedEncoding, normalizedEncoding);
     }
 
     @GenerateUncached
@@ -182,9 +193,19 @@ public class CharsetMapping {
         });
     }
 
+    private static String toCanonicalCodecName(String pythonName) {
+        return switch (pythonName) {
+            case "latin_1" -> "iso8859-1";
+            case "mac_centeuro" -> "mac-latin2";
+            case "euc_jp", "euc_kr", "iso2022_jp", "iso2022_kr", "shift_jis", "shift_jis_2004", "shift_jisx0213" -> pythonName;
+            default -> pythonName.replace('_', '-');
+        };
+    }
+
     private static void addMapping(String pythonName, String javaName) {
         TruffleString normalized = normalizeUncached(toTruffleStringUncached(pythonName));
         CHARSET_NAME_MAP.put(normalized, javaName);
+        CANONICAL_PYTHON_NAME_MAP.put(normalized, toInternedTruffleStringUncached(toCanonicalCodecName(pythonName)));
         if (javaName != null) {
             CHARSET_NAME_MAP_REVERSE.put(javaName.toLowerCase(), toTruffleStringUncached(pythonName.replace('_', '-')));
         }
@@ -193,7 +214,9 @@ public class CharsetMapping {
     private static void addAlias(String alias, String pythonName) {
         TruffleString normalized = normalizeUncached(toInternedTruffleStringUncached(pythonName));
         assert CHARSET_NAME_MAP.containsKey(normalized) : normalized;
-        CHARSET_NAME_MAP.put(normalizeUncached(toTruffleStringUncached(alias)), CHARSET_NAME_MAP.get(normalized));
+        TruffleString normalizedAlias = normalizeUncached(toTruffleStringUncached(alias));
+        CHARSET_NAME_MAP.put(normalizedAlias, CHARSET_NAME_MAP.get(normalized));
+        CANONICAL_PYTHON_NAME_MAP.put(normalizedAlias, CANONICAL_PYTHON_NAME_MAP.get(normalized));
     }
 
     static {
@@ -201,8 +224,8 @@ public class CharsetMapping {
         JAVA_CHARSETS.put("US-ASCII", new CharsetWrapper(StandardCharsets.US_ASCII, TruffleString.Encoding.US_ASCII, null, 1));
         JAVA_CHARSETS.put("ISO-8859-1", new CharsetWrapper(StandardCharsets.ISO_8859_1, TruffleString.Encoding.ISO_8859_1, null, 1));
         JAVA_CHARSETS.put("UTF-8", new CharsetWrapper(StandardCharsets.UTF_8, TruffleString.Encoding.UTF_8, null, 1));
-        JAVA_CHARSETS.put("UTF-16BE", new CharsetWrapper(StandardCharsets.UTF_16BE, TruffleString.Encoding.UTF_16BE, null, 2));
-        JAVA_CHARSETS.put("UTF-16LE", new CharsetWrapper(StandardCharsets.UTF_16LE, TruffleString.Encoding.UTF_16LE, null, 2));
+        JAVA_CHARSETS.put("UTF-16BE", UTF_16BE);
+        JAVA_CHARSETS.put("UTF-16LE", UTF_16LE);
         JAVA_CHARSETS.put("UTF-16", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_16LE_BOM : UTF_16BE_BOM);
         JAVA_CHARSETS.put("UTF-32BE", UTF_32BE);
         JAVA_CHARSETS.put("UTF-32LE", UTF_32LE);
@@ -335,7 +358,8 @@ public class CharsetMapping {
         addMapping("utf_32_be", "UTF-32BE");
         addMapping("utf_32_le", "UTF-32LE");
         addMapping("utf_32", "UTF-32");
-        addMapping("utf_7", "UTF-7");
+        // Use encodings.utf_7 + codecs.utf_7_encode/decode for stateful/surrogate/non-BMP accuracy.
+        addMapping("utf_7", null);
         addMapping("utf_8", "UTF-8");
 
         // Generated from encodings.aliases.aliases, removed non-language encodings like base64

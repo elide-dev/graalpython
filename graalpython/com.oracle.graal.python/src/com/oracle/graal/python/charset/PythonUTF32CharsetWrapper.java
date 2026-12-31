@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -52,11 +52,17 @@ import com.oracle.graal.python.util.PythonUtils;
 
 public class PythonUTF32CharsetWrapper extends Charset {
     private final ByteOrder byteOrder;
+    private final boolean skipBom;
     private final Charset delegate;
 
     public PythonUTF32CharsetWrapper(Charset delegate, ByteOrder byteOrder) {
-        super("x-python-UTF32" + (byteOrder == ByteOrder.BIG_ENDIAN ? "BE" : "LE"), PythonUtils.EMPTY_STRING_ARRAY);
+        this(delegate, byteOrder, false);
+    }
+
+    public PythonUTF32CharsetWrapper(Charset delegate, ByteOrder byteOrder, boolean skipBom) {
+        super("x-python-UTF32" + (byteOrder == ByteOrder.BIG_ENDIAN ? "BE" : "LE") + (skipBom ? "-BOM" : ""), PythonUtils.EMPTY_STRING_ARRAY);
         this.byteOrder = byteOrder;
+        this.skipBom = skipBom;
         this.delegate = delegate;
     }
 
@@ -67,7 +73,7 @@ public class PythonUTF32CharsetWrapper extends Charset {
 
     @Override
     public CharsetDecoder newDecoder() {
-        return new DecoderWrapper(this, delegate.newDecoder(), byteOrder);
+        return new DecoderWrapper(this, byteOrder, skipBom);
     }
 
     @Override
@@ -75,34 +81,76 @@ public class PythonUTF32CharsetWrapper extends Charset {
         return delegate.newEncoder();
     }
 
-    private static class DecoderWrapper extends CharsetDecoder {
-        private final CharsetDecoder delegate;
-        private final ByteOrder byteOrder;
+    private static final class DecoderWrapper extends CharsetDecoder {
+        private final ByteOrder defaultByteOrder;
+        private final boolean skipBom;
+        private ByteOrder currentByteOrder;
+        private boolean bomChecked;
 
-        private DecoderWrapper(Charset charset, CharsetDecoder delegate, ByteOrder byteOrder) {
-            super(charset, 4, 4);
-            this.delegate = delegate;
-            this.byteOrder = byteOrder;
+        private DecoderWrapper(Charset charset, ByteOrder byteOrder, boolean skipBom) {
+            super(charset, 0.25f, 0.5f);
+            this.defaultByteOrder = byteOrder;
+            this.skipBom = skipBom;
+            this.currentByteOrder = byteOrder;
+            this.bomChecked = !skipBom;
+        }
+
+        private static int readUnit(ByteBuffer in, int pos, ByteOrder order) {
+            int b0 = in.get(pos) & 0xFF;
+            int b1 = in.get(pos + 1) & 0xFF;
+            int b2 = in.get(pos + 2) & 0xFF;
+            int b3 = in.get(pos + 3) & 0xFF;
+            return order == ByteOrder.LITTLE_ENDIAN
+                            ? (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
+                            : ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3);
         }
 
         @Override
         protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
-            ByteOrder originalByteOrder = in.order();
-            int originalPosition = in.position();
-            in.order(byteOrder);
-            try {
-                while (in.remaining() >= 4) {
-                    int cp = in.getInt();
-                    if (0xD800 <= cp && cp <= 0xDFFF) {
-                        in.position(in.position() - 4);
-                        return CoderResult.malformedForLength(4);
+            while (in.remaining() >= 4) {
+                int pos = in.position();
+                if (!bomChecked) {
+                    int b0 = in.get(pos) & 0xFF;
+                    int b1 = in.get(pos + 1) & 0xFF;
+                    int b2 = in.get(pos + 2) & 0xFF;
+                    int b3 = in.get(pos + 3) & 0xFF;
+                    bomChecked = true;
+                    if (b0 == 0x00 && b1 == 0x00 && b2 == 0xFE && b3 == 0xFF) {
+                        currentByteOrder = ByteOrder.BIG_ENDIAN;
+                        in.position(pos + 4);
+                        continue;
+                    } else if (b0 == 0xFF && b1 == 0xFE && b2 == 0x00 && b3 == 0x00) {
+                        currentByteOrder = ByteOrder.LITTLE_ENDIAN;
+                        in.position(pos + 4);
+                        continue;
                     }
                 }
-            } finally {
-                in.order(originalByteOrder);
+                int cp = readUnit(in, pos, currentByteOrder);
+                if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                    return CoderResult.malformedForLength(4);
+                }
+                if (cp <= 0xFFFF) {
+                    if (!out.hasRemaining()) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    in.position(pos + 4);
+                    out.put((char) cp);
+                } else {
+                    if (out.remaining() < 2) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    in.position(pos + 4);
+                    out.put(Character.highSurrogate(cp));
+                    out.put(Character.lowSurrogate(cp));
+                }
             }
-            in.position(originalPosition);
-            return delegate.decode(in, out, false);
+            return CoderResult.UNDERFLOW;
+        }
+
+        @Override
+        protected void implReset() {
+            currentByteOrder = defaultByteOrder;
+            bomChecked = !skipBom;
         }
     }
 }

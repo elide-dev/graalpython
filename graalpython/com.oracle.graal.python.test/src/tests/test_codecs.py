@@ -278,17 +278,20 @@ class EscapeDecodeTest(unittest.TestCase):
         check(br"[\418]", b"[!8]")
         check(br"[\101]", b"[A]")
         check(br"[\1010]", b"[A0]")
-        check(br"[\501]", b"[A]")
         check(br"[\x41]", b"[A]")
         check(br"[\x410]", b"[A0]")
-        for i in range(97, 123):
-            b = bytes([i])
-            if b not in b'abfnrtvx':
-                check(b"\\" + b, b"\\" + b)
-            check(b"\\" + b.upper(), b"\\" + b.upper())
-        check(br"\8", b"\\8")
-        check(br"\9", b"\\9")
-        check(b"\\\xfa", b"\\\xfa")
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            check(br"[\501]", b"[A]")
+            for i in range(97, 123):
+                b = bytes([i])
+                if b not in b'abfnrtvx':
+                    check(b"\\" + b, b"\\" + b)
+                check(b"\\" + b.upper(), b"\\" + b.upper())
+            check(br"\8", b"\\8")
+            check(br"\9", b"\\9")
+            check(b"\\\xfa", b"\\\xfa")
 
     def test_errors(self):
         decode = codecs.escape_decode
@@ -1066,6 +1069,251 @@ class UTF32Test(unittest.TestCase):
     def test_utf32_surrogate_error(self):
         with self.assertRaisesRegex(UnicodeDecodeError, "codec can't decode bytes in position 4-7"):
             b'a\x00\x00\x00\x00\xd8\x00\x00z\x00\x00\x00'.decode('utf-32')
+
+
+class NameReplaceAndSurrogatesTest(unittest.TestCase):
+    def test_namereplace_lone_surrogates_and_named_chars(self):
+        for enc in ("utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"):
+            with self.subTest(encoding=enc):
+                self.assertEqual("[\uDC80]".encode(enc, "namereplace"), "[\\udc80]".encode(enc))
+                self.assertEqual("[\uDC80]".encode(enc, "backslashreplace"), "[\\udc80]".encode(enc))
+                self.assertEqual("[\uD800\uDC80]".encode(enc, "ignore"), "[]".encode(enc))
+                self.assertEqual("[\uD800\uDC80]".encode(enc, "replace"), "[??]".encode(enc))
+
+        sin = "a\xac\u1234\u20ac\u8000\U0010ffff"
+        self.assertEqual(
+            sin.encode("ascii", "namereplace"),
+            b"a\\N{NOT SIGN}\\N{ETHIOPIC SYLLABLE SEE}\\N{EURO SIGN}\\N{CJK UNIFIED IDEOGRAPH-8000}\\U0010ffff",
+        )
+        self.assertEqual(
+            sin.encode("latin-1", "namereplace"),
+            b"a\xac\\N{ETHIOPIC SYLLABLE SEE}\\N{EURO SIGN}\\N{CJK UNIFIED IDEOGRAPH-8000}\\U0010ffff",
+        )
+        self.assertEqual(
+            sin.encode("iso-8859-15", "namereplace"),
+            b"a\xac\\N{ETHIOPIC SYLLABLE SEE}\xa4\\N{CJK UNIFIED IDEOGRAPH-8000}\\U0010ffff",
+        )
+
+    def test_utf16_malformed_high_surrogate_recovery(self):
+        self.assertEqual(b"\x00\xd8A\x00".decode("utf-16-le", "replace"), "\ufffdA")
+        self.assertEqual(b"\xd8\x00\x00A".decode("utf-16-be", "replace"), "\ufffdA")
+        self.assertEqual(b"\x00\xd8A".decode("utf-16-le", "replace"), "\ufffd")
+        self.assertEqual(b"\xd8\x00\xdc".decode("utf-16-be", "replace"), "\ufffd")
+
+
+class TransformDenylistAndNotesTest(unittest.TestCase):
+    def test_transform_denylists(self):
+        for enc in ("base64_codec", "uu_codec", "quopri_codec", "hex_codec", "rot_13"):
+            with self.assertRaisesRegex(
+                LookupError,
+                rf"^'{enc}' is not a text encoding; use codecs\.encode\(\) to handle arbitrary codecs$",
+            ):
+                "hello".encode(enc)
+            data = b"hello" if enc == "rot_13" else codecs.encode(b"hello", enc)
+            for b in (data, bytearray(data)):
+                with self.assertRaisesRegex(
+                    LookupError,
+                    rf"^'{enc}' is not a text encoding; use codecs\.decode\(\) to handle arbitrary codecs$",
+                ):
+                    b.decode(enc)
+        # Empty bytes bypass codec lookup in bytes.decode
+        self.assertEqual(b"".decode("rot_13"), "")
+        self.assertEqual(b"".decode("base64_codec"), "")
+
+    def test_unknown_encoding_colon_and_no_note(self):
+        for fn in (
+            lambda: codecs.lookup("nonexistent_test_enc_182"),
+            lambda: "abc".encode("nonexistent_test_enc_182"),
+            lambda: codecs.encode("abc", "nonexistent_test_enc_182"),
+            lambda: b"abc".decode("nonexistent_test_enc_182"),
+            lambda: codecs.decode(b"abc", "nonexistent_test_enc_182"),
+        ):
+            with self.assertRaisesRegex(LookupError, r"^unknown encoding: nonexistent_test_enc_182$") as cm:
+                fn()
+            self.assertFalse(hasattr(cm.exception, "__notes__"))
+
+    def test_exception_notes(self):
+        import binascii
+
+        with self.assertRaises(binascii.Error) as cm:
+            codecs.decode(b"hello", "hex_codec")
+        self.assertEqual(cm.exception.__notes__, ["decoding with 'hex_codec' codec failed"])
+
+        codec_name = "custom_notes_182"
+        state = {"exc": RuntimeError}
+
+        def raiser(*args):
+            raise state["exc"]
+
+        info = codecs.CodecInfo(raiser, raiser, name=codec_name)
+
+        def search(name):
+            return info if name == codec_name else None
+
+        codecs.register(search)
+        try:
+            class SlotSubError(RuntimeError):
+                __slots__ = ()
+
+            for obj_to_raise, cls in (
+                (RuntimeError, RuntimeError),
+                (RuntimeError("boom"), RuntimeError),
+                (SlotSubError("slot boom"), SlotSubError),
+            ):
+                for op, fn in (
+                    ("encoding", lambda: "abc".encode(codec_name)),
+                    ("encoding", lambda: codecs.encode("abc", codec_name)),
+                    ("decoding", lambda: b"abc".decode(codec_name)),
+                    ("decoding", lambda: codecs.decode(b"abc", codec_name)),
+                ):
+                    state["exc"] = obj_to_raise() if isinstance(obj_to_raise, type) else type(obj_to_raise)(*obj_to_raise.args)
+                    with self.assertRaises(cls) as caught:
+                        fn()
+                    self.assertEqual(caught.exception.__notes__, [f"{op} with '{codec_name}' codec failed"])
+        finally:
+            codecs.unregister(search)
+
+
+class ReadBufferEncodeTest(unittest.TestCase):
+    def test_readbuffer_encode(self):
+        import array
+
+        self.assertEqual(codecs.readbuffer_encode(""), (b"", 0))
+        self.assertEqual(codecs.readbuffer_encode("é"), (b"\xc3\xa9", 2))
+        self.assertEqual(codecs.readbuffer_encode(b"spam"), (b"spam", 4))
+        self.assertEqual(codecs.readbuffer_encode(bytearray(b"spam")), (b"spam", 4))
+        self.assertEqual(codecs.readbuffer_encode(memoryview(b"spam")[1:3]), (b"pa", 2))
+        self.assertEqual(codecs.readbuffer_encode(array.array("b", b"spam")), (b"spam", 4))
+        self.assertEqual(codecs.readbuffer_encode("abc", None), (b"abc", 3))
+        self.assertEqual(codecs.readbuffer_encode("abc", "ignore"), (b"abc", 3))
+        self.assertRaises(TypeError, codecs.readbuffer_encode)
+        self.assertRaises(TypeError, codecs.readbuffer_encode, 42)
+        self.assertRaises(TypeError, codecs.readbuffer_encode, "abc", 42)
+
+
+class UTF7ComprehensiveTest(unittest.TestCase):
+    def test_nonbmp_and_surrogates(self):
+        self.assertEqual("\U000104A0".encode("utf-7"), b"+2AHcoA-")
+        self.assertEqual("\ud801\udca0".encode("utf-7"), b"+2AHcoA-")
+        self.assertEqual(b"+2AHcoA-".decode("utf-7"), "\U000104A0")
+        self.assertEqual(b"+2AHcoA".decode("utf-7"), "\U000104A0")
+        self.assertEqual("\u20ac\u20ac\U000104A0".encode("utf-7"), b"+IKwgrNgB3KA-")
+        self.assertEqual(b"+IKwgrNgB3KA".decode("utf-7"), "\u20ac\u20ac\U000104A0")
+
+        lone_cases = [
+            (b"a+2AE-b", "a\ud801b"),
+            (b"a+2AE\xffb", "a\ufffdb"),
+            (b"a+2AE", "a\ufffd"),
+            (b"a+2AEA-b", "a\ufffdb"),
+            (b"a+2AH-b", "a\ufffdb"),
+            (b"a+IKzYAQ-b", "a\u20ac\ud801b"),
+        ]
+        for raw, expected in lone_cases:
+            self.assertEqual(raw.decode("utf-7", "replace"), expected)
+
+    def test_errors_and_incremental_partial(self):
+        err_cases = [
+            (b"\xffb", "\ufffdb"),
+            (b"a+IK", "a\ufffd"),
+            (b"a+IK-b", "a\ufffdb"),
+            (b"a+IKx", "a\u20ac\ufffd"),
+            (b"a+IKx-b", "a\u20ac\ufffdb"),
+            (b"a+/,+IKw-b", "a\ufffd\u20acb"),
+            (b"a+///,+IKw-b", "a\uffff\ufffd\u20acb"),
+            (b"a+@b", "a\ufffdb"),
+        ]
+        for raw, expected in err_cases:
+            self.assertRaises(UnicodeDecodeError, codecs.utf_7_decode, raw, "strict", True)
+            self.assertEqual(raw.decode("utf-7", "replace"), expected)
+
+        s = "a+-b\x00c\x80d\u0100e\U00010000f"
+        encoded = s.encode("utf-7")
+        dec = codecs.getincrementaldecoder("utf-7")()
+        chunks = [dec.decode(encoded[i:i + 1]) for i in range(len(encoded))]
+        chunks.append(dec.decode(b"", True))
+        self.assertEqual("".join(chunks), s)
+
+        # Incremental surrogatepass
+        data = "\uD901".encode("utf-7", "surrogatepass")
+        for i in range(1, len(data)):
+            inc = codecs.getincrementaldecoder("utf-7")("surrogatepass")
+            self.assertEqual(inc.decode(data[:i]), "")
+            self.assertEqual(inc.decode(data[i:], True), "\uD901")
+
+
+class CodecCallbacksAndEscapesTest(unittest.TestCase):
+    def test_escape_str_inputs_and_warnings(self):
+        import warnings
+
+        self.assertEqual(codecs.unicode_escape_decode(r"\u1234"), ("\u1234", 6))
+        self.assertEqual(codecs.raw_unicode_escape_decode(r"\u1234"), ("\u1234", 6))
+        self.assertEqual(codecs.unicode_escape_decode(r"\U00110000", "replace"), ("\ufffd", 10))
+        self.assertEqual(codecs.raw_unicode_escape_decode(r"\U00110000", "replace"), ("\ufffd", 10))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always", DeprecationWarning)
+            self.assertEqual(codecs.unicode_escape_decode(br"\z"), ("\\z", 2))
+            self.assertTrue(any("invalid escape sequence" in str(item.message) for item in w))
+
+    def test_encode_and_decode_callbacks(self):
+        spans = []
+
+        def span_handler(exc):
+            spans.append((exc.start, exc.end))
+            return ("?", exc.end)
+
+        codecs.register_error("test.span_182", span_handler)
+        self.assertEqual("a\xac\u1234\u20acb".encode("ascii", "test.span_182"), b"a?b")
+        self.assertEqual(spans, [(1, 4)])
+
+        codecs.register_error("test.nonascii_182", lambda exc: ("\U0001f40d", exc.end))
+        for enc in ("utf-8", "utf-16", "utf-32"):
+            with self.assertRaises(UnicodeEncodeError) as cm:
+                "[\udc80]".encode(enc, "test.nonascii_182")
+            self.assertEqual((cm.exception.start, cm.exception.end), (1, 2))
+
+        codecs.register_error("test.oddbytes_182", lambda exc: (b"a", exc.end))
+        for enc in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            with self.assertRaises(UnicodeEncodeError) as cm:
+                "[\udc80]".encode(enc, "test.oddbytes_182")
+            self.assertEqual((cm.exception.start, cm.exception.end), (1, 2))
+
+        codecs.register_error("test.unenc_182", lambda exc: ("\u0153", exc.end))
+        for enc in ("ascii", "latin-1"):
+            with self.assertRaises(UnicodeEncodeError):
+                "[\u20ac]".encode(enc, "test.unenc_182")
+
+        # Rewind position handler (bug 36819)
+        state = {"count": 5}
+
+        def rewind_handler(exc):
+            if state["count"] > 0:
+                state["count"] -= 1
+                return ("x", 0)
+            return ("x", exc.end)
+
+        codecs.register_error("test.rewind_182", rewind_handler)
+        for enc in ("ascii", "utf-8", "utf-16", "utf-32", "iso-8859-15"):
+            state["count"] = 5
+            self.assertEqual("ab\udc80".encode(enc, "test.rewind_182").decode(enc), "abx" * 6)
+
+        for enc, bad in (("ascii", b"\xff"), ("utf-8", b"\xff"), ("utf-16-be", b"\xdc\x80"), ("utf-32-be", b"\x00\x00\xdc\x80")):
+            state["count"] = 5
+            self.assertEqual(("ab".encode(enc) + bad).decode(enc, "test.rewind_182"), "abx" * 6)
+
+        # Mutating decode handler
+        def mutating(exc):
+            exc.object = b""
+            return ("\u4242", 0)
+
+        codecs.register_error("test.mutating_182", mutating)
+        for enc, bad in (("ascii", b"\xff"), ("utf-7", b"++"), ("utf-8", b"\xff"), ("unicode-escape", b"\\u123g"), ("raw-unicode-escape", b"\\u123g")):
+            self.assertEqual(bad.decode(enc, "test.mutating_182"), "\u4242")
+
+    def test_unicode_error_arg_validation(self):
+        self.assertRaises(TypeError, UnicodeDecodeError, "ascii", "not_bytes", 0, 1, "ouch")
+        self.assertRaises(TypeError, UnicodeDecodeError, "ascii", b"bytes", 0, 1, "ouch", "extra")
+        self.assertRaises(TypeError, UnicodeEncodeError, "ascii", "text", 0, 1, "ouch", "extra")
+        self.assertRaises(TypeError, UnicodeTranslateError, "text", 0, 1, "ouch", "extra")
 
 
 if __name__ == '__main__':

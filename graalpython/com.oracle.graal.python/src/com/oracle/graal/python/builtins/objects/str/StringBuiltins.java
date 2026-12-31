@@ -1864,12 +1864,12 @@ public final class StringBuiltins extends PythonBuiltins {
         static Object doIt(VirtualFrame frame, Object selfObj, TruffleString encoding, TruffleString errors,
                         @Bind Node inliningTarget,
                         @Cached CastToTruffleStringChecked2Node castSelfNode,
-                        @Cached CodecsModuleBuiltins.EncodeNode encodeNode,
+                        @Cached CodecsModuleBuiltins.PyCodecEncodeTextNode encodeTextNode,
                         @Cached SequenceStorageNodes.CopyNode copyNode,
                         @Cached InlinedBranchProfile convertByteArray,
                         @Cached PRaiseNode raiseNode) {
             TruffleString self = castSelfNode.cast(inliningTarget, selfObj, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "index", selfObj);
-            Object result = encodeNode.execute(frame, self, encoding, errors);
+            Object result = encodeTextNode.execute(frame, inliningTarget, self, encoding, errors);
             if (!(result instanceof PBytes)) {
                 if (result instanceof PByteArray) {
                     convertByteArray.enter(inliningTarget);
