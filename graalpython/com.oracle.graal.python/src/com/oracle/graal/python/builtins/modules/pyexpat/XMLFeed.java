@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026, 2026, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.modules.pyexpat;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.function.Predicate;
 
 /**
  * Cuts an XML document that arrives in pieces into documents a SAX parser can read, so that ordinary
@@ -62,7 +63,8 @@ import java.util.Locale;
  * those in an encoding whose markup cannot be found byte by byte.
  */
 final class XMLFeed {
-    private static final byte[] MARK = ascii("<?graalpy-feed?>");
+    static final String MARK_STRING = "<?graalpy-feed?>";
+    private static final byte[] MARK = ascii(MARK_STRING);
     private static final byte[] EMPTY_ELEMENT = ascii("<graalpy/>");
     private static final byte[] XML_DECLARATION = ascii("<?xml");
     private static final byte[] BYTE_ORDER_MARK = {(byte) 0xef, (byte) 0xbb, (byte) 0xbf};
@@ -78,16 +80,16 @@ final class XMLFeed {
      * @param lastMark which processing instruction follows the new input, {@link #NO_MARK} if it
      *            ends the document
      * @param truncated whether the document may stop anywhere, so that an error may not be one
+     * @param inputStartByteInDoc byte offset in {@code bytes} where the new user input slice starts
+     * @param sliceBaseByteOffset byte offset in the user's total input stream corresponding to
+     *            {@code inputStartByteInDoc}
      */
-    record Document(byte[] bytes, int length, int firstMark, int lastMark, boolean truncated) {
+    record Document(byte[] bytes, int length, int firstMark, int lastMark, boolean truncated, int inputStartByteInDoc, int sliceBaseByteOffset) {
         /** Whether the program's document starts and ends with this one. */
         boolean isWhole() {
             return firstMark == NO_MARK && lastMark == NO_MARK;
         }
     }
-
-    /** For input that does not go through a feed. */
-    static final Document WHOLE_DOCUMENT = new Document(null, 0, NO_MARK, NO_MARK, false);
 
     private static final class Bytes {
         byte[] array = new byte[256];
@@ -126,10 +128,14 @@ final class XMLFeed {
     /** The input not handed out yet, or all of it if {@link #whole}. */
     private Bytes input = new Bytes();
     private int total;
+    private int consumedBytes;
     /** Whether the program feeds strings. Their encoding is not the one the document declares. */
     private boolean text;
     private boolean whole;
     private int wholeParsed;
+    private int wholeConfirmedBytes;
+    /** Unparsed bytes seen when the last non-final parse consumed nothing (Expat reparse deferral). */
+    private int partialTokenBytesBefore;
 
     // The scanner. Input before position is scanned, input before complete can be handed out.
     private Token token = Token.TEXT;
@@ -139,6 +145,7 @@ final class XMLFeed {
     private byte quote;
     private boolean inReference;
     private boolean encodingChecked;
+    private boolean singleByteEncoding;
     private int instructions;
 
     // What the scanned input leaves open.
@@ -189,27 +196,55 @@ final class XMLFeed {
         }
     }
 
+    void recordWholeProgress(boolean madeProgress, int currentTotalBytes) {
+        if (madeProgress) {
+            wholeConfirmedBytes = currentTotalBytes;
+            partialTokenBytesBefore = 0;
+        } else {
+            partialTokenBytesBefore = Math.max(0, currentTotalBytes - wholeConfirmedBytes);
+        }
+    }
+
     /**
      * The complete tokens that arrived since the last call, or null if parsing can wait.
      *
      * @param encoding the encoding the program gave, or null
+     * @param singleByteResolver validates and returns true if a non-UTF-8 encoding is a valid
+     *            single-byte ASCII-markup-compatible encoding
      */
-    Document next(String encoding, boolean deferReparse) {
+    Document next(String encoding, boolean deferReparse, Predicate<String> singleByteResolver) {
         if (!whole) {
-            scan(encoding);
+            if (deferReparse && partialTokenBytesBefore > 0 && input.length < 2L * partialTokenBytesBefore) {
+                return null;
+            }
+            scan(encoding, singleByteResolver);
         }
         if (whole) {
-            if (input.length == wholeParsed || (deferReparse && canWait(input.length - wholeParsed, wholeParsed))) {
+            int unconfirmed = input.length - wholeConfirmedBytes;
+            if (input.length == wholeParsed) {
+                return null;
+            }
+            if (deferReparse && partialTokenBytesBefore > 0 && unconfirmed < 2L * partialTokenBytesBefore) {
+                return null;
+            }
+            if (deferReparse && canWait(input.length - wholeParsed, wholeParsed)) {
                 return null;
             }
             wholeParsed = input.length;
-            return new Document(input.array, input.length, NO_MARK, NO_MARK, true);
+            return new Document(input.array, input.length, NO_MARK, NO_MARK, true, 0, 0);
         }
-        if (complete == 0 || (deferReparse && canWait(complete, prefix == null ? 0 : prefix.length))) {
+        if (complete == 0) {
+            partialTokenBytesBefore = input.length;
+            return null;
+        }
+        partialTokenBytesBefore = 0;
+        if (deferReparse && canWait(complete, prefix == null ? 0 : prefix.length)) {
             return null;
         }
         Bytes document = new Bytes();
         int firstMark = startDocument(document);
+        int inputStartByteInDoc = document.length;
+        int sliceBaseByteOffset = consumedBytes;
         document.add(input.array, 0, complete);
         document.add(MARK);
         int lastMark = firstMark == NO_MARK ? instructions + 1 : firstMark + instructions + 1;
@@ -232,27 +267,32 @@ final class XMLFeed {
         Bytes rest = new Bytes();
         rest.add(input.array, complete, input.length);
         input = rest;
+        consumedBytes += complete;
         position -= complete;
         tokenStart -= complete;
         complete = 0;
-        return new Document(document.array, document.length, firstMark, lastMark, false);
+        return new Document(document.array, document.length, firstMark, lastMark, false, inputStartByteInDoc, sliceBaseByteOffset);
     }
 
     /** The rest of the document, or null if everything was handed out and the document is complete. */
-    Document last(String encoding) {
+    Document last(String encoding, Predicate<String> singleByteResolver) {
+        partialTokenBytesBefore = 0;
         if (!whole && prefix != null) {
-            scan(encoding);
+            scan(encoding, singleByteResolver);
         }
         if (whole || prefix == null) {
-            return new Document(input.array, input.length, NO_MARK, NO_MARK, false);
+            return new Document(input.array, input.length, NO_MARK, NO_MARK, false, 0, 0);
         }
         if (rootEnded && input.length == 0) {
             return null;
         }
         Bytes document = new Bytes();
         int firstMark = startDocument(document);
+        int inputStartByteInDoc = document.length;
+        int sliceBaseByteOffset = consumedBytes;
         document.add(input);
-        return new Document(document.array, document.length, firstMark, NO_MARK, false);
+        consumedBytes += input.length;
+        return new Document(document.array, document.length, firstMark, NO_MARK, false, inputStartByteInDoc, sliceBaseByteOffset);
     }
 
     /** Whether so little is new that parsing the repeated part again would take most of the time. */
@@ -287,7 +327,7 @@ final class XMLFeed {
     }
 
     /** Finds the complete tokens. Malformed ones count too, as the SAX parser reports them. */
-    private void scan(String encoding) {
+    private void scan(String encoding, Predicate<String> singleByteResolver) {
         byte[] bytes = input.array;
         int length = input.length;
         if (!encodingChecked) {
@@ -296,6 +336,10 @@ final class XMLFeed {
             }
             // UTF-16 or UTF-32, with or without a byte order mark
             if (bytes[0] == 0 || bytes[1] == 0 || bytes[0] == (byte) 0xfe || bytes[0] == (byte) 0xff) {
+                useWhole();
+                return;
+            }
+            if (!text && encoding != null && !checkPlainMarkupEncoding(encoding, singleByteResolver)) {
                 useWhole();
                 return;
             }
@@ -314,8 +358,9 @@ final class XMLFeed {
                     } else if (b == ';' || isSpace(b)) {
                         inReference = false;
                     }
-                    // Text can stop after a character, but not where the parser must see what follows.
-                    if (depth > 0 && b >= 0 && b != '<' && b != '\r' && b != ']' && !inReference) {
+                    // Text can stop after a complete character, but not where the parser must see what follows.
+                    if (depth > 0 && b != '<' && b != '\r' && b != ']' && !inReference &&
+                                    (b >= 0 || singleByteEncoding || isCompleteUtf8CharEnd(bytes, position))) {
                         complete = position + 1;
                     }
                 }
@@ -348,16 +393,18 @@ final class XMLFeed {
                 case INSTRUCTION -> ends = b == '>' && bytes[position - 1] == '?' && position > tokenStart + 2;
                 case COMMENT -> ends = b == '>' && bytes[position - 1] == '-' && bytes[position - 2] == '-' && position >= tokenStart + 6;
                 case CDATA -> ends = b == '>' && bytes[position - 1] == ']' && bytes[position - 2] == ']' && position >= tokenStart + 11;
+                default -> {
+                }
             }
             position++;
-            if (ends && !endToken(encoding)) {
+            if (ends && !endToken(encoding, singleByteResolver)) {
                 return;
             }
         }
     }
 
     /** Returns false if the document has to be parsed as a whole. */
-    private boolean endToken(String encoding) {
+    private boolean endToken(String encoding, Predicate<String> singleByteResolver) {
         byte[] bytes = input.array;
         boolean isDeclaration = false;
         if (!encodingChecked) {
@@ -367,11 +414,10 @@ final class XMLFeed {
             String used = encoding;
             if (text) {
                 used = null;
-            } else if (isDeclaration) {
-                String declared = XMLParserBuiltins.detectXmlDeclEncoding(Arrays.copyOfRange(bytes, start, position));
-                used = declared == null ? encoding : declared;
+            } else if (isDeclaration && used == null) {
+                used = XMLParserBuiltins.detectXmlDeclEncoding(Arrays.copyOfRange(bytes, start, position));
             }
-            if (!hasPlainMarkup(used)) {
+            if (!checkPlainMarkupEncoding(used, singleByteResolver)) {
                 useWhole();
                 return false;
             }
@@ -412,13 +458,54 @@ final class XMLFeed {
     }
 
     /** Whether the bytes of ASCII characters always stand for these characters in the encoding. */
-    private static boolean hasPlainMarkup(String encoding) {
+    private boolean checkPlainMarkupEncoding(String encoding, Predicate<String> singleByteResolver) {
         if (encoding == null) {
             return true;
         }
-        String name = encoding.toLowerCase(Locale.ROOT).replace('_', '-');
-        return name.equals("utf-8") || name.equals("utf8") || name.equals("us-ascii") || name.equals("ascii") || name.equals("latin-1") || name.equals("latin1") ||
-                        name.startsWith("iso-8859-") || name.startsWith("windows-125") || name.startsWith("cp125") || name.startsWith("koi8-");
+        String name = encoding.toLowerCase(Locale.ROOT);
+        if (name.equals("utf-8") || name.equals("us-ascii")) {
+            return true;
+        }
+        if (name.equals("iso-8859-1")) {
+            singleByteEncoding = true;
+            return true;
+        }
+        if (name.equals("utf-16") || name.equals("utf-16le") || name.equals("utf-16be") ||
+                        name.startsWith("utf-32") || name.startsWith("utf_32")) {
+            return false;
+        }
+        if (singleByteResolver != null && singleByteResolver.test(encoding)) {
+            singleByteEncoding = true;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isCompleteUtf8CharEnd(byte[] bytes, int pos) {
+        int b = bytes[pos] & 0xFF;
+        if ((b & 0xC0) != 0x80) {
+            return false;
+        }
+        int contCount = 1;
+        int i = pos - 1;
+        while (i >= 0 && contCount < 3 && (bytes[i] & 0xC0) == 0x80) {
+            contCount++;
+            i--;
+        }
+        if (i < 0) {
+            return false;
+        }
+        int lead = bytes[i] & 0xFF;
+        if (lead >= 0xC2 && lead <= 0xDF) {
+            return contCount == 1;
+        }
+        if (lead >= 0xE0 && lead <= 0xEF) {
+            return contCount == 2;
+        }
+        if (lead >= 0xF0 && lead <= 0xF4) {
+            return contCount == 3;
+        }
+        return false;
     }
 
     private static boolean startsWith(byte[] bytes, int from, byte[] start) {

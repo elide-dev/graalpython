@@ -48,6 +48,7 @@ import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.Python3Core;
@@ -61,6 +62,8 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonUnaryClinicBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -77,6 +80,16 @@ public final class PyExpatModuleBuiltins extends PythonBuiltins {
     private static final TruffleString T_PARSER_CREATE = tsLiteral("ParserCreate");
     private static final TruffleString T_NAMESPACE_SEPARATOR = tsLiteral("'namespace_separator'");
     private static final TruffleString T_STR_OR_NONE = tsLiteral("str or None");
+
+    private static final TruffleString[] ERROR_MESSAGES_TS = createErrorMessages();
+
+    private static TruffleString[] createErrorMessages() {
+        TruffleString[] arr = new TruffleString[PXMLParser.ERROR_ENTRIES.length + 1];
+        for (PXMLParser.ErrorEntry entry : PXMLParser.ERROR_ENTRIES) {
+            arr[entry.code()] = toTruffleStringUncached(entry.message());
+        }
+        return arr;
+    }
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -107,18 +120,31 @@ public final class PyExpatModuleBuiltins extends PythonBuiltins {
         addBuiltinConstant("XMLParserType", core.lookupType(PythonBuiltinClassType.XMLParser));
 
         PythonModule errors = PFactory.createPythonModule(toTruffleStringUncached("pyexpat.errors"));
+        errors.setAttribute(T___DOC__, toTruffleStringUncached("Constants used to describe error conditions."));
         PDict codes = PFactory.createDict(language);
         PDict messages = PFactory.createDict(language);
-        addError(errors, codes, messages, "XML_ERROR_FINISHED", "parsing finished", PXMLParser.XML_ERROR_FINISHED);
-        addError(errors, codes, messages, "XML_ERROR_SYNTAX", "syntax error", PXMLParser.XML_ERROR_SYNTAX);
-        addError(errors, codes, messages, "XML_ERROR_UNCLOSED_TOKEN", "unclosed token", PXMLParser.XML_ERROR_UNCLOSED_TOKEN);
-        addError(errors, codes, messages, "XML_ERROR_AMPLIFICATION_LIMIT_BREACH", PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH_MESSAGE,
-                        PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH);
+        for (PXMLParser.ErrorEntry entry : PXMLParser.ERROR_ENTRIES) {
+            TruffleString msgTs = ERROR_MESSAGES_TS[entry.code()];
+            errors.setAttribute(toTruffleStringUncached(entry.name()), msgTs);
+            codes.setItem(msgTs, entry.code());
+            messages.setItem(entry.code(), msgTs);
+        }
         errors.setAttribute(T_CODES, codes);
         errors.setAttribute(T_MESSAGES, messages);
         addBuiltinConstant("errors", errors);
 
         PythonModule model = PFactory.createPythonModule(toTruffleStringUncached("pyexpat.model"));
+        model.setAttribute(T___DOC__, toTruffleStringUncached("Constants used to interpret content model information."));
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_EMPTY"), PXMLParser.XML_CTYPE_EMPTY);
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_ANY"), PXMLParser.XML_CTYPE_ANY);
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_MIXED"), PXMLParser.XML_CTYPE_MIXED);
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_NAME"), PXMLParser.XML_CTYPE_NAME);
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_CHOICE"), PXMLParser.XML_CTYPE_CHOICE);
+        model.setAttribute(toTruffleStringUncached("XML_CTYPE_SEQ"), PXMLParser.XML_CTYPE_SEQ);
+        model.setAttribute(toTruffleStringUncached("XML_CQUANT_NONE"), PXMLParser.XML_CQUANT_NONE);
+        model.setAttribute(toTruffleStringUncached("XML_CQUANT_OPT"), PXMLParser.XML_CQUANT_OPT);
+        model.setAttribute(toTruffleStringUncached("XML_CQUANT_REP"), PXMLParser.XML_CQUANT_REP);
+        model.setAttribute(toTruffleStringUncached("XML_CQUANT_PLUS"), PXMLParser.XML_CQUANT_PLUS);
         addBuiltinConstant("model", model);
 
         super.initialize(core);
@@ -130,30 +156,21 @@ public final class PyExpatModuleBuiltins extends PythonBuiltins {
         addBuiltinConstant("features", PFactory.createList(core.getLanguage()));
     }
 
-    private static void addError(PythonModule errors, PDict codes, PDict messages, String constName, String msg, int code) {
-        TruffleString msgTs = toTruffleStringUncached(msg);
-        errors.setAttribute(toTruffleStringUncached(constName), msgTs);
-        codes.setItem(msgTs, code);
-        messages.setItem(code, msgTs);
-    }
-
-    @Builtin(name = "ErrorString", minNumOfPositionalArgs = 1)
+    @Builtin(name = "ErrorString", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"code"})
+    @ArgumentClinic(name = "code", conversion = ArgumentClinic.ClinicConversion.Long)
     @GenerateNodeFactory
-    abstract static class ErrorStringNode extends PythonBuiltinNode {
-
-        private static final TruffleString T_PARSING_FINISHED = tsLiteral("parsing finished");
-        private static final TruffleString T_UNCLOSED_TOKEN = tsLiteral("unclosed token");
-        private static final TruffleString T_SYNTAX_ERROR = tsLiteral("syntax error");
-        private static final TruffleString T_AMPLIFICATION_LIMIT_BREACH = tsLiteral(PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH_MESSAGE);
-
+    abstract static class ErrorStringNode extends PythonUnaryClinicBuiltinNode {
         @Specialization
-        static TruffleString doIt(int code) {
-            return switch (code) {
-                case PXMLParser.XML_ERROR_FINISHED -> T_PARSING_FINISHED;
-                case PXMLParser.XML_ERROR_UNCLOSED_TOKEN -> T_UNCLOSED_TOKEN;
-                case PXMLParser.XML_ERROR_AMPLIFICATION_LIMIT_BREACH -> T_AMPLIFICATION_LIMIT_BREACH;
-                default -> T_SYNTAX_ERROR;
-            };
+        static Object doIt(long code) {
+            if (code >= 1 && code < ERROR_MESSAGES_TS.length) {
+                return ERROR_MESSAGES_TS[(int) code];
+            }
+            return PNone.NONE;
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return PyExpatModuleBuiltinsClinicProviders.ErrorStringNodeClinicProviderGen.INSTANCE;
         }
     }
 
