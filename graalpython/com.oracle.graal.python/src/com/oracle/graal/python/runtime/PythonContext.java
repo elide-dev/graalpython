@@ -102,6 +102,7 @@ import java.util.logging.Level;
 
 import org.graalvm.options.OptionKey;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.SandboxPolicy;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.PythonOS;
@@ -133,6 +134,7 @@ import com.oracle.graal.python.builtins.objects.decimal.DecimalModuleState;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.frame.PFrame;
 import com.oracle.graal.python.builtins.objects.frame.PFrame.Reference;
+import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.list.PList;
@@ -152,6 +154,7 @@ import com.oracle.graal.python.nodes.WriteUnraisableNode;
 import com.oracle.graal.python.nodes.attributes.ReadAttributeFromObjectNode;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.call.CallNode;
+import com.oracle.graal.python.nodes.frame.ReadFrameNode;
 import com.oracle.graal.python.nodes.object.SetDictNode;
 import com.oracle.graal.python.nodes.statement.AbstractImportNode;
 import com.oracle.graal.python.nodes.util.CannotCastException;
@@ -191,6 +194,7 @@ import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.TruffleSafepoint;
+import com.oracle.truffle.api.debug.Debugger;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -198,9 +202,12 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
+import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.interop.ExceptionType;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
+import com.oracle.truffle.api.nodes.EncapsulatingNodeReference;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
@@ -449,6 +456,11 @@ public final class PythonContext extends Python3Core {
         Object asyncgenFirstIter;
 
         /*
+         * Per-thread depth set by sys.set_coroutine_origin_tracking_depth().
+         */
+        int coroutineOriginTrackingDepth;
+
+        /*
          * Instrumentation data for bytecode roots.
          */
         PBytecodeDSLRootNode.InstrumentationData instrumentationData;
@@ -609,6 +621,7 @@ public final class PythonContext extends Python3Core {
                 contextVarsContext = null;
                 runningEventLoop = null;
                 asyncgenFirstIter = null;
+                coroutineOriginTrackingDepth = 0;
                 recursionDepth = 0;
                 pythonCallDepth = 0;
                 asyncCallDepth = -1;
@@ -702,6 +715,14 @@ public final class PythonContext extends Python3Core {
 
         public void setAsyncgenFirstIter(Object asyncgenFirstIter) {
             this.asyncgenFirstIter = asyncgenFirstIter;
+        }
+
+        public int getCoroutineOriginTrackingDepth() {
+            return coroutineOriginTrackingDepth;
+        }
+
+        public void setCoroutineOriginTrackingDepth(int coroutineOriginTrackingDepth) {
+            this.coroutineOriginTrackingDepth = coroutineOriginTrackingDepth;
         }
 
         public void setNativeThreadLocalVarPointer(long ptr) {
@@ -3167,6 +3188,77 @@ public final class PythonContext extends Python3Core {
 
     public AsyncHandler.SharedFinalizer getSharedFinalizer() {
         return sharedFinalizer;
+    }
+
+    @TruffleBoundary
+    public static void runFinalizerSafepointAction(PythonContext context, ThreadLocalAction.Access access, Runnable body) {
+        if (context.isFinalizing()) {
+            return;
+        }
+        PythonLanguage language = context.getLanguage();
+        PythonThreadState threadState = context.getThreadState(language);
+        Debugger debugger = null;
+        if (!language.getSandboxPolicy().isStricterThan(SandboxPolicy.TRUSTED)) {
+            debugger = Debugger.find(context.getEnv());
+        }
+        boolean alreadyTracing = threadState.isTracing();
+        if (!alreadyTracing) {
+            threadState.tracingStart(TraceEvent.DISABLED);
+        }
+        boolean alreadyProfiling = threadState.isProfiling();
+        if (!alreadyProfiling) {
+            threadState.profilingStart();
+        }
+        if (debugger != null) {
+            debugger.disableStepping();
+        }
+        EncapsulatingNodeReference encapsulatingNodeRef = EncapsulatingNodeReference.getCurrent();
+        Node prev = null;
+        boolean resetEncapsulatingNode = false;
+        Node location = access != null ? access.getLocation() : null;
+        if (location != null && location.isAdoptable()) {
+            resetEncapsulatingNode = true;
+            if (location instanceof RootNode root && PBytecodeDSLRootNode.cast(root) != null) {
+                prev = encapsulatingNodeRef.set(language.unavailableSafepointLocation);
+            } else {
+                prev = encapsulatingNodeRef.set(location);
+            }
+        } else {
+            Node current = encapsulatingNodeRef.get();
+            if (current == null || !current.isAdoptable()) {
+                prev = encapsulatingNodeRef.set(language.unavailableSafepointLocation);
+                resetEncapsulatingNode = true;
+            }
+        }
+        PFrame.Reference injectedCallerInfo = null;
+        if (context.peekTopFrameInfo(language) == null) {
+            Frame callerFrame = ReadFrameNode.getCurrentFrame(encapsulatingNodeRef.get(), FrameInstance.FrameAccess.READ_ONLY, CallerFlags.NEEDS_FRAME_REFERENCE);
+            injectedCallerInfo = callerFrame != null ? PArguments.getFrameInfo(callerFrame) : PFrame.Reference.EMPTY;
+            threadState.setTopFrameInfo(injectedCallerInfo);
+        }
+        int previousAsyncDepth = threadState.asyncCallDepth;
+        threadState.asyncCallDepth = threadState.pythonCallDepth;
+        try {
+            body.run();
+        } finally {
+            threadState.asyncCallDepth = previousAsyncDepth;
+            if (injectedCallerInfo != null) {
+                PFrame.Reference restoredCallerInfo = threadState.popTopFrameInfo();
+                assert restoredCallerInfo == injectedCallerInfo;
+            }
+            if (resetEncapsulatingNode) {
+                encapsulatingNodeRef.set(prev);
+            }
+            if (debugger != null) {
+                debugger.restoreStepping();
+            }
+            if (!alreadyTracing) {
+                threadState.tracingStop();
+            }
+            if (!alreadyProfiling) {
+                threadState.profilingStop();
+            }
+        }
     }
 
     public boolean isFinalizing() {

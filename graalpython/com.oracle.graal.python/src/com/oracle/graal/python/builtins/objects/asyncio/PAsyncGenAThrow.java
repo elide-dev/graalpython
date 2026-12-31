@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -41,12 +41,17 @@
 package com.oracle.graal.python.builtins.objects.asyncio;
 
 import static com.oracle.graal.python.builtins.objects.asyncio.PAsyncGenASend.AwaitableState;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
+import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PAsyncGenAThrow extends PythonBuiltinObject {
+    private static final TruffleString T_ATHROW = tsLiteral("athrow");
+    private static final TruffleString T_ACLOSE = tsLiteral("aclose");
+
     public final PAsyncGen receiver;
 
     public final Object arg1; // may be null in case of aclose()
@@ -54,6 +59,7 @@ public final class PAsyncGenAThrow extends PythonBuiltinObject {
     public final Object arg3;
 
     private AwaitableState state = AwaitableState.INIT;
+    private final PAsyncGen.AsyncGenAwaitableFinalizerRef finalizerRef;
 
     public PAsyncGenAThrow(PythonLanguage language, PAsyncGen agen, Object arg1, Object arg2, Object arg3) {
         super(PythonBuiltinClassType.PAsyncGenAThrow, PythonBuiltinClassType.PAsyncGenAThrow.getInstanceShape(language));
@@ -61,6 +67,7 @@ public final class PAsyncGenAThrow extends PythonBuiltinObject {
         this.arg1 = arg1;
         this.arg2 = arg2;
         this.arg3 = arg3;
+        this.finalizerRef = PAsyncGen.registerAwaitableFinalizer(this, arg1 == null ? T_ACLOSE : T_ATHROW, agen);
     }
 
     public AwaitableState getState() {
@@ -69,5 +76,8 @@ public final class PAsyncGenAThrow extends PythonBuiltinObject {
 
     public void setState(AwaitableState state) {
         this.state = state;
+        if (state != AwaitableState.INIT) {
+            this.finalizerRef.markAwaitedOrClosed();
+        }
     }
 }

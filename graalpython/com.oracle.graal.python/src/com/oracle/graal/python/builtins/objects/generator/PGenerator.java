@@ -26,23 +26,40 @@
 // skip GIL
 package com.oracle.graal.python.builtins.objects.generator;
 
+import java.util.ArrayList;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
+import com.oracle.graal.python.builtins.objects.code.PCode;
+import com.oracle.graal.python.builtins.objects.frame.PFrame;
 import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
+import com.oracle.graal.python.builtins.objects.tuple.PTuple;
+import com.oracle.graal.python.nodes.PRootNode;
 import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLCodeUnit;
 import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLFrameInfo;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
+import com.oracle.graal.python.nodes.frame.ReadFrameNode;
+import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
+import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.TruffleStackTraceElement;
 import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ContinuationResult;
 import com.oracle.truffle.api.bytecode.ContinuationRootNode;
 import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.FrameInstance;
+import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.frame.MaterializedFrame;
+import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -58,14 +75,65 @@ public class PGenerator extends PythonBuiltinObject {
     private MaterializedFrame frame;
     private final PythonObject globals;
     private final PFunction generatorFunction;
+    private final PCode code;
     private final PBytecodeDSLRootNode rootNode;
     private ContinuationRootNode prevContinuationRootNode;
     private ContinuationRootNode continuationRootNode;
     private boolean isStarted;
+    private final Object crOrigin;
+    private final CoroutineFinalizerRef finalizerRef;
+    private final int customReprHash;
+    private final boolean isFinalizerStub;
+
+    static final class CoroutineFinalizerRef extends AsyncHandler.SharedFinalizer.FinalizableReference {
+        volatile TruffleString name;
+        volatile TruffleString qualname;
+        final Object crOrigin;
+        final PCode code;
+        final PBytecodeDSLRootNode rootNode;
+        final int reprHash;
+        private volatile boolean awaitedOrClosed;
+
+        CoroutineFinalizerRef(PGenerator referent, TruffleString name, TruffleString qualname, Object crOrigin, PCode code, PBytecodeDSLRootNode rootNode, int reprHash,
+                        AsyncHandler.SharedFinalizer sharedFinalizer) {
+            super(referent, sharedFinalizer);
+            this.name = name;
+            this.qualname = qualname;
+            this.crOrigin = crOrigin;
+            this.code = code;
+            this.rootNode = rootNode;
+            this.reprHash = reprHash;
+        }
+
+        void markAwaitedOrClosed() {
+            this.awaitedOrClosed = true;
+        }
+
+        boolean isAwaitedOrClosed() {
+            return awaitedOrClosed;
+        }
+
+        @Override
+        protected boolean releaseOnShutdown() {
+            return false;
+        }
+
+        @Override
+        public AsyncHandler.AsyncAction release() {
+            if (awaitedOrClosed) {
+                return null;
+            }
+            return new CoroutineBuiltins.UnawaitedCoroutineWarningAction(this);
+        }
+    }
 
     public static PGenerator create(PythonLanguage lang, PFunction function, PBytecodeDSLRootNode rootNode,
                     PythonBuiltinClassType cls, ContinuationRootNode continuationRootNode, MaterializedFrame continuationFrame) {
         return new PGenerator(lang, function, continuationFrame, cls, rootNode, continuationRootNode);
+    }
+
+    static PGenerator createFinalizedCoroutineStub(PythonLanguage lang, CoroutineFinalizerRef ref) {
+        return new PGenerator(lang, ref.name, ref.qualname, ref.crOrigin, ref.code, ref.rootNode, ref.reprHash);
     }
 
     protected PGenerator(PythonLanguage lang, PFunction function, MaterializedFrame frame, PythonBuiltinClassType cls,
@@ -75,13 +143,132 @@ public class PGenerator extends PythonBuiltinObject {
         this.qualname = function.getQualname();
         this.globals = function.getGlobals();
         this.generatorFunction = function;
+        this.code = function.getCode();
         this.frame = frame;
         this.finished = false;
         this.rootNode = rootNode;
         this.continuationRootNode = continuationRootNode;
+        this.customReprHash = 0;
+        this.isFinalizerStub = false;
+        if (cls == PythonBuiltinClassType.PCoroutine) {
+            this.finalizerRef = initCoroutine(lang, this, this.name, this.qualname, this.code, rootNode, frame);
+            this.crOrigin = this.finalizerRef.crOrigin;
+        } else {
+            this.finalizerRef = null;
+            this.crOrigin = PNone.NONE;
+        }
+    }
+
+    private PGenerator(PythonLanguage lang, TruffleString name, TruffleString qualname, Object crOrigin, PCode code, PBytecodeDSLRootNode rootNode, int reprHash) {
+        super(PythonBuiltinClassType.PCoroutine, PythonBuiltinClassType.PCoroutine.getInstanceShape(lang));
+        this.name = name;
+        this.qualname = qualname;
+        this.globals = null;
+        this.generatorFunction = null;
+        this.code = code;
+        this.frame = null;
+        this.finished = true;
+        this.rootNode = rootNode;
+        this.continuationRootNode = null;
+        this.crOrigin = crOrigin;
+        this.finalizerRef = null;
+        this.customReprHash = reprHash;
+        this.isFinalizerStub = true;
+    }
+
+    @TruffleBoundary
+    private static CoroutineFinalizerRef initCoroutine(PythonLanguage lang, PGenerator coro, TruffleString name, TruffleString qualname, PCode code,
+                    PBytecodeDSLRootNode rootNode, MaterializedFrame coroFrame) {
+        PythonContext context = PythonContext.get(null);
+        int depth = context.getThreadState(lang).getCoroutineOriginTrackingDepth();
+        Object origin = depth > 0 ? computeCoroutineOrigin(lang, depth, PArguments.getFrameInfo(coroFrame)) : PNone.NONE;
+        int reprHash = PythonAbstractObject.objectHashCode(coro);
+        return new CoroutineFinalizerRef(coro, name, qualname, origin, code, rootNode, reprHash, context.getSharedFinalizer());
+    }
+
+    @TruffleBoundary
+    private static Object computeCoroutineOrigin(PythonLanguage lang, int depth, PFrame.Reference coroFrameRef) {
+        ArrayList<PTuple> frames = new ArrayList<>(Math.min(depth, 16));
+        Truffle.getRuntime().iterateFrames(new FrameInstanceVisitor<Boolean>() {
+            boolean first = true;
+            PFrame.Reference lastRef = coroFrameRef;
+
+            @Override
+            public Boolean visitFrame(FrameInstance frameInstance) {
+                RootCallTarget target = (RootCallTarget) frameInstance.getCallTarget();
+                RootNode root = unwrapContinuationRoot(target.getRootNode());
+                if (!(root instanceof PRootNode pRootNode && pRootNode.setsUpCalleeContext())) {
+                    first = false;
+                    return null;
+                }
+                Frame f = frameInstance.getFrame(FrameInstance.FrameAccess.READ_ONLY);
+                if (target.getRootNode() instanceof ContinuationRootNode) {
+                    f = (Frame) f.getArguments()[0];
+                }
+                PFrame.Reference ref = PArguments.getFrameInfo(f);
+                if (first && (ref == coroFrameRef || frameInstance.getCallNode() == null)) {
+                    first = false;
+                    return null;
+                }
+                first = false;
+                if (ref != null) {
+                    if (ref == lastRef) {
+                        return null;
+                    }
+                    lastRef = ref;
+                }
+                if (ReadFrameNode.VisiblePythonFramesSelector.INSTANCE.skip(pRootNode)) {
+                    return null;
+                }
+                TruffleString filename = null;
+                TruffleString funcname = null;
+                Object fnOrCode = PArguments.getFunctionOrCodeObject(f);
+                if (fnOrCode instanceof PFunction pfn) {
+                    PCode c = pfn.getCode();
+                    filename = c.getFilename();
+                    funcname = c.getName();
+                } else if (fnOrCode instanceof PCode c) {
+                    filename = c.getFilename();
+                    funcname = c.getName();
+                } else if (pRootNode instanceof PBytecodeDSLRootNode bRoot) {
+                    filename = PCode.extractFileName(bRoot);
+                    funcname = bRoot.getCodeUnit().name;
+                }
+                int lineno = -1;
+                if (pRootNode instanceof PBytecodeDSLRootNode bRoot) {
+                    Node callNode = frameInstance.getCallNode();
+                    BytecodeNode bytecodeNode = BytecodeNode.get(callNode);
+                    if (bytecodeNode != null) {
+                        int bci = bytecodeNode.getBytecodeIndex(f);
+                        lineno = bRoot.bciToLine(bci, bytecodeNode);
+                    } else if (ref != null && ref.getPyFrame() != null) {
+                        lineno = ref.getPyFrame().getLine();
+                    } else {
+                        lineno = bRoot.getFirstLineno();
+                    }
+                } else if (ref != null && ref.getPyFrame() != null) {
+                    lineno = ref.getPyFrame().getLine();
+                }
+                if (filename != null && funcname != null) {
+                    frames.add(PFactory.createTuple(lang, new Object[]{filename, lineno, funcname}));
+                    if (frames.size() >= depth) {
+                        return Boolean.TRUE;
+                    }
+                }
+                return null;
+            }
+        });
+        return PFactory.createTuple(lang, frames.toArray());
+    }
+
+    public final void markAwaitedOrClosed() {
+        if (finalizerRef != null) {
+            finalizerRef.markAwaitedOrClosed();
+        }
     }
 
     public Object[] prepareResume() {
+        markAwaitedOrClosed();
         Object[] arguments = getGeneratorFrame().getArguments();
         PArguments.setException(arguments, null);
         return arguments;
@@ -145,6 +332,18 @@ public class PGenerator extends PythonBuiltinObject {
 
     public PFunction getGeneratorFunction() {
         return generatorFunction;
+    }
+
+    public PCode getCode() {
+        return code;
+    }
+
+    public Object getCrOrigin() {
+        return crOrigin;
+    }
+
+    public int getCoroReprHash() {
+        return isFinalizerStub ? customReprHash : PythonAbstractObject.objectHashCode(this);
     }
 
     public static Object getSendValue(Object[] arguments) {
@@ -217,6 +416,7 @@ public class PGenerator extends PythonBuiltinObject {
     public final void markAsFinished() {
         finished = true;
         frame = null;
+        markAwaitedOrClosed();
     }
 
     @Override
@@ -239,6 +439,9 @@ public class PGenerator extends PythonBuiltinObject {
 
     public final void setName(TruffleString name) {
         this.name = name;
+        if (finalizerRef != null) {
+            finalizerRef.name = name;
+        }
     }
 
     public final TruffleString getQualname() {
@@ -247,6 +450,9 @@ public class PGenerator extends PythonBuiltinObject {
 
     public final void setQualname(TruffleString qualname) {
         this.qualname = qualname;
+        if (finalizerRef != null) {
+            finalizerRef.qualname = qualname;
+        }
     }
 
     private BytecodeDSLCodeUnit getCodeUnit() {

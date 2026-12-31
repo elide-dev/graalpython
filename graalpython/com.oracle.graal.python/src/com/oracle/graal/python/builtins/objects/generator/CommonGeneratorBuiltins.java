@@ -342,28 +342,28 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
         }
     }
 
-    // throw(typ[,val[,tb]])
-    @Builtin(name = "throw", minNumOfPositionalArgs = 2, maxNumOfPositionalArgs = 4)
-    @GenerateNodeFactory
-    public abstract static class ThrowNode extends PythonQuaternaryBuiltinNode {
+    @GenerateInline
+    @GenerateCached(false)
+    public abstract static class GeneratorThrowNode extends Node {
+
+        public abstract Object execute(VirtualFrame frame, Node inliningTarget, PGenerator self, Object typ, Object val, Object tb, boolean warnDeprecated);
 
         @Specialization
-        static Object sendThrow(VirtualFrame frame, PGenerator self, Object typ, Object val, Object tb,
-                        @Bind Node inliningTarget,
+        static Object doSendThrow(VirtualFrame frame, Node inliningTarget, PGenerator self, Object typ, Object val, Object tb, boolean warnDeprecated,
                         @Cached InlinedConditionProfile hasTbProfile,
-                        @Cached InlinedConditionProfile hasValProfile,
+                        @Cached InlinedConditionProfile hasExtraArgProfile,
                         @Cached InlinedConditionProfile startedProfile,
                         @Cached InlinedBranchProfile invalidTbProfile,
                         @Cached InlinedBranchProfile runningProfile,
-                        @Cached PrepareExceptionNode prepareExceptionNode,
+                        @Cached(inline = false) PrepareExceptionNode prepareExceptionNode,
                         @Cached ResumeGeneratorNode resumeGeneratorNode,
                         @Cached ExceptionNodes.GetTracebackNode getTracebackNode,
                         @Cached ExceptionNodes.SetTracebackNode setTracebackNode,
-                        @Cached WarningsModuleBuiltins.WarnNode warnNode,
+                        @Cached(inline = false) WarningsModuleBuiltins.WarnNode warnNode,
                         @Cached PRaiseNode raiseNode) {
             boolean hasTb = hasTbProfile.profile(inliningTarget, !(tb instanceof PNone));
-            boolean hasVal = hasValProfile.profile(inliningTarget, !(val instanceof PNone));
-            if (hasVal || hasTb) {
+            boolean hasExtraArgs = hasExtraArgProfile.profile(inliningTarget, val != PNone.NO_VALUE || tb != PNone.NO_VALUE);
+            if (warnDeprecated && hasExtraArgs) {
                 warnNode.warnEx(frame, DeprecationWarning, ErrorMessages.TYPE_EXC_TB_OF_THROW_IS_DEPRECATED, 1);
             }
             if (hasTb && !(tb instanceof PTraceback)) {
@@ -412,6 +412,19 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                 self.markAsFinished();
                 throw PException.fromObject(instance, inliningTarget, PythonOptions.isPExceptionWithJavaStacktrace(language));
             }
+        }
+    }
+
+    // throw(typ[,val[,tb]])
+    @Builtin(name = "throw", minNumOfPositionalArgs = 2, maxNumOfPositionalArgs = 4)
+    @GenerateNodeFactory
+    public abstract static class ThrowNode extends PythonQuaternaryBuiltinNode {
+
+        @Specialization
+        static Object sendThrow(VirtualFrame frame, PGenerator self, Object typ, Object val, Object tb,
+                        @Bind Node inliningTarget,
+                        @Cached GeneratorThrowNode generatorThrowNode) {
+            return generatorThrowNode.execute(frame, inliningTarget, self, typ, val, tb, true);
         }
     }
 

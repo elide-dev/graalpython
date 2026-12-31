@@ -42,16 +42,63 @@ package com.oracle.graal.python.builtins.objects.asyncio;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.generator.PGenerator;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
+import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.ThreadLocalAction.Access;
 import com.oracle.truffle.api.bytecode.ContinuationRootNode;
 import com.oracle.truffle.api.frame.MaterializedFrame;
+import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PAsyncGen extends PGenerator {
     private boolean closed = false;
     private boolean hookCalled = false;
     private boolean runningAsync = false;
+
+    static final class AsyncGenAwaitableFinalizerRef extends AsyncHandler.SharedFinalizer.FinalizableReference {
+        private final TruffleString methodName;
+        private final TruffleString agenQualname;
+        private final int agenReprHash;
+        private volatile boolean awaitedOrClosed;
+
+        AsyncGenAwaitableFinalizerRef(Object referent, TruffleString methodName, TruffleString agenQualname, int agenReprHash, AsyncHandler.SharedFinalizer sharedFinalizer) {
+            super(referent, sharedFinalizer);
+            this.methodName = methodName;
+            this.agenQualname = agenQualname;
+            this.agenReprHash = agenReprHash;
+        }
+
+        void markAwaitedOrClosed() {
+            this.awaitedOrClosed = true;
+        }
+
+        @Override
+        protected boolean releaseOnShutdown() {
+            return false;
+        }
+
+        @Override
+        public AsyncHandler.AsyncAction release() {
+            if (awaitedOrClosed) {
+                return null;
+            }
+            return (PythonContext context, Access access) -> {
+                if (!awaitedOrClosed) {
+                    PythonContext.runFinalizerSafepointAction(context, access, () -> AsyncGeneratorBuiltins.warnUnawaitedAsyncGenMethod(methodName, agenQualname, agenReprHash));
+                }
+            };
+        }
+    }
+
+    @TruffleBoundary
+    static AsyncGenAwaitableFinalizerRef registerAwaitableFinalizer(Object referent, TruffleString methodName, PAsyncGen agen) {
+        PythonContext context = PythonContext.get(null);
+        return new AsyncGenAwaitableFinalizerRef(referent, methodName, agen.getQualname(), PythonAbstractObject.objectHashCode(agen), context.getSharedFinalizer());
+    }
 
     public PAsyncGen(PythonLanguage language, PFunction function, PBytecodeDSLRootNode rootNode, ContinuationRootNode continuationRootNode, MaterializedFrame continuationFrame) {
         super(language, function, continuationFrame, PythonBuiltinClassType.PAsyncGenerator, rootNode, continuationRootNode);

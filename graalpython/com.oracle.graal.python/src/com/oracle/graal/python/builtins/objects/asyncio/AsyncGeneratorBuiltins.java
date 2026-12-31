@@ -40,7 +40,14 @@
  */
 package com.oracle.graal.python.builtins.objects.asyncio;
 
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.DeprecationWarning;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___NAME__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___QUALNAME__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___NAME__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___QUALNAME__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___CLASS_GETITEM__;
+import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -51,16 +58,24 @@ import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.modules.WarningsModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
 import com.oracle.graal.python.builtins.objects.generator.GeneratorBuiltins;
+import com.oracle.graal.python.builtins.objects.str.StringNodes;
+import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
+import com.oracle.graal.python.nodes.ErrorMessages;
+import com.oracle.graal.python.nodes.WriteUnraisableNode;
 import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -68,11 +83,27 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(extendClasses = PythonBuiltinClassType.PAsyncGenerator)
 public final class AsyncGeneratorBuiltins extends PythonBuiltins {
 
     public static final TpSlots SLOTS = AsyncGeneratorBuiltinsSlotsGen.SLOTS;
+
+    private static final TruffleString T_TYPE_EXC_TB_OF_ATHROW_IS_DEPRECATED = tsLiteral("the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.");
+    private static final TruffleString T_CORO_METHOD_NEVER_AWAITED = tsLiteral("coroutine method '%s' of '%s' was never awaited");
+
+    @TruffleBoundary
+    static void warnUnawaitedAsyncGenMethod(TruffleString methodName, TruffleString agenQualname, int agenReprHash) {
+        try {
+            WarningsModuleBuiltins.WarnNode.getUncached().warnFormat(null, null, PythonBuiltinClassType.RuntimeWarning, 1, T_CORO_METHOD_NEVER_AWAITED, methodName, agenQualname);
+        } catch (PException e) {
+            TruffleString errMsg = toTruffleStringUncached(
+                            "Exception ignored while finalizing async generator <async_generator object " + agenQualname.toJavaStringUncached() + " at 0x" + agenReprHash + ">");
+            WriteUnraisableNode.getUncached().execute(e.getEscapedException(), errMsg, PNone.NONE);
+        }
+    }
 
     private static void callHooks(VirtualFrame frame, PAsyncGen self, PythonContext.PythonThreadState state, CallUnaryMethodNode invokeFirstIter) {
         Object firstIter = state.getAsyncgenFirstIter();
@@ -89,6 +120,50 @@ public final class AsyncGeneratorBuiltins extends PythonBuiltins {
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
         return AsyncGeneratorBuiltinsFactory.getFactories();
+    }
+
+    @Builtin(name = J___NAME__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
+    @GenerateNodeFactory
+    abstract static class NameNode extends PythonBinaryBuiltinNode {
+        @Specialization(guards = "isNoValue(noValue)")
+        static Object getName(PAsyncGen self, @SuppressWarnings("unused") PNone noValue) {
+            return self.getName();
+        }
+
+        @Specialization
+        static Object setName(PAsyncGen self, TruffleString value) {
+            self.setName(value);
+            return PNone.NONE;
+        }
+
+        @Specialization(guards = "!isNoValue(value)")
+        static Object setName(PAsyncGen self, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached StringNodes.CastToTruffleStringChecked2Node cast) {
+            return setName(self, cast.cast(inliningTarget, value, ErrorMessages.MUST_BE_SET_TO_S_OBJ, T___NAME__, "string"));
+        }
+    }
+
+    @Builtin(name = J___QUALNAME__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
+    @GenerateNodeFactory
+    abstract static class QualnameNode extends PythonBinaryBuiltinNode {
+        @Specialization(guards = "isNoValue(noValue)")
+        static Object getQualname(PAsyncGen self, @SuppressWarnings("unused") PNone noValue) {
+            return self.getQualname();
+        }
+
+        @Specialization
+        static Object setQualname(PAsyncGen self, TruffleString value) {
+            self.setQualname(value);
+            return PNone.NONE;
+        }
+
+        @Specialization(guards = "!isNoValue(value)")
+        static Object setQualname(PAsyncGen self, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached StringNodes.CastToTruffleStringChecked2Node cast) {
+            return setQualname(self, cast.cast(inliningTarget, value, ErrorMessages.MUST_BE_SET_TO_S_OBJ, T___QUALNAME__, "string"));
+        }
     }
 
     @Builtin(name = "ag_code", isGetter = true, minNumOfPositionalArgs = 1)
@@ -129,6 +204,25 @@ public final class AsyncGeneratorBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "ag_suspended", isGetter = true, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    public abstract static class GetSuspendedNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static boolean suspended(PAsyncGen self) {
+            return self.isStarted() && !self.isRunning() && !self.isFinished();
+        }
+    }
+
+    @Slot(value = SlotKind.tp_repr, isComplex = true)
+    @GenerateNodeFactory
+    abstract static class ReprNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static TruffleString repr(PAsyncGen self,
+                        @Cached SimpleTruffleStringFormatNode simpleTruffleStringFormatNode) {
+            return simpleTruffleStringFormatNode.format("<async_generator object %s at 0x%d>", self.getQualname(), PythonAbstractObject.objectHashCode(self));
+        }
+    }
+
     @Builtin(name = "asend", declaresExplicitSelf = true, minNumOfPositionalArgs = 2)
     @GenerateNodeFactory
     public abstract static class ASend extends PythonBinaryBuiltinNode {
@@ -152,8 +246,13 @@ public final class AsyncGeneratorBuiltins extends PythonBuiltins {
         static Object athrow(VirtualFrame frame, PAsyncGen self, Object arg1, Object arg2, Object arg3,
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
+                        @Cached InlinedConditionProfile deprecatedSignatureProfile,
+                        @Cached WarningsModuleBuiltins.WarnNode warnNode,
                         @Cached CallUnaryMethodNode callFirstIter,
                         @Bind PythonLanguage language) {
+            if (deprecatedSignatureProfile.profile(inliningTarget, arg2 != PNone.NO_VALUE || arg3 != PNone.NO_VALUE)) {
+                warnNode.warnEx(frame, DeprecationWarning, T_TYPE_EXC_TB_OF_ATHROW_IS_DEPRECATED, 1);
+            }
             callHooks(frame, self, context.getThreadState(context.getLanguage(inliningTarget)), callFirstIter);
             return PFactory.createAsyncGeneratorAThrow(language, self, arg1, arg2, arg3);
         }
