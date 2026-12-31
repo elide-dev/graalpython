@@ -444,7 +444,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 }
                 LoopNode.reportLoopCount(inliningTarget, value);
                 return newArray;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -479,7 +479,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 }
                 LoopNode.reportLoopCount(inliningTarget, value > 0 ? value : 0);
                 return self;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -1039,7 +1039,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 setLengthNode.execute(inliningTarget, self, newLength);
                 putValueNode.execute(frame, inliningTarget, self, index, value);
                 return PNone.NONE;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -1066,7 +1066,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 bufferLib.readIntoBuffer(value.getBuffer(), 0, self.getBuffer(), self.getLength() << itemShift, value.getLength() << itemShift, bufferLib);
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -1089,7 +1089,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                     self.checkCanResize(inliningTarget, raiseNode);
                     ensureCapacityNode.execute(inliningTarget, self, newLength);
                 }
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -1339,7 +1339,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 LoopNode.reportLoopCount(inliningTarget, length);
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }
@@ -1385,7 +1385,7 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 LoopNode.reportLoopCount(inliningTarget, length);
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
-            } catch (OverflowException e) {
+            } catch (OverflowException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
             }

@@ -300,6 +300,9 @@ public final class BytesCommonBuiltins extends PythonBuiltins {
                 int len = bufferLib.getBufferLength(selfBuffer);
                 int otherLen = bufferLib.getBufferLength(otherBuffer);
                 int newLen = PythonUtils.addExact(len, otherLen);
+                if (newLen > PythonUtils.MAX_ARRAY_SIZE) {
+                    throw OverflowException.INSTANCE;
+                }
                 byte[] newBytes = new byte[newLen];
                 bufferLib.readIntoByteArray(selfBuffer, 0, newBytes, 0, len);
                 bufferLib.readIntoByteArray(otherBuffer, 0, newBytes, len, otherLen);

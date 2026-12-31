@@ -983,6 +983,9 @@ public final class PFactory {
     public static PArray createArray(Object cls, Shape shape, TruffleString formatString, BufferFormat format, int length) throws OverflowException {
         assert format != null;
         int byteSize = PythonUtils.multiplyExact(length, format.bytesize);
+        if (byteSize > PythonUtils.MAX_ARRAY_SIZE) {
+            throw OverflowException.INSTANCE;
+        }
         return new PArray(cls, shape, formatString, format, byteSize);
     }
 

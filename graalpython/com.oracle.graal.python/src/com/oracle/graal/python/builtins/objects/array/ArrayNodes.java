@@ -146,10 +146,13 @@ public abstract class ArrayNodes {
                         @Cached SequenceStorageNodes.EnsureCapacityNode ensureCapacityNode) {
             try {
                 int internalCapacity = PythonUtils.multiplyExact(newCapacity, array.getItemSize());
+                if (internalCapacity > PythonUtils.MAX_ARRAY_SIZE) {
+                    throw OverflowException.INSTANCE;
+                }
                 ensureCapacityNode.execute(inliningTarget, array.getSequenceStorage(), internalCapacity);
-            } catch (OverflowException e) {
+            } catch (OverflowException | ArithmeticException | OutOfMemoryError e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
-                PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
             }
         }
     }

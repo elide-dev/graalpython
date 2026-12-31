@@ -628,6 +628,9 @@ public abstract class BytesNodes {
                     if (size < 0) {
                         throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.NEGATIVE_COUNT);
                     }
+                    if (size > PythonUtils.MAX_ARRAY_SIZE) {
+                        throw raiseNode.raise(inliningTarget, MemoryError);
+                    }
                     try {
                         return new byte[size];
                     } catch (OutOfMemoryError error) {
