@@ -194,6 +194,11 @@ public class GenerateNativeDowncallsProcessor extends AbstractProcessor {
         lines.add("    }");
         lines.add("");
         lines.add("    @TruffleBoundary");
+        lines.add("    boolean hasOptionalSymbol(String symbolName) {");
+        lines.add("        return ensureLibrary().lookupOptionalSymbol(symbolName) != 0;");
+        lines.add("    }");
+        lines.add("");
+        lines.add("    @TruffleBoundary");
         lines.add("    private NativeLibrary ensureLibrary() {");
         lines.add("        NativeLibrary library = nativeLibrary;");
         lines.add("        if (library == null) {");
