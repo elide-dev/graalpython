@@ -479,6 +479,17 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
 
         // Equivalent of CPython's pymain_run_file and pymain_run_stdin
         private void runFile(PythonContext context, TruffleString inputFilePath) {
+            TruffleFile file = null;
+            byte[] fileBytes = null;
+            if (!inputFilePath.isEmpty()) {
+                try {
+                    file = context.getPublicTruffleFileRelaxed(inputFilePath);
+                    fileBytes = file.readAllBytes();
+                } catch (IOException e) {
+                    reportFileOpenError(context, inputFilePath, e);
+                    throw new PythonExitException(this, 2);
+                }
+            }
             Source source;
             try {
                 Source.SourceBuilder builder;
@@ -486,21 +497,14 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                     // Reading from stdin
                     builder = Source.newBuilder(PythonLanguage.ID, new InputStreamReader(context.getStandardIn()), "<stdin>");
                 } else {
-                    TruffleFile file = context.getPublicTruffleFileRelaxed(inputFilePath);
-                    builder = Source.newBuilder(PythonLanguage.ID, file);
+                    String decodedContent = BuiltinFunctions.CompileNode.decodeFileSource(context, inputFilePath, fileBytes);
+                    builder = Source.newBuilder(PythonLanguage.ID, file).content(decodedContent);
                 }
                 builder = PythonLanguage.setPythonOptions(builder, InputType.FILE, -1, 0);
                 source = builder.build();
                 // TODO we should handle non-IO errors better
             } catch (IOException e) {
-                ErrorAndMessagePair error = OSErrorEnum.fromException(e);
-                String msg = String.format("%s: can't open file '%s': [Errno %d] %s\n", context.getOption(PythonOptions.Executable), inputFilePath, error.oserror.getNumber(), error.message);
-                // CPython uses fprintf(stderr, ...)
-                try {
-                    context.getStandardErr().write(msg.getBytes(StandardCharsets.UTF_8));
-                } catch (IOException ioException) {
-                    // Ignore
-                }
+                reportFileOpenError(context, inputFilePath, e);
                 // The exit value is hardcoded in CPython too
                 throw new PythonExitException(this, 2);
             }
@@ -520,6 +524,17 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 callTarget.call(arguments);
             } finally {
                 ExecutionContext.IndirectCalleeContext.exit(language, context, state);
+            }
+        }
+
+        private static void reportFileOpenError(PythonContext context, TruffleString inputFilePath, IOException e) {
+            ErrorAndMessagePair error = OSErrorEnum.fromException(e);
+            String msg = String.format("%s: can't open file '%s': [Errno %d] %s\n", context.getOption(PythonOptions.Executable), inputFilePath, error.oserror.getNumber(), error.message);
+            // CPython uses fprintf(stderr, ...)
+            try {
+                context.getStandardErr().write(msg.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ioException) {
+                // Ignore
             }
         }
 

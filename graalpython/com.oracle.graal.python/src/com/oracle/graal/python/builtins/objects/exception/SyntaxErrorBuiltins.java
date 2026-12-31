@@ -40,10 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.exception;
 
-import static com.oracle.graal.python.nodes.ErrorMessages.MISSING_PARENTHESES_IN_CALL_TO_EXEC;
-import static com.oracle.graal.python.nodes.ErrorMessages.MISSING_PARENTHESES_IN_CALL_TO_PRINT;
-import static com.oracle.graal.python.nodes.ErrorMessages.TUPLE_OUT_OF_BOUNDS;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -99,7 +97,13 @@ public final class SyntaxErrorBuiltins extends PythonBuiltins {
     public static final int IDX_PRINT_FILE_AND_LINE = 7;
     public static final int SYNTAX_ERR_NUM_ATTRS = IDX_PRINT_FILE_AND_LINE + 1;
 
-    public static final BaseExceptionAttrNode.StorageFactory SYNTAX_ERROR_ATTR_FACTORY = (args) -> new Object[SYNTAX_ERR_NUM_ATTRS];
+    public static final BaseExceptionAttrNode.StorageFactory SYNTAX_ERROR_ATTR_FACTORY = (args) -> {
+        Object[] attrs = new Object[SYNTAX_ERR_NUM_ATTRS];
+        if (args != null && args.length >= 1) {
+            attrs[IDX_MSG] = args[0];
+        }
+        return attrs;
+    };
 
     private static final CFields[] NATIVE_ATTR_FIELDS = {
                     CFields.PySyntaxErrorObject__msg,
@@ -128,86 +132,11 @@ public final class SyntaxErrorBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     @SuppressWarnings({"truffle-sharing", "truffle-unused"})
     public abstract static class SyntaxErrorInitNode extends PythonBuiltinNode {
-        private static final String PREFIX_PRINT = "print ";
-        private static final String PREFIX_EXEC = "exec ";
-        private static final char CHR_LEFTPAREN = '(';
-        private static final char CHR_COLON = ':';
-        private static final char CHR_COMMA = ',';
-        private static final char CHR_SEMICOLON = ';';
-
-        @TruffleBoundary
-        private static String getLegacyPrintStatementMsg(String text) {
-            int endPos = text.indexOf(CHR_SEMICOLON);
-            if (endPos == -1) {
-                endPos = text.length();
-            }
-
-            String data = text.substring(PREFIX_PRINT.length(), endPos).trim();
-            // gets the modified text_len after stripping `print `
-            final int textLen = data.length();
-            String maybeEndArg = "";
-            if (textLen > 0 && data.charAt(textLen - 1) == CHR_COMMA) {
-                maybeEndArg = " end=\" \"";
-            }
-            return String.format(MISSING_PARENTHESES_IN_CALL_TO_PRINT.toJavaStringUncached(), data, maybeEndArg);
-        }
-
-        @TruffleBoundary
-        private static Object checkForLegacyStatements(String text, int start) {
-            // Ignore leading whitespace
-            final String trimmedText = trimLeft(text, start);
-            // Checking against an empty or whitespace-only part of the string
-            if (trimmedText.isEmpty()) {
-                return null;
-            }
-
-            // Check for legacy print statements
-            if (text.startsWith(PREFIX_PRINT)) {
-                return getLegacyPrintStatementMsg(trimmedText);
-            }
-
-            // Check for legacy exec statements
-            if (text.startsWith(PREFIX_EXEC)) {
-                return MISSING_PARENTHESES_IN_CALL_TO_EXEC;
-            }
-            return null;
-        }
-
-        @TruffleBoundary
-        private static Object reportMissingParentheses(Object msg, String text) {
-            // Skip entirely if there is an opening parenthesis
-            final int leftParenIndex = text.indexOf(CHR_LEFTPAREN);
-            if (leftParenIndex != -1) {
-                // Use default error message for any line with an opening paren
-                return msg;
-            }
-
-            // Handle the simple statement case
-            Object rv = checkForLegacyStatements(text, 0);
-            if (rv == null) {
-                // Handle the one-line complex statement case
-                final int colonIndex = text.indexOf(CHR_COLON);
-                if (colonIndex >= 0 && colonIndex < text.length()) {
-                    // Check again, starting from just after the colon
-                    rv = checkForLegacyStatements(text, colonIndex + 1);
-                }
-            }
-
-            return (rv != null) ? rv : msg;
-        }
-
-        @TruffleBoundary(allowInlining = true)
-        private static String trimLeft(String str, int start) {
-            int len = str.length();
-            int st = start;
-            while (st < len && str.charAt(st) <= ' ') {
-                st++;
-            }
-            return str.substring(st);
-        }
+        private static final TruffleString T_TAKES_AT_LEAST_4_ARGS = tsLiteral("function takes at least 4 arguments (%d given)");
+        private static final TruffleString T_TAKES_AT_MOST_6_ARGS = tsLiteral("function takes at most 6 arguments (%d given)");
+        private static final TruffleString T_END_OFFSET_REQUIRED = tsLiteral("end_offset must be provided when end_lineno is provided");
 
         private static Object[] initAttrs(VirtualFrame frame, Object[] args, Node inliningTarget,
-                        CastToJavaStringNode castToJavaStringNode,
                         TupleNodes.ConstructTupleNode constructTupleNode,
                         SequenceStorageNodes.GetItemNode getItemNode,
                         PRaiseNode raiseNode) {
@@ -219,9 +148,14 @@ public final class SyntaxErrorBuiltins extends PythonBuiltins {
                 PTuple info = constructTupleNode.execute(frame, args[1]);
                 final SequenceStorage storage = info.getSequenceStorage();
                 int infoLength = storage.length();
-                if (infoLength != 4 && infoLength != 6) {
-                    // not a very good error message, but it's what Python 2.4 gives
-                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.IndexError, TUPLE_OUT_OF_BOUNDS);
+                if (infoLength < 4) {
+                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, T_TAKES_AT_LEAST_4_ARGS, infoLength);
+                }
+                if (infoLength > 6) {
+                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, T_TAKES_AT_MOST_6_ARGS, infoLength);
+                }
+                if (infoLength == 5) {
+                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, T_END_OFFSET_REQUIRED);
                 }
 
                 attrs[IDX_FILENAME] = getItemNode.execute(storage, 0);
@@ -232,13 +166,6 @@ public final class SyntaxErrorBuiltins extends PythonBuiltins {
                     attrs[IDX_END_LINENO] = getItemNode.execute(storage, 4);
                     attrs[IDX_END_OFFSET] = getItemNode.execute(storage, 5);
                 }
-
-                // Issue #21669: Custom error for 'print' & 'exec' as statements
-                // Only applies to SyntaxError instances, not to subclasses such
-                // as TabError or IndentationError (see issue #31161)
-                if (PGuards.isString(attrs[IDX_TEXT])) {
-                    attrs[IDX_MSG] = reportMissingParentheses(attrs[IDX_MSG], castToJavaStringNode.execute(attrs[IDX_TEXT]));
-                }
             }
             return attrs;
         }
@@ -246,27 +173,25 @@ public final class SyntaxErrorBuiltins extends PythonBuiltins {
         @Specialization
         static Object init(VirtualFrame frame, PBaseException self, Object[] args, PKeyword[] keywords,
                         @Bind Node inliningTarget,
-                        @Cached CastToJavaStringNode castToJavaStringNode,
                         @Cached TupleNodes.ConstructTupleNode constructTupleNode,
                         @Cached SequenceStorageNodes.GetItemNode getItemNode,
                         @Cached BaseExceptionBuiltins.BaseExceptionInitNode baseExceptionInitNode,
                         @Cached PRaiseNode raiseNode) {
             baseExceptionInitNode.execute(frame, self, args, keywords);
-            self.setExceptionAttributes(initAttrs(frame, args, inliningTarget, castToJavaStringNode, constructTupleNode, getItemNode, raiseNode));
+            self.setExceptionAttributes(initAttrs(frame, args, inliningTarget, constructTupleNode, getItemNode, raiseNode));
             return PNone.NONE;
         }
 
         @Specialization
         static Object initNative(VirtualFrame frame, PythonAbstractNativeObject self, Object[] args, PKeyword[] keywords,
                         @Bind Node inliningTarget,
-                        @Cached CastToJavaStringNode castToJavaStringNode,
                         @Cached TupleNodes.ConstructTupleNode constructTupleNode,
                         @Cached SequenceStorageNodes.GetItemNode getItemNode,
                         @Cached BaseExceptionBuiltins.BaseExceptionInitNode baseExceptionInitNode,
                         @Cached PRaiseNode raiseNode,
                         @Cached(inline = false) CStructAccess.WriteObjectNewRefNode writeObjectNode) {
             baseExceptionInitNode.execute(frame, self, args, keywords);
-            Object[] attrs = initAttrs(frame, args, inliningTarget, castToJavaStringNode, constructTupleNode, getItemNode, raiseNode);
+            Object[] attrs = initAttrs(frame, args, inliningTarget, constructTupleNode, getItemNode, raiseNode);
             for (int i = 0; i < SYNTAX_ERR_NUM_ATTRS; i++) {
                 Object attr = attrs[i];
                 writeObjectNode.writeToObject(self, NATIVE_ATTR_FIELDS[i], attr == null ? PNone.NO_VALUE : attr);

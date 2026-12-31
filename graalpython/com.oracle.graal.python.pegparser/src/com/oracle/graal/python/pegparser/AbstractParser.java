@@ -56,6 +56,7 @@ import java.util.function.Supplier;
 import org.graalvm.shadowed.com.ibm.icu.text.Normalizer2;
 
 import com.oracle.graal.python.pegparser.ParserCallbacks.ErrorType;
+import com.oracle.graal.python.pegparser.sst.AliasTy;
 import com.oracle.graal.python.pegparser.sst.ArgTy;
 import com.oracle.graal.python.pegparser.sst.CmpOpTy;
 import com.oracle.graal.python.pegparser.sst.ComprehensionTy;
@@ -130,11 +131,27 @@ public abstract class AbstractParser {
     private final InputType startRule;
 
     private final EnumSet<Flags> flags;
+    private final boolean initialBarryAsBdfl;
     final int featureVersion;
     private int intMaxStrDigits = 4300;
 
     protected int level = 0;
     boolean callInvalidRules = false;
+    private boolean deferPass2Errors = false;
+    private PendingError pendingPass2Error = null;
+
+    private static final class Pass2SyntaxError extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        static final Pass2SyntaxError INSTANCE = new Pass2SyntaxError();
+
+        @Override
+        public Throwable fillInStackTrace() {
+            return this;
+        }
+    }
+
+    private record PendingError(ParserCallbacks.ErrorType errorType, SourceRange where, String message) {
+    }
 
     private boolean parsingStarted;
 
@@ -161,7 +178,8 @@ public abstract class AbstractParser {
         this.reservedKeywords = getReservedKeywords();
         this.softKeywords = getSoftKeywords();
         this.startRule = startRule;
-        this.flags = flags;
+        this.flags = EnumSet.copyOf(flags);
+        this.initialBarryAsBdfl = this.flags.contains(Flags.BARRY_AS_BDFL);
         this.featureVersion = featureVersion;
     }
 
@@ -182,6 +200,15 @@ public abstract class AbstractParser {
     }
 
     public SSTNode parse() {
+        callbacks.onParsingStarted();
+        try {
+            return parseImpl();
+        } finally {
+            callbacks.onParsingFinished();
+        }
+    }
+
+    private SSTNode parseImpl() {
         SSTNode res = runParser(startRule);
         if (res == null) {
             Token lastToken = getFill() > 0 ? peekToken(getFill() - 1) : null;
@@ -190,7 +217,22 @@ public abstract class AbstractParser {
                 throw raiseErrorKnownLocation(ParserCallbacks.ErrorType.Incomplete, errorToken.sourceRange, "incomplete input");
             }
             resetParserState();
-            runParser(startRule);
+            pendingPass2Error = null;
+            deferPass2Errors = true;
+            try {
+                runParser(startRule);
+            } catch (Pass2SyntaxError ignored) {
+                // Handled below after checking the remaining token stream for higher-priority
+                // tokenizer or unclosed-parenthesis errors.
+            } finally {
+                deferPass2Errors = false;
+            }
+            if (pendingPass2Error != null) {
+                PendingError err = pendingPass2Error;
+                pendingPass2Error = null;
+                tokenizeFullSourceToCheckForErrors(lastToken, true);
+                throw callbacks.onError(err.errorType(), err.where(), err.message());
+            }
             int fill = getFill();
             if (fill == 0) {
                 throw raiseSyntaxError("error at start before reading any input");
@@ -210,7 +252,7 @@ public abstract class AbstractParser {
             } else if (lastToken.type == DEDENT) {
                 throw raiseIndentationError("unexpected unindent");
             } else {
-                tokenizeFullSourceToCheckForErrors(lastToken);
+                tokenizeFullSourceToCheckForErrors(lastToken, false);
                 throw raiseSyntaxErrorKnownLocation(lastToken, "invalid syntax");
             }
         }
@@ -233,7 +275,17 @@ public abstract class AbstractParser {
      * the tokenizer, or returns normally in which case the caller is expected to throw the generic
      * exception.
      */
-    void tokenizeFullSourceToCheckForErrors(Token currentToken) {
+    void tokenizeFullSourceToCheckForErrors(Token currentToken, boolean hasPass2Error) {
+        for (Token t : tokens) {
+            if (t.type == ENDMARKER) {
+                return;
+            }
+            if (t.type == ERRORTOKEN) {
+                if (handleErrorTokenInFullScan(t, currentToken, hasPass2Error)) {
+                    return;
+                }
+            }
+        }
         // We don't want to tokenize to the end for interactive input
         if (flags.contains(Flags.INTERACTIVE_TERMINAL)) {
             return;
@@ -244,15 +296,24 @@ public abstract class AbstractParser {
                 break;
             }
             if (t.type == ERRORTOKEN) {
-                if (tokenizer.getParensNestingLevel() != 0) {
-                    int errorLineNo = tokenizer.getParensLineNumberStack()[tokenizer.getParensNestingLevel() - 1];
-                    if (currentToken.getSourceRange().startLine > errorLineNo) {
-                        throw raiseUnclosedParenthesesError();
-                    }
+                if (handleErrorTokenInFullScan(t, currentToken, hasPass2Error)) {
+                    return;
                 }
-                throw tokenizerError(t);
             }
         }
+    }
+
+    private boolean handleErrorTokenInFullScan(Token t, Token currentToken, boolean hasPass2Error) {
+        if (tokenizer.getParensNestingLevel() != 0 && currentToken != null) {
+            int errorLineNo = tokenizer.getParensLineNumberStack()[tokenizer.getParensNestingLevel() - 1];
+            if (currentToken.getSourceRange().startLine > errorLineNo) {
+                throw raiseUnclosedParenthesesError();
+            }
+        }
+        if (hasPass2Error && tokenizer.getDone() == Tokenizer.StatusCode.EOF) {
+            return true;
+        }
+        throw tokenizerError(t);
     }
 
     private void resetParserState() {
@@ -261,6 +322,9 @@ public abstract class AbstractParser {
         cache.clear();
         currentPos = 0;
         tokenizer.reportIncompleteSourceIfInteractive = false;
+        if (!initialBarryAsBdfl) {
+            flags.remove(Flags.BARRY_AS_BDFL);
+        }
     }
 
     /**
@@ -375,6 +439,16 @@ public abstract class AbstractParser {
             }
         } else {
             parsingStarted = true;
+        }
+        if (!flags.contains(Flags.BARRY_AS_BDFL) && token.type == Token.Kind.NOTEQUAL && "<>".equals(getText(token))) {
+            SourceRange sr = token.sourceRange;
+            Token less = new Token(Token.Kind.LESS, token.level, token.startOffset, token.startOffset + 1,
+                            new SourceRange(sr.startLine, sr.startColumn, sr.endLine, sr.startColumn + 1), token.extraData, token.metadata);
+            Token greater = new Token(Token.Kind.GREATER, token.level, token.startOffset + 1, token.endOffset,
+                            new SourceRange(sr.startLine, sr.startColumn + 1, sr.endLine, sr.endColumn), null, null);
+            tokens.add(less);
+            tokens.add(greater);
+            return initializeToken(less);
         }
         tokens.add(token);
         return initializeToken(token);
@@ -559,9 +633,12 @@ public abstract class AbstractParser {
         }
         String id = getText(t);
         for (int i = 0; i < id.length(); i++) {
-            if (id.charAt(i) > 0xff) {
+            if (id.charAt(i) > 0x7f) {
                 // If the identifier is not ASCII, normalize it according to PEP 3131
                 id = Normalizer2.getNFKCInstance().normalize(id);
+                if ("True".equals(id) || "False".equals(id) || "None".equals(id)) {
+                    throw raiseErrorKnownLocation(ErrorType.ValueError, t.sourceRange, "identifier field can't represent '%s' constant", id);
+                }
                 break;
             }
         }
@@ -710,7 +787,8 @@ public abstract class AbstractParser {
      * _PyPegen_decoded_constant_from_token
      */
     public ExprTy decodedConstantFromToken(Token tok) {
-        CodePoints cv = StringParser.decodeString(this, false, tokenizer.getTokenCodePoints(tok), tok);
+        boolean isRaw = Boolean.TRUE.equals(tok.extraData);
+        CodePoints cv = StringParser.decodeString(this, isRaw, tokenizer.getTokenCodePoints(tok), tok);
         return factory.createConstant(ConstantValue.ofCodePoints(cv), tok.getSourceRange());
     }
 
@@ -915,11 +993,25 @@ public abstract class AbstractParser {
     }
 
     /**
+     * _PyPegen_checked_future_import
+     */
+    public StmtTy checkedFutureImport(String module, AliasTy[] names, int level, SourceRange range) {
+        if (level == 0 && "__future__".equals(module) && names != null) {
+            for (AliasTy alias : names) {
+                if ("barry_as_FLUFL".equals(alias.name)) {
+                    flags.add(Flags.BARRY_AS_BDFL);
+                }
+            }
+        }
+        return factory.createImportFrom(module, names, level, range);
+    }
+
+    /**
      * _PyPegen_check_barry_as_flufl
      */
     public boolean checkBarryAsFlufl(Token token) {
         if (flags.contains(Flags.BARRY_AS_BDFL) && !getText(token).equals("<>")) {
-            throw callbacks.onError(ErrorType.Generic, token.sourceRange, BARRY_AS_BDFL);
+            throw raiseSyntaxErrorKnownLocation(token, BARRY_AS_BDFL);
         }
         if (!flags.contains(Flags.BARRY_AS_BDFL) && !getText(token).equals("!=")) {
             // no explicit error message here, the parser will just fail to match the input
@@ -1392,6 +1484,11 @@ public abstract class AbstractParser {
      * RAISE_ERROR_KNOWN_LOCATION
      */
     RuntimeException raiseErrorKnownLocation(ParserCallbacks.ErrorType typeError, SourceRange where, String msg, Object... argument) {
+        if (deferPass2Errors) {
+            String formatted = argument.length == 0 ? msg : String.format(msg, argument);
+            pendingPass2Error = new PendingError(typeError, where, formatted);
+            throw Pass2SyntaxError.INSTANCE;
+        }
         throw callbacks.onError(typeError, where, msg, argument);
     }
 
@@ -1492,8 +1589,8 @@ public abstract class AbstractParser {
         if (flags.contains(Flags.ALLOW_INCOMPLETE_INPUT) && isEndOfSource()) {
             throw raiseErrorKnownLocation(ParserCallbacks.ErrorType.Incomplete, token.getSourceRange(), "incomplete input");
         }
-        if (token.type == ERRORTOKEN && tokenizer.getDone() == Tokenizer.StatusCode.SYNTAX_ERROR) {
-            throw raiseErrorKnownLocation(ParserCallbacks.ErrorType.Syntax, token.getSourceRange(), (String) token.extraData);
+        if (token.type == ERRORTOKEN && token.extraData instanceof String errorMsg) {
+            throw raiseErrorKnownLocation(ParserCallbacks.ErrorType.Syntax, token.getSourceRange(), errorMsg);
         }
         ParserCallbacks.ErrorType errorType = ParserCallbacks.ErrorType.Syntax;
         String msg;
@@ -1520,7 +1617,7 @@ public abstract class AbstractParser {
                 break;
             case LINE_CONTINUATION_ERROR:
                 msg = "unexpected character after line continuation character";
-                colOffset = tokenizer.getNextCharIndex() - tokenizer.getLineStartIndex();
+                colOffset = tokenizer.getNextCharIndex() - tokenizer.getLineStartIndex() - 1;
                 break;
             default:
                 msg = "unknown parsing error";

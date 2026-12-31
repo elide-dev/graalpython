@@ -50,6 +50,7 @@ public interface ParserCallbacks {
         Tab,
         Encoding,
         Value,
+        ValueError,
         Syntax,
         System
     }
@@ -60,6 +61,12 @@ public interface ParserCallbacks {
     }
 
     void safePointPoll();
+
+    default void onParsingStarted() {
+    }
+
+    default void onParsingFinished() {
+    }
 
     RuntimeException reportIncompleteSource(int line);
 

@@ -47,6 +47,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map.Entry;
+import java.util.Set;
 
 import com.oracle.graal.python.pegparser.FutureFeature;
 import com.oracle.graal.python.pegparser.ParserCallbacks;
@@ -112,16 +113,22 @@ public class ScopeEnvironment {
     final HashMap<Object, Scope> blocks = new HashMap<>();
     final ParserCallbacks parserCallbacks;
     final EnumSet<FutureFeature> futureFeatures;
+    final Set<StmtTy.ImportFrom> validFutureImports;
     final HashMap<Scope, Scope> parents = new HashMap<>();
 
     public static ScopeEnvironment analyze(ModTy moduleNode, ParserCallbacks parserCallbacks, EnumSet<FutureFeature> futureFeatures) {
-        return new ScopeEnvironment(moduleNode, parserCallbacks, futureFeatures);
+        return new ScopeEnvironment(moduleNode, parserCallbacks, futureFeatures, null);
     }
 
-    private ScopeEnvironment(ModTy moduleNode, ParserCallbacks parserCallbacks, EnumSet<FutureFeature> futureFeatures) {
+    public static ScopeEnvironment analyze(ModTy moduleNode, ParserCallbacks parserCallbacks, EnumSet<FutureFeature> futureFeatures, Set<StmtTy.ImportFrom> validFutureImports) {
+        return new ScopeEnvironment(moduleNode, parserCallbacks, futureFeatures, validFutureImports);
+    }
+
+    private ScopeEnvironment(ModTy moduleNode, ParserCallbacks parserCallbacks, EnumSet<FutureFeature> futureFeatures, Set<StmtTy.ImportFrom> validFutureImports) {
         // First pass, similar to the entry point `symtable_enter_block' on CPython
         this.parserCallbacks = parserCallbacks;
         this.futureFeatures = futureFeatures;
+        this.validFutureImports = validFutureImports;
         FirstPassVisitor visitor = new FirstPassVisitor(moduleNode, this);
         topScope = visitor.currentScope;
         moduleNode.accept(visitor);
@@ -567,6 +574,9 @@ public class ScopeEnvironment {
                 exitBlock();
             }
             if (isAsync) {
+                if (currentScope.type != ScopeType.Function || (!currentScope.isCoroutine() && !currentScope.flags.contains(ScopeFlags.IsComprehension))) {
+                    throw env.parserCallbacks.onError(ErrorType.Syntax, e.getSourceRange(), "asynchronous comprehension outside of an asynchronous function");
+                }
                 currentScope.flags.add(ScopeFlags.IsCoroutine);
             }
         }
@@ -701,9 +711,31 @@ public class ScopeEnvironment {
             return null;
         }
 
+        private void validateKeywords(KeywordTy[] keywords) {
+            if (keywords == null) {
+                return;
+            }
+            for (int i = 0; i < keywords.length; i++) {
+                String arg = keywords[i].arg;
+                if (arg != null) {
+                    for (int j = 0; j < i; j++) {
+                        if (arg.equals(keywords[j].arg)) {
+                            throw env.parserCallbacks.onError(ErrorType.Syntax, keywords[i].getSourceRange(), "keyword argument repeated: %s", arg);
+                        }
+                    }
+                }
+            }
+        }
+
         @Override
         public Void visit(ExprTy.Await node) {
             raiseIfAnnotationBlock("await expression", node);
+            if (currentScope.type != ScopeType.Function) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'await' outside function");
+            }
+            if (!currentScope.isCoroutine() && !currentScope.flags.contains(ScopeFlags.IsComprehension)) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'await' outside async function");
+            }
             node.value.accept(this);
             currentScope.flags.add(ScopeFlags.IsCoroutine);
             return null;
@@ -726,6 +758,7 @@ public class ScopeEnvironment {
         public Void visit(ExprTy.Call node) {
             node.func.accept(this);
             visitSequence(node.args);
+            validateKeywords(node.keywords);
             visitSequence(node.keywords);
             return null;
         }
@@ -942,6 +975,9 @@ public class ScopeEnvironment {
             if (currentScope.flags.contains(ScopeFlags.IsComprehension)) {
                 throw raiseIfComprehensionBlock(node);
             }
+            if (currentScope.type != ScopeType.Function) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'yield' outside function");
+            }
             return null;
         }
 
@@ -955,6 +991,12 @@ public class ScopeEnvironment {
             currentScope.flags.add(ScopeFlags.IsGeneratorWithYieldFrom);
             if (currentScope.flags.contains(ScopeFlags.IsComprehension)) {
                 throw raiseIfComprehensionBlock(node);
+            }
+            if (currentScope.type != ScopeType.Function) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'yield from' outside function");
+            }
+            if (currentScope.isCoroutine()) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'yield from' inside async function");
             }
             return null;
         }
@@ -1040,6 +1082,9 @@ public class ScopeEnvironment {
 
         @Override
         public Void visit(StmtTy.AsyncFor node) {
+            if (currentScope.type != ScopeType.Function || !currentScope.isCoroutine()) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'async for' outside async function");
+            }
             node.target.accept(this);
             node.iter.accept(this);
             visitSequence(node.body);
@@ -1057,6 +1102,9 @@ public class ScopeEnvironment {
 
         @Override
         public Void visit(StmtTy.AsyncWith node) {
+            if (currentScope.type != ScopeType.Function || !currentScope.isCoroutine()) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "'async with' outside async function");
+            }
             visitSequence(node.items);
             visitSequence(node.body);
             return null;
@@ -1085,6 +1133,7 @@ public class ScopeEnvironment {
                     visitTypeParams(node.typeParams);
                 }
                 visitSequence(node.bases);
+                validateKeywords(node.keywords);
                 visitSequence(node.keywords);
                 enterBlock(node.name, ScopeType.Class, node);
                 try {
@@ -1211,6 +1260,9 @@ public class ScopeEnvironment {
 
         @Override
         public Void visit(StmtTy.ImportFrom node) {
+            if (env.validFutureImports != null && node.level == 0 && "__future__".equals(node.module) && !env.validFutureImports.contains(node)) {
+                throw env.parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "from __future__ imports must occur at the beginning of the file");
+            }
             visitSequence(node.names);
             return null;
         }

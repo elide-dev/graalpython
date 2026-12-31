@@ -42,9 +42,12 @@ package com.oracle.graal.python.compiler.bytecode_dsl;
 
 import static com.oracle.graal.python.util.PythonUtils.codePointsToTruffleString;
 
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.compiler.AstOptimizer;
@@ -64,6 +67,7 @@ import com.oracle.graal.python.pegparser.sst.ConstantValue;
 import com.oracle.graal.python.pegparser.sst.ExprTy;
 import com.oracle.graal.python.pegparser.sst.ModTy;
 import com.oracle.graal.python.pegparser.sst.StmtTy;
+import com.oracle.graal.python.pegparser.tokenizer.SourceRange;
 import com.oracle.truffle.api.source.Source;
 
 public class BytecodeDSLCompiler {
@@ -83,35 +87,36 @@ public class BytecodeDSLCompiler {
          * Parse __future__ annotations before the analysis step. The analysis does extra validation
          * when __future__.annotations is imported.
          */
-        int futureLineNumber = parseFuture(mod, futureFeatures, parserCallbacks);
+        Set<StmtTy.ImportFrom> validFutureImports = Collections.newSetFromMap(new IdentityHashMap<>());
+        parseFuture(mod, futureFeatures, parserCallbacks, validFutureImports);
         AstOptimizer.optimize(mod, optimize, futureFeatures.contains(FutureFeature.ANNOTATIONS));
-        ScopeEnvironment scopeEnvironment = ScopeEnvironment.analyze(mod, parserCallbacks, futureFeatures);
-        BytecodeDSLCompilerContext ctx = new BytecodeDSLCompilerContext(language, mod, source, optimize, futureFeatures, futureLineNumber, parserCallbacks, scopeEnvironment);
+        ScopeEnvironment scopeEnvironment = ScopeEnvironment.analyze(mod, parserCallbacks, futureFeatures, validFutureImports);
+        // All level == 0 __future__ imports (top-level and nested) are already validated above and
+        // in ScopeEnvironment; pass Integer.MAX_VALUE so RootNodeCompiler does not reject relative
+        // imports like `from .__future__ import ...`.
+        BytecodeDSLCompilerContext ctx = new BytecodeDSLCompilerContext(language, mod, source, optimize, futureFeatures, Integer.MAX_VALUE, parserCallbacks, scopeEnvironment);
         RootNodeCompiler compiler = new RootNodeCompiler(ctx, null, mod, futureFeatures);
         BytecodeDSLCompilerResult result = compiler.compile();
         ctx.collectWarnings = false;
         return result;
     }
 
-    private static int parseFuture(ModTy mod, EnumSet<FutureFeature> futureFeatures, ParserCallbacksImpl parserCallbacks) {
-        StmtTy[] stmts = null;
+    private static void parseFuture(ModTy mod, EnumSet<FutureFeature> futureFeatures, ParserCallbacksImpl parserCallbacks, Set<StmtTy.ImportFrom> validFutureImports) {
+        StmtTy[] stmts;
         if (mod instanceof ModTy.Module module) {
             stmts = module.body;
         } else if (mod instanceof ModTy.Interactive interactive) {
             stmts = interactive.body;
         } else {
-            return -1;
+            return;
         }
-        return parseFuture(stmts, futureFeatures, parserCallbacks);
+        parseFuture(stmts, futureFeatures, parserCallbacks, validFutureImports);
     }
 
-    private static int parseFuture(StmtTy[] modBody, EnumSet<FutureFeature> futureFeatures, ParserCallbacks parserCallbacks) {
-        int lastFutureLine = -1;
+    private static void parseFuture(StmtTy[] modBody, EnumSet<FutureFeature> futureFeatures, ParserCallbacks parserCallbacks, Set<StmtTy.ImportFrom> validFutureImports) {
         if (modBody == null || modBody.length == 0) {
-            return lastFutureLine;
+            return;
         }
-        boolean done = false;
-        int prevLine = 0;
         int i = 0;
         if (findDocstring(modBody) != null) {
             i++;
@@ -119,31 +124,19 @@ public class BytecodeDSLCompiler {
 
         for (; i < modBody.length; i++) {
             StmtTy s = modBody[i];
-            int line = s.getSourceRange().startLine;
-            if (done && line > prevLine) {
-                return lastFutureLine;
-            }
-            prevLine = line;
-            if (s instanceof StmtTy.ImportFrom importFrom) {
-                if ("__future__".equals(importFrom.module)) {
-                    if (done) {
-                        throw parserCallbacks.onError(ErrorType.Syntax, s.getSourceRange(), "from __future__ imports must occur at the beginning of the file");
-                    }
-                    parseFutureFeatures(importFrom, futureFeatures, parserCallbacks);
-                    lastFutureLine = line;
-                } else {
-                    done = true;
-                }
+            if (s instanceof StmtTy.ImportFrom importFrom && importFrom.level == 0 && "__future__".equals(importFrom.module)) {
+                parseFutureFeatures(importFrom, futureFeatures, parserCallbacks);
+                validFutureImports.add(importFrom);
             } else {
-                done = true;
+                break;
             }
         }
-        return lastFutureLine;
     }
 
     private static void parseFutureFeatures(StmtTy.ImportFrom node, EnumSet<FutureFeature> features, ParserCallbacks parserCallbacks) {
         for (AliasTy alias : node.names) {
             if (alias.name != null) {
+                SourceRange aliasRange = alias.getSourceRange() != null && alias.getSourceRange().startLine > 0 ? alias.getSourceRange() : node.getSourceRange();
                 switch (alias.name) {
                     case "nested_scopes":
                     case "generators":
@@ -161,9 +154,9 @@ public class BytecodeDSLCompiler {
                         features.add(FutureFeature.ANNOTATIONS);
                         break;
                     case "braces":
-                        throw parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "not a chance");
+                        throw parserCallbacks.onError(ErrorType.Syntax, aliasRange, "not a chance");
                     default:
-                        throw parserCallbacks.onError(ErrorType.Syntax, node.getSourceRange(), "future feature %s is not defined", alias.name);
+                        throw parserCallbacks.onError(ErrorType.Syntax, aliasRange, "future feature %s is not defined", alias.name);
                 }
             }
         }
