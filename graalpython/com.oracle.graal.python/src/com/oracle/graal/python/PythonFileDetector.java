@@ -41,8 +41,6 @@
 package com.oracle.graal.python;
 
 import static com.oracle.graal.python.nodes.StringLiterals.J_PY_EXTENSION;
-import static com.oracle.graal.python.nodes.StringLiterals.T_UTF_UNDERSCORE_8;
-import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 
 import java.io.BufferedReader;
@@ -75,18 +73,59 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
         return null;
     }
 
+    public record EncodingResult(Charset charset, boolean explicitCoding, boolean hasBOM) {
+    }
+
     public static class InvalidEncodingException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         private final String encodingName;
+        private final boolean hasBOM;
 
         public InvalidEncodingException(String encodingName) {
+            this(encodingName, false);
+        }
+
+        public InvalidEncodingException(String encodingName, boolean hasBOM) {
             super("Invalid or unsupported encoding: " + encodingName);
             this.encodingName = encodingName;
+            this.hasBOM = hasBOM;
         }
 
         public String getEncodingName() {
             return encodingName;
+        }
+
+        public boolean hasBOM() {
+            return hasBOM;
+        }
+    }
+
+    private static String getNormalName(String s) {
+        StringBuilder sb = new StringBuilder(12);
+        int limit = Math.min(s.length(), 12);
+        for (int i = 0; i < limit; i++) {
+            char c = s.charAt(i);
+            if (c == '_') {
+                sb.append('-');
+            } else if (c >= 'A' && c <= 'Z') {
+                sb.append((char) (c + ('a' - 'A')));
+            } else {
+                sb.append(c);
+            }
+        }
+        String prefix = sb.toString();
+        if (prefix.equals("utf-8") || prefix.startsWith("utf-8-")) {
+            return "utf-8";
+        } else if (prefix.equals("latin-1") ||
+                        prefix.equals("iso-8859-1") ||
+                        prefix.equals("iso-latin-1") ||
+                        prefix.startsWith("latin-1-") ||
+                        prefix.startsWith("iso-8859-1-") ||
+                        prefix.startsWith("iso-latin-1-")) {
+            return "iso-8859-1";
+        } else {
+            return s;
         }
     }
 
@@ -99,13 +138,14 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
             // Files with UTF-8 BOM but different encoding declared are a SyntaxError
             // Note that CPython ignores UTF-8 aliases for the BOM check
             String encoding = matcher.group(1);
-            TruffleString normalizedEncoding = CharsetMapping.normalizeUncached(toTruffleStringUncached(encoding));
-            if (hasBOM && !normalizedEncoding.equalsUncached(T_UTF_UNDERSCORE_8, TS_ENCODING)) {
-                throw new InvalidEncodingException(encoding + " with BOM");
+            String normalName = getNormalName(encoding);
+            if (hasBOM && !"utf-8".equals(normalName)) {
+                throw new InvalidEncodingException(encoding + " with BOM", true);
             }
+            TruffleString normalizedEncoding = CharsetMapping.normalizeUncached(toTruffleStringUncached(normalName));
             CharsetMapping.CharsetWrapper charset = CharsetMapping.getCharsetNormalized(normalizedEncoding);
             if (charset == null) {
-                throw new InvalidEncodingException(encoding);
+                throw new InvalidEncodingException(encoding, false);
             }
             return charset.charset();
         }
@@ -113,7 +153,7 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
     }
 
     @TruffleBoundary
-    public static Charset findEncodingStrict(BufferedReader reader) throws IOException {
+    public static EncodingResult findEncodingStrictResult(BufferedReader reader) throws IOException {
         // Read first two lines like CPython
         String firstLine = reader.readLine();
         if (firstLine != null) {
@@ -124,15 +164,21 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
             }
             Charset charset;
             if ((charset = tryGetCharsetFromLine(firstLine, hasBOM)) != null) {
-                return charset;
+                return new EncodingResult(charset, true, hasBOM);
             }
             if (BLANK_LINE.matcher(firstLine).matches()) {
                 if ((charset = tryGetCharsetFromLine(reader.readLine(), hasBOM)) != null) {
-                    return charset;
+                    return new EncodingResult(charset, true, hasBOM);
                 }
             }
+            return new EncodingResult(StandardCharsets.UTF_8, false, hasBOM);
         }
-        return StandardCharsets.UTF_8;
+        return new EncodingResult(StandardCharsets.UTF_8, false, false);
+    }
+
+    @TruffleBoundary
+    public static Charset findEncodingStrict(BufferedReader reader) throws IOException {
+        return findEncodingStrictResult(reader).charset();
     }
 
     @TruffleBoundary
@@ -154,14 +200,19 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
     }
 
     @TruffleBoundary
-    public static Charset findEncodingStrict(byte[] source, int sourceLen) {
+    public static EncodingResult findEncodingStrictResult(byte[] source, int sourceLen) {
         // Using Latin-1 to read the header avoids exceptions on non-ascii characters
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(source, 0, sourceLen), StandardCharsets.ISO_8859_1))) {
-            return findEncodingStrict(reader);
+            return findEncodingStrictResult(reader);
         } catch (IOException e) {
-            // Shouldn't happen on a string
+            // Shouldn't happen on a byte array
             throw new RuntimeException(e);
         }
+    }
+
+    @TruffleBoundary
+    public static Charset findEncodingStrict(byte[] source, int sourceLen) {
+        return findEncodingStrictResult(source, sourceLen).charset();
     }
 
     @Override

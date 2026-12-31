@@ -17,6 +17,7 @@ import java.util.EnumSet;
 import java.util.function.Supplier;
 
 import org.graalvm.shadowed.com.ibm.icu.lang.UCharacter;
+import org.graalvm.shadowed.com.ibm.icu.lang.UCharacterCategory;
 import org.graalvm.shadowed.com.ibm.icu.lang.UProperty;
 
 import com.oracle.graal.python.pegparser.ParserCallbacks;
@@ -239,11 +240,27 @@ public class Tokenizer {
      * get_normal_name
      */
     public static String getNormalName(String s) {
-        if (s.startsWith("utf-8")) {
+        StringBuilder sb = new StringBuilder(12);
+        int limit = Math.min(s.length(), 12);
+        for (int i = 0; i < limit; i++) {
+            char c = s.charAt(i);
+            if (c == '_') {
+                sb.append('-');
+            } else if (c >= 'A' && c <= 'Z') {
+                sb.append((char) (c + ('a' - 'A')));
+            } else {
+                sb.append(c);
+            }
+        }
+        String prefix = sb.toString();
+        if (prefix.equals("utf-8") || prefix.startsWith("utf-8-")) {
             return "utf-8";
-        } else if (s.startsWith("latin-1") ||
-                        s.startsWith("iso-8859-1") ||
-                        s.startsWith("iso-latin-1")) {
+        } else if (prefix.equals("latin-1") ||
+                        prefix.equals("iso-8859-1") ||
+                        prefix.equals("iso-latin-1") ||
+                        prefix.startsWith("latin-1-") ||
+                        prefix.startsWith("iso-8859-1-") ||
+                        prefix.startsWith("iso-latin-1-")) {
             return "iso-8859-1";
         } else {
             return s;
@@ -479,8 +496,8 @@ public class Tokenizer {
                     // cpython does not increment the line number when the last line is empty
                     // (early exit from tok_underflow_file/tok_underflow_string)
                     currentLineNumber++;
+                    lineStartIndex = nextCharIndex;
                 }
-                lineStartIndex = nextCharIndex;
             }
             if (nextCharIndex < codePointsInputLength) {
                 int c = codePointsInput[nextCharIndex];
@@ -579,6 +596,16 @@ public class Tokenizer {
         }
     }
 
+    void oneBack(int c) {
+        if (c != EOF && nextCharIndex > 0) {
+            nextCharIndex--;
+            readNewline = false;
+            if (done == StatusCode.EOF) {
+                done = StatusCode.OK;
+            }
+        }
+    }
+
     /**
      * syntaxerror_known_range, _syntaxerror_range
      */
@@ -587,8 +614,19 @@ public class Tokenizer {
         errorMessage = message;
         int startColumn = colOffset >= 0 ? colOffset - 1 : nextCharIndex - lineStartIndex - 1;
         int endColumn = endColOffset >= 0 ? endColOffset - 1 : startColumn;
-        errorSourceRange = new SourceRange(currentLineNumber, startColumn, currentLineNumber, endColumn);
-        return createToken(Token.Kind.ERRORTOKEN, message);
+        int lineno = currentLineNumber + srcStartLine;
+        if (currentLineNumber == 1) {
+            if (startColumn >= 0) {
+                startColumn += srcStartColumn;
+            }
+            if (endColumn >= 0) {
+                endColumn += srcStartColumn;
+            }
+        }
+        errorSourceRange = new SourceRange(lineno, startColumn, lineno, endColumn);
+        CodePoints metadata = tokenMetadata;
+        tokenMetadata = null;
+        return new Token(Token.Kind.ERRORTOKEN, parensNestingLevel, tokenStart, nextCharIndex, errorSourceRange, message, metadata);
     }
 
     /**
@@ -675,34 +713,60 @@ public class Tokenizer {
         return null;
     }
 
+    private static boolean isPrintable(int codepoint) {
+        int category = UCharacter.getType(codepoint);
+        switch (category) {
+            case UCharacterCategory.CONTROL:
+            case UCharacterCategory.FORMAT:
+            case UCharacterCategory.SURROGATE:
+            case UCharacterCategory.PRIVATE_USE:
+            case UCharacterCategory.UNASSIGNED:
+            case UCharacterCategory.LINE_SEPARATOR:
+            case UCharacterCategory.PARAGRAPH_SEPARATOR:
+                return false;
+            case UCharacterCategory.SPACE_SEPARATOR:
+                return codepoint == ' ';
+            default:
+                return true;
+        }
+    }
+
     /**
-     * verify_identifier Verify that the string is a valid identifier.
+     * verify_identifier Verify that the token slice is a valid identifier.
      *
-     * @return {@code null} if valid, else an error message
+     * @return {@code null} if valid, else an error token
      */
-    private String verifyIdentifier(String tokenString) {
+    private Token verifyIdentifier() {
         if (extraTokens) {
             return null;
         }
+        int len = nextCharIndex - tokenStart;
+        if (len <= 0) {
+            return null;
+        }
         // inlined the logic from _PyUnicode_ScanIdentifier
-        int len = tokenString.codePointCount(0, tokenString.length());
-        int invalid = len;
-        int cp = tokenString.codePointAt(0);
+        int invalid = -1;
+        int cp = codePointsInput[tokenStart];
         if (cp != '_' && !UCharacter.hasBinaryProperty(cp, UProperty.XID_START)) {
             invalid = 0;
-        }
-        for (int i = Character.charCount(cp); i < invalid;) {
-            cp = tokenString.codePointAt(i);
-            if (!UCharacter.hasBinaryProperty(cp, UProperty.XID_CONTINUE)) {
-                invalid = i;
-                break;
+        } else {
+            for (int i = 1; i < len; i++) {
+                cp = codePointsInput[tokenStart + i];
+                if (!UCharacter.hasBinaryProperty(cp, UProperty.XID_CONTINUE)) {
+                    invalid = i;
+                    break;
+                }
             }
-            i += Character.charCount(cp);
         }
-        if (invalid < len) {
-            int codePoint = tokenString.codePointAt(invalid);
-            String printString = new String(new int[]{codePoint}, 0, 1);
-            return String.format("invalid character '%s' (U+%04X)", printString, codePoint);
+        if (invalid >= 0) {
+            int codePoint = codePointsInput[tokenStart + invalid];
+            int col = tokenStart + invalid + 1 - lineStartIndex;
+            if (isPrintable(codePoint)) {
+                String printString = new String(new int[]{codePoint}, 0, 1);
+                return syntaxError(col, col, String.format("invalid character '%s' (U+%04X)", printString, codePoint));
+            } else {
+                return syntaxError(col, col, String.format("invalid non-printable character U+%04X", codePoint));
+            }
         }
         return null;
     }
@@ -788,6 +852,7 @@ public class Tokenizer {
                     blankline = false;
 
                     if (atBeginningOfLine) {
+                        tokenStart = -1;
                         int col = 0;
                         int altcol = 0;
                         atBeginningOfLine = false;
@@ -874,7 +939,11 @@ public class Tokenizer {
                                 }
                                 if (col != indentationStack[currentIndentIndex]) {
                                     done = StatusCode.DEDENT_INVALID;
-                                    return createToken(Token.Kind.ERRORTOKEN);
+                                    int lineEnd = nextCharIndex;
+                                    while (lineEnd < codePointsInputLength && codePointsInput[lineEnd] != '\n' && codePointsInput[lineEnd] != '\r') {
+                                        lineEnd++;
+                                    }
+                                    return createToken(Token.Kind.ERRORTOKEN, lineEnd, -1);
                                 }
                                 if (altcol != altIndentationStack[currentIndentIndex]) {
                                     return indentError();
@@ -1010,14 +1079,14 @@ public class Tokenizer {
 
                     // check EOF
                     if (c == EOF) {
-                        tokenStart = nextCharIndex;
+                        tokenStart = Math.min(nextCharIndex, codePointsInputLength);
                         if (parensNestingLevel > 0) {
-                            return createToken(Token.Kind.ERRORTOKEN);
+                            return createToken(Token.Kind.ERRORTOKEN, tokenStart, -1);
                         }
                         if (done == StatusCode.EOF) {
                             return createToken(Token.Kind.ENDMARKER);
                         } else {
-                            return createToken(Token.Kind.ERRORTOKEN);
+                            return createToken(Token.Kind.ERRORTOKEN, tokenStart, -1);
                         }
                     }
 
@@ -1054,14 +1123,12 @@ public class Tokenizer {
                             }
                             c = nextChar();
                         }
-                        oneBack();
+                        oneBack(c);
 
-                        String tokenString = new String(codePointsInput, tokenStart, nextCharIndex - tokenStart);
                         if (nonascii) {
-                            String errMsg = verifyIdentifier(tokenString);
-                            if (errMsg != null) {
-                                done = StatusCode.SYNTAX_ERROR;
-                                return createToken(Token.Kind.ERRORTOKEN, errMsg);
+                            Token errToken = verifyIdentifier();
+                            if (errToken != null) {
+                                return errToken;
                             }
                         }
                         return createToken(Token.Kind.NAME);
@@ -1104,15 +1171,15 @@ public class Tokenizer {
                             target = LABEL_FRACTION;
                             continue GOTO_LOOP;
                         } else if (c == '.') {
-                            c = nextChar();
-                            if (c == '.') {
+                            int c2 = nextChar();
+                            if (c2 == '.') {
                                 return createToken(Token.Kind.ELLIPSIS);
                             } else {
-                                oneBack();
+                                oneBack(c2);
                             }
-                            oneBack();
+                            oneBack(c);
                         } else {
-                            oneBack();
+                            oneBack(c);
                         }
                         return createToken(Token.Kind.DOT);
                     }
@@ -1149,11 +1216,10 @@ public class Tokenizer {
                                         c = nextChar();
                                     }
                                     if (c < '0' || c >= '8') {
-                                        oneBack();
                                         if (Character.isDigit(c)) {
                                             return syntaxError(String.format("invalid digit '%c' in octal literal", (char) c));
                                         } else {
-                                            oneBack();
+                                            oneBack(c);
                                             return syntaxError("invalid octal literal");
                                         }
                                     }
@@ -1176,10 +1242,10 @@ public class Tokenizer {
                                         c = nextChar();
                                     }
                                     if (c != '0' && c != '1') {
-                                        oneBack();
                                         if (Character.isDigit(c)) {
                                             return syntaxError(String.format("invalid digit '%c' in binary literal", (char) c));
                                         } else {
+                                            oneBack(c);
                                             return syntaxError("invalid binary literal");
                                         }
                                     }
@@ -1190,7 +1256,7 @@ public class Tokenizer {
                                 if (Character.isDigit(c)) {
                                     return syntaxError(String.format("invalid digit '%c' in binary literal", (char) c));
                                 }
-                                Token syntaxError = verifyEndOfNumber(c, "octal");
+                                Token syntaxError = verifyEndOfNumber(c, "binary");
                                 if (syntaxError != null) {
                                     return syntaxError;
                                 }
@@ -1211,7 +1277,7 @@ public class Tokenizer {
                                     }
                                     c = nextChar();
                                 }
-                                int zerosEnd = nextCharIndex;
+                                int zerosEnd = nextCharIndex - 1;
                                 if (Character.isDigit(c)) {
                                     nonzero = true;
                                     c = readDecimalTail();
@@ -1231,9 +1297,9 @@ public class Tokenizer {
                                     continue GOTO_LOOP;
                                 } else if (nonzero && !extraTokens) {
                                     /* Old-style octal: now disallowed. */
-                                    oneBack();
+                                    oneBack(c);
                                     nextCharIndex = zerosEnd;
-                                    return syntaxError(tokenStart + 1 - lineStartIndex, zerosEnd - lineStartIndex,
+                                    return syntaxError(tokenStart + 1 - lineStartIndex, zerosEnd + 1 - lineStartIndex,
                                                     "leading zeros in decimal integer " +
                                                                     "literals are not permitted; " +
                                                                     "use an 0o prefix for octal integers");
@@ -1359,12 +1425,12 @@ public class Tokenizer {
                             if (after_after_quote == quote) {
                                 quote_size = 3;
                             } else {
-                                oneBack();
-                                oneBack();
+                                oneBack(after_after_quote);
+                                oneBack(after_quote);
                             }
                         }
                         if (after_quote != quote) {
-                            oneBack();
+                            oneBack(after_quote);
                         }
 
                         if (modeStack.size() + 1 >= MAXFSTRINGLEVEL) {
@@ -1436,14 +1502,25 @@ public class Tokenizer {
                                 }
 
                                 if (quote_size == 3) {
-                                    return syntaxError(String.format("unterminated triple-quoted string literal" +
+                                    Token t = syntaxError(String.format("unterminated triple-quoted string literal" +
                                                     " (detected at line %d)", start));
-                                } else if (hasEscapedQuote) {
-                                    return syntaxError(String.format("unterminated string literal" +
-                                                    " (detected at line %d); perhaps you escaped the end quote?", start));
+                                    if (c != '\n') {
+                                        done = StatusCode.EOF_IN_TRIPLE_QUOTED_STRING;
+                                    }
+                                    return t;
                                 } else {
-                                    return syntaxError(String.format("unterminated string literal" +
-                                                    " (detected at line %d)", start));
+                                    Token t;
+                                    if (hasEscapedQuote) {
+                                        t = syntaxError(String.format("unterminated string literal" +
+                                                        " (detected at line %d); perhaps you escaped the end quote?", start));
+                                    } else {
+                                        t = syntaxError(String.format("unterminated string literal" +
+                                                        " (detected at line %d)", start));
+                                    }
+                                    if (c != '\n') {
+                                        done = StatusCode.EOF_IN_SINGLE_QUOTED_STRING;
+                                    }
+                                    return t;
                                 }
                             }
                             if (c == quote) {
@@ -1468,6 +1545,10 @@ public class Tokenizer {
                     /* Line continuation */
                     if (c == '\\') {
                         if ((c = continuationLine()) == -1) {
+                            if (done == StatusCode.EOF) {
+                                int eofPos = Math.min(nextCharIndex, codePointsInputLength);
+                                return createToken(Token.Kind.ERRORTOKEN, eofPos, -1);
+                            }
                             return createToken(Token.Kind.ERRORTOKEN);
                         }
                         inContinuationLine = true;
@@ -1510,11 +1591,11 @@ public class Tokenizer {
                         if (kind3 != Token.Kind.OP) {
                             return createToken(kind3);
                         } else {
-                            oneBack();
+                            oneBack(c3);
                         }
                         return createToken(kind2);
                     }
-                    oneBack();
+                    oneBack(c2);
 
                     /* Keep track of parentheses nesting level */
                     switch (c) {
@@ -1592,6 +1673,9 @@ public class Tokenizer {
                     }
 
                     /* Punctuation character */
+                    if (!extraTokens && (c < ' ' || c == 127)) {
+                        return syntaxError(String.format("invalid non-printable character U+%04X", c));
+                    }
                     return createToken(Token.oneChar(c));
                 }
             }
@@ -1611,8 +1695,8 @@ public class Tokenizer {
         int startChar = nextChar();
         if (startChar == '{') {
             int peek1 = nextChar();
-            oneBack();
-            oneBack();
+            oneBack(peek1);
+            oneBack(startChar);
             if (peek1 != '{') {
                 currentMode.curlyBracketExprStartDepth++;
                 if (currentMode.curlyBracketExprStartDepth >= MAX_EXPR_NESTING) {
@@ -1622,14 +1706,14 @@ public class Tokenizer {
                 return nextRegularMode(currentMode);
             }
         } else {
-            oneBack();
+            oneBack(startChar);
         }
 
         boolean endQuote = true;
         for (int i = 0; i < currentMode.quoteSize; ++i) {
             int quote = nextChar();
             if (quote != currentMode.quote) {
-                oneBack();
+                oneBack(quote);
                 endQuote = false;
                 break;
             }
@@ -1672,7 +1756,11 @@ public class Tokenizer {
                     }
                     return t;
                 } else {
-                    return syntaxError("unterminated f-string literal (detected at line %d)".formatted(start));
+                    Token t = syntaxError("unterminated f-string literal (detected at line %d)".formatted(start));
+                    if (c != '\n') {
+                        done = StatusCode.EOF_IN_SINGLE_QUOTED_STRING;
+                    }
+                    return t;
                 }
             }
             if (c == currentMode.quote) {
@@ -1685,8 +1773,8 @@ public class Tokenizer {
                 updateFstringExpr(c);
                 int peek = nextChar();
                 if (peek != '{' || inFormatSpec) {
-                    oneBack();
-                    oneBack();
+                    oneBack(peek);
+                    oneBack(c);
                     currentMode.curlyBracketExprStartDepth++;
                     if (currentMode.curlyBracketExprStartDepth > MAX_EXPR_NESTING) {
                         return syntaxError("f-string: expressions nested too deeply");
@@ -1714,8 +1802,8 @@ public class Tokenizer {
                 if (peek == '}' && !inFormatSpec && cursor == 0) {
                     return createToken(Kind.FSTRING_MIDDLE, tokenStart, nextCharIndex - 1);
                 } else {
-                    oneBack();
-                    oneBack();
+                    oneBack(peek);
+                    oneBack(c);
                     modeStack.getFirst().kind = Mode.Kind.REGULAR;
                     return createToken(Kind.FSTRING_MIDDLE, tokenStart, nextCharIndex);
                 }
@@ -1731,7 +1819,7 @@ public class Tokenizer {
                     if (!currentMode.raw) {
                         warnInvalidEscapeSequence(peek);
                     }
-                    oneBack();
+                    oneBack(peek);
                     continue;
                 }
                 if (!currentMode.raw) {
@@ -1741,7 +1829,7 @@ public class Tokenizer {
                         if (peek == '{') {
                             unicodeEscape = true;
                         } else {
-                            oneBack();
+                            oneBack(peek);
                         }
                     }
                 } else {
@@ -1816,10 +1904,14 @@ public class Tokenizer {
     private Token createToken(int kind, Object extraData, int pStart, int pEnd) {
         CodePoints metadata = tokenMetadata;
         tokenMetadata = null;
-        if (kind == Token.Kind.ENDMARKER) {
-            return new Token(kind, parensNestingLevel, pStart, pEnd, new SourceRange(currentLineNumber, -1, currentLineNumber, -1), extraData, metadata);
+        Object effectiveExtraData = extraData;
+        if (kind == Kind.FSTRING_MIDDLE && effectiveExtraData == null) {
+            effectiveExtraData = modeStack.getFirst().raw;
         }
-        return new Token(kind, parensNestingLevel, pStart, pEnd, getCurrentTokenRange(kind == Token.Kind.STRING || kind == Kind.FSTRING_MIDDLE, pStart, pEnd), extraData, metadata);
+        if (kind == Token.Kind.ENDMARKER) {
+            return new Token(kind, parensNestingLevel, pStart, pEnd, new SourceRange(currentLineNumber, -1, currentLineNumber, -1), effectiveExtraData, metadata);
+        }
+        return new Token(kind, parensNestingLevel, pStart, pEnd, getCurrentTokenRange(kind == Token.Kind.STRING || kind == Kind.FSTRING_MIDDLE, pStart, pEnd), effectiveExtraData, metadata);
     }
 
     private SourceRange getCurrentTokenRange(boolean multiLineString) {

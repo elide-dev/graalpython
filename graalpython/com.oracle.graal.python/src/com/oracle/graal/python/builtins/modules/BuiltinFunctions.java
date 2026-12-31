@@ -105,8 +105,13 @@ import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -148,6 +153,8 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.ellipsis.EllipsisBuiltins;
 import com.oracle.graal.python.builtins.objects.ellipsis.PEllipsis;
+import com.oracle.graal.python.builtins.objects.exception.PBaseException;
+import com.oracle.graal.python.builtins.objects.exception.SyntaxErrorBuiltins;
 import com.oracle.graal.python.builtins.objects.frame.PFrame;
 import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
@@ -1088,6 +1095,9 @@ public final class BuiltinFunctions extends PythonBuiltins {
             if ((flags & PyCF_DONT_IMPLY_DEDENT) != 0) {
                 parserFlags.add(AbstractParser.Flags.DONT_IMPLY_DEDENT);
             }
+            if ((flags & CO_FUTURE_BARRY_AS_BDFL) != 0) {
+                parserFlags.add(AbstractParser.Flags.BARRY_AS_BDFL);
+            }
             if (lstrip && !code.isEmpty()) {
                 int c = code.codePointAtIndexUncached(0, TS_ENCODING);
                 if (c == ' ' || c == '\t') {
@@ -1119,10 +1129,10 @@ public final class BuiltinFunctions extends PythonBuiltins {
             }
             CallTarget ct;
             Source source = PythonLanguage.newSource(context, code, filename, mayBeFromFile, type, optimize, flags);
-            if (type != InputType.SINGLE) {
+            if (type != InputType.SINGLE && parserFlags.isEmpty()) {
                 ct = context.getEnv().parsePublic(source);
             } else {
-                ct = context.getLanguage().parse(context, source, InputType.SINGLE, false, optimize, parserFlags, null, FutureFeature.fromFlags(flags));
+                ct = context.getLanguage().parse(context, source, type, false, optimize, parserFlags, null, FutureFeature.fromFlags(flags));
             }
             return wrapRootCallTarget((RootCallTarget) ct, filename);
         }
@@ -1261,20 +1271,123 @@ public final class BuiltinFunctions extends PythonBuiltins {
 
         @TruffleBoundary
         public static TruffleString doDecodeSource(PythonContext context, Object source, TruffleString filename, byte[] bytes, int bytesLen) {
-            Charset charset;
-            try {
-                charset = PythonFileDetector.findEncodingStrict(bytes, bytesLen);
-            } catch (PythonFileDetector.InvalidEncodingException e) {
-                throw raiseInvalidSyntax(context, filename, "(unicode error) %s", e.getEncodingName());
+            for (int i = 0; i < bytesLen; i++) {
+                if (bytes[i] == 0) {
+                    throw PConstructAndRaiseNode.getUncached().executeWithArgsOnly(null, SyntaxError, new Object[]{ErrorMessages.SRC_CODE_CANNOT_CONTAIN_NULL_BYTES});
+                }
             }
+            PythonFileDetector.EncodingResult encodingResult;
+            try {
+                encodingResult = PythonFileDetector.findEncodingStrictResult(bytes, bytesLen);
+            } catch (PythonFileDetector.InvalidEncodingException e) {
+                throw raiseInvalidSyntax(context, filename, e.hasBOM() ? "encoding problem: %s" : "unknown encoding: %s", e.getEncodingName());
+            }
+            Charset charset = encodingResult.charset();
             TruffleString pythonEncoding = CharsetMapping.getPythonEncodingNameFromJavaName(charset.name());
             CodecsModuleBuiltins.TruffleDecoder decoder = new CodecsModuleBuiltins.TruffleDecoder(charset, bytes, bytesLen, CodingErrorAction.REPORT);
             if (!decoder.decodingStep(true)) {
                 int pos = decoder.getInputPosition();
                 Object exception = CallNode.executeUncached(PythonBuiltinClassType.UnicodeDecodeError, pythonEncoding, source, pos, pos + decoder.getErrorLength(), decoder.getErrorReason());
-                throw raiseInvalidSyntax(context, filename, "(unicode error) %s", PyObjectStrAsTruffleStringNode.executeUncached(exception));
+                TruffleString errStr = PyObjectStrAsTruffleStringNode.executeUncached(exception);
+                throw raiseInvalidSyntax(context, filename, encodingResult.explicitCoding() ? "%s" : "(unicode error) %s", errStr);
             }
-            return decoder.getString();
+            TruffleString decoded = decoder.getString();
+            if (encodingResult.hasBOM() && !decoded.isEmpty() && decoded.codePointAtIndexUncached(0, TS_ENCODING) == 0xFEFF) {
+                decoded = decoded.substringUncached(1, decoded.codePointLengthUncached(TS_ENCODING) - 1, TS_ENCODING, true);
+            }
+            return decoded;
+        }
+
+        @TruffleBoundary
+        public static String decodeFileSource(PythonContext context, TruffleString filename, byte[] bytes) {
+            // Check first two lines for null bytes before parsing coding spec
+            int newlines = 0;
+            for (int i = 0; i < bytes.length && newlines < 2; i++) {
+                if (bytes[i] == 0) {
+                    throw raiseNullByteSyntaxError(context, filename, newlines + 1);
+                }
+                if (bytes[i] == '\n') {
+                    newlines++;
+                }
+            }
+            PythonFileDetector.EncodingResult encodingResult;
+            try {
+                encodingResult = PythonFileDetector.findEncodingStrictResult(bytes, bytes.length);
+            } catch (PythonFileDetector.InvalidEncodingException e) {
+                throw raiseUnlocatedSyntaxError(context, "encoding problem: " + e.getEncodingName());
+            }
+            if (!encodingResult.explicitCoding() && !encodingResult.hasBOM()) {
+                CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
+                ByteBuffer in = ByteBuffer.wrap(bytes);
+                CharBuffer out = CharBuffer.allocate(bytes.length);
+                CoderResult cr = utf8.decode(in, out, true);
+                if (!cr.isUnderflow()) {
+                    int pos = in.position();
+                    int line = 1;
+                    for (int i = 0; i < pos; i++) {
+                        if (bytes[i] == 0) {
+                            throw raiseNullByteSyntaxError(context, filename, line);
+                        }
+                        if (bytes[i] == '\n') {
+                            line++;
+                        }
+                    }
+                    String msg = String.format("Non-UTF-8 code starting with '\\x%02x' in file %s on line %d, but no encoding declared; see https://peps.python.org/pep-0263/ for details",
+                                    bytes[pos] & 0xFF, filename.toJavaStringUncached(), line);
+                    throw raiseUnlocatedSyntaxError(context, msg);
+                }
+                int line = 1;
+                for (int i = 0; i < bytes.length; i++) {
+                    if (bytes[i] == 0) {
+                        throw raiseNullByteSyntaxError(context, filename, line);
+                    }
+                    if (bytes[i] == '\n') {
+                        line++;
+                    }
+                }
+                return new String(out.array(), 0, out.position());
+            }
+            int line = 1;
+            for (int i = 0; i < bytes.length; i++) {
+                if (bytes[i] == 0) {
+                    throw raiseNullByteSyntaxError(context, filename, line);
+                }
+                if (bytes[i] == '\n') {
+                    line++;
+                }
+            }
+            Charset charset = encodingResult.charset();
+            TruffleString pythonEncoding = CharsetMapping.getPythonEncodingNameFromJavaName(charset.name());
+            CodecsModuleBuiltins.TruffleDecoder decoder = new CodecsModuleBuiltins.TruffleDecoder(charset, bytes, bytes.length, CodingErrorAction.REPORT);
+            if (!decoder.decodingStep(true)) {
+                int pos = decoder.getInputPosition();
+                PBytes bytesObj = PFactory.createBytes(context.getLanguage(), bytes);
+                Object exception = CallNode.executeUncached(PythonBuiltinClassType.UnicodeDecodeError, pythonEncoding, bytesObj, pos, pos + decoder.getErrorLength(), decoder.getErrorReason());
+                throw raiseUnlocatedSyntaxError(context, PyObjectStrAsTruffleStringNode.executeUncached(exception).toJavaStringUncached());
+            }
+            TruffleString decoded = decoder.getString();
+            if (encodingResult.hasBOM() && !decoded.isEmpty() && decoded.codePointAtIndexUncached(0, TS_ENCODING) == 0xFEFF) {
+                decoded = decoded.substringUncached(1, decoded.codePointLengthUncached(TS_ENCODING) - 1, TS_ENCODING, true);
+            }
+            return decoded.toJavaStringUncached();
+        }
+
+        private static RuntimeException raiseNullByteSyntaxError(PythonContext context, TruffleString filename, int line) {
+            Source source = Source.newBuilder(PythonLanguage.ID, " ", filename.toJavaStringUncached()).build();
+            SourceRange sourceRange = new SourceRange(line, -1, line, -1);
+            throw raiseSyntaxError(ParserCallbacks.ErrorType.Syntax, sourceRange, ErrorMessages.SRC_CODE_CANNOT_CONTAIN_NULL_BYTES, source,
+                            PythonOptions.isPExceptionWithJavaStacktrace(context.getLanguage()), false);
+        }
+
+        private static RuntimeException raiseUnlocatedSyntaxError(PythonContext context, String msg) {
+            PythonLanguage language = context.getLanguage();
+            TruffleString tsMsg = toTruffleStringUncached(msg);
+            PBaseException instance = PFactory.createBaseException(language, SyntaxError, tsMsg, PythonUtils.EMPTY_OBJECT_ARRAY);
+            Object[] excAttrs = SyntaxErrorBuiltins.SYNTAX_ERROR_ATTR_FACTORY.create();
+            excAttrs[SyntaxErrorBuiltins.IDX_MSG] = tsMsg;
+            instance.setExceptionAttributes(excAttrs);
+            instance.setArgs(PFactory.createTuple(language, new Object[]{tsMsg}));
+            throw PException.fromObject(instance, null, PythonOptions.isPExceptionWithJavaStacktrace(language));
         }
 
         private static RuntimeException raiseInvalidSyntax(PythonContext context, TruffleString filename, String format, Object... args) {

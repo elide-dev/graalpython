@@ -259,6 +259,10 @@ final class StringParser {
                         emittedDeprecationWarning = true;
                         warnInvalidEscapeSequence(parser, codePoints, start, substringStart, token);
                     }
+                } else if (!emittedDeprecationWarning && substringStart == backslashIndex + 4 &&
+                                codePoints[backslashIndex + 1] >= '4' && codePoints[backslashIndex + 1] <= '7') {
+                    emittedDeprecationWarning = true;
+                    warnInvalidEscapeSequence(parser, codePoints, start, backslashIndex + 1, token);
                 }
             } else {
                 // Lone backslash at the end, can occur in f-strings

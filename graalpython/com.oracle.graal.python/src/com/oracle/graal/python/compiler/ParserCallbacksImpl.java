@@ -45,6 +45,7 @@ import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -60,6 +61,7 @@ import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.pegparser.ParserCallbacks;
 import com.oracle.graal.python.pegparser.tokenizer.SourceRange;
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonSourceOptions;
 import com.oracle.graal.python.runtime.exception.PException;
@@ -82,6 +84,7 @@ public class ParserCallbacksImpl implements ParserCallbacks {
     private final Supplier<Source> sourceSupplier;
     private final boolean withJavaStackTrace;
     private List<DeprecationWarning> deprecationWarnings;
+    private boolean inParser;
 
     public ParserCallbacksImpl(Supplier<Source> sourceSupplier, boolean withJavaStackTrace) {
         this.sourceSupplier = sourceSupplier;
@@ -96,12 +99,24 @@ public class ParserCallbacksImpl implements ParserCallbacks {
         final PythonBuiltinClassType type;
         final SourceRange sourceRange;
         final TruffleString message;
+        final boolean fromParser;
 
-        public DeprecationWarning(PythonBuiltinClassType type, SourceRange sourceRange, TruffleString message) {
+        public DeprecationWarning(PythonBuiltinClassType type, SourceRange sourceRange, TruffleString message, boolean fromParser) {
             this.type = type;
             this.sourceRange = sourceRange;
             this.message = message;
+            this.fromParser = fromParser;
         }
+    }
+
+    @Override
+    public void onParsingStarted() {
+        this.inParser = true;
+    }
+
+    @Override
+    public void onParsingFinished() {
+        this.inParser = false;
     }
 
     @Override
@@ -117,14 +132,20 @@ public class ParserCallbacksImpl implements ParserCallbacks {
 
     @Override
     public RuntimeException onError(ErrorType errorType, SourceRange sourceRange, String message) {
-        throw raiseSyntaxError(errorType, sourceRange, message);
+        triggerAndClearDeprecationWarnings();
+        throw raiseSyntaxError(errorType, sourceRange, toTruffleStringUncached(message), sourceSupplier.get(), withJavaStackTrace, inParser);
     }
 
     public PException raiseSyntaxError(ErrorType errorType, SourceRange sourceRange, String message) {
-        throw raiseSyntaxError(errorType, sourceRange, toTruffleStringUncached(message), sourceSupplier.get(), withJavaStackTrace);
+        throw raiseSyntaxError(errorType, sourceRange, toTruffleStringUncached(message), sourceSupplier.get(), withJavaStackTrace, inParser);
     }
 
     public static PException raiseSyntaxError(ParserCallbacks.ErrorType errorType, SourceRange sourceRange, TruffleString message, Source source, boolean withJavaStackTrace) {
+        return raiseSyntaxError(errorType, sourceRange, message, source, withJavaStackTrace, true);
+    }
+
+    public static PException raiseSyntaxError(ParserCallbacks.ErrorType errorType, SourceRange sourceRangeIn, TruffleString message, Source source, boolean withJavaStackTrace, boolean fromParser) {
+        final SourceRange sourceRange = sourceRangeIn != null ? sourceRangeIn : new SourceRange(1, 0, 1, -1);
         Node location = new Node() {
             @Override
             public boolean isAdoptable() {
@@ -135,15 +156,16 @@ public class ParserCallbacksImpl implements ParserCallbacks {
             public SourceSection getSourceSection() {
                 // TODO the parser should probably guarantee correct coordinates to make the
                 // following checks unnecessary
-                if (sourceRange.startLine > source.getLineCount() || sourceRange.endLine > source.getLineCount()) {
+                if (sourceRange.startLine <= 0 || source.getLineCount() == 0 || sourceRange.startLine > source.getLineCount() || sourceRange.endLine > source.getLineCount()) {
                     // Tokenizer pretends the input ends with a newline, which is not in the source
                     return source.createSection(source.getLength(), 0);
                 }
                 int startCol = Math.max(sourceRange.startColumn, 0) + 1;
                 startCol = Math.min(startCol, source.getLineLength(sourceRange.startLine) + 1);
+                int endLine = sourceRange.endLine > 0 ? sourceRange.endLine : sourceRange.startLine;
                 int endCol;
                 if (sourceRange.endColumn < 0) {
-                    if (sourceRange.startLine == sourceRange.endLine) {
+                    if (sourceRange.startLine == endLine) {
                         endCol = startCol;
                     } else {
                         endCol = 1;
@@ -151,11 +173,11 @@ public class ParserCallbacksImpl implements ParserCallbacks {
                 } else {
                     endCol = sourceRange.endColumn + 1;
                 }
-                endCol = Math.min(endCol, source.getLineLength(sourceRange.endLine) + 1);
-                if (sourceRange.endLine == source.getLineCount() && endCol == source.getLineLength(sourceRange.endLine) + 1) {
+                endCol = Math.min(endCol, source.getLineLength(endLine) + 1);
+                if (endLine == source.getLineCount() && endCol == source.getLineLength(endLine) + 1) {
                     // Source.createSection does not like it when the end coord points past the
                     // end of the source.
-                    if (endCol > 1 && (sourceRange.startLine < sourceRange.endLine || startCol < endCol)) {
+                    if (endCol > 1 && (sourceRange.startLine < endLine || startCol < endCol)) {
                         // Column index must be at least 1.
                         endCol--;
                     } else {
@@ -163,7 +185,7 @@ public class ParserCallbacksImpl implements ParserCallbacks {
                         return source.createSection(source.getLength(), 0);
                     }
                 }
-                return source.createSection(sourceRange.startLine, startCol, sourceRange.endLine, endCol);
+                return source.createSection(sourceRange.startLine, startCol, endLine, endCol);
             }
         };
         PBaseException instance;
@@ -175,28 +197,52 @@ public class ParserCallbacksImpl implements ParserCallbacks {
             case System:
                 cls = PythonBuiltinClassType.SystemError;
                 break;
+            case ValueError:
+                cls = PythonBuiltinClassType.ValueError;
+                break;
             case Indentation:
                 cls = PythonBuiltinClassType.IndentationError;
                 break;
             case Tab:
                 cls = PythonBuiltinClassType.TabError;
                 break;
+            default:
+                break;
         }
         instance = PFactory.createBaseException(PythonLanguage.get(null), cls, message, PythonUtils.EMPTY_OBJECT_ARRAY);
+        if (cls == PythonBuiltinClassType.ValueError) {
+            instance.setArgs(PFactory.createTuple(PythonLanguage.get(null), new Object[]{message}));
+            throw PException.fromObject(instance, location, withJavaStackTrace);
+        }
         final Object[] excAttrs = SyntaxErrorBuiltins.SYNTAX_ERROR_ATTR_FACTORY.create();
         TruffleString filename = getFilename(source);
+        int startCol = sourceRange.startColumn;
+        int endCol = sourceRange.endColumn;
+        if (!fromParser && source.hasCharacters() && source.getLength() > 0) {
+            if (startCol >= 0 && sourceRange.startLine >= 1 && sourceRange.startLine <= source.getLineCount()) {
+                startCol = codePointOffsetToUtf8Offset(source, sourceRange.startLine, startCol);
+            }
+            if (endCol >= 0 && sourceRange.endLine >= 1 && sourceRange.endLine <= source.getLineCount()) {
+                endCol = codePointOffsetToUtf8Offset(source, sourceRange.endLine, endCol);
+            }
+        }
         excAttrs[SyntaxErrorBuiltins.IDX_FILENAME] = filename;
         excAttrs[SyntaxErrorBuiltins.IDX_LINENO] = sourceRange.startLine;
-        excAttrs[SyntaxErrorBuiltins.IDX_OFFSET] = sourceRange.startColumn + 1;
+        excAttrs[SyntaxErrorBuiltins.IDX_OFFSET] = startCol + 1;
         excAttrs[SyntaxErrorBuiltins.IDX_END_LINENO] = sourceRange.endLine == -1 ? PNone.NONE : sourceRange.endLine;
-        excAttrs[SyntaxErrorBuiltins.IDX_END_OFFSET] = sourceRange.endColumn == -1 ? PNone.NONE : sourceRange.endColumn + 1;
+        excAttrs[SyntaxErrorBuiltins.IDX_END_OFFSET] = endCol == -1 ? PNone.NONE : endCol + 1;
         // Not very nice. This counts on the implementation in traceback.py where if the value of
         // text attribute is NONE, then the line is not printed
         Object text = PNone.NONE;
-        if (source.hasCharacters() && sourceRange.startLine <= source.getLineCount()) {
-            String lineText = source.getCharacters(sourceRange.startLine).toString();
-            if (lineText.startsWith("\uFEFF")) {
-                lineText = lineText.substring(1);
+        if (source.hasCharacters() && sourceRange.startLine >= 1 && sourceRange.startLine <= source.getLineCount() && (fromParser || source.getPath() != null)) {
+            String lineText = stripLeadingBom(source.getCharacters(sourceRange.startLine).toString());
+            if (fromParser) {
+                String msgStr = message.toJavaStringUncached();
+                boolean omitNewline = msgStr.startsWith("unterminated ") ||
+                                (msgStr.endsWith(" was never closed") && sourceRange.startLine < source.getLineCount());
+                if (!omitNewline) {
+                    lineText = lineText + "\n";
+                }
             }
             text = toTruffleStringUncached(lineText);
         }
@@ -210,6 +256,18 @@ public class ParserCallbacksImpl implements ParserCallbacks {
             instance.setArgs(PFactory.createTuple(language, new Object[]{message, details}));
         }
         throw PException.fromObject(instance, location, withJavaStackTrace);
+    }
+
+    private static String stripLeadingBom(String lineText) {
+        return lineText.startsWith("\uFEFF") ? lineText.substring(1) : lineText;
+    }
+
+    private static int codePointOffsetToUtf8Offset(Source source, int line, int cpOffset) {
+        String lineText = stripLeadingBom(source.getCharacters(line).toString());
+        int totalCodePoints = lineText.codePointCount(0, lineText.length());
+        int clampedCp = Math.min(Math.max(cpOffset, 0), totalCodePoints);
+        int charEnd = lineText.offsetByCodePoints(0, clampedCp);
+        return lineText.substring(0, charEnd).getBytes(StandardCharsets.UTF_8).length + Math.max(0, cpOffset - clampedCp);
     }
 
     private static TruffleString getFilename(Source source) {
@@ -240,38 +298,52 @@ public class ParserCallbacksImpl implements ParserCallbacks {
             default:
                 throw shouldNotReachHere("Unexpected warning type: " + warningType);
         }
-        deprecationWarnings.add(new DeprecationWarning(type, sourceRange, toTruffleStringUncached(message)));
+        deprecationWarnings.add(new DeprecationWarning(type, sourceRange, toTruffleStringUncached(message), inParser));
     }
 
     public void triggerDeprecationWarnings() {
-        if (deprecationWarnings != null) {
-            triggerDeprecationWarningsBoundary();
+        if (deprecationWarnings != null && !deprecationWarnings.isEmpty()) {
+            triggerDeprecationWarningsBoundary(deprecationWarnings);
         }
     }
 
     public void triggerAndClearDeprecationWarnings() {
-        if (deprecationWarnings != null) {
-            triggerDeprecationWarningsBoundary();
-            deprecationWarnings.clear();
+        List<DeprecationWarning> warnings = deprecationWarnings;
+        if (warnings != null && !warnings.isEmpty()) {
+            deprecationWarnings = null;
+            triggerDeprecationWarningsBoundary(warnings);
         }
     }
 
     @TruffleBoundary
-    private void triggerDeprecationWarningsBoundary() {
-        PythonModule warnings = PythonContext.get(null).lookupBuiltinModule(T__WARNINGS);
-        Source source = sourceSupplier.get();
-        for (DeprecationWarning warning : deprecationWarnings) {
-            try {
-                PyObjectCallMethodObjArgs.executeUncached(warnings, WarningsModuleBuiltins.T_WARN_EXPLICIT, //
-                                warning.message, warning.type, getFilename(source), warning.sourceRange.startLine);
-            } catch (PException e) {
-                e.expect(null, warning.type, IsBuiltinObjectProfile.getUncached());
-                /*
-                 * Replace the DeprecationWarning exception with a SyntaxError to get a more
-                 * accurate error report
-                 */
-                throw raiseSyntaxError(ErrorType.Syntax, warning.sourceRange, warning.message, source, withJavaStackTrace);
+    private void triggerDeprecationWarningsBoundary(List<DeprecationWarning> warnings) {
+        if (warnings == null || warnings.isEmpty()) {
+            return;
+        }
+        PythonContext context = PythonContext.get(null);
+        if (context == null || !context.isInitialized()) {
+            return;
+        }
+        GilNode gil = GilNode.getUncached();
+        boolean wasAcquired = gil.acquire(context, (Node) null);
+        try {
+            PythonModule warningsModule = context.lookupBuiltinModule(T__WARNINGS);
+            Source source = sourceSupplier.get();
+            for (DeprecationWarning warning : warnings) {
+                try {
+                    PyObjectCallMethodObjArgs.executeUncached(warningsModule, WarningsModuleBuiltins.T_WARN_EXPLICIT, //
+                                    warning.message, warning.type, getFilename(source), warning.sourceRange.startLine);
+                } catch (PException e) {
+                    e.expect(null, warning.type, IsBuiltinObjectProfile.getUncached());
+                    /*
+                     * Replace the DeprecationWarning exception with a SyntaxError to get a more
+                     * accurate error report
+                     */
+                    throw raiseSyntaxError(ErrorType.Syntax, warning.sourceRange, warning.message, source, withJavaStackTrace, warning.fromParser);
+                }
             }
+        } finally {
+            gil.release(context, wasAcquired);
         }
     }
 }

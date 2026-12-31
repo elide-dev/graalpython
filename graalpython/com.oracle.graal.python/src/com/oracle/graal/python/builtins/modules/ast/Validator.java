@@ -166,6 +166,7 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(StmtTy.FunctionDef node) {
+        validateName(node.name);
         validateBody(node.body, T_C_FUNCTIONDEF);
         validateTypeParams(node.typeParams);
         visit(node.args);
@@ -178,6 +179,7 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(StmtTy.ClassDef node) {
+        validateName(node.name);
         validateBody(node.body, T_C_CLASSDEF);
         validateTypeParams(node.typeParams);
         validateExprs(node.bases, Load, false);
@@ -363,27 +365,42 @@ final class Validator implements SSTreeVisitor<Void> {
     @Override
     public Void visit(StmtTy.Import node) {
         validateNonEmptySeq(node.names, T_F_NAMES, T_C_IMPORT);
+        for (AliasTy alias : node.names) {
+            visit(alias);
+        }
         return null;
     }
 
     @Override
     public Void visit(StmtTy.ImportFrom node) {
+        if (node.module != null) {
+            validateName(node.module);
+        }
         if (node.level < 0) {
             throw raiseValueError(ErrorMessages.NEGATIVE_IMPORT_FROM_LEVEL);
         }
         validateNonEmptySeq(node.names, T_F_NAMES, T_C_IMPORTFROM);
+        for (AliasTy alias : node.names) {
+            visit(alias);
+        }
         return null;
     }
 
     @Override
     public Void visit(StmtTy.Global node) {
         validateNonEmptySeq(node.names, T_F_NAMES, T_C_GLOBAL);
+        for (String name : node.names) {
+            validateName(name);
+        }
         return null;
     }
 
     @Override
     public Void visit(StmtTy.Nonlocal node) {
         validateNonEmptySeq(node.names, T_F_NAMES, T_C_NONLOCAL);
+        for (String name : node.names) {
+            validateName(name);
+        }
         return null;
     }
 
@@ -395,6 +412,7 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(StmtTy.AsyncFunctionDef node) {
+        validateName(node.name);
         validateBody(node.body, T_C_ASYNCFUNCTIONDEF);
         validateTypeParams(node.typeParams);
         visit(node.args);
@@ -626,6 +644,7 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(ExprTy.Attribute node) {
+        validateName(node.attr);
         checkContext(node.context);
         validateExpr(node.value, Load);
         return null;
@@ -914,6 +933,9 @@ final class Validator implements SSTreeVisitor<Void> {
         if (node.type != null) {
             validateExpr(node.type, Load);
         }
+        if (node.name != null) {
+            validateName(node.name);
+        }
         validateBody(node.body, T_C_EXCEPTHANDLER);
         return null;
     }
@@ -923,12 +945,14 @@ final class Validator implements SSTreeVisitor<Void> {
     public Void visit(ArgumentsTy node) {
         validateArgs(node.posOnlyArgs);
         validateArgs(node.args);
-        if (node.varArg != null && node.varArg.annotation != null) {
-            validateExpr(node.varArg.annotation, Load);
+        if (node.varArg != null) {
+            validatePositions(node.varArg);
+            visit(node.varArg);
         }
         validateArgs(node.kwOnlyArgs);
-        if (node.kwArg != null && node.kwArg.annotation != null) {
-            validateExpr(node.kwArg.annotation, Load);
+        if (node.kwArg != null) {
+            validatePositions(node.kwArg);
+            visit(node.kwArg);
         }
         if (seqLen(node.defaults) > seqLen(node.posOnlyArgs) + seqLen(node.args)) {
             throw raiseValueError(ErrorMessages.MORE_POSITIONAL_DEFAULTS_THAN_ARGS_ON_ARGUMENTS);
@@ -943,6 +967,7 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(ArgTy node) {
+        validateName(node.arg);
         if (node.annotation != null) {
             validateExpr(node.annotation, Load);
         }
@@ -951,12 +976,19 @@ final class Validator implements SSTreeVisitor<Void> {
 
     @Override
     public Void visit(KeywordTy node) {
+        if (node.arg != null) {
+            validateName(node.arg);
+        }
         validateExpr(node.value, Load);
         return null;
     }
 
     @Override
     public Void visit(AliasTy node) {
+        validateName(node.name);
+        if (node.asName != null) {
+            validateName(node.asName);
+        }
         return null;
     }
 
