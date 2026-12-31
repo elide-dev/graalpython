@@ -478,7 +478,7 @@ public final class TupleBuiltins extends PythonBuiltins {
     @Slot(value = SlotKind.tp_hash, isComplex = true)
     @GenerateNodeFactory
     public abstract static class HashNode extends HashBuiltinNode {
-        protected static long HASH_UNSET = -1;
+        protected static final long HASH_UNSET = -1;
 
         @Specialization(guards = {"self.getHash() != HASH_UNSET"})
         long getHash(PTuple self) {

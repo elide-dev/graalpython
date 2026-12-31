@@ -45,7 +45,6 @@ import static com.oracle.graal.python.nodes.BuiltinNames.J__WEAKREF;
 import static com.oracle.graal.python.nodes.BuiltinNames.T__WEAKREF;
 import static com.oracle.graal.python.nodes.HiddenAttr.WEAK_REF_QUEUE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_REF;
-import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
@@ -60,13 +59,15 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.weakref.ProxyTypeBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.RemoveIfNode;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
-import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType;
 import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType.WeakRefStorage;
 import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.HiddenAttr;
+import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.WriteUnraisableNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -74,7 +75,6 @@ import com.oracle.graal.python.runtime.AsyncHandler;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
-import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -83,13 +83,9 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(defineModule = J__WEAKREF, isEager = true)
 public final class WeakRefModuleBuiltins extends PythonBuiltins {
-    private static final TruffleString T_WEAKSET_REMOVE_QUALNAME = PythonUtils.tsLiteral("WeakSet.__init__.<locals>._remove");
-    private static final TruffleString T_WEAKVALUEDICT_REMOVE_QUALNAME = PythonUtils.tsLiteral("WeakValueDictionary.__init__.<locals>.remove");
-
     private final ReferenceQueue<Object> weakRefQueue = new ReferenceQueue<>();
 
     @Override
@@ -97,54 +93,13 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
         return WeakRefModuleBuiltinsFactory.getFactories();
     }
 
-    private static boolean isExactBuiltinWeakRef(PReferenceType pRef) {
-        if (pRef.isNative()) {
-            return false;
-        }
-        Object cls = pRef.getPythonClass();
-        return cls == PythonBuiltinClassType.PReferenceType ||
-                        (cls instanceof PythonBuiltinClass builtinCls && builtinCls.getType() == PythonBuiltinClassType.PReferenceType);
-    }
-
-    private static boolean isContainerDeadRefCleanupOnly(WeakRefStorage ref) {
-        if (ref.getPointer() != 0) {
-            return false;
-        }
-        if (ref.getCallback() instanceof PFunction fn) {
-            TruffleString qualname = fn.getQualname();
-            if (qualname != null) {
-                if (qualname.equalsUncached(T_WEAKSET_REMOVE_QUALNAME, TS_ENCODING)) {
-                    return isExactBuiltinWeakRef(ref.getRef());
-                }
-                if (qualname.equalsUncached(T_WEAKVALUEDICT_REMOVE_QUALNAME, TS_ENCODING)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     private static class WeakrefCallbackAction extends AsyncHandler.AsyncPythonAction {
         private final WeakRefStorage[] references;
-        private final boolean mayReleaseUserObjects;
         private int index;
 
         public WeakrefCallbackAction(WeakRefStorage[] weakRefStorages) {
             this.references = weakRefStorages;
             this.index = 0;
-            boolean releasesObjects = false;
-            for (WeakRefStorage ref : weakRefStorages) {
-                if (!isContainerDeadRefCleanupOnly(ref)) {
-                    releasesObjects = true;
-                    break;
-                }
-            }
-            this.mayReleaseUserObjects = releasesObjects;
-        }
-
-        @Override
-        public boolean mayReleaseUserObjects() {
-            return mayReleaseUserObjects;
         }
 
         @Override
@@ -315,9 +270,20 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class RemoveDeadWeakRefsNode extends PythonBuiltinNode {
         @Specialization
-        public Object removeDeadRefs(@SuppressWarnings("unused") PDict dict, @SuppressWarnings("unused") Object key) {
-            // TODO: do the removal from the dict ... (_weakref.c:60)
+        static Object removeDeadRefs(VirtualFrame frame, PDict dict, Object key,
+                        @Bind Node inliningTarget,
+                        @Cached RemoveIfNode remove) {
+            // A delayed callback may see a new value at the same key. Check the current value
+            // after all guest hash and equality callbacks, immediately before deletion.
+            remove.execute(frame, inliningTarget, dict, key, RemoveDeadWeakRefsNode::isDead);
             return PNone.NONE;
+        }
+
+        private static boolean isDead(Object value) {
+            if (!(value instanceof PReferenceType ref)) {
+                throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.TypeError, ErrorMessages.NOT_A_WEAKREF);
+            }
+            return ref.getObject() == null;
         }
     }
 

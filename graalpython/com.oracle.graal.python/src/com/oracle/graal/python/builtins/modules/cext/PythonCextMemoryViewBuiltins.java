@@ -83,6 +83,7 @@ import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -119,9 +120,10 @@ public final class PythonCextMemoryViewBuiltins {
     abstract static class GraalPyPrivate_MemoryViewGetBuffer extends CApiTernaryBuiltinNode {
         @Specialization
         static int get(PMemoryView self, long view, int flags,
+                        @CachedLibrary(limit = "1") PythonBufferAccessLibrary bufferLib,
                         @Cached PyObjectGetBuffer getBuffer) {
             if (BufferFlags.requestsWritable(flags) && self.getBuffer() instanceof PMMap && self.getBufferPointer() == NULLPTR &&
-                            PythonBufferAccessLibrary.getUncached().getNativePointer(self.getBuffer()) == NULLPTR) {
+                            bufferLib.getNativePointer(self.getBuffer()) == NULLPTR) {
                 throw PRaiseNode.raiseStatic(null, BufferError, ErrorMessages.MMAP_NO_WRITABLE_POINTER);
             }
             getBuffer.execute(null, self, flags);

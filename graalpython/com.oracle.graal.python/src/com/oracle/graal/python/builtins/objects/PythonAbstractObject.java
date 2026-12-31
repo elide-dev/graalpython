@@ -59,6 +59,7 @@ import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.math.BigInteger;
 import java.nio.ByteOrder;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -876,7 +877,7 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
                     int day = castToIntNode.executeWithThrowSystemError(inliningTarget, tupleGetItem.execute(inliningTarget, value, 2), raiseNode);
                     try {
                         return createLocalDate(year, month, day);
-                    } catch (Exception e) {
+                    } catch (DateTimeException e) {
                         throw raiseNode.raise(inliningTarget, SystemError, e);
                     }
                 } else {
@@ -951,7 +952,7 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
                     int micro = castToIntNode.executeWithThrowSystemError(inliningTarget, tupleGetItem.execute(inliningTarget, value, 3), raiseNode);
                     try {
                         return createLocalTime(hour, min, sec, micro);
-                    } catch (Exception e) {
+                    } catch (DateTimeException e) {
                         throw raiseNode.raise(inliningTarget, SystemError, e);
                     }
                 } else {
@@ -1012,17 +1013,12 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
             if (behavior != null) {
                 Object value = getValue.execute(inliningTarget, behavior, method, this);
                 try {
-                    try {
-                        if (value instanceof TruffleString tsValue) {
-                            String tmZone = toJavaStringNode.execute(tsValue);
-                            return createZoneId(tmZone);
-                        } else {
-                            int utcDeltaInSeconds = castToIntNode.execute(inliningTarget, value);
-                            return createZoneId(utcDeltaInSeconds);
-                        }
-                    } catch (Exception e) {
-                        throw raiseNode.raise(inliningTarget, SystemError, e);
+                    if (value instanceof TruffleString tsValue) {
+                        return createZoneId(toJavaStringNode.execute(tsValue));
                     }
+                    return createZoneId(castToIntNode.execute(inliningTarget, value));
+                } catch (DateTimeException e) {
+                    throw raiseNode.raise(inliningTarget, SystemError, e);
                 } catch (CannotCastException cce) {
                     throw raiseNode.raise(inliningTarget, TypeError, MUST_BE_TYPE_A_NOT_TYPE_B, "return value", "str or int", value);
                 }
@@ -1112,7 +1108,7 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
                     long nano = castToLongNode.executeWithThrowSystemError(inliningTarget, tupleGetItem.execute(inliningTarget, value, 1), raiseNode);
                     try {
                         return createDuration(sec, nano);
-                    } catch (Exception e) {
+                    } catch (ArithmeticException e) {
                         throw raiseNode.raise(inliningTarget, SystemError, e);
                     }
                 } else {
@@ -1280,8 +1276,8 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
 
         public abstract Object execute(Object receiver, Object[] arguments) throws UnsupportedMessageException;
 
-        private static String POSARGS_MEMBER = "org.graalvm.python.embedding.PositionalArguments.is_positional_arguments";
-        private static String KWARGS_MEMBER = "org.graalvm.python.embedding.KeywordArguments.is_keyword_arguments";
+        private static final String POSARGS_MEMBER = "org.graalvm.python.embedding.PositionalArguments.is_positional_arguments";
+        private static final String KWARGS_MEMBER = "org.graalvm.python.embedding.KeywordArguments.is_keyword_arguments";
 
         @Specialization
         static Object doExecute(Object receiver, Object[] arguments,

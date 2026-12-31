@@ -42,6 +42,7 @@ import com.oracle.truffle.api.TruffleContext;
  * wait on virtual threads without entering the guest or borrowing the owner's native thread
  * state. Use try-with-resources and keep guest values, callbacks and child contexts on the owner.
  */
+@SuppressWarnings("TruffleHostInterop") // This embedding adapter owns the host Context and its lifetime.
 public final class ElidePythonSession implements AutoCloseable {
     private final ExecutorService turns = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("GraalPy session").factory());
     private volatile Thread owner;

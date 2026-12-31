@@ -43,10 +43,17 @@ package com.oracle.graal.python.test.runtime;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.junit.Test;
 
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 
 public class AsyncHandlerTests {
@@ -59,23 +66,91 @@ public class AsyncHandlerTests {
             for (Context context : new Context[]{first, second}) {
                 assertTrue(context.eval("python", """
                                 import threading, time
-                                start = threading.Event()
-                                finished = False
+                                # Require multiple handoffs so a lucky start cannot hide starvation.
+                                request = reply = 0
+                                deadline = time.monotonic() + 5
                                 def work():
-                                    global finished
-                                    start.wait()
-                                    finished = True
+                                    global reply
+                                    while reply < 3 and time.monotonic() < deadline:
+                                        if request != reply:
+                                            reply = request
                                 worker = threading.Thread(target=work)
                                 worker.start()
-                                start.set()
-                                deadline = time.monotonic() + 5
-                                while not finished and time.monotonic() < deadline:
-                                    pass
-                                rescheduled = finished
+                                while reply < 3 and time.monotonic() < deadline:
+                                    if request == reply:
+                                        request += 1
+                                rescheduled = reply == 3
                                 worker.join()
                                 rescheduled
                                 """).asBoolean());
             }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    public void testGILReleaseAfterOwnerReentersContext() throws Exception {
+        assumeTrue(PythonOptions.AUTOMATIC_ASYNC_ACTIONS);
+        CountDownLatch missed = new CountDownLatch(1);
+        CountDownLatch retried = new CountDownLatch(1);
+        Handler trace = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                String message = record.getMessage();
+                if (message.contains("GilReleaseScheduler") && message.contains("submit")) {
+                    if (message.contains("alive=0")) {
+                        missed.countDown();
+                    } else if (missed.getCount() == 0 && message.contains("alive=1")) {
+                        retried.countDown();
+                    }
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        try (Context context = Context.newBuilder("python").allowCreateThread(true).allowExperimentalOptions(true).option("engine.TraceThreadLocalActions", "true").logHandler(trace).build()) {
+            context.initialize("python");
+            CountDownLatch ready = new CountDownLatch(1);
+            CountDownLatch start = new CountDownLatch(1);
+            FutureTask<Void> worker = new FutureTask<>(() -> {
+                context.enter();
+                try {
+                    ready.countDown();
+                    start.await();
+                    try (GilNode.UncachedAcquire ignored = GilNode.uncachedAcquire()) {
+                        return null;
+                    }
+                } finally {
+                    context.leave();
+                }
+            });
+            context.enter();
+            try {
+                Thread.startVirtualThread(worker);
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                try (GilNode.UncachedAcquire ignored = GilNode.uncachedAcquire()) {
+                    // A native call can temporarily leave the context while retaining the GIL.
+                    context.leave();
+                    try {
+                        start.countDown();
+                        assertTrue("Expected a release targeting the absent owner", missed.await(10, TimeUnit.SECONDS));
+                    } finally {
+                        context.enter();
+                    }
+                    // Check the request itself, independently of the next guest safepoint.
+                    assertTrue("The returning owner never received a retry", retried.await(5, TimeUnit.SECONDS));
+                }
+            } finally {
+                start.countDown();
+                context.leave();
+            }
+            worker.get(10, TimeUnit.SECONDS);
         }
     }
 }

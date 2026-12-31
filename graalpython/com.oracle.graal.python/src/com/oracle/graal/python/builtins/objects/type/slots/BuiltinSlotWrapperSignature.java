@@ -45,7 +45,7 @@ package com.oracle.graal.python.builtins.objects.type.slots;
  */
 public record BuiltinSlotWrapperSignature(String[] parameterNames, int minNumOfPositionalArgs) {
 
-    public static String J_DOLLAR_SELF = "$self";
+    public static final String J_DOLLAR_SELF = "$self";
     public static final BuiltinSlotWrapperSignature UNARY = BuiltinSlotWrapperSignature.of(J_DOLLAR_SELF);
     public static final BuiltinSlotWrapperSignature BINARY = BuiltinSlotWrapperSignature.of(J_DOLLAR_SELF, "other");
 

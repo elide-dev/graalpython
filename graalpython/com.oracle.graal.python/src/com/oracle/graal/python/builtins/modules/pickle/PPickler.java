@@ -874,7 +874,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (dictKeySaveNode == null) {
-                dictKeySaveNode = createRecursiveSaveNode();
+                dictKeySaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, dictKeySaveNode, pickler, obj, 0);
         }
@@ -885,7 +885,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (dictValueSaveNode == null) {
-                dictValueSaveNode = createRecursiveSaveNode();
+                dictValueSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, dictValueSaveNode, pickler, obj, 0);
         }
@@ -896,7 +896,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (setElementSaveNode == null) {
-                setElementSaveNode = createRecursiveSaveNode();
+                setElementSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, setElementSaveNode, pickler, obj, 0);
         }
@@ -907,7 +907,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (listElementSaveNode == null) {
-                listElementSaveNode = createRecursiveSaveNode();
+                listElementSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, listElementSaveNode, pickler, obj, 0);
         }
@@ -918,7 +918,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (tupleElementSaveNode == null) {
-                tupleElementSaveNode = createRecursiveSaveNode();
+                tupleElementSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, tupleElementSaveNode, pickler, obj, 0);
         }
@@ -929,7 +929,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (persistentIdSaveNode == null) {
-                persistentIdSaveNode = createRecursiveSaveNode();
+                persistentIdSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, persistentIdSaveNode, pickler, obj, 1);
         }
@@ -940,7 +940,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceClassSaveNode == null) {
-                reduceClassSaveNode = createRecursiveSaveNode();
+                reduceClassSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceClassSaveNode, pickler, obj, 0);
         }
@@ -951,7 +951,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceCallableSaveNode == null) {
-                reduceCallableSaveNode = createRecursiveSaveNode();
+                reduceCallableSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceCallableSaveNode, pickler, obj, 0);
         }
@@ -962,7 +962,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceArgsSaveNode == null) {
-                reduceArgsSaveNode = createRecursiveSaveNode();
+                reduceArgsSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceArgsSaveNode, pickler, obj, 0);
         }
@@ -973,7 +973,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceKwargsSaveNode == null) {
-                reduceKwargsSaveNode = createRecursiveSaveNode();
+                reduceKwargsSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceKwargsSaveNode, pickler, obj, 0);
         }
@@ -984,7 +984,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceStateSaveNode == null) {
-                reduceStateSaveNode = createRecursiveSaveNode();
+                reduceStateSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceStateSaveNode, pickler, obj, 0);
         }
@@ -995,7 +995,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceStateSetterSaveNode == null) {
-                reduceStateSetterSaveNode = createRecursiveSaveNode();
+                reduceStateSetterSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceStateSetterSaveNode, pickler, obj, 0);
         }
@@ -1006,7 +1006,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (reduceObjectSaveNode == null) {
-                reduceObjectSaveNode = createRecursiveSaveNode();
+                reduceObjectSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, reduceObjectSaveNode, pickler, obj, 0);
         }
@@ -1017,7 +1017,7 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (globalModuleNameSaveNode == null) {
-                globalModuleNameSaveNode = createRecursiveSaveNode();
+                globalModuleNameSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, globalModuleNameSaveNode, pickler, obj, 0);
         }
@@ -1028,14 +1028,14 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             }
             if (globalNameSaveNode == null) {
-                globalNameSaveNode = createRecursiveSaveNode();
+                globalNameSaveNode = insert(createRecursiveSaveNode());
             }
             saveRecursive(frame, globalNameSaveNode, pickler, obj, 0);
         }
 
         private SaveNode createRecursiveSaveNode() {
             CompilerDirectives.transferToInterpreterAndInvalidate();
-            return insert(PPicklerFactory.SaveNodeGen.create(depth < MAX_RECURSION_DEPTH ? depth + 1 : -1));
+            return PPicklerFactory.SaveNodeGen.create(depth < MAX_RECURSION_DEPTH ? depth + 1 : -1);
         }
 
         private void saveRecursive(VirtualFrame frame, SaveNode saveNode, PPickler pickler, Object obj, int persSave) {

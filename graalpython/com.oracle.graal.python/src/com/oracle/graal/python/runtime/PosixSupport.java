@@ -51,14 +51,8 @@ import static com.oracle.graal.python.runtime.PosixConstants.S_IFLNK;
 import static com.oracle.graal.python.runtime.PosixConstants.S_IFMT;
 import static com.oracle.graal.python.runtime.PosixConstants.S_IFREG;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.Arrays;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum;
 import com.oracle.graal.python.util.PythonUtils;
@@ -511,7 +505,7 @@ public abstract class PosixSupport {
 
         private static final long serialVersionUID = 3603545222627858084L;
 
-        public static InvalidUnixSocketPathException INSTANCE = new InvalidUnixSocketPathException();
+        public static final InvalidUnixSocketPathException INSTANCE = new InvalidUnixSocketPathException();
 
         private InvalidUnixSocketPathException() {
         }
@@ -1107,47 +1101,6 @@ public abstract class PosixSupport {
     @TruffleBoundary
     public abstract int[] getTerminalSize(int fd) throws PosixException;
 
-    private static final Pattern GNU_LIBC_BANNER = Pattern.compile("GNU C Library [^\\n]*release version ([0-9]+\\.[0-9]+)");
-    private static volatile String cachedGnuLibcVersion;
-
-    private static String detectGnuLibcVersion() {
-        String cached = cachedGnuLibcVersion;
-        if (cached != null) {
-            return cached.isEmpty() ? null : cached;
-        }
-        String detected = "";
-        java.nio.file.Path maps = Paths.get("/proc/self/maps");
-        if (Files.isReadable(maps)) {
-            try {
-                for (String line : Files.readAllLines(maps, StandardCharsets.UTF_8)) {
-                    int slash = line.indexOf('/');
-                    if (slash < 0 || !line.contains("libc")) {
-                        continue;
-                    }
-                    String mappedPath = line.substring(slash).trim();
-                    String fileName = Paths.get(mappedPath).getFileName().toString();
-                    if (!fileName.startsWith("libc.so") && !fileName.startsWith("libc-")) {
-                        continue;
-                    }
-                    java.nio.file.Path libcPath = Paths.get(mappedPath);
-                    if (!Files.isReadable(libcPath)) {
-                        continue;
-                    }
-                    String content = new String(Files.readAllBytes(libcPath), StandardCharsets.ISO_8859_1);
-                    Matcher matcher = GNU_LIBC_BANNER.matcher(content);
-                    if (matcher.find()) {
-                        detected = "glibc " + matcher.group(1);
-                        break;
-                    }
-                }
-            } catch (IOException | SecurityException e) {
-                // Fall back to unsupported below when procfs or host libc is inaccessible.
-            }
-        }
-        cachedGnuLibcVersion = detected;
-        return detected.isEmpty() ? null : detected;
-    }
-
     @TruffleBoundary
     public abstract long sysconf(int name) throws PosixException;
 
@@ -1156,13 +1109,8 @@ public abstract class PosixSupport {
         if (PosixConstants._CS_PATH.defined && name == PosixConstants._CS_PATH.getValueIfDefined()) {
             return "/bin:/usr/bin";
         }
-        if ((PosixConstants._CS_GNU_LIBC_VERSION.defined && name == PosixConstants._CS_GNU_LIBC_VERSION.getValueIfDefined()) ||
-                        (PosixConstants._CS_GNU_LIBPTHREAD_VERSION.defined && name == PosixConstants._CS_GNU_LIBPTHREAD_VERSION.getValueIfDefined())) {
-            String ver = detectGnuLibcVersion();
-            if (ver != null) {
-                return ver;
-            }
-        }
+        // GNU-specific values require the native backend's confstr. Emulated and embedded
+        // contexts must not try to infer them by reading the host process and its libraries.
         throw new PosixErrnoException(OSErrorEnum.EINVAL.getNumber(), strerror(OSErrorEnum.EINVAL.getNumber()));
     }
 

@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.common;
 
+import java.util.function.Predicate;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodesFactory.CachedGetItemNodeGen;
@@ -309,14 +311,36 @@ public abstract class HashingCollectionNodes {
 
         static Object removeFromCollection(Frame frame, Node inliningTarget, Object key, long hash, boolean needsValue, PHashingCollection collection,
                         RemoveItemNode removeItem, InlinedBranchProfile retryProfile) {
+            return removeIf(frame, inliningTarget, key, hash, needsValue, collection, removeItem, retryProfile, null);
+        }
+
+        static Object removeIf(Frame frame, Node inliningTarget, Object key, long hash, boolean needsValue, PHashingCollection collection,
+                        RemoveItemNode removeItem, InlinedBranchProfile retryProfile, Predicate<Object> condition) {
             while (true) {
                 try {
-                    return removeItem.execute(frame, inliningTarget, collection.getDictStorage(), key, hash, needsValue, collection);
+                    return removeItem.execute(frame, inliningTarget, collection.getDictStorage(), key, hash, needsValue, collection, condition);
                 } catch (StorageChangedException e) {
                     retryProfile.enter(inliningTarget);
                     TruffleSafepoint.poll(inliningTarget);
                 }
             }
+        }
+    }
+
+    @GenerateUncached
+    @GenerateInline
+    @GenerateCached(false)
+    public abstract static class RemoveIfNode extends Node {
+        /** The condition must be side-effect free and must never call guest code. */
+        public abstract boolean execute(Frame frame, Node inliningTarget, PHashingCollection collection, Object key, Predicate<Object> condition);
+
+        @Specialization
+        static boolean doManaged(Frame frame, Node inliningTarget, PHashingCollection collection, Object key, Predicate<Object> condition,
+                        @Cached PyObjectHashNode hashNode,
+                        @Cached RemoveItemNode removeItem,
+                        @Cached InlinedBranchProfile retryProfile) {
+            long hash = hashNode.execute(frame, inliningTarget, key);
+            return (boolean) DelItemNode.removeIf(frame, inliningTarget, key, hash, false, collection, removeItem, retryProfile, condition);
         }
     }
 

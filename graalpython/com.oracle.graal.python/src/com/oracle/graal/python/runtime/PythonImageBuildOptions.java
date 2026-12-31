@@ -44,6 +44,7 @@ package com.oracle.graal.python.runtime;
  * This class provides a set of options that can be used to disable Python features. These options
  * are safe to use from {@link org.graalvm.nativeimage.hosted.Feature}.
  */
+@SuppressWarnings("TruffleSystemPropertyOption") // These switches control which features are compiled into the image.
 public final class PythonImageBuildOptions {
 
     /**

@@ -80,7 +80,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @CoreFunctions(defineModule = "_abc")
 public final class AbcModuleBuiltins extends PythonBuiltins {
 
-    private static TruffleString ABC_TPFLAGS = toTruffleStringUncached("__abc_tpflags__");
+    private static final TruffleString ABC_TPFLAGS = toTruffleStringUncached("__abc_tpflags__");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {

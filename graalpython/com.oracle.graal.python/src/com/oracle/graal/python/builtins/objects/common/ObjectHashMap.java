@@ -44,6 +44,7 @@ import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.truffle.api.CompilerDirectives.SLOWPATH_PROBABILITY;
 
 import java.util.Arrays;
+import java.util.function.Predicate;
 
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMapFactory.PutNodeGen;
 import com.oracle.graal.python.builtins.objects.common.PHashingCollection.StorageChangedException;
@@ -1021,17 +1022,17 @@ public class ObjectHashMap extends HashingStorage {
     public abstract static class RemoveNode extends Node {
         public final Object executeAssumingStableStorage(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash) {
             try {
-                return executeChecked(frame, inliningTarget, map, key, keyHash, null);
+                return executeChecked(frame, inliningTarget, map, key, keyHash, null, null);
             } catch (StorageChangedException e) {
                 // Raw deletion operates on the private accumulators used by set and dict-items XOR.
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
         }
 
-        abstract Object executeChecked(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner) throws StorageChangedException;
+        abstract Object executeChecked(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner, Predicate<Object> condition) throws StorageChangedException;
 
         @Specialization(guards = "indexByteSize == getIndexByteSize(entryCapacity)", limit = "INDEX_BYTE_SIZE_CACHE_LIMIT")
-        static Object doRemoveWithRestart(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner,
+        static Object doRemoveWithRestart(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner, Predicate<Object> condition,
                         @Bind("map.getEntryCapacity()") int entryCapacity,
                         @Cached(value = "getIndexByteSize(entryCapacity)", allowUncached = true) int indexByteSize,
                         @Cached InlinedBranchProfile lookupRestart,
@@ -1042,7 +1043,7 @@ public class ObjectHashMap extends HashingStorage {
                         @Cached KeysEqualNode eqNode) throws StorageChangedException {
             while (true) {
                 try {
-                    return doRemove(frame, inliningTarget, map, key, keyHash, owner, entryCapacity, indexByteSize, foundNullKey, foundEqKey,
+                    return doRemove(frame, inliningTarget, map, key, keyHash, owner, condition, entryCapacity, indexByteSize, foundNullKey, foundEqKey,
                                     collisionFoundNoValue, collisionFoundEqKey,
                                     eqNode);
                 } catch (RestartLookupException ignore) {
@@ -1052,7 +1053,7 @@ public class ObjectHashMap extends HashingStorage {
             }
         }
 
-        static Object doRemove(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner, int entryCapacity, int indexByteSize,
+        static Object doRemove(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner, Predicate<Object> condition, int entryCapacity, int indexByteSize,
                         InlinedCountingConditionProfile foundNullKey,
                         InlinedCountingConditionProfile foundEqKey,
                         InlinedCountingConditionProfile collisionFoundNoValue,
@@ -1075,14 +1076,17 @@ public class ObjectHashMap extends HashingStorage {
             int unwrappedIndex = unwrapIndex(index);
             if (foundEqKey.profile(inliningTarget, index != DUMMY_INDEX &&
                             eqNode.execute(frame, inliningTarget, map, unwrappedIndex, key, keyHash, owner, map, indicesOffset, indexByteSize, compactIndex))) {
-                return removeEntry(map, metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, unwrappedIndex);
+                return removeEntry(map, condition, metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, unwrappedIndex);
             }
-            return removeCollision(frame, inliningTarget, map, key, keyHash, owner, collisionFoundNoValue, collisionFoundEqKey, eqNode, metadata, indicesOffset, indexByteSize,
+            return removeCollision(frame, inliningTarget, map, key, keyHash, owner, condition, collisionFoundNoValue, collisionFoundEqKey, eqNode, metadata, indicesOffset, indexByteSize,
                             physicalCollisionMask, indicesLen, compactIndex);
         }
 
-        private static Object removeEntry(ObjectHashMap map, byte[] metadata, int indicesOffset, int indexByteSize, int physicalCollisionMask, int compactIndex, int entryIndex) {
+        private static Object removeEntry(ObjectHashMap map, Predicate<Object> condition, byte[] metadata, int indicesOffset, int indexByteSize, int physicalCollisionMask, int compactIndex, int entryIndex) {
             Object result = map.getValue(entryIndex);
+            if (condition != null && !condition.test(result)) {
+                return null;
+            }
             setIndex(metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, DUMMY_INDEX);
             map.setValue(entryIndex, null);
             map.setKey(entryIndex, null);
@@ -1091,7 +1095,7 @@ public class ObjectHashMap extends HashingStorage {
         }
 
         @InliningCutoff
-        private static Object removeCollision(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner,
+        private static Object removeCollision(Frame frame, Node inliningTarget, ObjectHashMap map, Object key, long keyHash, PHashingCollection owner, Predicate<Object> condition,
                         InlinedCountingConditionProfile collisionFoundNoValue, InlinedCountingConditionProfile collisionFoundEqKey,
                         KeysEqualNode eqNode, byte[] metadata, int indicesOffset, int indexByteSize, int physicalCollisionMask, int indicesLen, int compactIndex)
                         throws RestartLookupException, StorageChangedException {
@@ -1111,7 +1115,7 @@ public class ObjectHashMap extends HashingStorage {
                     unwrappedIndex = unwrapIndex(index);
                     if (collisionFoundEqKey.profile(inliningTarget, index != DUMMY_INDEX &&
                                     eqNode.execute(frame, inliningTarget, map, unwrappedIndex, key, keyHash, owner, map, indicesOffset, indexByteSize, compactIndex))) {
-                        return removeEntry(map, metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, unwrappedIndex);
+                        return removeEntry(map, condition, metadata, indicesOffset, indexByteSize, physicalCollisionMask, compactIndex, unwrappedIndex);
                     }
                     TruffleSafepoint.poll(inliningTarget);
                 }

@@ -113,8 +113,6 @@ public final class GcModuleBuiltins extends PythonBuiltins {
 
     private static final long BACK_TO_BACK_MAX_NANOS = 50_000_000L;
     private static final long BACK_TO_BACK_MAX_HEAP_DELTA = 2L * 1024 * 1024;
-    private static final long YOUNG_GC_COALESCE_WINDOW_NANOS = 50_000_000L;
-    private static final long YOUNG_GC_MAX_HEAP_DELTA = 4L * 1024 * 1024;
 
     private record CallerSite(int rootHash, int sourceHash, int charEnd, int endLine, int startColumn, boolean consecutiveWithPrevious) {
         static final CallerSite UNKNOWN = new CallerSite(0, 0, -1, -1, -1, false);
@@ -161,7 +159,9 @@ public final class GcModuleBuiltins extends PythonBuiltins {
     }
 
     private static boolean shouldCoalesceFullGc(PythonContext.GCState gcState, Runtime runtime, int generation, CallerSite callerSite) {
-        if (!gcState.hasFullGc()) {
+        // Even a single small cycle created since the last collection must be observable.
+        // Only adjacent full collections qualify for the source-site check below.
+        if (generation < 2 || !gcState.hasFullGc()) {
             return false;
         }
         long elapsedNanos = System.nanoTime() - gcState.getLastFullGcEndNanos();
@@ -169,9 +169,6 @@ public final class GcModuleBuiltins extends PythonBuiltins {
             return false;
         }
         long heapDelta = (runtime.totalMemory() - runtime.freeMemory()) - gcState.getHeapUsedAfterLastFullGc();
-        if (generation < 2) {
-            return elapsedNanos <= YOUNG_GC_COALESCE_WINDOW_NANOS && heapDelta <= YOUNG_GC_MAX_HEAP_DELTA;
-        }
         return callerSite != null && callerSite.consecutiveWithPrevious &&
                         !gcState.hasSideEffectsSinceLastFullGc() &&
                         elapsedNanos <= BACK_TO_BACK_MAX_NANOS &&
@@ -296,10 +293,10 @@ public final class GcModuleBuiltins extends PythonBuiltins {
         Thread currentThread = Thread.currentThread();
         long currentThreadId = currentThread.threadId();
         Runtime runtime = Runtime.getRuntime();
-        CallerSite callerSite = findPythonCallerSite(context, gcState, currentThreadId, callerBytecodeNode, callerBci);
+        CallerSite callerSite = force || generation < 2 ? CallerSite.UNKNOWN : findPythonCallerSite(context, gcState, currentThreadId, callerBytecodeNode, callerBci);
         if (!force && shouldCoalesceFullGc(gcState, runtime, generation, callerSite)) {
             drainCollectorQueues(inliningTarget, context, currentThread);
-            if (generation < 2 || !gcState.hasSideEffectsSinceLastFullGc()) {
+            if (!gcState.hasSideEffectsSinceLastFullGc()) {
                 if (callerSite.consecutiveWithPrevious) {
                     gcState.advanceCoalescedCallerSite(callerSite.charEnd, callerSite.endLine, callerSite.startColumn);
                 }

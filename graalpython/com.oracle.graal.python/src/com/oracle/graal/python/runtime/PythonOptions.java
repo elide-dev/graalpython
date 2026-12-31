@@ -84,10 +84,9 @@ public final class PythonOptions {
         return assertionsEnabled() && TruffleOptions.DetailedAssertions;
     }
 
-    @SuppressWarnings("all")
     private static boolean assertionsEnabled() {
         boolean enabled = false;
-        assert (enabled = true) == true;
+        assert enabled = true;
         return enabled;
     }
 
@@ -101,6 +100,7 @@ public final class PythonOptions {
      * Keep this setting fixed at Native Image build time so the launcher can specialize for one
      * scheduling mode. This is an intentional exception to Truffle guideline TR-ENV-OPTIONS.
      */
+    @SuppressWarnings({"TruffleHostValueInImageHeap", "TruffleSystemPropertyOption"})
     public static final boolean AUTOMATIC_ASYNC_ACTIONS = !"false".equalsIgnoreCase(System.getProperty("python.AutomaticAsyncActions"));
 
     private static final OptionType<TruffleString> TS_OPTION_TYPE = new OptionType<>("graal.python.TruffleString", PythonUtils::toTruffleStringUncached);

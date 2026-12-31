@@ -2119,13 +2119,6 @@ public record TpSlots(TpSlot nb_bool, //
         }
     }
 
-    @SuppressWarnings("all")
-    private static boolean areAssertionsEnabled() {
-        boolean enabled = false;
-        assert enabled = true;
-        return enabled;
-    }
-
     // Used for sanity checks in assertions
     public boolean areEqualTo(TpSlots otherSlots) {
         for (TpSlotMeta def : TpSlotMeta.VALUES) {

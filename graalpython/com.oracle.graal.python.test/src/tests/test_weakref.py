@@ -396,3 +396,67 @@ def test_weakref_object_with_builtin_class_object():
     assert_raises(TypeError, weakref.ref, object.__new__(object))
     assert_raises(TypeError, weakref.ref, object.__new__(object), callback)
     assert_raises(TypeError, weakref.proxy, object.__new__(object), callback)
+
+
+def test_collect_young_cycle_after_full_collection():
+    import gc
+
+    class Cycle:
+        pass
+
+    def make_cycle():
+        obj = Cycle()
+        obj.link = obj
+        return weakref.ref(obj)
+
+    for generation in (0, 1):
+        gc.collect()
+        ref = make_cycle()
+        gc.collect(generation)
+        assert ref() is None
+
+
+def test_remove_dead_weakref():
+    import gc
+    from _weakref import _remove_dead_weakref
+
+    class Value:
+        pass
+
+    class Key:
+        hashes = 0
+
+        def __hash__(self):
+            self.hashes += 1
+            return 1
+
+    def install(mapping, key):
+        value = Value()
+        value.link = value
+        mapping[key] = value
+        return weakref.ref(value)
+
+    values = weakref.WeakValueDictionary()
+    dead = install(values, 'a')
+    gc.collect()
+    assert dead() is None
+    assert len(values) == 0
+
+    # A queued callback can outlive its entry or encounter a live replacement.
+    key = Key()
+    live = Value()
+    data = {1: weakref.ref(live), key: dead}
+    key.hashes = 0
+    _remove_dead_weakref(data, key)
+    assert key.hashes == 1
+    assert len(data) == 1
+    _remove_dead_weakref(data, key)
+    _remove_dead_weakref(data, 1)
+    assert data[1]() is live
+
+    try:
+        _remove_dead_weakref({1: live}, 1)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-weakref value was accepted")

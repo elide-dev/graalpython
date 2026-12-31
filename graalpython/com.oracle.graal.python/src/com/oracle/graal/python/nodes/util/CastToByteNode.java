@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.lib.PyIndexCheckNode;
 import com.oracle.graal.python.lib.PyNumberIndexNode;
+import com.oracle.graal.python.lib.PyNumberIndexNodeGen;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
@@ -66,15 +67,43 @@ import com.oracle.truffle.api.profiles.BranchProfile;
 @GenerateInline(false)
 @ImportStatic(PGuards.class)
 public abstract class CastToByteNode extends Node {
-    public static final CastToByteNode UNCACHED_INSTANCE = CastToByteNode.create();
+    // Custom handlers and coercion are constructor state, so the DSL cannot generate an uncached
+    // instance. Reuse the generic specializations without installing profiles or child nodes.
+    @SuppressWarnings("TruffleStaticContextState")
+    public static final CastToByteNode UNCACHED_INSTANCE = new CastToByteNode(null, null, false, BranchProfile.getUncached()) {
+        @Override
+        public boolean isAdoptable() {
+            return false;
+        }
 
-    private final BranchProfile errorProfile = BranchProfile.create();
+        @Override
+        @SuppressWarnings("TruffleUncachedOnFastPath") // Entry point for uncached DSL callers only.
+        public byte execute(VirtualFrame frame, Object value) {
+            return switch (value) {
+                case Byte b -> doByte(b);
+                case Short s -> doShortOvf(s);
+                case Integer i -> doIntOvf(i);
+                case Long l -> doLongOvf(l);
+                case PInt i -> doPIntOvf(i);
+                case Boolean b -> doBoolean(b);
+                case PBytesLike b -> super.doError(b);
+                default -> doObject(frame, value, null, PyIndexCheckNode.getUncached(), PyNumberIndexNodeGen.getUncached(), this);
+            };
+        }
+    };
+
+    private final BranchProfile errorProfile;
 
     private final BiFunction<Node, Object, Byte> rangeErrorHandler;
     private final BiFunction<Node, Object, Byte> typeErrorHandler;
     protected final boolean coerce;
 
     protected CastToByteNode(BiFunction<Node, Object, Byte> rangeErrorHandler, BiFunction<Node, Object, Byte> typeErrorHandler, boolean coerce) {
+        this(rangeErrorHandler, typeErrorHandler, coerce, BranchProfile.create());
+    }
+
+    private CastToByteNode(BiFunction<Node, Object, Byte> rangeErrorHandler, BiFunction<Node, Object, Byte> typeErrorHandler, boolean coerce, BranchProfile errorProfile) {
+        this.errorProfile = errorProfile;
         this.rangeErrorHandler = rangeErrorHandler;
         this.typeErrorHandler = typeErrorHandler;
         this.coerce = coerce;
@@ -190,13 +219,13 @@ public abstract class CastToByteNode extends Node {
         }
     }
 
+    public static CastToByteNode getUncached() {
+        return UNCACHED_INSTANCE;
+    }
+
     @NeverDefault
     public static CastToByteNode create() {
         return CastToByteNodeGen.create(null, null, false);
-    }
-
-    public static CastToByteNode getUncached() {
-        return UNCACHED_INSTANCE;
     }
 
     @NeverDefault

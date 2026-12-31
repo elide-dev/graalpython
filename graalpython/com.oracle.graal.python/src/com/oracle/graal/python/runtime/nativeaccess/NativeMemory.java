@@ -447,7 +447,7 @@ public final class NativeMemory {
     static long javaStringToNativeUtf8(String s) {
         byte[] utf8 = s.getBytes(StandardCharsets.UTF_8);
         long ptr = NativeMemory.malloc(utf8.length + 1);
-        UNSAFE.copyMemory(utf8, UNSAFE.arrayBaseOffset(byte[].class), null, ptr, utf8.length);
+        UNSAFE.copyMemory(utf8, Unsafe.ARRAY_BYTE_BASE_OFFSET, null, ptr, utf8.length);
         UNSAFE.putByte(ptr + utf8.length, (byte) 0);
         return ptr;
     }
@@ -455,7 +455,7 @@ public final class NativeMemory {
     static long javaStringToNativeUtf16(String s) {
         byte[] utf16 = s.getBytes(StandardCharsets.UTF_16LE);
         long ptr = NativeMemory.malloc(utf16.length + Short.BYTES);
-        UNSAFE.copyMemory(utf16, UNSAFE.arrayBaseOffset(byte[].class), null, ptr, utf16.length);
+        UNSAFE.copyMemory(utf16, Unsafe.ARRAY_BYTE_BASE_OFFSET, null, ptr, utf16.length);
         UNSAFE.putShort(ptr + utf16.length, (short) 0);
         return ptr;
     }
@@ -466,7 +466,7 @@ public final class NativeMemory {
             len++;
         }
         byte[] bytes = new byte[len];
-        UNSAFE.copyMemory(null, ptr, bytes, UNSAFE.arrayBaseOffset(byte[].class), len);
+        UNSAFE.copyMemory(null, ptr, bytes, Unsafe.ARRAY_BYTE_BASE_OFFSET, len);
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
@@ -476,7 +476,7 @@ public final class NativeMemory {
             len += Short.BYTES;
         }
         byte[] bytes = new byte[len];
-        UNSAFE.copyMemory(null, ptr, bytes, UNSAFE.arrayBaseOffset(byte[].class), len);
+        UNSAFE.copyMemory(null, ptr, bytes, Unsafe.ARRAY_BYTE_BASE_OFFSET, len);
         return new String(bytes, StandardCharsets.UTF_16LE);
     }
 

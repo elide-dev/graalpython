@@ -335,7 +335,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
                 assert argumentsList[0] != null && argumentsList[1] != null && argumentsList[2] != null;
                 newBody = new BuiltinVarArgsCallNode((PythonVarargsBuiltinNode) node, argumentsList[0], argumentsList[1], argumentsList[2]);
             } else {
-                throw new RuntimeException("unexpected builtin node type: " + node.getClass());
+                throw CompilerDirectives.shouldNotReachHere("unexpected builtin node type: " + node.getClass());
             }
         }
 

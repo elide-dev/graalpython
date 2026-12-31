@@ -127,8 +127,7 @@ abstract class SequenceFromArrayNode extends Node {
                         break;
                     }
                     default:
-                        CompilerDirectives.transferToInterpreterAndInvalidate();
-                        throw new RuntimeException("unexpected state");
+                        throw CompilerDirectives.shouldNotReachHere("unexpected state");
                 }
             } catch (SlowPathException e) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
@@ -140,6 +139,8 @@ abstract class SequenceFromArrayNode extends Node {
     }
 
     @InliningCutoff
+    // The only caller invalidates before entering this slow path.
+    @SuppressWarnings("TruffleCompilationFinalWrite")
     private SequenceStorage initialize(Object[] objectElements) {
         SequenceStorage storage;
         try {
@@ -220,6 +221,8 @@ abstract class SequenceFromArrayNode extends Node {
         }
 
         @Override
+        // Interpreter-only allocation estimate. Compiled code can safely retain an older estimate.
+        @SuppressWarnings("TruffleCompilationFinalWrite")
         public void reportUpdatedCapacity(ArrayBasedSequenceStorage newStore) {
             if (CompilerDirectives.inInterpreter()) {
                 if (PythonContext.get(this).getOption(PythonOptions.OverallocateLiteralLists)) {

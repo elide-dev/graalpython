@@ -155,6 +155,7 @@ class RecursionLimitTests(unittest.TestCase):
             sys.setrecursionlimit(previous)
 
     def test_cannot_lower_limit_to_module_depth(self):
+        # Run outside the test runner so that the module is the only Python frame.
         script = """
 import sys
 previous = sys.getrecursionlimit()
