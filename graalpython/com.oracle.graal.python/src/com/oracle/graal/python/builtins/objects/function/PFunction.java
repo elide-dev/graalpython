@@ -76,6 +76,8 @@ public final class PFunction extends PythonObject {
     @CompilationFinal(dimensions = 1) private final PCell[] closure;
     @CompilationFinal private PCode finalCode;
     private PCode code;
+    // This guest function cache is cleared by __code__ assignment. getCode guards the stable case.
+    @SuppressWarnings("TruffleNonConstantNodeState")
     private RootCallTarget callTarget;
     private PBytecodeDSLRootNode rootNode;
     @CompilationFinal(dimensions = 1) private Object[] finalDefaultValues;

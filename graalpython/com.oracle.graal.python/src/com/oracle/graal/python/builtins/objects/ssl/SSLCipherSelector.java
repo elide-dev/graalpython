@@ -47,7 +47,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 
@@ -65,7 +64,7 @@ public class SSLCipherSelector {
 
     @TruffleBoundary
     public static SSLCipher[] selectCiphers(Node node, String cipherList) {
-        List<SSLCipher> selected = new LinkedList<>();
+        List<SSLCipher> selected = new ArrayList<>();
         Set<SSLCipher> deleted = new HashSet<>();
         // Handle ciphersuites for TLS version <= 1.2. TLSv1.3 ciphersuites are handled
         // separately.

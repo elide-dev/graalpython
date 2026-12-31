@@ -108,6 +108,7 @@ public interface ElidePosixBackend {
      * Select the elide POSIX backend and initialize Python with this adapter. The caller owns the
      * returned context and the adapter. Requires native access and unrestricted I/O and processes.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder) {
         return createContext(builder, Context.Builder::build);
     }
@@ -116,6 +117,7 @@ public interface ElidePosixBackend {
      * Compose with another language's context initializer. The supplied function must build and
      * return the configured context on this thread.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     default Context createContext(Context.Builder builder, Function<Context.Builder, Context> create) {
         builder.option("python.PosixModuleBackend", "elide");
         return PythonContext.createContextWithBackend(() -> create.apply(builder), this);

@@ -134,6 +134,8 @@ public abstract class PRootNode extends RootNode {
     }
 
     @Override
+    // Only the unpublished clone gets new assumptions.
+    @SuppressWarnings("TruffleCompilationFinalWrite")
     public Node copy() {
         PRootNode pRootNode = (PRootNode) super.copy();
         // create new assumptions such that splits do not share them

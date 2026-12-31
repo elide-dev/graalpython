@@ -83,18 +83,18 @@ import com.oracle.truffle.api.strings.TruffleString;
 @CoreFunctions(defineModule = "resource")
 public final class ResourceModuleBuiltins extends PythonBuiltins {
 
-    static int RLIMIT_CPU = 0;
-    static int RLIMIT_FSIZE = 1;
-    static int RLIMIT_DATA = 2;
-    static int RLIMIT_STACK = 3;
-    static int RLIMIT_CORE = 4;
-    static int RLIMIT_AS = 5;
-    static int RLIMIT_RSS = 5;
-    static int RLIMIT_MEMLOCK = 6;
-    static int RLIMIT_NPROC = 7;
-    static int RLIMIT_NOFILE = 8;
+    static final int RLIMIT_CPU = 0;
+    static final int RLIMIT_FSIZE = 1;
+    static final int RLIMIT_DATA = 2;
+    static final int RLIMIT_STACK = 3;
+    static final int RLIMIT_CORE = 4;
+    static final int RLIMIT_AS = 5;
+    static final int RLIMIT_RSS = 5;
+    static final int RLIMIT_MEMLOCK = 6;
+    static final int RLIMIT_NPROC = 7;
+    static final int RLIMIT_NOFILE = 8;
 
-    static long RLIM_INFINITY = Long.MAX_VALUE;
+    static final long RLIM_INFINITY = Long.MAX_VALUE;
     private static final TruffleString INVALID_RESOURCE = tsLiteral("invalid resource specified");
 
     static final StructSequence.BuiltinTypeDescriptor STRUCT_RUSAGE_DESC = new StructSequence.BuiltinTypeDescriptor(

@@ -136,6 +136,7 @@ import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -209,6 +210,16 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
                 interop = insert(InteropLibrary.getFactory().createDispatched(1));
             }
             return interop;
+        }
+
+        final long asArrayIndex(Object key) {
+            if (key instanceof Number number) {
+                return number.longValue();
+            }
+            if (key instanceof PInt index && index.fitsInLong()) {
+                return index.longValue();
+            }
+            throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, ErrorMessages.UNKNOWN_ATTR, key);
         }
     }
 
@@ -301,6 +312,7 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private String toJavaString(Object object, String parameterName) {
             try {
                 return CastToJavaStringNode.getUncached().execute(object);
@@ -309,12 +321,11 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static String findLanguageByMimeType(Map<String, LanguageInfo> languages, String mimeType) {
-            for (String language : languages.keySet()) {
-                for (String registeredMimeType : languages.get(language).getMimeTypes()) {
-                    if (mimeType.equals(registeredMimeType)) {
-                        return language;
-                    }
+            for (var language : languages.entrySet()) {
+                if (language.getValue().getMimeTypes().contains(mimeType)) {
+                    return language.getKey();
                 }
             }
             return null;
@@ -583,9 +594,9 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
     @Builtin(name = J_FITS_IN_FLOAT, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class FitsInFloatNode extends FitsInNumberNode {
-        static int PRECISION = 24;
-        static long MIN = -(long) Math.pow(2, PRECISION);
-        static long MAX = (long) Math.pow(2, PRECISION) - 1;
+        static final int PRECISION = 24;
+        static final long MIN = -(long) Math.pow(2, PRECISION);
+        static final long MAX = (long) Math.pow(2, PRECISION) - 1;
 
         static boolean fits(long number) {
             return number >= MIN && number <= MAX;
@@ -616,9 +627,9 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
     @Builtin(name = J_FITS_IN_DOUBLE, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class FitsInDoubleNode extends FitsInNumberNode {
-        static int PRECISION = 53;
-        static long MIN = -(long) Math.pow(2, PRECISION);
-        static long MAX = (long) Math.pow(2, PRECISION) - 1;
+        static final int PRECISION = 53;
+        static final long MIN = -(long) Math.pow(2, PRECISION);
+        static final long MAX = (long) Math.pow(2, PRECISION) - 1;
 
         static boolean fits(long number) {
             return number >= MIN && number <= MAX;
@@ -959,10 +970,8 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
                     return getInterop().readMember(receiver, ((TruffleString) key).toJavaStringUncached());
                 } else if (isJavaString(key)) {
                     return getInterop().readMember(receiver, (String) key);
-                } else if (key instanceof Number) {
-                    return getInterop().readArrayElement(receiver, ((Number) key).longValue());
                 } else {
-                    throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, ErrorMessages.UNKNOWN_ATTR, key);
+                    return getInterop().readArrayElement(receiver, asArrayIndex(key));
                 }
             } catch (UnknownIdentifierException | UnsupportedMessageException | InvalidArrayIndexException e) {
                 throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, e);
@@ -981,10 +990,8 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
                     getInterop().writeMember(receiver, ((TruffleString) key).toJavaStringUncached(), value);
                 } else if (isJavaString(key)) {
                     getInterop().writeMember(receiver, (String) key, value);
-                } else if (key instanceof Number) {
-                    getInterop().writeArrayElement(receiver, ((Number) key).longValue(), value);
                 } else {
-                    throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, ErrorMessages.UNKNOWN_ATTR, key);
+                    getInterop().writeArrayElement(receiver, asArrayIndex(key), value);
                 }
             } catch (UnknownIdentifierException | UnsupportedMessageException | UnsupportedTypeException | InvalidArrayIndexException e) {
                 throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, e);
@@ -1004,10 +1011,8 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
                     getInterop().removeMember(receiver, ((TruffleString) key).toJavaStringUncached());
                 } else if (isJavaString(key)) {
                     getInterop().removeMember(receiver, (String) key);
-                } else if (key instanceof Number) {
-                    getInterop().removeArrayElement(receiver, ((Number) key).longValue());
                 } else {
-                    throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, ErrorMessages.UNKNOWN_ATTR, key);
+                    getInterop().removeArrayElement(receiver, asArrayIndex(key));
                 }
             } catch (UnknownIdentifierException | UnsupportedMessageException | InvalidArrayIndexException e) {
                 throw PRaiseNode.raiseStatic(this, PythonErrorType.AttributeError, e);
@@ -1167,8 +1172,14 @@ public final class PolyglotModuleBuiltins extends PythonBuiltins {
     @TypeSystemReference(PythonIntegerTypes.class)
     public abstract static class ArrayElementInfoNode extends InteropBuiltinBaseNode {
         @Specialization
+        boolean keyInfo(Object receiver, PInt member, TruffleString info,
+                        @Shared @Cached TruffleString.EqualNode equalNode) {
+            return member.fitsInLong() && keyInfo(receiver, member.longValue(), info, equalNode);
+        }
+
+        @Specialization
         boolean keyInfo(Object receiver, long member, TruffleString info,
-                        @Cached TruffleString.EqualNode equalNode) {
+                        @Shared @Cached TruffleString.EqualNode equalNode) {
             if (equalNode.execute(info, T_EXISTS, TS_ENCODING)) {
                 return getInterop().isArrayElementExisting(receiver, member);
             } else if (equalNode.execute(info, T_READABLE, TS_ENCODING)) {

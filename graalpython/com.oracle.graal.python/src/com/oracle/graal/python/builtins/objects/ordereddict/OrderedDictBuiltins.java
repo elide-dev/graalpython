@@ -786,22 +786,29 @@ public class OrderedDictBuiltins extends PythonBuiltins {
             long rstate = other.state;
             ODictNode lnode = self.first;
             ODictNode rnode = other.first;
-            while (true) {
-                if (lnode == null && rnode == null) {
-                    return true;
+            int count = 0;
+            try {
+                while (true) {
+                    if (lnode == null && rnode == null) {
+                        return true;
+                    }
+                    if (lnode == null || rnode == null) {
+                        return false;
+                    }
+                    TruffleSafepoint.poll(inliningTarget);
+                    count++;
+                    boolean res = eqNode.executeEq(frame, inliningTarget, lnode.key, rnode.key);
+                    if (self.state != lstate || other.state != rstate) {
+                        throw raiseNode.raise(inliningTarget, RuntimeError, POrderedDict.T_ODICT_MUTATED_DURING_ITERATION);
+                    }
+                    if (!res) {
+                        return false;
+                    }
+                    lnode = lnode.next;
+                    rnode = rnode.next;
                 }
-                if (lnode == null || rnode == null) {
-                    return false;
-                }
-                boolean res = eqNode.executeEq(frame, inliningTarget, lnode.key, rnode.key);
-                if (self.state != lstate || other.state != rstate) {
-                    throw raiseNode.raise(inliningTarget, RuntimeError, POrderedDict.T_ODICT_MUTATED_DURING_ITERATION);
-                }
-                if (!res) {
-                    return false;
-                }
-                lnode = lnode.next;
-                rnode = rnode.next;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, count);
             }
         }
 

@@ -45,7 +45,6 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SystemErro
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.T_GENERIC_ALIAS;
-import static com.oracle.graal.python.nodes.BuiltinNames.T_EXCEPTION_GROUP;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___ANNOTATIONS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DOC__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___AENTER__;
@@ -498,6 +497,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     }
 
     // Not a child of this root, adopted by the BytecodeNode
+    // getTracingNodes inserts this child into the current BytecodeNode, which owns it.
+    @SuppressWarnings("TruffleNodeChildren")
     @CompilationFinal private transient TracingNodes tracingNodes;
 
     // These fields are effectively final, but can only be set after construction.
@@ -1784,6 +1785,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             PFunction generatorFunction = PArguments.getFunctionObject(arguments);
             assert generatorFunction != null;
             PythonLanguage language = PythonLanguage.get(inliningTarget);
+            // The first resume will supply its own caller's exception state.
+            PArguments.setException(arguments, null);
             PArguments.setFrameInfo(continuationFrame, new PFrame.Reference(innerRoot, PFrame.Reference.EMPTY));
             if (innerRoot.getCodeUnit().isGenerator()) {
                 return PFactory.createGenerator(language, generatorFunction, innerRoot, continuationRootNode, continuationFrame);
@@ -1840,6 +1843,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             PArguments.getFrameInfo(frame.getArguments()).setCallerInfo(PFrame.Reference.EMPTY);
             // we may need to synchronize the generator's frame locals to the PFrame if it escaped
             root.calleeContext.exit(frame, root, bytecode);
+            // Release the caller's exception while suspended. PreResumeYield restores the
+            // generator's own active exception from its local on the next resume.
+            PArguments.setException(frame, null);
             return ContinuationResult.create(continuationRootNode, frame, value);
         }
     }
@@ -6088,15 +6094,14 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Shared @Cached IsSubtypeNode isSubtypeNode,
                         @Cached ExceptMatchNode exceptMatchNode,
                         @Exclusive @Cached SequenceStorageNodes.GetItemScalarNode getItemNode,
-                        @Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode,
-                        @Cached PyObjectGetAttr getAttr) {
+                        @Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode) {
             raiseIfNoException(inliningTarget, clause, isValidException, isSubtypeNode, getItemNode);
             if (exceptMatchNode.executeMatch(exception, clause)) {
                 PythonLanguage language = PythonLanguage.get(inliningTarget);
                 PBaseExceptionGroup group = exceptionGroupNode.execute(frame,
-                                getAttr.execute(inliningTarget, PythonContext.get(inliningTarget).getBuiltins(), T_EXCEPTION_GROUP),
+                                PythonBuiltinClassType.PBaseExceptionGroup,
                                 StringLiterals.T_EMPTY_STRING,
-                                PFactory.createList(PythonLanguage.get(inliningTarget), new Object[]{exception.getUnreifiedException()}));
+                                PFactory.createList(language, new Object[]{exception.getUnreifiedException()}));
                 group.setParent(exceptionOrig);
                 matchedGroup.setObject(bytecode, frame, PException.fromExceptionInfo(group, PythonOptions.isPExceptionWithJavaStacktrace(language)));
                 unmatchedGroup.setObject(bytecode, frame, PNone.NONE);
@@ -6110,9 +6115,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     public static final class LoopBackedge {
         @Specialization
         public static void recordLocation(VirtualFrame frame,
+                        @Bind PythonLanguage language,
                         @Bind BytecodeNode bytecode,
                         @Bind("$bytecodeIndex") int bci) {
             bytecode.setBytecodeIndex(frame, bci);
+            if (!language.singleThreadedAssumption.isValid()) {
+                PythonContext.get(bytecode).pollDeferredGilRelease(bytecode);
+            }
         }
     }
 

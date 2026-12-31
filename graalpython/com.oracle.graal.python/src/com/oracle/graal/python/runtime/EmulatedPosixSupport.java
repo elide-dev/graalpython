@@ -205,7 +205,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -4609,12 +4608,12 @@ public final class EmulatedPosixSupport extends PosixResources {
                     continue;
                 }
                 String[] portAndProtocol = service[1].split("/");
-                List<Service> serviceObj = parsedServices.computeIfAbsent(service[0], k -> new LinkedList<>());
+                List<Service> serviceObj = parsedServices.computeIfAbsent(service[0], k -> new ArrayList<>());
                 Service newService = new Service(Integer.parseInt(portAndProtocol[0]), portAndProtocol[1]);
                 serviceObj.add(newService);
                 if (service.length > 2) {
                     for (int i = 2; i < service.length; i++) {
-                        serviceObj = parsedServices.computeIfAbsent(service[i], k -> new LinkedList<>());
+                        serviceObj = parsedServices.computeIfAbsent(service[i], k -> new ArrayList<>());
                         serviceObj.add(newService);
                     }
                 }

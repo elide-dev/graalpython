@@ -125,8 +125,9 @@ import com.oracle.truffle.api.profiles.InlinedCountingConditionProfile;
  * Examples of some transitions (see {@code test_indirect_call.py} for runnable examples):
  * <ul>
  * <li>Python function calls Python function: the {@link PRootNode} of the callee tells us if we
- * need to pass the frame/exception state as arguments ({@link PRootNode#getCallerFlags()}. We don't
- * pass them initially. First time we actually need them, we do Truffle stack walk
+ * need to pass the frame/exception state as arguments ({@link PRootNode#getCallerFlags()}). We
+ * always pass known exception state. The first time a callee needs missing state or a frame
+ * reference, we do a Truffle stack walk
  * ({@code TruffleRuntime#iterateFrames}), during which we set the
  * {@link PRootNode#getCallerFlags()} flags for all the root nodes that we had to traverse - so next
  * time, we should not need to do the stack walk, we should just receive
@@ -268,8 +269,9 @@ public abstract class ExecutionContext {
              * This may seem a bit odd on first sight, but it's straightforward with a bit of
              * explanation:
              *
-             * 1. Most callees won't need exception state, so that is the first specialization. We
-             * pass the NO_EXCEPTION marker if we have it though.
+             * 1. Most callees won't request exception state. Forward it if already available,
+             * including NO_EXCEPTION. Otherwise an exception escaping a deep call chain can
+             * force each existing frame to walk the stack during unwinding.
              *
              * 2. If we call a callee that needs exception state, the first time around we likely do
              * not have it, so we do a stack walk. If this is a top level function e.g. always
@@ -299,11 +301,11 @@ public abstract class ExecutionContext {
             protected abstract void execute(VirtualFrame frame, Node inliningTarget, Object[] callArguments, boolean needsExceptionState);
 
             @Specialization(guards = {"!needsExceptionState"})
-            protected static void dontPassExceptionState(VirtualFrame frame, Node inliningTarget, Object[] callArguments, boolean needsExceptionState,
-                            @Cached InlinedConditionProfile hasNoException) {
+            protected static void passKnownExceptionState(VirtualFrame frame, Node inliningTarget, Object[] callArguments, boolean needsExceptionState,
+                            @Cached InlinedConditionProfile hasExceptionState) {
                 Object curExc = PArguments.getExceptionUnchecked(frame);
-                if (hasNoException.profile(inliningTarget, curExc == PException.NO_EXCEPTION)) {
-                    PArguments.setException(callArguments, PException.NO_EXCEPTION);
+                if (hasExceptionState.profile(inliningTarget, curExc != null)) {
+                    PArguments.setExceptionUnchecked(callArguments, curExc);
                 }
             }
 

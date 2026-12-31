@@ -107,17 +107,17 @@ public class CharsetMapping {
                     BOM.UTF_32BE, 4);
 
     private static final ConcurrentMap<String, CharsetWrapper> JAVA_CHARSETS = new ConcurrentHashMap<>();
-    // Name maps are populated by static initializer and are immutable afterwards
-    private static final Map<TruffleString, String> CHARSET_NAME_MAP = new HashMap<>();
-    private static final Map<TruffleString, TruffleString> CANONICAL_PYTHON_NAME_MAP = new HashMap<>();
-    private static final Map<String, TruffleString> CHARSET_NAME_MAP_REVERSE = new HashMap<>();
+    private static final CharsetMapping NAMES = new CharsetMapping();
+    private final Map<TruffleString, String> javaNames = new HashMap<>();
+    private final Map<TruffleString, TruffleString> canonicalNames = new HashMap<>();
+    private final Map<String, TruffleString> pythonNames = new HashMap<>();
 
     public record CharsetWrapper(Charset charset, TruffleString.Encoding tStringEncoding, BOM bom, int stride) {
     }
 
     @TruffleBoundary
     public static CharsetWrapper getCharsetNormalized(TruffleString normalizedEncoding) {
-        String name = CHARSET_NAME_MAP.get(normalizedEncoding);
+        String name = NAMES.javaNames.get(normalizedEncoding);
         if (name != null) {
             return getJavaCharset(name);
         }
@@ -126,12 +126,12 @@ public class CharsetMapping {
 
     @TruffleBoundary
     public static TruffleString getPythonEncodingNameFromJavaName(String javaEncodingName) {
-        return CHARSET_NAME_MAP_REVERSE.get(javaEncodingName.toLowerCase());
+        return NAMES.pythonNames.get(javaEncodingName.toLowerCase());
     }
 
     @TruffleBoundary
     public static TruffleString getCanonicalPythonEncodingName(TruffleString normalizedEncoding) {
-        return CANONICAL_PYTHON_NAME_MAP.getOrDefault(normalizedEncoding, normalizedEncoding);
+        return NAMES.canonicalNames.getOrDefault(normalizedEncoding, normalizedEncoding);
     }
 
     @GenerateUncached
@@ -202,24 +202,24 @@ public class CharsetMapping {
         };
     }
 
-    private static void addMapping(String pythonName, String javaName) {
+    private void addMapping(String pythonName, String javaName) {
         TruffleString normalized = normalizeUncached(toTruffleStringUncached(pythonName));
-        CHARSET_NAME_MAP.put(normalized, javaName);
-        CANONICAL_PYTHON_NAME_MAP.put(normalized, toInternedTruffleStringUncached(toCanonicalCodecName(pythonName)));
+        javaNames.put(normalized, javaName);
+        canonicalNames.put(normalized, toInternedTruffleStringUncached(toCanonicalCodecName(pythonName)));
         if (javaName != null) {
-            CHARSET_NAME_MAP_REVERSE.put(javaName.toLowerCase(), toTruffleStringUncached(pythonName.replace('_', '-')));
+            pythonNames.put(javaName.toLowerCase(), toTruffleStringUncached(pythonName.replace('_', '-')));
         }
     }
 
-    private static void addAlias(String alias, String pythonName) {
+    private void addAlias(String alias, String pythonName) {
         TruffleString normalized = normalizeUncached(toInternedTruffleStringUncached(pythonName));
-        assert CHARSET_NAME_MAP.containsKey(normalized) : normalized;
+        assert javaNames.containsKey(normalized) : normalized;
         TruffleString normalizedAlias = normalizeUncached(toTruffleStringUncached(alias));
-        CHARSET_NAME_MAP.put(normalizedAlias, CHARSET_NAME_MAP.get(normalized));
-        CANONICAL_PYTHON_NAME_MAP.put(normalizedAlias, CANONICAL_PYTHON_NAME_MAP.get(normalized));
+        javaNames.put(normalizedAlias, javaNames.get(normalized));
+        canonicalNames.put(normalizedAlias, canonicalNames.get(normalized));
     }
 
-    static {
+    private CharsetMapping() {
         // Pre-initialize standard charset entries
         JAVA_CHARSETS.put("US-ASCII", new CharsetWrapper(StandardCharsets.US_ASCII, TruffleString.Encoding.US_ASCII, null, 1));
         JAVA_CHARSETS.put("ISO-8859-1", new CharsetWrapper(StandardCharsets.ISO_8859_1, TruffleString.Encoding.ISO_8859_1, null, 1));

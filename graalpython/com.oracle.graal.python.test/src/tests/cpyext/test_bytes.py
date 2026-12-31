@@ -510,6 +510,29 @@ class TestPyBytes(CPyExtTestCase):
         cmpfunc=unhandled_error_compare
     )
 
+    test_PyByteArray_Resize_preserves_prefix = CPyExtFunction(
+        lambda args: (args[0], b"\x00\x80\xff"[:args[0]]),
+        lambda: ((0,), (2,), (8,)),
+        code="""
+        static PyObject *resize_bytearray(Py_ssize_t size) {
+            const char data[] = {0, (char)0x80, (char)0xff};
+            PyObject *array = PyByteArray_FromStringAndSize(data, sizeof(data));
+            if (array == NULL || PyByteArray_Resize(array, size) < 0) {
+                Py_XDECREF(array);
+                return NULL;
+            }
+            PyObject *result = Py_BuildValue("(ny#)", PyByteArray_Size(array),
+                                            PyByteArray_AsString(array), Py_MIN(size, (Py_ssize_t)sizeof(data)));
+            Py_DECREF(array);
+            return result;
+        }
+        """,
+        resultspec="O",
+        argspec="n",
+        arguments=["Py_ssize_t size"],
+        callfunction="resize_bytearray",
+    )
+
     test_PyBytes_Resize = CPyExtFunction(
         lambda args: args[0][:args[1]],
         lambda: (

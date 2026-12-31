@@ -935,6 +935,8 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        // indirect_call_tester deliberately exercises reentry through a host proxy.
+        @SuppressWarnings("TruffleHostInterop")
         public static final class ForwardingExecutable implements ProxyExecutable {
             static Object asGuestObject(Node n) {
                 return PythonContext.get(n).getEnv().asGuestValue(new ForwardingExecutable());
@@ -1408,7 +1410,6 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             return GraalPythonModuleBuiltinsClinicProviders.JavaAssertNodeClinicProviderGen.INSTANCE;
         }
 
-        @SuppressWarnings("all")
         @Specialization
         boolean doit(boolean detailed) {
             if (detailed) {

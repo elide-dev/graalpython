@@ -43,7 +43,6 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -51,6 +50,7 @@ import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.InvalidArrayIndexException;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
@@ -125,8 +125,12 @@ public final class PByteArray extends PBytesLike {
         return true;
     }
 
+    private boolean canResize() {
+        return exports == 0 && (managedExports == null || !hasManagedExports());
+    }
+
     public void checkCanResize(Node inliningTarget, PRaiseNode raiseNode) {
-        if (exports != 0 || (managedExports != null && hasManagedExports())) {
+        if (!canResize()) {
             throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.EXPORTS_CANNOT_RESIZE);
         }
     }
@@ -161,19 +165,18 @@ public final class PByteArray extends PBytesLike {
         }
     }
 
+    private int normalizeRemovalIndex(long index) {
+        int length = store.length();
+        long normalized = index < 0 ? index + length : index;
+        return normalized >= 0 && normalized < length ? (int) normalized : -1;
+    }
+
     @ExportMessage
     public boolean isArrayElementRemovable(long index,
-                    @Exclusive @Cached IndexNodes.NormalizeIndexCustomMessageNode normalize,
                     @Exclusive @Cached GilNode gil) {
         boolean mustRelease = gil.acquire();
         try {
-            final int len = store.length();
-            try {
-                normalize.execute(index, len, ErrorMessages.INDEX_OUT_OF_RANGE);
-            } catch (PException e) {
-                return false;
-            }
-            return true;
+            return normalizeRemovalIndex(index) >= 0 && canResize();
         } finally {
             gil.release(mustRelease);
         }
@@ -190,7 +193,6 @@ public final class PByteArray extends PBytesLike {
             try {
                 setItem.execute(inliningTarget, store, PInt.intValueExact(index), convert.executeConvert(value));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw InvalidArrayIndexException.create(index);
             }
         } finally {
@@ -202,15 +204,17 @@ public final class PByteArray extends PBytesLike {
     public void removeArrayElement(long index,
                     @Bind Node inliningTarget,
                     @Exclusive @Cached SequenceStorageNodes.DeleteItemNode delItem,
-                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException {
+                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException, UnsupportedMessageException {
         boolean mustRelease = gil.acquire();
         try {
-            try {
-                delItem.execute(inliningTarget, store, PInt.intValueExact(index));
-            } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+            int normalized = normalizeRemovalIndex(index);
+            if (normalized < 0) {
                 throw InvalidArrayIndexException.create(index);
             }
+            if (!canResize()) {
+                throw UnsupportedMessageException.create();
+            }
+            delItem.execute(inliningTarget, store, normalized);
         } finally {
             gil.release(mustRelease);
         }
