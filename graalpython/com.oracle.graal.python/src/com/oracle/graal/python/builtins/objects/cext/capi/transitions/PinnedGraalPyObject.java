@@ -347,6 +347,8 @@ public class PinnedGraalPyObject {
     };
 
     @TruffleBoundary
+    // CApiContext caches this offset at runtime because the image layout can differ from the build JVM.
+    @SuppressWarnings("TruffleFieldUpdaterConstant")
     public static int init(PythonContext context) {
         if (!USE_PINNED_NATIVE_COMPANIONS) {
             return -1;

@@ -35,21 +35,19 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.cext.capi.PySequenceArrayWrapper;
-import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
-import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.interop.PForeignToPTypeNode;
+import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.BufferFormat;
-import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -57,6 +55,8 @@ import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.InvalidArrayIndexException;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
+import com.oracle.truffle.api.interop.UnsupportedTypeException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
@@ -329,22 +329,28 @@ public final class PArray extends PythonBuiltinObject {
 
     @ExportMessage
     public long getArraySize() {
-        return storage.length();
+        return getLength();
+    }
+
+    private boolean isInBounds(long index) {
+        return 0 <= index && index < getLength();
+    }
+
+    private int checkedIndex(long index) throws InvalidArrayIndexException {
+        if (!isInBounds(index)) {
+            throw InvalidArrayIndexException.create(index);
+        }
+        return (int) index;
     }
 
     @ExportMessage
     public Object readArrayElement(long index,
                     @Bind Node inliningTarget,
-                    @Exclusive @Cached SequenceStorageNodes.GetItemScalarNode getItem,
+                    @Cached ArrayNodes.GetValueNode getValue,
                     @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException {
         boolean mustRelease = gil.acquire();
         try {
-            try {
-                return getItem.execute(inliningTarget, storage, PInt.intValueExact(index));
-            } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw InvalidArrayIndexException.create(index);
-            }
+            return getValue.execute(inliningTarget, this, checkedIndex(index));
         } finally {
             gil.release(mustRelease);
         }
@@ -353,17 +359,16 @@ public final class PArray extends PythonBuiltinObject {
     @ExportMessage
     public void writeArrayElement(long index, Object value,
                     @Bind Node inliningTarget,
-                    @Exclusive @Cached SequenceStorageNodes.SetItemScalarNode setItem,
-                    @Exclusive @Cached PForeignToPTypeNode convert,
-                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException {
+                    @Cached ArrayNodes.PutValueNode putValue,
+                    @Cached PForeignToPTypeNode convert,
+                    @Cached IsBuiltinObjectProfile errorProfile,
+                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException, UnsupportedTypeException {
         boolean mustRelease = gil.acquire();
         try {
-            try {
-                setItem.execute(inliningTarget, storage, PInt.intValueExact(index), convert.executeConvert(value));
-            } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw InvalidArrayIndexException.create(index);
-            }
+            putValue.execute(null, inliningTarget, this, checkedIndex(index), convert.executeConvert(value));
+        } catch (PException e) {
+            e.expectTypeOrOverflowError(inliningTarget, errorProfile);
+            throw UnsupportedTypeException.create(new Object[]{value});
         } finally {
             gil.release(mustRelease);
         }
@@ -372,23 +377,18 @@ public final class PArray extends PythonBuiltinObject {
     @ExportMessage
     public void removeArrayElement(long index,
                     @Bind Node inliningTarget,
-                    @Exclusive @Cached SequenceStorageNodes.DeleteItemNode delItem,
-                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException {
+                    @Cached ArrayNodes.DeleteArraySliceNode deleteSlice,
+                    @Exclusive @Cached GilNode gil) throws InvalidArrayIndexException, UnsupportedMessageException {
         boolean mustRelease = gil.acquire();
         try {
-            try {
-                delItem.execute(inliningTarget, storage, PInt.intValueExact(index));
-            } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw InvalidArrayIndexException.create(index);
+            int itemIndex = checkedIndex(index);
+            if (exports.get() != 0) {
+                throw UnsupportedMessageException.create();
             }
+            deleteSlice.execute(inliningTarget, this, itemIndex, 1);
         } finally {
             gil.release(mustRelease);
         }
-    }
-
-    private boolean isInBounds(long idx) {
-        return 0 <= idx && idx < storage.length();
     }
 
     @ExportMessage
@@ -402,13 +402,13 @@ public final class PArray extends PythonBuiltinObject {
     }
 
     @ExportMessage
-    public boolean isArrayElementInsertable(long idx) {
-        return !isInBounds(idx);
+    public boolean isArrayElementInsertable(@SuppressWarnings("unused") long idx) {
+        return false;
     }
 
     @ExportMessage
     public boolean isArrayElementRemovable(long idx) {
-        return isInBounds(idx);
+        return isInBounds(idx) && exports.get() == 0;
     }
 
     @ExportMessage(library = PythonBufferAccessLibrary.class, name = "isNative")

@@ -360,12 +360,54 @@ class InteropTests(unittest.TestCase):
         assert polyglot.__read__(o, 10) == o[10]
 
     def test_array_removal_bounds(self):
-        values = [10, 20]
+        for values in ([10, 20], bytearray([10, 20])):
+            for index in (len(values), -len(values) - 1):
+                self.assertFalse(polyglot.__element_info__(values, index, "removable"))
+                with self.assertRaises(AttributeError):
+                    polyglot.__remove__(values, index)
+                self.assertEqual(list(values), [10, 20])
+            polyglot.__remove__(values, -1)
+            self.assertEqual(list(values), [10])
+            polyglot.__remove__(values, 0)
+            with self.assertRaises(AttributeError):
+                polyglot.__remove__(values, 0)
+            self.assertEqual(len(values), 0)
+
+    def test_typed_array_integer_indices(self):
+        import array
+
+        class Index(int):
+            pass
+
+        values = array.array('i', [1000])
+        for index in (1 << 32, 1 << 64, -(1 << 64)):
+            self.assertFalse(polyglot.__element_info__(values, index, "readable"))
+            with self.assertRaises(AttributeError):
+                polyglot.__read__(values, index)
+            with self.assertRaises(AttributeError):
+                polyglot.__write__(values, index, 0)
+            with self.assertRaises(AttributeError):
+                polyglot.__remove__(values, index)
+        self.assertTrue(polyglot.__element_info__(values, Index(0), "readable"))
+        self.assertEqual(polyglot.__read__(values, Index(0)), 1000)
+        polyglot.__write__(values, Index(0), 2000)
+        self.assertEqual(values.tolist(), [2000])
+        polyglot.__remove__(values, Index(0))
+        self.assertEqual(len(values), 0)
+
+    def test_bytearray_removal_during_export(self):
+        import re
+
+        values = bytearray(b'abc')
+        matches = re.finditer(b'.', values)
+        self.assertFalse(polyglot.__element_info__(values, 0, "removable"))
         with self.assertRaises(AttributeError):
-            polyglot.__remove__(values, len(values))
-        self.assertEqual(values, [10, 20])
-        polyglot.__remove__(values, -1)
-        self.assertEqual(values, [10])
+            polyglot.__remove__(values, 0)
+        self.assertEqual(values, b'abc')
+        list(matches)
+        self.assertTrue(polyglot.__element_info__(values, 0, "removable"))
+        polyglot.__remove__(values, 0)
+        self.assertEqual(values, b'bc')
 
     def test_write(self):
         o = CustomMutable()

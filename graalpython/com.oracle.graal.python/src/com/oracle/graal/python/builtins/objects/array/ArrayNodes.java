@@ -96,7 +96,7 @@ public abstract class ArrayNodes {
     }
 
     @GenerateInline
-    @GenerateUncached(false)
+    @GenerateUncached
     @GenerateCached(false)
     public abstract static class GetValueNode extends Node {
         public abstract Object execute(Node inliningTarget, PArray array, int index);
@@ -109,7 +109,7 @@ public abstract class ArrayNodes {
     }
 
     @GenerateInline
-    @GenerateUncached(false)
+    @GenerateUncached
     @GenerateCached(false)
     public abstract static class PutValueNode extends Node {
         public abstract void execute(VirtualFrame frame, Node inliningTarget, PArray array, int index, Object value);
@@ -204,6 +204,7 @@ public abstract class ArrayNodes {
     }
 
     @GenerateInline
+    @GenerateUncached
     @GenerateCached(false)
     public abstract static class DeleteArraySliceNode extends Node {
         public abstract void execute(Node inliningTarget, PArray array, int from, int length);

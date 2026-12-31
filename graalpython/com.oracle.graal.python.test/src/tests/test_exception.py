@@ -37,6 +37,23 @@ class ExceptionTests(unittest.TestCase):
     def test_errno_enotsup(self):
         self.assertEqual(errno.errorcode[errno.ENOTSUP], "ENOTSUP")
 
+    def test_clear_exception_links_after_invalid_assignment(self):
+        def set_cause(exc, value):
+            exc.__cause__ = value
+
+        def set_context(exc, value):
+            exc.__context__ = value
+
+        for setter, name in ((set_cause, "__cause__"), (set_context, "__context__")):
+            exc = ValueError()
+            linked = LookupError()
+            with self.assertRaises(TypeError):
+                setter(exc, 42)
+            setter(exc, linked)
+            self.assertIs(getattr(exc, name), linked)
+            setter(exc, None)
+            self.assertIsNone(getattr(exc, name))
+
     def test_exc_info(self):
         typ, val, tb = (None,) * 3
         try:

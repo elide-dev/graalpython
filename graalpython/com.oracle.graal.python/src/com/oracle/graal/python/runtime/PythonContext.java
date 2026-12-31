@@ -84,7 +84,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -149,6 +148,7 @@ import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.PRootNode;
 import com.oracle.graal.python.nodes.SpecialAttributeNames;
 import com.oracle.graal.python.nodes.SpecialMethodNames;
 import com.oracle.graal.python.nodes.WriteUnraisableNode;
@@ -927,6 +927,8 @@ public final class PythonContext extends Python3Core {
     }
 
     @CompilationFinal private PythonLock globalInterpreterLock = new PlatformLock(true);
+    // Only the owner sets this, and unlocking satisfies any outstanding request.
+    private boolean gilReleaseDeferred;
     @CompilationFinal private ThreadFactory nativeThreadFactory;
 
     public boolean hasNativeThreadAffinity() {
@@ -1007,18 +1009,22 @@ public final class PythonContext extends Python3Core {
     @CompilationFinal private LongSupplier randomSeeds;
     @CompilationFinal private long perfCounterStart;
 
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     static Context createContextWithBackend(Supplier<Context> create, ElidePosixBackend backend) {
         return initializeWith(create, INITIAL_BACKEND, new PosixBinding(null, backend));
     }
 
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     static Context createContextWithHost(Supplier<Context> create, ElidePosixSupport host) {
         return initializeWith(create, INITIAL_BACKEND, new PosixBinding(host, null));
     }
 
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     static Context createContextWithClock(Supplier<Context> create, PythonClock clock, LongSupplier randomSeeds) {
         return initializeWith(create, INITIAL_CLOCK, new ClockBinding(clock, randomSeeds));
     }
 
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     private static <T extends InitialBinding> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
         T previous = slot.get();
         slot.set(value);
@@ -2558,9 +2564,9 @@ public final class PythonContext extends Python3Core {
             // make a copy of the threads, because the threads will disappear one by one from the
             // threadStateMapping as we're joining them, which gives undefined results for the
             // iterator over keySet
-            LinkedList<Thread> threads;
+            List<Thread> threads;
             synchronized (this) {
-                threads = new LinkedList<>(threadStateMapping.keySet());
+                threads = new ArrayList<>(threadStateMapping.keySet());
             }
             boolean runViaLauncher = getOption(PythonOptions.RunViaLauncher);
             for (Thread thread : threads) {
@@ -2779,6 +2785,27 @@ public final class PythonContext extends Python3Core {
         return globalInterpreterLock.hasQueuedThreads();
     }
 
+    @TruffleBoundary
+    void requestGilRelease(Node location) {
+        if (!ownsGil()) {
+            return;
+        }
+        // Only release the GIL in ordinary Python code. A tight loop calling a builtin
+        // can consume every request at the builtin's internal return safepoint.
+        if (location.getRootNode() instanceof PRootNode root && !root.isInternal() && !root.isPythonInternal()) {
+            releaseGil();
+            GilNode.getUncached().acquire(this, location);
+        } else {
+            gilReleaseDeferred = true;
+        }
+    }
+
+    public void pollDeferredGilRelease(Node location) {
+        if (gilReleaseDeferred) {
+            requestGilRelease(location);
+        }
+    }
+
     /**
      * Should not be called directly.
      *
@@ -2829,6 +2856,9 @@ public final class PythonContext extends Python3Core {
         assert globalInterpreterLock.getHoldCount() == 1 || (env.getContext().isCancelling() && globalInterpreterLock.getHoldCount() == 0) : dumpStackOnAssertionHelper(
                         "trying to release the GIL with invalid hold count " + globalInterpreterLock.getHoldCount());
         try {
+            if (ownsGil()) {
+                gilReleaseDeferred = false;
+            }
             globalInterpreterLock.unlock();
         } catch (IllegalMonitorStateException ex) {
             // IllegalMonitorStateException is thrown if the lock is not owned by this thread, see
@@ -3344,7 +3374,7 @@ public final class PythonContext extends Python3Core {
     public long allocateContextMemory(int byteSize) {
         ensureNativeAccess();
         if (nativeResources == null) {
-            nativeResources = new LinkedList<>();
+            nativeResources = new ArrayList<>();
         }
         long nativePointer = NativeMemory.malloc(byteSize);
         if (LOGGER.isLoggable(Level.FINE)) {

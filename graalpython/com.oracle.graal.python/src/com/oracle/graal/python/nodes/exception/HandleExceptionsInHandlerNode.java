@@ -41,15 +41,14 @@
 package com.oracle.graal.python.nodes.exception;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.exception.BaseExceptionGroupBuiltins;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
 import com.oracle.graal.python.builtins.objects.exception.PBaseExceptionGroup;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
-import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.StringLiterals;
-import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.ArrayBuilder;
@@ -68,7 +67,6 @@ import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
-import static com.oracle.graal.python.nodes.BuiltinNames.T_EXCEPTION_GROUP;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 /**
@@ -146,7 +144,7 @@ public abstract class HandleExceptionsInHandlerNode extends Node {
 
                         outerExceptionGroup = exceptionGroupNode.execute(
                                         frame,
-                                        exceptionOrigUnreified.getPythonClass(),
+                                        PythonBuiltinClassType.PBaseExceptionGroup,
                                         StringLiterals.T_EMPTY_STRING,
                                         PFactory.createList(
                                                         PythonLanguage.get(inliningTarget),
@@ -206,11 +204,9 @@ public abstract class HandleExceptionsInHandlerNode extends Node {
                     PException context,
                     Object clause,
                     @Bind Node inliningTarget,
-                    @Cached.Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode,
-                    @Cached PyObjectGetAttr getAttr) {
-        PBaseExceptionGroup group;
-        group = exceptionGroupNode.execute(frame,
-                        getAttr.execute(inliningTarget, PythonContext.get(inliningTarget).getBuiltins(), T_EXCEPTION_GROUP),
+                    @Cached.Shared @Cached BaseExceptionGroupBuiltins.BaseExceptionGroupNode exceptionGroupNode) {
+        PBaseExceptionGroup group = exceptionGroupNode.execute(frame,
+                        PythonBuiltinClassType.PBaseExceptionGroup,
                         StringLiterals.T_EMPTY_STRING,
                         PFactory.createList(PythonLanguage.get(inliningTarget), new Object[]{exception.getUnreifiedException()}));
         group.setIsOuter(true);

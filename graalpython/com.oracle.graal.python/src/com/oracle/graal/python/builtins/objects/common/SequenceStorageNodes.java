@@ -153,6 +153,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -1534,6 +1535,7 @@ public abstract class SequenceStorageNodes {
             while (length > 0) {
                 var value = getRightItemNode.execute(inliningTarget, storage, srcPos);
                 setLeftItemNode.execute(inliningTarget, storage, destPos, value);
+                TruffleSafepoint.poll(inliningTarget);
                 destPos++;
                 srcPos++;
                 length--;
@@ -1550,6 +1552,7 @@ public abstract class SequenceStorageNodes {
                 length--;
                 var value = getRightItemNode.execute(inliningTarget, storage, srcPos);
                 setLeftItemNode.execute(inliningTarget, storage, destPos, value);
+                TruffleSafepoint.poll(inliningTarget);
             }
         }
 
@@ -2490,16 +2493,25 @@ public abstract class SequenceStorageNodes {
                 ensureCapacityNode.execute(inliningTarget, left, lengthResult(left.length(), len));
             }
             boolean exhausted = false;
-            while (loopProfile.profile(inliningTarget, !exhausted)) {
-                try {
-                    Object value = callIterNext.execute(frame, inliningTarget, iterNext, it);
-                    currentStore = appendNode.execute(inliningTarget, currentStore, value, genNodeProvider);
-                } catch (IteratorExhausted e) {
-                    exhausted = true;
-                } catch (PException e) {
-                    e.expectStopIteration(inliningTarget, stopIterationProfile);
-                    exhausted = true;
+            int count = 0;
+            try {
+                while (loopProfile.profile(inliningTarget, !exhausted)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        Object value = callIterNext.execute(frame, inliningTarget, iterNext, it);
+                        currentStore = appendNode.execute(inliningTarget, currentStore, value, genNodeProvider);
+                        if (CompilerDirectives.hasNextTier() && count < Integer.MAX_VALUE) {
+                            count++;
+                        }
+                    } catch (IteratorExhausted e) {
+                        exhausted = true;
+                    } catch (PException e) {
+                        e.expectStopIteration(inliningTarget, stopIterationProfile);
+                        exhausted = true;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, count);
             }
             return currentStore;
         }
@@ -3550,10 +3562,19 @@ public abstract class SequenceStorageNodes {
                         @Cached InlinedBranchProfile errorProfile,
                         @Cached ForeignSequenceStorage.RemoveNode removeNode) {
             int size;
-            while ((size = s.getArraySize(inliningTarget, interop, errorProfile)) > len) {
-                removeNode.execute(inliningTarget, s, size - 1);
+            int removed = 0;
+            try {
+                while ((size = s.getArraySize(inliningTarget, interop, errorProfile)) > len) {
+                    removeNode.execute(inliningTarget, s, size - 1);
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && removed < Integer.MAX_VALUE) {
+                        removed++;
+                    }
+                }
+                s.setNewLength(size);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, removed);
             }
-            s.setNewLength(size);
         }
     }
 
@@ -3732,6 +3753,7 @@ public abstract class SequenceStorageNodes {
         }
     }
 
+    @GenerateUncached
     @GenerateInline
     @GenerateCached(false)
     public abstract static class DeleteSliceNode extends SequenceStorageBaseNode {
@@ -4363,8 +4385,7 @@ public abstract class SequenceStorageNodes {
                             return new ObjectSequenceStorage(elements, i);
                         }
                         default:
-                            CompilerDirectives.transferToInterpreterAndInvalidate();
-                            throw new RuntimeException("unexpected state");
+                            throw CompilerDirectives.shouldNotReachHere("unexpected state");
                     }
                 } catch (UnexpectedResultException e) {
                     return genericFallback(frame, iterator, array, i, e.getResult(), nextNode, inliningTarget, growArrayProfile);
@@ -4454,6 +4475,8 @@ public abstract class SequenceStorageNodes {
                 return profileResult(getElementType, inliningTarget, s, !haveLen);
             }
 
+            // The interpreter can update the allocation hint without invalidating a smaller compiled estimate.
+            @SuppressWarnings("TruffleCompilationFinalWrite")
             private SequenceStorage profileResult(GetElementType getElementType, Node inliningTarget, SequenceStorage storage, boolean profileLength) {
                 if (CompilerDirectives.inInterpreter() && profileLength) {
                     int actualLen = storage.length();

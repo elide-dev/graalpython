@@ -159,8 +159,12 @@ public abstract class IndirectCallData {
     }
 
     public abstract static class IndirectCallDataBase extends Node {
-        @CompilationFinal protected CallerFlagsAssumptionSet callerFlagsAssumptionSet = new CallerFlagsAssumptionSet();
+        private final CallerFlagsAssumptionSet callerFlagsAssumptionSet;
         @Child private MaterializeFrameNode materializeFrameNode;
+
+        protected IndirectCallDataBase(CallerFlagsAssumptionSet callerFlagsAssumptionSet) {
+            this.callerFlagsAssumptionSet = callerFlagsAssumptionSet;
+        }
 
         public int getCallerFlags() {
             return callerFlagsAssumptionSet.getCallerFlags();
@@ -194,10 +198,14 @@ public abstract class IndirectCallData {
      */
     public static final class InteropCallData extends IndirectCallDataBase {
 
-        private static final InteropCallData UNCACHED = new InteropCallData();
+        private static final InteropCallData UNCACHED = new InteropCallData(CallerFlagsAssumptionSet.UNCACHED);
 
-        static {
-            UNCACHED.callerFlagsAssumptionSet = CallerFlagsAssumptionSet.UNCACHED;
+        public InteropCallData() {
+            this(new CallerFlagsAssumptionSet());
+        }
+
+        private InteropCallData(CallerFlagsAssumptionSet flags) {
+            super(flags);
         }
 
         public boolean isUncached() {
@@ -225,10 +233,14 @@ public abstract class IndirectCallData {
      */
     public static final class BoundaryCallData extends IndirectCallDataBase {
 
-        private static final BoundaryCallData UNCACHED = new BoundaryCallData();
+        private static final BoundaryCallData UNCACHED = new BoundaryCallData(CallerFlagsAssumptionSet.UNCACHED);
 
-        static {
-            UNCACHED.callerFlagsAssumptionSet = CallerFlagsAssumptionSet.UNCACHED;
+        public BoundaryCallData() {
+            this(new CallerFlagsAssumptionSet());
+        }
+
+        private BoundaryCallData(CallerFlagsAssumptionSet flags) {
+            super(flags);
         }
 
         public boolean isUncached() {

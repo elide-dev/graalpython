@@ -52,6 +52,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -426,74 +427,37 @@ public class AsyncHandler {
 
     private static class GilReleaseScheduler implements Runnable {
         private final PythonContext ctx;
-        private volatile boolean gilReleaseRequested;
-        private Thread lastGilOwner;
+        private Future<Void> pendingRelease;
+        private Thread requestedOwner;
 
         private GilReleaseScheduler(PythonContext ctx) {
             this.ctx = ctx;
         }
 
         @Override
-        public void run() {
+        public synchronized void run() {
+            // The owner can leave the context for a native call before the action runs. Truffle
+            // then completes the request without calling perform(), and the same thread can return
+            // still owning the GIL. Use completion of the request to allow another attempt.
+            if (pendingRelease != null && pendingRelease.isDone()) {
+                pendingRelease = null;
+                requestedOwner = null;
+            }
             if (!ctx.gilHasQueuedThreads()) {
-                // Don't release the gil if nobody is waiting for it
                 return;
             }
             Thread gilOwner = ctx.getGilOwner();
-            if (gilOwner != null) {
-                synchronized (this) {
-                    if (!gilReleaseRequested) {
-                        gilReleaseRequested = true;
-                        /*
-                         * There is a race, but that's no problem. The gil owner may release the gil
-                         * before getting to run this safepoint. In that case, it just ignores it.
-                         * Some other thread will run and eventually get another gil release
-                         * request.
-                         */
-                        ctx.getEnv().submitThreadLocal(new Thread[]{gilOwner}, new ThreadLocalAction(true, false) {
-                            @Override
-                            protected void perform(ThreadLocalAction.Access access) {
-                                // it may happen that we request a GIL release and no thread is
-                                // currently holding the GIL (e.g. all are sleeping). We still need
-                                // to tick again later, so we reset the gilReleaseRequested flag
-                                // even
-                                // when the thread in question isn't actually holding it.
-                                gilReleaseRequested = false;
-                                RootNode rootNode = access.getLocation().getRootNode();
-                                if (rootNode instanceof PRootNode) {
-                                    if (rootNode.isInternal()) {
-                                        return;
-                                    }
-                                    if (((PRootNode) rootNode).isPythonInternal()) {
-                                        return;
-                                    }
-                                    // we only release the gil in ordinary Python code nodes
-                                    GilNode gil = GilNode.getUncached();
-                                    if (gil.tryRelease()) {
-                                        gil.acquire(PythonContext.get(gil), access.getLocation());
-                                    }
-                                }
-                            }
-                        });
-                    } else if (gilOwner != lastGilOwner && gilOwner.isAlive()) {
-                        /*
-                         * If the gil changed owner since the last time we observed it, clear the
-                         * flag to make sure we don't get stuck if the last owner exits before
-                         * executing the safepoint.
-                         */
-                        gilReleaseRequested = false;
-                    }
-                    if (gilOwner.isAlive()) {
-                        lastGilOwner = gilOwner;
-                    } else {
-                        /*
-                         * we should only store the thread if the thread is still alive, otherwise,
-                         * we will be referring to an object that should have been collected.
-                         */
-                        lastGilOwner = null;
-                    }
-                }
+            if (gilOwner == null || gilOwner == requestedOwner) {
+                return;
             }
+            // A previous owner may still be waiting to reacquire the GIL in perform().
+            pendingRelease = ctx.getEnv().submitThreadLocal(new Thread[]{gilOwner}, new ThreadLocalAction(true, false) {
+                @Override
+                protected void perform(ThreadLocalAction.Access access) {
+                    ctx.requestGilRelease(access.getLocation());
+                }
+            });
+            requestedOwner = gilOwner;
         }
     }
 

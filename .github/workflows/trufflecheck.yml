@@ -1,0 +1,68 @@
+name: TruffleCheck
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'graalpython/com.oracle.graal.python*/**'
+      - 'mx.graalpython/**'
+      - 'ci/elide/trufflecheck*'
+      - '.github/workflows/trufflecheck.yml'
+  push:
+    branches: [elide-25.7.x]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trufflecheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graalpython:
+    # The self-hosted runners keep state between jobs.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: linux-amd64-cipool
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: graalpython
+          persist-credentials: false
+      - name: Test diagnostic handling
+        run: python3 graalpython/ci/elide/trufflecheck_test.py
+      - name: Read the Graal revision from the mx suite
+        id: suite
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import runpy
+          suite = runpy.run_path("graalpython/mx.graalpython/suite.py")["suite"]
+          revision, = {dep["version"] for dep in suite["imports"]["suites"] if "version" in dep}
+          print(f"graal={revision}")
+          PY
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: elide-dev/graal
+          ref: ${{ steps.suite.outputs.graal }}
+          path: graal
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: graalvm/mx
+          ref: e64ff8c8cca770c8cdbb62617ebd0fa17dd184b1
+          path: mx
+          persist-credentials: false
+      - name: Build the runtime and generated DSL nodes
+        working-directory: graalpython
+        run: |
+          export PATH="$GITHUB_WORKSPACE/mx:$PATH"
+          mx fetch-jdk -A --configuration ../graal/common.json --jdk-id labsjdk-ce-latest
+          mx --java-home=lookup:default python-jvm
+          echo "$GITHUB_WORKSPACE/mx" >> "$GITHUB_PATH"
+      - name: Check GraalPy runtime sources
+        working-directory: graalpython
+        env:
+          TRUFFLECHECK_CACHE: ${{ runner.temp }}/trufflecheck
+        run: python3 ci/elide/trufflecheck.py

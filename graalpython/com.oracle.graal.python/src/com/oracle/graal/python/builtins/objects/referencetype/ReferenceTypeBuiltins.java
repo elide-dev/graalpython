@@ -283,7 +283,7 @@ public final class ReferenceTypeBuiltins extends PythonBuiltins {
     @Slot(value = SlotKind.tp_hash, isComplex = true)
     @GenerateNodeFactory
     public abstract static class RefTypeHashNode extends HashBuiltinNode {
-        static long HASH_UNSET = -1;
+        static final long HASH_UNSET = -1;
 
         @Specialization(guards = "self.getHash() != HASH_UNSET")
         static long getHash(PReferenceType self) {

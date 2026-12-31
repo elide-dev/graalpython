@@ -39,7 +39,6 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.OverflowException;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
@@ -103,12 +102,10 @@ public final class PInt extends PythonBuiltinObject {
 
     @ExportMessage
     public byte asByte() throws UnsupportedMessageException {
-        try {
-            return byteValueExact();
-        } catch (ArithmeticException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+        if (!fitsInByte()) {
             throw UnsupportedMessageException.create();
         }
+        return (byte) intValue();
     }
 
     @ExportMessage
@@ -116,15 +113,12 @@ public final class PInt extends PythonBuiltinObject {
         return fitsInSignedBits(value, Short.SIZE);
     }
 
-    @ExportMessage(limit = "1")
-    short asShort(
-                    @CachedLibrary("this.intValue()") InteropLibrary interop) throws UnsupportedMessageException {
-        try {
-            return interop.asShort(intValueExact());
-        } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+    @ExportMessage
+    short asShort() throws UnsupportedMessageException {
+        if (!fitsInShort()) {
             throw UnsupportedMessageException.create();
         }
+        return (short) intValue();
     }
 
     @ExportMessage
@@ -134,12 +128,10 @@ public final class PInt extends PythonBuiltinObject {
 
     @ExportMessage
     public int asInt() throws UnsupportedMessageException {
-        try {
-            return this.intValueExact();
-        } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+        if (!fitsInInt()) {
             throw UnsupportedMessageException.create();
         }
+        return intValue();
     }
 
     @ExportMessage
@@ -149,54 +141,34 @@ public final class PInt extends PythonBuiltinObject {
 
     @ExportMessage
     public long asLong() throws UnsupportedMessageException {
-        try {
-            return this.longValueExact();
-        } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+        if (!fitsInLong()) {
             throw UnsupportedMessageException.create();
         }
+        return longValue();
     }
 
     @ExportMessage(limit = "1")
     boolean fitsInFloat(
                     @CachedLibrary("this.longValue()") InteropLibrary interop) {
-        try {
-            return fitsInLong() && interop.fitsInFloat(longValueExact());
-        } catch (OverflowException e) {
-            throw CompilerDirectives.shouldNotReachHere();
-        }
+        return fitsInLong() && interop.fitsInFloat(longValue());
     }
 
     @ExportMessage(limit = "1")
     float asFloat(
                     @CachedLibrary("this.longValue()") InteropLibrary interop) throws UnsupportedMessageException {
-        try {
-            return interop.asFloat(longValueExact());
-        } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            throw UnsupportedMessageException.create();
-        }
+        return interop.asFloat(asLong());
     }
 
     @ExportMessage(limit = "1")
     boolean fitsInDouble(
                     @CachedLibrary("this.longValue()") InteropLibrary interop) {
-        try {
-            return fitsInLong() && interop.fitsInDouble(longValueExact());
-        } catch (OverflowException e) {
-            throw CompilerDirectives.shouldNotReachHere();
-        }
+        return fitsInLong() && interop.fitsInDouble(longValue());
     }
 
     @ExportMessage(limit = "1")
     double asDouble(
                     @CachedLibrary("this.longValue()") InteropLibrary interop) throws UnsupportedMessageException {
-        try {
-            return interop.asDouble(longValueExact());
-        } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            throw UnsupportedMessageException.create();
-        }
+        return interop.asDouble(asLong());
     }
 
     @ExportMessage

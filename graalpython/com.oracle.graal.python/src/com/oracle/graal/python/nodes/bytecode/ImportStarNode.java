@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -80,6 +81,10 @@ public abstract class ImportStarNode extends AbstractImportNode {
     void doImport(VirtualFrame frame, TruffleString moduleName, int level,
                     @Bind Node inliningTarget,
                     @CachedLibrary(limit = "1") InteropLibrary interopLib,
+                    @CachedLibrary(limit = "1") InteropLibrary membersLib,
+                    @CachedLibrary(limit = "1") InteropLibrary nameLib,
+                    @Cached PForeignToPTypeNode convert,
+                    @Cached TruffleString.FromJavaStringNode fromJavaString,
                     @Cached ImportName importNameNode,
                     @Cached PyObjectSetItem setItemNode,
                     @Cached PyObjectLookupAttr lookupAttrNode,
@@ -103,14 +108,15 @@ public abstract class ImportStarNode extends AbstractImportNode {
         if (javaImport.profile(inliningTarget, emulateJython() && interopLib.isHostObject(importedModule))) {
             try {
                 Object hostAttrs = interopLib.getMembers(importedModule, true);
-                long len = interopLib.getArraySize(hostAttrs);
+                long len = membersLib.getArraySize(hostAttrs);
                 for (long i = 0; i < len; i++) {
                     // interop protocol guarantees these are strings
-                    String attrName = interopLib.asString(interopLib.readArrayElement(hostAttrs, i));
+                    String attrName = nameLib.asString(membersLib.readArrayElement(hostAttrs, i));
                     Object attr = interopLib.readMember(importedModule, attrName);
-                    attr = PForeignToPTypeNode.getUncached().executeConvert(attr);
-                    TruffleString name = TruffleString.fromJavaStringUncached(attrName, TS_ENCODING);
+                    attr = convert.executeConvert(attr);
+                    TruffleString name = fromJavaString.execute(attrName, TS_ENCODING);
                     setItemNode.execute(frame, inliningTarget, locals, name, attr);
+                    TruffleSafepoint.poll(inliningTarget);
                 }
                 LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, len)));
             } catch (UnknownIdentifierException | UnsupportedMessageException | InvalidArrayIndexException e) {

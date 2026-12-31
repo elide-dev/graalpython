@@ -77,6 +77,56 @@ class ExceptionTest(unittest.TestCase):
 
         self.assertEqual(sys.exc_info(), (None, None, None))
 
+    def test_suspended_generator_releases_caller_exception(self):
+        import weakref
+
+        class Error(Exception):
+            pass
+
+        def gen():
+            yield 1
+            yield 2
+
+        def create(start):
+            try:
+                raise Error
+            except Error as error:
+                g = gen()
+                if start:
+                    next(g)
+                return g, weakref.ref(error)
+
+        fresh, first = create(False)
+        suspended, second = create(True)
+        util.gc_collect()
+        self.assertIsNone(first())
+        self.assertIsNone(second())
+        self.assertEqual(next(fresh), 1)
+        self.assertEqual(next(suspended), 2)
+
+    def test_resume_inside_nested_handlers(self):
+        def gen():
+            try:
+                raise LookupError
+            except LookupError as outer:
+                try:
+                    raise ValueError
+                except ValueError as inner:
+                    yield
+                    self.assertIs(sys.exception(), inner)
+                self.assertIs(sys.exception(), outer)
+            yield sys.exception()
+
+        g = gen()
+        try:
+            raise IndexError
+        except IndexError:
+            next(g)
+        try:
+            raise OSError
+        except OSError as caller:
+            self.assertIs(next(g), caller)
+
     def test_except_next(self):
         def gen():
             self.assertEqual(sys.exc_info()[0], ValueError)

@@ -43,6 +43,39 @@ import sys
 import textwrap
 
 
+class ExceptStarBaseExceptionTest(unittest.TestCase):
+    def test_wrap_single_exception(self):
+        for error, group_type in [(KeyboardInterrupt(), BaseExceptionGroup), (ValueError(), ExceptionGroup)]:
+            try:
+                raise error
+            except* BaseException as group:
+                self.assertIs(type(group), group_type)
+                self.assertEqual(group.exceptions, (error,))
+
+    def test_handler_raises_keyboard_interrupt(self):
+        interrupt = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            try:
+                raise ValueError
+            except* ValueError:
+                raise interrupt
+        self.assertIs(caught.exception, interrupt)
+
+    def test_combine_new_base_exception_group_with_unmatched_exceptions(self):
+        new = BaseExceptionGroup("new", [KeyboardInterrupt()])
+        unmatched = TypeError()
+        with self.assertRaises(BaseExceptionGroup) as caught:
+            try:
+                raise ExceptionGroup("original", [ValueError(), unmatched])
+            except* ValueError:
+                raise new
+        self.assertIs(type(caught.exception), BaseExceptionGroup)
+        raised, rest = caught.exception.exceptions
+        self.assertIs(raised, new)
+        self.assertIs(type(rest), ExceptionGroup)
+        self.assertEqual(rest.exceptions, (unmatched,))
+
+
 class ExceptStarPrintTest(unittest.TestCase):
     def test_01_eg_simple(self):
         script = textwrap.dedent("""

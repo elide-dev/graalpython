@@ -68,7 +68,6 @@ import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
-import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.thread.PLock;
 import com.oracle.graal.python.builtins.objects.thread.PThreadHandle;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
@@ -221,29 +220,32 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
         Object getExceptHook(@SuppressWarnings("unused") PythonModule self,
                         Object exceptHookArgs,
                         @Bind Node inliningTarget,
+                        @Cached GetClassNode getClassNode,
+                        @Cached TypeNodes.IsSameTypeNode isSameType,
+                        @Cached SequenceStorageNodes.GetItemScalarNode getItem,
                         @Cached PRaiseNode raiseNode,
                         @Cached CallNode callNode,
                         @Cached PyObjectLookupAttr lookupAttr,
                         @Cached PyObjectSetAttr setAttr,
                         @Cached PyObjectStrAsTruffleStringNode strNode) {
 
-            Object argsType = GetClassNode.GetPythonObjectClassNode.executeUncached((PythonObject) exceptHookArgs);
-            if (!TypeNodes.IsSameTypeNode.executeUncached(argsType, PythonBuiltinClassType.PExceptHookArgs)) {
-                throw PRaiseNode.getUncached().raise(raiseNode, PythonBuiltinClassType.TypeError, ErrorMessages.ARG_TYPE_MUST_BE, "_thread.excepthook", "ExceptHookArgs");
+            Object argsType = getClassNode.execute(inliningTarget, exceptHookArgs);
+            if (!isSameType.execute(inliningTarget, argsType, PythonBuiltinClassType.PExceptHookArgs)) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ARG_TYPE_MUST_BE, "_thread.excepthook", "ExceptHookArgs");
             }
             SequenceStorage seq = ((PTuple) exceptHookArgs).getSequenceStorage();
             if (seq.length() != 4) {
-                throw PRaiseNode.getUncached().raise(raiseNode, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_D_ARGUMENTS_D_GIVEN, 4, seq.length());
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_D_ARGUMENTS_D_GIVEN, 4, seq.length());
             }
 
-            Object excType = SequenceStorageNodes.GetItemScalarNode.executeUncached(seq, 0);
+            Object excType = getItem.execute(inliningTarget, seq, 0);
 
-            if (TypeNodes.IsSameTypeNode.executeUncached(excType, PythonBuiltinClassType.SystemExit)) {
+            if (isSameType.execute(inliningTarget, excType, PythonBuiltinClassType.SystemExit)) {
                 return PNone.NONE;
             }
-            Object excValue = SequenceStorageNodes.GetItemScalarNode.executeUncached(seq, 1);
-            Object excTraceback = SequenceStorageNodes.GetItemScalarNode.executeUncached(seq, 2);
-            Object thread = SequenceStorageNodes.GetItemScalarNode.executeUncached(seq, 3);
+            Object excValue = getItem.execute(inliningTarget, seq, 1);
+            Object excTraceback = getItem.execute(inliningTarget, seq, 2);
+            Object thread = getItem.execute(inliningTarget, seq, 3);
 
             TruffleString name;
 
