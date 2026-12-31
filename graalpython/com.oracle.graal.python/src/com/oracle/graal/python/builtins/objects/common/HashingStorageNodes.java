@@ -43,6 +43,8 @@ package com.oracle.graal.python.builtins.objects.common;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.nodes.ErrorMessages.FOREIGN_OBJ_ISNT_REVERSE_ITERABLE;
 
+import java.util.function.Predicate;
+
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage.NormalizeStringKeyNode;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage.UpdateStringSubclassKey;
@@ -515,15 +517,15 @@ public class HashingStorageNodes {
          * if found, and null otherwise. When needsValue is false, it returns true if it found and
          * removed the key and false otherwise.
          */
-        abstract Object execute(Frame frame, Node inliningTarget, HashingStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate) throws StorageChangedException;
+        abstract Object execute(Frame frame, Node inliningTarget, HashingStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate, Predicate<Object> condition) throws StorageChangedException;
 
         @Specialization(guards = "isEconomicMapOrEmpty(self)")
-        static Object economicMap(Frame frame, Node inliningTarget, HashingStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate,
+        static Object economicMap(Frame frame, Node inliningTarget, HashingStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate, Predicate<Object> condition,
                         @Exclusive @Cached InlinedBranchProfile isEconomicMapProfile,
                         @Exclusive @Cached ObjectHashMap.RemoveNode removeNode) throws StorageChangedException {
             if (self instanceof EconomicMapStorage economicMap) {
                 isEconomicMapProfile.enter(inliningTarget);
-                Object result = removeNode.executeChecked(frame, inliningTarget, economicMap, key, hash, toUpdate);
+                Object result = removeNode.executeChecked(frame, inliningTarget, economicMap, key, hash, toUpdate, condition);
                 return needsValue ? result : result != null;
             }
             return needsValue ? null : false;
@@ -531,7 +533,7 @@ public class HashingStorageNodes {
 
         @Specialization
         @InliningCutoff
-        static Object domStringKey(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object keyObj, long hash, boolean needsValue, PHashingCollection toUpdate,
+        static Object domStringKey(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object keyObj, long hash, boolean needsValue, PHashingCollection toUpdate, Predicate<Object> condition,
                         @Cached DynamicObjectStorage.NormalizeStringKeyNode normalizeStringKeyNode,
                         @Exclusive @Cached PyObjectHashNode hashNode,
                         @Cached PyObjectRichCompareBool eqNode,
@@ -566,7 +568,7 @@ public class HashingStorageNodes {
                 }
             }
             Object value = getNode.execute(self.store, key, PNone.NO_VALUE);
-            if (value == PNone.NO_VALUE) {
+            if (value == PNone.NO_VALUE || (condition != null && !condition.test(value))) {
                 return needsValue ? null : false;
             }
             self.setStringKey(inliningTarget, key, PNone.NO_VALUE, putNode, invalidateLengthProfile, setShapeFlagsNode);
@@ -575,13 +577,13 @@ public class HashingStorageNodes {
 
         @Specialization
         @InliningCutoff
-        static Object keywords(Frame frame, Node inliningTarget, KeywordsStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate,
+        static Object keywords(Frame frame, Node inliningTarget, KeywordsStorage self, Object key, long hash, boolean needsValue, PHashingCollection toUpdate, Predicate<Object> condition,
                         @Exclusive @Cached ObjectHashMap.RemoveNode removeNode,
                         @Cached EconomicMapSetStringKey specializedPutNode) throws StorageChangedException {
             EconomicMapStorage newStorage = EconomicMapStorage.create(self.length());
             newStorage = (EconomicMapStorage) self.addAllTo(inliningTarget, newStorage, specializedPutNode);
             toUpdate.setDictStorage(newStorage);
-            Object result = removeNode.executeChecked(frame, inliningTarget, newStorage, key, hash, toUpdate);
+            Object result = removeNode.executeChecked(frame, inliningTarget, newStorage, key, hash, toUpdate, condition);
             return needsValue ? result : result != null;
         }
     }
@@ -1451,7 +1453,7 @@ public class HashingStorageNodes {
             long hash = iterHash.execute(frame, inliningTarget, src, it);
             while (true) {
                 try {
-                    if (!(boolean) removeItem.execute(frame, inliningTarget, dest.getDictStorage(), key, hash, false, dest)) {
+                    if (!(boolean) removeItem.execute(frame, inliningTarget, dest.getDictStorage(), key, hash, false, dest, null)) {
                         HashingStorage storage = dest.getDictStorage();
                         dest.setDictStorage(setItem.execute(frame, inliningTarget, storage, key, hash, value, dest));
                     }

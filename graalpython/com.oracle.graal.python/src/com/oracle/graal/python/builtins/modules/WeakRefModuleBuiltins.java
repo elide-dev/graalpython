@@ -59,12 +59,15 @@ import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.weakref.ProxyTypeBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.RemoveIfNode;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType;
 import com.oracle.graal.python.builtins.objects.referencetype.PReferenceType.WeakRefStorage;
 import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.HiddenAttr;
+import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.WriteUnraisableNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -120,6 +123,10 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
             /*
              * see 'weakrefobject.c:handle_callback'
              */
+            PythonContext context = PythonContext.get(null);
+            if (context != null) {
+                context.getGcState().recordCollectorSideEffect();
+            }
             WriteUnraisableNode.getUncached().execute(e.getEscapedException(), null, callable());
         }
     }
@@ -160,6 +167,7 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
                     if (!ctx.isFinalizing()) {
                         /* avoid race condition of deallocating an object at exit */
                         removeNativeWeakRef(ctx, ptr);
+                        ctx.getGcState().recordCollectorSideEffect();
                     } else {
                         canRunCallback = false;
                     }
@@ -262,9 +270,20 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class RemoveDeadWeakRefsNode extends PythonBuiltinNode {
         @Specialization
-        public Object removeDeadRefs(@SuppressWarnings("unused") PDict dict, @SuppressWarnings("unused") Object key) {
-            // TODO: do the removal from the dict ... (_weakref.c:60)
+        static Object removeDeadRefs(VirtualFrame frame, PDict dict, Object key,
+                        @Bind Node inliningTarget,
+                        @Cached RemoveIfNode remove) {
+            // A delayed callback may see a new value at the same key. Check the current value
+            // after all guest hash and equality callbacks, immediately before deletion.
+            remove.execute(frame, inliningTarget, dict, key, RemoveDeadWeakRefsNode::isDead);
             return PNone.NONE;
+        }
+
+        private static boolean isDead(Object value) {
+            if (!(value instanceof PReferenceType ref)) {
+                throw PRaiseNode.raiseStatic(null, PythonBuiltinClassType.TypeError, ErrorMessages.NOT_A_WEAKREF);
+            }
+            return ref.getObject() == null;
         }
     }
 

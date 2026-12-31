@@ -323,6 +323,7 @@ public abstract class ErrorMessages {
     public static final TruffleString EXECV_ARG2_FIRST_ELEMENT_CANNOT_BE_EMPTY = tsLiteral("execv() arg 2 first element cannot be empty");
     public static final TruffleString EXPECTED_ARG_TYPES_S_S_BUT_NOT_P_P = tsLiteral("expected argument types (%s) or (%s) but not (%p, %p)");
     public static final TruffleString EXPECTED_A_LIST = tsLiteral("expected a list");
+    public static final TruffleString NOT_A_WEAKREF = tsLiteral("not a weakref");
     public static final TruffleString EXPECTED_A_WEAKREF = tsLiteral("expected a weakref");
     public static final TruffleString EXPECTED_AT_MOST_D_ARGS_GOT_D = tsLiteral("%s expected at most %d arguments, got %d");
     public static final TruffleString EXPECTED_AT_MOST_ONE_ARG_GOT_D = tsLiteral("%p expected at most 1 argument, got %d");
