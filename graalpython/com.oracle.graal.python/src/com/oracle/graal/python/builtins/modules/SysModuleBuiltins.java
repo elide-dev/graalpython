@@ -2362,8 +2362,12 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, ValueError, REC_LIMIT_GREATER_THAN_1);
             }
 
-            // TODO: check to see if Issue #25274 applies
-            PythonContext.get(inliningTarget).getSysModuleState().setRecursionLimit(newLimit);
+            PythonContext context = PythonContext.get(inliningTarget);
+            int depth = context.getThreadState(context.getLanguage(inliningTarget)).pythonCallDepth;
+            if (newLimit <= depth) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RecursionError, ErrorMessages.REC_LIMIT_TOO_LOW, newLimit, depth);
+            }
+            context.getSysModuleState().setRecursionLimit(newLimit);
             return PNone.NONE;
         }
     }

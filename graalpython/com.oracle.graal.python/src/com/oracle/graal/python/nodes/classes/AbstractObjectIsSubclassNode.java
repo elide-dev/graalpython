@@ -43,9 +43,12 @@ package com.oracle.graal.python.nodes.classes;
 import com.oracle.graal.python.builtins.objects.common.SequenceNodes.GetObjectArrayNode;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsSameTypeNode;
+import com.oracle.graal.python.lib.PyEnterRecursiveCallNode;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
+import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -180,9 +183,14 @@ public abstract class AbstractObjectIsSubclassNode extends PNodeWithContext {
 
     @TruffleBoundary
     private static boolean doGenericBoundary(Object derived, Object cls) {
-        return doGeneric(null, null, derived, cls, MAX_RECURSION + 1,
-                        AbstractObjectGetBasesNode.getUncached(), AbstractObjectIsSubclassNodeGen.getUncached(),
-                        IsSameTypeNode.getUncached(), GetObjectArrayNode.getUncached());
+        PythonThreadState threadState = PyEnterRecursiveCallNode.enterUncached(null, ErrorMessages.MAXIMUM_RECURSION_DEPTH_EXCEEDED);
+        try {
+            return doGeneric(null, null, derived, cls, MAX_RECURSION + 1,
+                            AbstractObjectGetBasesNode.getUncached(), AbstractObjectIsSubclassNodeGen.getUncached(),
+                            IsSameTypeNode.getUncached(), GetObjectArrayNode.getUncached());
+        } finally {
+            PyEnterRecursiveCallNode.leave(threadState);
+        }
     }
 
     private static boolean doGeneric(VirtualFrame frame, Node inliningTarget, Object derived, Object cls, int depth,

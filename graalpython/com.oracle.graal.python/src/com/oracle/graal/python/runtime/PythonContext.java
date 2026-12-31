@@ -28,6 +28,7 @@ package com.oracle.graal.python.runtime;
 import static com.oracle.graal.python.PythonLanguage.getPythonOS;
 import static com.oracle.graal.python.PythonLanguage.throwIfUnsupported;
 import static com.oracle.graal.python.annotations.PythonOS.PLATFORM_WIN32;
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.RecursionError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.SystemError;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_CLOSED;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_FLUSH;
@@ -174,6 +175,7 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.ShutdownHook;
 import com.oracle.graal.python.util.Supplier;
 import com.oracle.graal.python.util.SuppressFBWarnings;
+import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -235,6 +237,7 @@ public final class PythonContext extends Python3Core {
     private List<Long> nativeResources;
 
     private volatile boolean finalizing;
+    private final Assumption noForcedThreadShutdown = Assumption.create("No running Python thread has been shut down");
 
     /* Counter used to give code compiled from interactive sources unique filenames. */
     private long interactiveSourceCount;
@@ -455,6 +458,10 @@ public final class PythonContext extends Python3Core {
          */
         public int recursionDepth;
 
+        // Python calls and the C API's Py_EnterRecursiveCall have independent budgets.
+        public int pythonCallDepth;
+        int asyncCallDepth = -1;
+
         /*
          * The constructor needs to have this particular signature such that we can use it for
          * ContextThreadLocal.
@@ -603,6 +610,8 @@ public final class PythonContext extends Python3Core {
                 runningEventLoop = null;
                 asyncgenFirstIter = null;
                 recursionDepth = 0;
+                pythonCallDepth = 0;
+                asyncCallDepth = -1;
             }
 
             /*
@@ -2904,6 +2913,35 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    /**
+     * Check the depth at Python call dispatch. Leave builtins such as the default SIGINT handler
+     * callable at the limit. Callers must restore the saved depth on every exit, including a yield
+     * or exceptional return.
+     */
+    public PythonThreadState checkPythonCall(Node inliningTarget) {
+        PythonLanguage lang = getLanguage(inliningTarget);
+        PythonThreadState threadState;
+        if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this) && noForcedThreadShutdown.isValid()) {
+            // Ordinary thread disposal happens after the last guest call. Until we need to stop
+            // a running thread, avoid a volatile shutdown check at every inlined Python call.
+            threadState = lang.getThreadStateLocal().get();
+        } else {
+            threadState = getThreadState(lang);
+        }
+        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, threadState.pythonCallDepth >= getSysModuleState().getRecursionLimit())) {
+            // Allow entry to an asynchronous callback even if we interrupted a call at
+            // the limit. Calls made by that callback still have to pass the depth check.
+            if (threadState.pythonCallDepth != threadState.asyncCallDepth) {
+                // Repeated retries never enter the call target to poll for pending actions.
+                if (inliningTarget != null) {
+                    TruffleSafepoint.poll(inliningTarget);
+                }
+                throw PRaiseNode.raiseStatic(inliningTarget, RecursionError, ErrorMessages.MAXIMUM_RECURSION_DEPTH_EXCEEDED);
+            }
+        }
+        return threadState;
+    }
+
     public PythonThreadState getThreadState(PythonLanguage lang) {
         PythonThreadState curThreadState = lang.getThreadStateLocal().get();
         if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, curThreadState.isShuttingDown())) {
@@ -3027,6 +3065,10 @@ public final class PythonContext extends Python3Core {
      */
     public void disposeThread(Thread thread, boolean canRunGuestCode, boolean markShuttingDown) {
         CompilerAsserts.neverPartOfCompilation();
+        if (markShuttingDown && canRunGuestCode) {
+            // Invalidate before publishing shutdown to a thread that can still enter Python.
+            noForcedThreadShutdown.invalidate();
+        }
         PythonThreadState ts;
         synchronized (this) {
             // check if there is a live sentinel lock

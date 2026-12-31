@@ -117,7 +117,13 @@ public class CallDispatchers {
         }
 
         public final Object executePFunction(VirtualFrame frame, Node inliningTarget, DirectCallNode callNode, Object[] arguments) {
-            return executeImpl(frame, inliningTarget, PBytecodeDSLRootNodeGen.class, callNode, arguments);
+            PythonThreadState threadState = PythonContext.get(inliningTarget).checkPythonCall(inliningTarget);
+            int previousDepth = threadState.pythonCallDepth++;
+            try {
+                return executeImpl(frame, inliningTarget, PBytecodeDSLRootNodeGen.class, callNode, arguments);
+            } finally {
+                threadState.pythonCallDepth = previousDepth;
+            }
         }
 
         @Specialization
@@ -157,7 +163,17 @@ public class CallDispatchers {
 
         public abstract Object executeBuiltin(Frame frame, Node inliningTarget, BuiltinFunctionRootNode rootNode, Object[] arguments);
 
-        public abstract Object executePFunction(Frame frame, Node inliningTarget, PBytecodeDSLRootNode rootNode, Object[] arguments);
+        abstract Object executePFunctionImpl(Frame frame, Node inliningTarget, PBytecodeDSLRootNode rootNode, Object[] arguments);
+
+        public final Object executePFunction(Frame frame, Node inliningTarget, PBytecodeDSLRootNode rootNode, Object[] arguments) {
+            PythonThreadState threadState = PythonContext.get(inliningTarget).checkPythonCall(inliningTarget);
+            int previousDepth = threadState.pythonCallDepth++;
+            try {
+                return executePFunctionImpl(frame, inliningTarget, rootNode, arguments);
+            } finally {
+                threadState.pythonCallDepth = previousDepth;
+            }
+        }
 
         public static Object executeUncachedBuiltin(BuiltinFunctionRootNode rootNode, Object[] arguments) {
             return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executeBuiltin(null, null, rootNode, arguments);

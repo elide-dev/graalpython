@@ -42,11 +42,13 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
+import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.builtins.TupleNodes;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
+import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
@@ -105,7 +107,6 @@ abstract class PyObjectRecursiveBinaryCheckNode extends PNodeWithContext {
                     @Cached SequenceStorageNodes.ToArrayNode toArrayNode) {
         Object state = BoundaryCallContext.enter(frame, boundaryCallData);
         try {
-            // Note: we need actual recursion to trigger the stack overflow error like CPython.
             return callRecursiveWithNodeTruffleBoundary(inliningTarget, arg, clsTuple, getTupleStorage, toArrayNode);
         } finally {
             BoundaryCallContext.exit(frame, boundaryCallData, state);
@@ -118,15 +119,26 @@ abstract class PyObjectRecursiveBinaryCheckNode extends PNodeWithContext {
                     @Bind Node inliningTarget,
                     @SuppressWarnings("unused") @Cached PyTupleCheckNode tupleCheckNode,
                     @Cached TupleNodes.GetTupleStorage getTupleStorage,
-                    @Cached SequenceStorageNodes.ToArrayNode toArrayNode) {
+                    @Cached SequenceStorageNodes.ToArrayNode toArrayNode,
+                    @Cached PyEnterRecursiveCallNode enterRecursiveCallNode) {
         assert this instanceof UnadoptableNode;
-        return loopRecursive(frame, arg, clsTuple, inliningTarget, getTupleStorage, toArrayNode, this, -1);
+        PythonThreadState threadState = enterRecursiveCallNode.enter(inliningTarget, ErrorMessages.MAXIMUM_RECURSION_DEPTH_EXCEEDED);
+        try {
+            return loopRecursive(frame, arg, clsTuple, inliningTarget, getTupleStorage, toArrayNode, this, -1);
+        } finally {
+            PyEnterRecursiveCallNode.leave(threadState);
+        }
     }
 
     @TruffleBoundary
     private boolean callRecursiveWithNodeTruffleBoundary(Node inliningTarget, Object arg, Object clsTuple, TupleNodes.GetTupleStorage getTupleStorage,
                     SequenceStorageNodes.ToArrayNode toArrayNode) {
-        return loopRecursive(null, arg, clsTuple, inliningTarget, getTupleStorage, toArrayNode, getUncachedRecursive(), -1);
+        PythonThreadState threadState = PyEnterRecursiveCallNode.enterUncached(inliningTarget, ErrorMessages.MAXIMUM_RECURSION_DEPTH_EXCEEDED);
+        try {
+            return loopRecursive(null, arg, clsTuple, inliningTarget, getTupleStorage, toArrayNode, getUncachedRecursive(), -1);
+        } finally {
+            PyEnterRecursiveCallNode.leave(threadState);
+        }
     }
 
     private static boolean loopRecursive(VirtualFrame frame, Object arg, Object clsTuple, Node inliningTarget, TupleNodes.GetTupleStorage getTupleStorage,
