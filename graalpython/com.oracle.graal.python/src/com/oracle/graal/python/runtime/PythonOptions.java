@@ -200,6 +200,9 @@ public final class PythonOptions {
     @Option(category = OptionCategory.USER, help = "Equivalent to the Python -X utf8 flag. Enable Python UTF-8 Mode.", usageSyntax = "true|false", stability = OptionStability.STABLE) //
     public static final OptionKey<Boolean> Utf8ModeFlag = new OptionKey<>(false);
 
+    @Option(category = OptionCategory.USER, help = "Equivalent to the Python -X no_debug_ranges flag or PYTHONNODEBUGRANGES. Disable column and end-line ranges in code objects.", usageSyntax = "true|false", stability = OptionStability.STABLE) //
+    public static final OptionKey<Boolean> NoDebugRangesFlag = new OptionKey<>(false);
+
     @Option(category = OptionCategory.USER, help = "Equivalent to the Python -X int_max_str_digits option.", stability = OptionStability.STABLE) //
     public static final OptionKey<Integer> IntMaxStrDigits = new OptionKey<>(SysModuleBuiltins.INT_DEFAULT_MAX_STR_DIGITS,
                     new OptionType<>("IntMaxStrDigits", (input) -> {
@@ -692,6 +695,27 @@ public final class PythonOptions {
             offset += length;
         }
         return options.toArray(PythonUtils.EMPTY_TRUFFLESTRING_ARRAY);
+    }
+
+    private static final TruffleString T_NO_DEBUG_RANGES = tsLiteral("no_debug_ranges");
+
+    @TruffleBoundary
+    public static boolean isNoDebugRanges(PythonContext context) {
+        if (Boolean.TRUE.equals(context.getOption(NoDebugRangesFlag))) {
+            return true;
+        }
+        for (TruffleString opt : getXOptions(context)) {
+            if (T_NO_DEBUG_RANGES.equalsUncached(opt, PythonUtils.TS_ENCODING)) {
+                return true;
+            }
+        }
+        if (!Boolean.TRUE.equals(context.getOption(IgnoreEnvironmentFlag))) {
+            String envVal = context.getEnv().getEnvironment().get("PYTHONNODEBUGRANGES");
+            if (envVal != null && !envVal.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

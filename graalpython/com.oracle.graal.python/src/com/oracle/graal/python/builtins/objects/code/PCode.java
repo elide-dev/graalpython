@@ -43,9 +43,12 @@ package com.oracle.graal.python.builtins.objects.code;
 import static com.oracle.graal.python.util.PythonUtils.toInternedTruffleStringUncached;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.function.Signature;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
@@ -292,8 +295,173 @@ public final class PCode extends PythonBuiltinObject {
 
     @TruffleBoundary
     public int lastiToLine(int lasti) {
+        if (hasCustomLinetable()) {
+            return decodeLinetableLine(lasti);
+        }
         BytecodeNode bytecodeNode = rootNode.getBytecodeNode();
         return rootNode.bciToLine(PBytecodeDSLRootNode.lastiToBci(lasti, bytecodeNode), bytecodeNode);
+    }
+
+    public boolean hasCustomLinetable() {
+        return linetable != null && linetable.length > 0;
+    }
+
+    private static final class LinetableCursor {
+        private static final int PY_CODE_LOCATION_INFO_ONE_LINE0 = 10;
+        private static final int PY_CODE_LOCATION_INFO_ONE_LINE1 = 11;
+        private static final int PY_CODE_LOCATION_INFO_ONE_LINE2 = 12;
+        private static final int PY_CODE_LOCATION_INFO_NO_COLUMNS = 13;
+        private static final int PY_CODE_LOCATION_INFO_LONG = 14;
+        private static final int PY_CODE_LOCATION_INFO_NONE = 15;
+
+        private final byte[] data;
+        private int pos;
+        private int computedLine;
+        int startAddr;
+        int endAddr;
+        int line = -1;
+        int endLine = -1;
+        int column = -1;
+        int endColumn = -1;
+
+        LinetableCursor(byte[] data, int firstLineno) {
+            this.data = data;
+            this.computedLine = firstLineno;
+        }
+
+        private int readByte() {
+            return pos < data.length ? (data[pos++] & 0xFF) : 0;
+        }
+
+        private int readVarint() {
+            int read = readByte();
+            int val = read & 63;
+            int shift = 0;
+            while ((read & 64) != 0 && pos < data.length) {
+                read = readByte();
+                shift += 6;
+                val |= (read & 63) << shift;
+            }
+            return val;
+        }
+
+        private int readSignedVarint() {
+            int uval = readVarint();
+            return (uval & 1) != 0 ? -(uval >>> 1) : (uval >>> 1);
+        }
+
+        boolean nextEntry() {
+            if (pos >= data.length) {
+                return false;
+            }
+            int firstByte = readByte();
+            int code = (firstByte >> 3) & 15;
+            startAddr = endAddr;
+            endAddr = startAddr + ((firstByte & 7) + 1) * 2;
+            switch (code) {
+                case PY_CODE_LOCATION_INFO_NONE:
+                    line = endLine = column = endColumn = -1;
+                    break;
+                case PY_CODE_LOCATION_INFO_LONG:
+                    computedLine += readSignedVarint();
+                    line = computedLine;
+                    endLine = line + readVarint();
+                    column = readVarint() - 1;
+                    endColumn = readVarint() - 1;
+                    break;
+                case PY_CODE_LOCATION_INFO_NO_COLUMNS:
+                    computedLine += readSignedVarint();
+                    line = endLine = computedLine;
+                    column = endColumn = -1;
+                    break;
+                case PY_CODE_LOCATION_INFO_ONE_LINE0:
+                case PY_CODE_LOCATION_INFO_ONE_LINE1:
+                case PY_CODE_LOCATION_INFO_ONE_LINE2:
+                    computedLine += code - 10;
+                    line = endLine = computedLine;
+                    column = readByte();
+                    endColumn = readByte();
+                    break;
+                default:
+                    int secondByte = readByte();
+                    line = endLine = computedLine;
+                    column = (code << 3) | (secondByte >> 4);
+                    endColumn = column + (secondByte & 15);
+                    break;
+            }
+            while (pos < data.length && (data[pos] & 0x80) == 0) {
+                pos++;
+            }
+            return true;
+        }
+    }
+
+    @TruffleBoundary
+    private int decodeLinetableLine(int lasti) {
+        if (lasti < 0) {
+            return getFirstLineNo();
+        }
+        LinetableCursor cursor = new LinetableCursor(linetable, getFirstLineNo());
+        while (cursor.nextEntry()) {
+            if (lasti >= cursor.startAddr && lasti < cursor.endAddr) {
+                return cursor.line;
+            }
+        }
+        return -1;
+    }
+
+    @TruffleBoundary
+    public List<PTuple> decodeLinetableLines(PythonLanguage language) {
+        List<PTuple> result = new ArrayList<>();
+        LinetableCursor cursor = new LinetableCursor(linetable, getFirstLineNo());
+        if (!cursor.nextEntry()) {
+            return result;
+        }
+        int pendingStart = cursor.startAddr;
+        int pendingEnd = cursor.endAddr;
+        int pendingLine = cursor.line;
+        while (cursor.nextEntry()) {
+            if (cursor.line == pendingLine) {
+                pendingEnd = cursor.endAddr;
+            } else {
+                result.add(createLineRangeTuple(language, pendingStart, pendingEnd, pendingLine));
+                pendingStart = cursor.startAddr;
+                pendingEnd = cursor.endAddr;
+                pendingLine = cursor.line;
+            }
+        }
+        result.add(createLineRangeTuple(language, pendingStart, pendingEnd, pendingLine));
+        return result;
+    }
+
+    private static PTuple createLineRangeTuple(PythonLanguage language, int start, int end, int line) {
+        if (line < 0) {
+            return PFactory.createTuple(language, new Object[]{start, end, PNone.NONE});
+        }
+        return PFactory.createTuple(language, new int[]{start, end, line});
+    }
+
+    @TruffleBoundary
+    public List<PTuple> decodeLinetablePositions(PythonLanguage language, boolean noDebugRanges) {
+        List<PTuple> result = new ArrayList<>();
+        LinetableCursor cursor = new LinetableCursor(linetable, getFirstLineNo());
+        while (cursor.nextEntry()) {
+            PTuple tuple;
+            if (cursor.line < 0) {
+                tuple = PFactory.createTuple(language, new Object[]{PNone.NONE, PNone.NONE, PNone.NONE, PNone.NONE});
+            } else if (noDebugRanges) {
+                tuple = PFactory.createTuple(language, new Object[]{cursor.line, cursor.line, PNone.NONE, PNone.NONE});
+            } else {
+                Object endLineObj = cursor.endLine < 0 ? PNone.NONE : cursor.endLine;
+                Object colObj = cursor.column < 0 ? PNone.NONE : cursor.column;
+                Object endColObj = cursor.endColumn < 0 ? PNone.NONE : cursor.endColumn;
+                tuple = PFactory.createTuple(language, new Object[]{cursor.line, endLineObj, colObj, endColObj});
+            }
+            for (int addr = cursor.startAddr; addr < cursor.endAddr; addr += 2) {
+                result.add(tuple);
+            }
+        }
+        return result;
     }
 
     public TruffleString getName() {

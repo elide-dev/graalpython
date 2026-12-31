@@ -173,9 +173,10 @@ public final class FrameBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "isNoValue(newLineno)")
-        int get(VirtualFrame frame, PFrame self, Object newLineno,
+        static Object get(VirtualFrame frame, PFrame self, @SuppressWarnings("unused") Object newLineno,
                         @Cached @Cached.Exclusive ReadFrameNode readFrameNode) {
-            return readFrameNode.ensureFresh(frame, self, CallerFlags.NEEDS_LASTI).getLine();
+            int line = readFrameNode.ensureFresh(frame, self, CallerFlags.NEEDS_LASTI).getLine();
+            return line < 0 ? PNone.NONE : line;
         }
 
         @Specialization(guards = {"!isNoValue(newLineno)", "!isDeleteMarker(newLineno)"})

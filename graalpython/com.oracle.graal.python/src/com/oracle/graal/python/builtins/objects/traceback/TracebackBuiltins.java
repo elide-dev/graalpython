@@ -204,7 +204,15 @@ public final class TracebackBuiltins extends PythonBuiltins {
             }
             if (lazyTraceback.catchingFrameWantedForTraceback()) {
                 tb.setLocation(pException.getCatchBci(), pException.getBytecodeNode());
-                tb.setLineno(pException.getCatchLine());
+                PFrame catchingFrame = tb.getFrame();
+                if (catchingFrame == null && tb.getFrameInfo() != null) {
+                    catchingFrame = tb.getFrameInfo().getPyFrame();
+                }
+                if (catchingFrame != null && catchingFrame.getCode() != null && catchingFrame.getCode().hasCustomLinetable()) {
+                    tb.setLineno(catchingFrame.getCode().lastiToLine(PFrame.bciToLasti(pException.getCatchBci(), pException.getBytecodeNode())));
+                } else {
+                    tb.setLineno(pException.getCatchLine());
+                }
                 tb.setNext(next);
             } else {
                 assert next != null;
@@ -393,11 +401,12 @@ public final class TracebackBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class GetTracebackLinenoNode extends PythonBuiltinNode {
         @Specialization
-        Object get(PTraceback self,
+        static Object get(PTraceback self,
                         @Bind Node inliningTarget,
                         @Cached MaterializeTruffleStacktraceNode materializeTruffleStacktraceNode) {
             materializeTruffleStacktraceNode.execute(inliningTarget, self);
-            return self.getLineno();
+            int lineno = self.getLineno();
+            return lineno < 0 ? PNone.NONE : lineno;
         }
     }
 }
