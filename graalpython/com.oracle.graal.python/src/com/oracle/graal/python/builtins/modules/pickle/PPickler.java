@@ -91,6 +91,8 @@ import com.oracle.graal.python.builtins.objects.floats.PFloat;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.list.PList;
+import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
+import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.set.PFrozenSet;
 import com.oracle.graal.python.builtins.objects.set.PSet;
@@ -117,6 +119,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.builtins.ListNodes;
 import com.oracle.graal.python.nodes.builtins.TupleNodes.GetTupleStorage;
 import com.oracle.graal.python.nodes.call.CallNode;
+import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectExactProfile;
 import com.oracle.graal.python.nodes.object.IsNode;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
@@ -151,10 +154,14 @@ public class PPickler extends PythonBuiltinObject {
     private static final byte NEW_LINE_BYTE = '\n';
     // Memo table, keep track of the seen objects to support self-referential objects pickling
     private MemoTable memo;
-    // persistent_id() method, can be NULL
+    // instance-level persistent_id attribute, can be NULL
+    private Object instancePersFunc;
+    // active persistent_id() callable for current dump(), can be NULL
     private Object persFunc;
     // borrowed reference to self if pers_func is an unbound method, NULL otherwise
     private Object persFuncSelf;
+    // true while __init__ or dump() is executing on this Pickler
+    private boolean inUse;
     // private dispatch_table, can be NULL
     private Object dispatchTable;
     // hook for invoking user-defined callbacks instead of save_global when pickling functions and
@@ -192,7 +199,10 @@ public class PPickler extends PythonBuiltinObject {
 
     public PPickler(Object cls, Shape instanceShape, int outputCapacity, int memoCapacity) {
         super(cls, instanceShape);
+        instancePersFunc = null;
         persFunc = null;
+        persFuncSelf = null;
+        inUse = false;
         dispatchTable = null;
         bufferCallback = null;
         write = null;
@@ -271,6 +281,14 @@ public class PPickler extends PythonBuiltinObject {
         this.memo = memo;
     }
 
+    public Object getInstancePersFunc() {
+        return instancePersFunc;
+    }
+
+    public void setInstancePersFunc(Object instancePersFunc) {
+        this.instancePersFunc = instancePersFunc;
+    }
+
     public Object getPersFunc() {
         return persFunc;
     }
@@ -285,6 +303,14 @@ public class PPickler extends PythonBuiltinObject {
 
     public void setPersFuncSelf(Object persFuncSelf) {
         this.persFuncSelf = persFuncSelf;
+    }
+
+    public boolean isInUse() {
+        return inUse;
+    }
+
+    public void setInUse(boolean inUse) {
+        this.inUse = inUse;
     }
 
     @TruffleBoundary
@@ -354,10 +380,8 @@ public class PPickler extends PythonBuiltinObject {
 
         this.fast = 0;
         this.fastNesting = 0;
-
-        final Pair<Object, Object> pair = PickleUtils.initMethodRef(frame, inliningTarget, lookup, this, PickleUtils.T_METHOD_PERSISTENT_ID);
-        this.persFunc = pair.getLeft();
-        this.persFuncSelf = pair.getRight();
+        this.persFunc = null;
+        this.persFuncSelf = null;
 
         this.dispatchTable = lookup.execute(frame, inliningTarget, this, PickleUtils.T_ATTR_DISPATCH_TABLE);
         if (this.dispatchTable == PNone.NO_VALUE) {
@@ -1738,7 +1762,10 @@ public class PPickler extends PythonBuiltinObject {
 
             if (bypassBuffer && pickler.write != null) {
                 flushToFile(frame, pickler);
-                ensureCallNode().execute(frame, pickler.write, obj);
+                Object toWrite = (buffer instanceof PMemoryView mv && !mv.isCContiguous())
+                                ? PFactory.createBytes(PythonLanguage.get(this), bufferLib.getCopiedByteArray(buffer))
+                                : obj;
+                ensureCallNode().execute(frame, pickler.write, toWrite);
                 pickler.clearBuffer();
             } else {
                 pickler.writeBuffer(this, buffer, size, bufferLib);
@@ -2227,7 +2254,10 @@ public class PPickler extends PythonBuiltinObject {
 
             if (bypassBuffer && pickler.write != null) {
                 flushToFile(frame, pickler);
-                ensureCallNode().execute(frame, pickler.write, obj);
+                Object toWrite = (buffer instanceof PMemoryView mv && !mv.isCContiguous())
+                                ? PFactory.createByteArray(PythonLanguage.get(this), bufferLib.getCopiedByteArray(buffer))
+                                : obj;
+                ensureCallNode().execute(frame, pickler.write, toWrite);
                 pickler.clearBuffer();
             } else {
                 pickler.writeBuffer(this, buffer, size, bufferLib);
@@ -2267,10 +2297,21 @@ public class PPickler extends PythonBuiltinObject {
 
         private void savePickleBuffer(VirtualFrame frame, PPickler pickler, int proto, boolean fastMode, PPickleBuffer obj) {
             if (proto < 5) {
-                throw raise(PicklingError, ErrorMessages.PICKLEBUFF_CANNOT_PICKLE_WITH_PROTO5);
+                throw raise(PicklingError, PickleUtils.T_ERR_PICKLEBUFF_PROTO5);
             }
 
             Object buffer = obj.getView();
+            if (buffer == null) {
+                throw raise(ValueError, ErrorMessages.OP_FORBIDDEN_ON_OBJECT, "PickleBuffer");
+            }
+            if (buffer instanceof PMemoryView mv) {
+                if (mv.isReleased()) {
+                    throw raise(ValueError, ErrorMessages.OP_FORBIDDEN_ON_OBJECT, "PickleBuffer");
+                }
+                if (!mv.isAnyContiguous()) {
+                    throw raise(PicklingError, PickleUtils.T_ERR_PICKLEBUFF_NON_CONTIGUOUS);
+                }
+            }
             PythonBufferAccessLibrary bufferLib = getBufferLibrary();
             boolean inBand = true;
 
@@ -2399,46 +2440,68 @@ public class PPickler extends PythonBuiltinObject {
                     saveGlobalName(frame, pickler, globalName);
                     pickler.write(this, PickleUtils.OPCODE_STACK_GLOBAL);
                 } else if (parent != module) {
-                    Object reduceValue = createTuple(st.getattr, createTuple(parent, lastname));
-                    saveReduce(frame, ctx, pickler, proto, fastMode, reduceValue, null);
+                    // In protocol < 4, objects with multi-part __qualname__ are represented as
+                    // getattr(getattr(..., attrname1), attrname2).
+                    for (int i = 1; i < dottedPath.length; i++) {
+                        saveReduceCallable(frame, pickler, st.getattr);
+                        if (proto < 2) {
+                            pickler.write(this, PickleUtils.OPCODE_MARK);
+                        }
+                    }
+                    saveToplevelByName(frame, ctx, pickler, proto, moduleName, dottedPath[0]);
+                    for (int i = 1; i < dottedPath.length; i++) {
+                        saveGlobalName(frame, pickler, dottedPath[i]);
+                        if (proto < 2) {
+                            pickler.write(this, PickleUtils.OPCODE_TUPLE);
+                        } else {
+                            pickler.write(this, PickleUtils.OPCODE_TUPLE2);
+                        }
+                        pickler.write(this, PickleUtils.OPCODE_REDUCE);
+                    }
                 } else {
-                    // Generate a normal global opcode if we are using a pickle protocol < 4, or if
-                    // the object is not registered in the extension registry
-                    pickler.write(this, PickleUtils.OPCODE_GLOBAL);
-                    // For protocol < 3 and if the user didn't request against doing so, we convert
-                    // module names to the old 2.x module names.
-                    if (proto < 3 && pickler.fixImports) {
-                        final Pair<TruffleString, TruffleString> to2Mapping = get3to2Mapping(frame, ctx.getCore(), moduleName, globalName);
-                        moduleName = to2Mapping.getLeft();
-                        globalName = to2Mapping.getRight();
-                    }
-
-                    // Since Python 3.0 now supports non-ASCII identifiers, we encode both the
-                    // module name and the global name using UTF-8. We do so only when we are using
-                    // the pickle protocol newer than version 3. This is to ensure compatibility
-                    // with older Unpickler running on Python 2.x.
-                    if (proto >= 3) {
-                        if (ensureTsGetCodeRangeNode().execute(moduleName, TS_ENCODING) == TruffleString.CodeRange.BROKEN || ensureTsGetCodeRangeNode().execute(globalName,
-                                        TS_ENCODING) == TruffleString.CodeRange.BROKEN) {
-                            throw raise(PicklingError, ErrorMessages.CANT_PICKLE_MODULE_S_USING_PROTO_D, moduleName, proto);
-                        }
-                        pickler.writeUtf8(this, moduleName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
-                        pickler.write(this, (byte) '\n');
-                        pickler.writeUtf8(this, globalName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
-                    } else {
-                        if (ensureTsGetCodeRangeNode().execute(moduleName, TS_ENCODING) != TruffleString.CodeRange.ASCII || ensureTsGetCodeRangeNode().execute(globalName,
-                                        TS_ENCODING) != TruffleString.CodeRange.ASCII) {
-                            throw raise(PicklingError, ErrorMessages.CANT_PICKLE_MODULE_S_USING_PROTO_D, moduleName, proto);
-                        }
-                        pickler.writeASCII(this, moduleName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
-                        pickler.write(this, (byte) '\n');
-                        pickler.writeASCII(this, globalName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
-                    }
-                    pickler.write(this, (byte) '\n');
+                    saveToplevelByName(frame, ctx, pickler, proto, moduleName, globalName);
                 }
                 // Memoize the object
                 memoPut(pickler, proto, fastMode, obj);
             }
+        }
+
+        private void saveToplevelByName(VirtualFrame frame, PythonContext ctx, PPickler pickler, int proto, TruffleString moduleNameArg, TruffleString globalNameArg) {
+            TruffleString moduleName = moduleNameArg;
+            TruffleString globalName = globalNameArg;
+            // Generate a normal global opcode if we are using a pickle protocol < 4, or if
+            // the object is not registered in the extension registry
+            pickler.write(this, PickleUtils.OPCODE_GLOBAL);
+            // For protocol < 3 and if the user didn't request against doing so, we convert
+            // module names to the old 2.x module names.
+            if (proto < 3 && pickler.fixImports) {
+                final Pair<TruffleString, TruffleString> to2Mapping = get3to2Mapping(frame, ctx.getCore(), moduleName, globalName);
+                moduleName = to2Mapping.getLeft();
+                globalName = to2Mapping.getRight();
+            }
+
+            // Since Python 3.0 now supports non-ASCII identifiers, we encode both the
+            // module name and the global name using UTF-8. We do so only when we are using
+            // the pickle protocol newer than version 3. This is to ensure compatibility
+            // with older Unpickler running on Python 2.x.
+            if (proto >= 3) {
+                if (ensureTsGetCodeRangeNode().execute(moduleName, TS_ENCODING) == TruffleString.CodeRange.BROKEN || ensureTsGetCodeRangeNode().execute(globalName,
+                                TS_ENCODING) == TruffleString.CodeRange.BROKEN) {
+                    throw raise(PicklingError, ErrorMessages.CANT_PICKLE_MODULE_S_USING_PROTO_D, moduleName, proto);
+                }
+                pickler.writeUtf8(this, moduleName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
+                pickler.write(this, (byte) '\n');
+                pickler.writeUtf8(this, globalName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
+            } else {
+                if (ensureTsGetCodeRangeNode().execute(moduleName, TS_ENCODING) != TruffleString.CodeRange.ASCII || ensureTsGetCodeRangeNode().execute(globalName,
+                                TS_ENCODING) != TruffleString.CodeRange.ASCII) {
+                    throw raise(PicklingError, ErrorMessages.CANT_PICKLE_MODULE_S_USING_PROTO_D, moduleName, proto);
+                }
+                pickler.writeASCII(this, moduleName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
+                pickler.write(this, (byte) '\n');
+                pickler.writeASCII(this, globalName, ensureTsSwitchEncodingNode(), ensureTsCopyToByteArrayNode());
+            }
+            pickler.write(this, (byte) '\n');
         }
 
         @Specialization
@@ -2655,22 +2718,49 @@ public class PPickler extends PythonBuiltinObject {
         public abstract void execute(VirtualFrame frame, PPickler pickler, Object obj);
 
         @Specialization
-        public void dump(VirtualFrame frame, PPickler pickler, Object obj,
+        static void dump(VirtualFrame frame, PPickler pickler, Object obj,
+                        @Bind Node inliningTarget,
                         @Cached("create(0)") SaveNode saveNode,
+                        @Cached IsBuiltinObjectExactProfile isExactPicklerProfile,
                         @Cached PyObjectLookupAttr lookupAttrNode) {
             try {
-                final Object tmp = lookupAttrNode.execute(frame, this, pickler, REDUCE_OVERRIDE);
-                if (tmp != PNone.NO_VALUE) {
-                    pickler.reducerOverride = tmp;
+                boolean isExactPickler = isExactPicklerProfile.profileObject(inliningTarget, pickler, PythonBuiltinClassType.Pickler);
+                Object instancePers = pickler.getInstancePersFunc();
+                if (instancePers != null) {
+                    pickler.setPersFunc(instancePers);
+                    pickler.setPersFuncSelf(null);
+                } else if (isExactPickler) {
+                    pickler.setPersFunc(null);
+                    pickler.setPersFuncSelf(null);
                 } else {
+                    Object persAttr = lookupAttrNode.execute(frame, inliningTarget, pickler, PickleUtils.T_METHOD_PERSISTENT_ID);
+                    if (persAttr == PNone.NO_VALUE || (persAttr instanceof PBuiltinMethod bm && bm.getSelf() == pickler &&
+                                    bm.getBuiltinFunction().getBuiltinNodeFactory() instanceof PicklerBuiltinsFactory.PicklerPersistentIdNodeFactory)) {
+                        pickler.setPersFunc(null);
+                        pickler.setPersFuncSelf(null);
+                    } else {
+                        Pair<Object, Object> pair = PickleUtils.unpackMethodRef(persAttr, pickler);
+                        pickler.setPersFunc(pair.getLeft());
+                        pickler.setPersFuncSelf(pair.getRight());
+                    }
+                }
+
+                if (isExactPickler) {
                     pickler.reducerOverride = null;
+                } else {
+                    final Object tmp = lookupAttrNode.execute(frame, inliningTarget, pickler, REDUCE_OVERRIDE);
+                    if (tmp != PNone.NO_VALUE) {
+                        pickler.reducerOverride = tmp;
+                    } else {
+                        pickler.reducerOverride = null;
+                    }
                 }
 
                 if (pickler.proto >= 2) {
                     assert pickler.proto <= 256;
 
                     try {
-                        pickler.write(this, PickleUtils.OPCODE_PROTO, (byte) pickler.proto);
+                        pickler.write(inliningTarget, PickleUtils.OPCODE_PROTO, (byte) pickler.proto);
                     } catch (Exception e) {
                         SaveNode.handleError(pickler);
                         throw e;
@@ -2682,10 +2772,13 @@ public class PPickler extends PythonBuiltinObject {
                 }
 
                 saveNode.execute(frame, pickler, obj, 0);
-                pickler.write(this, PickleUtils.OPCODE_STOP);
+                pickler.write(inliningTarget, PickleUtils.OPCODE_STOP);
                 pickler.commitFrame();
             } finally {
                 pickler.framing = false;
+                pickler.reducerOverride = null;
+                pickler.setPersFunc(null);
+                pickler.setPersFuncSelf(null);
             }
         }
     }

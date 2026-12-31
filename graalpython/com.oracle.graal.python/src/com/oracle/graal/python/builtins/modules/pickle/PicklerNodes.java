@@ -45,7 +45,6 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___CLASS__;
 import static com.oracle.graal.python.nodes.StringLiterals.T_UTF8;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.AttributeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.KeyError;
-import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
@@ -71,7 +70,6 @@ import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
-import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.lib.PyIterCheckNode;
 import com.oracle.graal.python.lib.PyIterNextNode;
@@ -117,10 +115,10 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class PicklerNodes {
     @GenerateInline(false)
     abstract static class ImportModuleNode extends Node {
-        abstract PythonModule execute(VirtualFrame frame, PythonContext context, TruffleString name);
+        abstract Object execute(VirtualFrame frame, PythonContext context, TruffleString name);
 
         @Specialization
-        static PythonModule doImport(VirtualFrame frame, PythonContext context, TruffleString name,
+        static Object doImport(VirtualFrame frame, PythonContext context, TruffleString name,
                         @Bind Node inliningTarget,
                         @Cached ImportName importNameNode,
                         @Cached GetItemStringKeyNode getItemNode,
@@ -133,10 +131,7 @@ public final class PicklerNodes {
             if (module == null) {
                 throw raiseNode.raise(inliningTarget, KeyError, new Object[]{name});
             }
-            if (module instanceof PythonModule pythonModule) {
-                return pythonModule;
-            }
-            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.NotImplementedError, ErrorMessages.PUTTING_NON_MODULE_OBJECTS_IN_SYS_MODULES_IS_NOT_SUPPORTED);
+            return module;
         }
     }
 
@@ -306,7 +301,7 @@ public final class PicklerNodes {
             return getHashingStorageIteratorNode.executeCached(s);
         }
 
-        protected PythonModule importModule(VirtualFrame frame, PythonContext context, TruffleString name) {
+        protected Object importModule(VirtualFrame frame, PythonContext context, TruffleString name) {
             if (importModuleNode == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 importModuleNode = insert(PicklerNodesFactory.ImportModuleNodeGen.create());
@@ -465,7 +460,7 @@ public final class PicklerNodes {
         protected Object lookupAttributeStrict(Frame frame, Object receiver, TruffleString name) {
             Object attr = lookupAttribute(frame, receiver, name);
             if (attr == NO_VALUE) {
-                throw raise(TypeError, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, attr, name);
+                throw raise(AttributeError, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, receiver, name);
             }
             return attr;
         }

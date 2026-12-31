@@ -49,17 +49,19 @@ import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METH
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METHOD_DUMP;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METHOD_PERSISTENT_ID;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ATTR_DISPATCH_TABLE;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_PICKLER_ALREADY_USED;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_PERSISTENT_ID;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___SIZEOF__;
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
+import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
-import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
@@ -71,17 +73,19 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.Hashi
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorValue;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
+import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
+import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked1Node;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
-import com.oracle.graal.python.lib.PyCallableCheckNode;
-import com.oracle.graal.python.lib.PyLongAsLongNode;
+import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.GetAttrBuiltinNode;
+import com.oracle.graal.python.builtins.objects.type.slots.TpSlotSetAttr.SetAttrBuiltinNode;
+import com.oracle.graal.python.lib.PyLongAsIntNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.lib.PyTupleGetItem;
 import com.oracle.graal.python.lib.PyTupleSizeNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
-import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -93,13 +97,13 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
-import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(extendClasses = PythonBuiltinClassType.Pickler)
 public class PicklerBuiltins extends PythonBuiltins {
@@ -138,11 +142,57 @@ public class PicklerBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached PyObjectLookupAttr lookup,
                         @Cached PRaiseNode raiseNode) {
-            self.setProtocol(inliningTarget, raiseNode, protocol, fixImports);
-            self.setOutputStream(frame, inliningTarget, raiseNode, lookup, file);
-            self.setBufferCallback(inliningTarget, raiseNode, bufferCallback);
-            self.initInternals(frame, inliningTarget, lookup);
+            if (self.isInUse()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, T_ERR_PICKLER_ALREADY_USED);
+            }
+            self.setInUse(true);
+            try {
+                self.setProtocol(inliningTarget, raiseNode, protocol, fixImports);
+                self.setOutputStream(frame, inliningTarget, raiseNode, lookup, file);
+                self.setBufferCallback(inliningTarget, raiseNode, bufferCallback);
+                self.initInternals(frame, inliningTarget, lookup);
+            } finally {
+                self.setInUse(false);
+            }
             return PNone.NONE;
+        }
+    }
+
+    @Slot(value = SlotKind.tp_getattro, isComplex = true)
+    @GenerateNodeFactory
+    public abstract static class TpGetattroNode extends GetAttrBuiltinNode {
+        @Specialization
+        static Object get(VirtualFrame frame, PPickler self, Object name,
+                        @Bind Node inliningTarget,
+                        @Cached CastToTruffleStringChecked1Node castName,
+                        @Cached TruffleString.EqualNode equal,
+                        @Cached ObjectBuiltins.GetAttributeNode genericGet) {
+            TruffleString key = castName.cast(inliningTarget, name, ErrorMessages.ATTR_NAME_MUST_BE_STRING, name);
+            if (equal.execute(key, T_METHOD_PERSISTENT_ID, TS_ENCODING)) {
+                Object persFunc = self.getInstancePersFunc();
+                if (persFunc != null) {
+                    return persFunc;
+                }
+            }
+            return genericGet.execute(frame, self, key);
+        }
+    }
+
+    @Slot(value = SlotKind.tp_setattro, isComplex = true)
+    @GenerateNodeFactory
+    public abstract static class TpSetattroNode extends SetAttrBuiltinNode {
+        @Specialization
+        static void set(VirtualFrame frame, PPickler self, Object name, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached CastToTruffleStringChecked1Node castName,
+                        @Cached TruffleString.EqualNode equal,
+                        @Cached ObjectBuiltins.SetattrNode genericSet) {
+            TruffleString key = castName.cast(inliningTarget, name, ErrorMessages.ATTR_NAME_MUST_BE_STRING, name);
+            if (equal.execute(key, T_METHOD_PERSISTENT_ID, TS_ENCODING)) {
+                self.setInstancePersFunc(value == PNone.NO_VALUE ? null : value);
+            } else {
+                genericSet.execute(frame, self, key, value);
+            }
         }
     }
 
@@ -157,12 +207,20 @@ public class PicklerBuiltins extends PythonBuiltins {
                         @Cached PPickler.FlushToFileNode flushToFileNode,
                         @Cached PPickler.DumpNode dumpNode,
                         @Cached PRaiseNode raiseNode) {
+            if (self.isInUse()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, T_ERR_PICKLER_ALREADY_USED);
+            }
             if (self.getWrite() == null) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.PicklingError, ErrorMessages.INIT_CALLED_WITH, "Pickler", self);
             }
-            self.clearBuffer();
-            dumpNode.execute(frame, self, obj);
-            flushToFileNode.execute(frame, self);
+            self.setInUse(true);
+            try {
+                self.clearBuffer();
+                dumpNode.execute(frame, self, obj);
+                flushToFileNode.execute(frame, self);
+            } finally {
+                self.setInUse(false);
+            }
             return PNone.NONE;
         }
     }
@@ -221,51 +279,68 @@ public class PicklerBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J_ATTR_BIN, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_ATTR_BIN, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class PicklerBinNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(none)")
-        Object get(PPickler self, @SuppressWarnings("unused") PNone none) {
+        static Object get(PPickler self, @SuppressWarnings("unused") PNone none) {
             return self.getBin();
         }
 
-        @Specialization(guards = {"!isNoValue(value)", "!isDeleteMarker(value)"})
-        Object set(VirtualFrame frame, PPickler self, Object value,
+        @Specialization(guards = "isDeleteMarker(marker)")
+        static Object delete(@SuppressWarnings("unused") PPickler self, @SuppressWarnings("unused") Object marker,
                         @Bind Node inliningTarget,
-                        @Cached PyLongAsLongNode asLongNode) {
-            // truncation is fine - we are only interested in the boolean nature of this int (same
-            // as cPython)
-            self.setBin((int) asLongNode.execute(frame, inliningTarget, value));
+                        @Cached PRaiseNode raiseNode) {
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
+
+        @Specialization(guards = {"!isNoValue(value)", "!isDeleteMarker(value)"})
+        static Object set(VirtualFrame frame, PPickler self, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached PyLongAsIntNode asIntNode) {
+            self.setBin(asIntNode.execute(frame, inliningTarget, value));
             return PNone.NONE;
         }
     }
 
-    @Builtin(name = J_ATTR_FAST, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_ATTR_FAST, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class PicklerFastNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(none)")
-        Object get(PPickler self, @SuppressWarnings("unused") PNone none) {
+        static Object get(PPickler self, @SuppressWarnings("unused") PNone none) {
             return self.getFast();
         }
 
-        @Specialization(guards = {"!isNoValue(value)", "!isDeleteMarker(value)"})
-        Object set(VirtualFrame frame, PPickler self, Object value,
+        @Specialization(guards = "isDeleteMarker(marker)")
+        static Object delete(@SuppressWarnings("unused") PPickler self, @SuppressWarnings("unused") Object marker,
                         @Bind Node inliningTarget,
-                        @Cached PyLongAsLongNode asLongNode) {
-            // truncation is fine - we are only interested in the boolean nature of this int (same
-            // as cPython)
-            self.setFast((int) asLongNode.execute(frame, inliningTarget, value));
+                        @Cached PRaiseNode raiseNode) {
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
+
+        @Specialization(guards = {"!isNoValue(value)", "!isDeleteMarker(value)"})
+        static Object set(VirtualFrame frame, PPickler self, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached PyLongAsIntNode asIntNode) {
+            self.setFast(asIntNode.execute(frame, inliningTarget, value));
             return PNone.NONE;
         }
     }
 
-    @Builtin(name = J_ATTR_MEMO, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_ATTR_MEMO, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class PicklerMemoNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(none)")
         static Object get(PPickler self, @SuppressWarnings("unused") PNone none,
                         @Bind PythonLanguage language) {
             return PFactory.createPicklerMemoProxy(language, self);
+        }
+
+        @Specialization(guards = "isDeleteMarker(marker)")
+        static Object delete(@SuppressWarnings("unused") PPickler self, @SuppressWarnings("unused") Object marker,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATRIBUTE_DELETION_NOT_SUPPORTED);
         }
 
         @Specialization(guards = {"!isNoValue(obj)", "!isDeleteMarker(obj)"})
@@ -278,7 +353,7 @@ public class PicklerBuiltins extends PythonBuiltins {
                         @Cached HashingStorageGetIterator getIter,
                         @Cached HashingStorageIteratorNext iterNext,
                         @Cached HashingStorageIteratorValue iterValue,
-                        @Cached PRaiseNode raiseNode) {
+                        @Shared @Cached PRaiseNode raiseNode) {
             MemoTable newMemo;
             if (obj instanceof PPicklerMemoProxy) {
                 final PPickler pickler = ((PPicklerMemoProxy) obj).getPickler();
@@ -304,34 +379,11 @@ public class PicklerBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J_METHOD_PERSISTENT_ID, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_METHOD_PERSISTENT_ID, minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 2, parameterNames = {"$self", "obj"})
     @GenerateNodeFactory
-    public abstract static class PicklerPersistentIdNode extends PythonBuiltinNode {
-        @Specialization(guards = "isNoValue(none)")
-        static Object get(PPickler self, @SuppressWarnings("unused") PNone none,
-                        @Bind Node inliningTarget,
-                        @Bind PythonLanguage language,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
-            final Object persFunc = self.getPersFunc();
-            if (persFunc == null) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.AttributeError, T_METHOD_PERSISTENT_ID);
-            }
-            return PickleUtils.reconstructMethod(language, persFunc, self.getPersFuncSelf());
-        }
-
-        @Specialization(guards = {"!isNoValue(obj)", "!isDeleteMarker(obj)"})
-        static Object set(PPickler self, Object obj,
-                        @Bind Node inliningTarget,
-                        @Cached PyCallableCheckNode callableCheck,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
-            if (PGuards.isDeleteMarker(obj)) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATRIBUTE_DELETION_NOT_SUPPORTED);
-            }
-            if (!callableCheck.execute(inliningTarget, obj)) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTR_MUST_BE_A_CALLABLE, T_METHOD_PERSISTENT_ID, "one argument");
-            }
-            self.setPersFuncSelf(null);
-            self.setPersFunc(obj);
+    public abstract static class PicklerPersistentIdNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object persistentId(@SuppressWarnings("unused") PPickler self, @SuppressWarnings("unused") Object obj) {
             return PNone.NONE;
         }
     }

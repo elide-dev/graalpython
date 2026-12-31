@@ -113,6 +113,11 @@ import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.PREFET
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.READ_WHOLE_LINE;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_CP_IMPORT_MAPPING;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_CP_NAME_MAPPING;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_BINSTRING_NEG_BYTE_COUNT;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_NEW_FRAME_BEFORE_END;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_PICKLE_EXHAUSTED_BEFORE_END_OF_FRAME;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_PID_NO_FUNC;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_FIND_CLASS;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_PEEK;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_PERSISTENT_LOAD;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_READ;
@@ -137,8 +142,8 @@ import org.graalvm.collections.Pair;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.Python3Core;
-import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.BufferFlags;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
@@ -161,8 +166,10 @@ import com.oracle.graal.python.builtins.objects.list.ListBuiltins;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltins;
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltinsFactory;
+import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.builtins.objects.set.PSet;
+import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot;
@@ -211,10 +218,14 @@ public class PUnpickler extends PythonBuiltinObject {
     // Number of objects in the memo
     private int memoLen;
 
-    // persistent_id() method, can be NULL
+    // instance-level persistent_load attribute, can be NULL
+    private Object instancePersFunc;
+    // active persistent_load() callable for current load(), can be NULL
     private Object persFunc;
     // borrowed reference to self if pers_func is an unbound method, NULL otherwise
     private Object persFuncSelf;
+    // true while __init__ or load() is executing on this Unpickler
+    private boolean inUse;
 
     private byte[] inputBuffer;
     private byte[] inputLine;
@@ -222,6 +233,8 @@ public class PUnpickler extends PythonBuiltinObject {
     private int nextReadIdx;
     // index of first prefetched byte
     private int prefetchedIdx;
+    // end index of active protocol-4 frame in inputBuffer, or -1 when outside a frame
+    private int frameEndIdx;
 
     // read() method of the input stream.
     private Object read;
@@ -251,12 +264,16 @@ public class PUnpickler extends PythonBuiltinObject {
 
     public PUnpickler(Object cls, Shape instanceShape) {
         super(cls, instanceShape);
+        instancePersFunc = null;
         persFunc = null;
+        persFuncSelf = null;
+        inUse = false;
         inputBuffer = null;
         inputLine = null;
         inputLen = 0;
         nextReadIdx = 0;
         prefetchedIdx = 0;
+        frameEndIdx = -1;
         read = null;
         readinto = null;
         readline = null;
@@ -294,6 +311,14 @@ public class PUnpickler extends PythonBuiltinObject {
         this.proto = proto;
     }
 
+    public Object getInstancePersFunc() {
+        return instancePersFunc;
+    }
+
+    public void setInstancePersFunc(Object instancePersFunc) {
+        this.instancePersFunc = instancePersFunc;
+    }
+
     public Object getPersFunc() {
         return persFunc;
     }
@@ -310,10 +335,18 @@ public class PUnpickler extends PythonBuiltinObject {
         this.persFuncSelf = persFuncSelf;
     }
 
-    public void initInternals(VirtualFrame frame, Node inliningTarget, PyObjectLookupAttr lookup) {
-        final Pair<Object, Object> pair = PickleUtils.initMethodRef(frame, inliningTarget, lookup, this, T_METHOD_PERSISTENT_LOAD);
-        this.persFunc = pair.getLeft();
-        this.persFuncSelf = pair.getRight();
+    public boolean isInUse() {
+        return inUse;
+    }
+
+    public void setInUse(boolean inUse) {
+        this.inUse = inUse;
+    }
+
+    public void initInternals() {
+        this.persFunc = null;
+        this.persFuncSelf = null;
+        this.frameEndIdx = -1;
     }
 
     public void setInputStream(VirtualFrame frame, Node inliningTarget, PRaiseNode raiseNode, PyObjectLookupAttr lookup, Object file) {
@@ -330,6 +363,11 @@ public class PUnpickler extends PythonBuiltinObject {
         if (this.readline == PNone.NO_VALUE || this.read == PNone.NO_VALUE) {
             throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.FILE_MUST_HAVE_A_AND_B_ATTRS, T_METHOD_READ, T_METHOD_READLINE);
         }
+        this.inputBuffer = null;
+        this.inputLen = 0;
+        this.nextReadIdx = 0;
+        this.prefetchedIdx = 0;
+        this.frameEndIdx = -1;
     }
 
     public void setStringInput(byte[] data, int dataLen) {
@@ -337,6 +375,7 @@ public class PUnpickler extends PythonBuiltinObject {
         this.inputLen = dataLen;
         this.nextReadIdx = 0;
         this.prefetchedIdx = this.inputLen;
+        this.frameEndIdx = -1;
     }
 
     public void setInputEncoding(TruffleString encoding, TruffleString errors) {
@@ -371,7 +410,7 @@ public class PUnpickler extends PythonBuiltinObject {
 
     public void memoPut(int idx, Object value) {
         if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, idx >= memo.length)) {
-            resizeMemoList(idx * 2);
+            resizeMemoList(Math.max(32, Math.max(memo.length * 2, idx + 1)));
             assert idx < memo.length;
         }
         Object oldItem = memo[idx];
@@ -381,8 +420,13 @@ public class PUnpickler extends PythonBuiltinObject {
         }
     }
 
-    public void setMemo(Object[] memo) {
+    public void setMemo(Object[] memo, int memoLen) {
         this.memo = memo;
+        this.memoLen = memoLen;
+    }
+
+    public int getMemoLen() {
+        return memoLen;
     }
 
     public Object[] getMemoCopy() {
@@ -392,15 +436,18 @@ public class PUnpickler extends PythonBuiltinObject {
     public HashingStorage copyMemoToHashingStorage(Node inliningTarget, HashingStorageSetItem setItem) {
         HashingStorage hashingStorage = EmptyStorage.INSTANCE;
         for (int i = 0; i < memo.length; i++) {
-            // frame not needed for integer key
-            hashingStorage = setItem.execute(null, inliningTarget, hashingStorage, i, memo[i]);
+            if (memo[i] != null) {
+                // frame not needed for integer key
+                hashingStorage = setItem.execute(null, inliningTarget, hashingStorage, i, memo[i]);
+            }
         }
         LoopNode.reportLoopCount(inliningTarget, memo.length);
         return hashingStorage;
     }
 
     public void clearMemo() {
-        this.memo = new Object[this.memo.length];
+        this.memo = new Object[Math.max(32, this.memo.length)];
+        this.memoLen = 0;
     }
 
     // inner nodes
@@ -412,6 +459,7 @@ public class PUnpickler extends PythonBuiltinObject {
         @Child private PyObjectGetBuffer getBufferNode;
         @Child private PyBufferRelease releaseBufferNode;
         @Child private PythonBufferAccessLibrary bufferAccessLibrary;
+        @Child private PyObjectCallMethodObjArgs callFindClassMethodNode;
 
         private static final TruffleString T_PICKLE_FIND_CLASS = PythonUtils.tsLiteral("pickle.find_class");
         @Child private TruffleString.ParseLongNode tsParseLongNode;
@@ -448,7 +496,7 @@ public class PUnpickler extends PythonBuiltinObject {
             } else {
                 Object attr = getLookupGlobalAttrNode().execute(frame, obj, name);
                 if (attr == NO_VALUE) {
-                    throw raise(TypeError, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, attr, name);
+                    throw raise(AttributeError, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, obj, name);
                 }
                 return attr;
             }
@@ -459,11 +507,22 @@ public class PUnpickler extends PythonBuiltinObject {
             return getMapping(frame, state.nameMapping2To3, state.importMapping2To3, T_CP_NAME_MAPPING, T_CP_IMPORT_MAPPING, moduleName, globalName);
         }
 
-        public Object findClass(VirtualFrame frame, Python3Core core, PUnpickler self, Object moduleName, Object globalName) {
-            return findClass(frame, core, self, castToString(moduleName), castToString(globalName));
+        private PyObjectCallMethodObjArgs ensureCallFindClassMethodNode() {
+            if (callFindClassMethodNode == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                callFindClassMethodNode = insert(PyObjectCallMethodObjArgs.create());
+            }
+            return callFindClassMethodNode;
         }
 
-        public Object findClass(VirtualFrame frame, Python3Core core, PUnpickler self, TruffleString moduleName, TruffleString globalName) {
+        public Object findClass(VirtualFrame frame, Python3Core core, PUnpickler self, Object moduleName, Object globalName) {
+            if (isBuiltinClass(getClass(self), PythonBuiltinClassType.Unpickler)) {
+                return findClassImpl(frame, core, self, castToString(moduleName), castToString(globalName));
+            }
+            return ensureCallFindClassMethodNode().execute(frame, this, self, T_METHOD_FIND_CLASS, moduleName, globalName);
+        }
+
+        public Object findClassImpl(VirtualFrame frame, Python3Core core, PUnpickler self, TruffleString moduleName, TruffleString globalName) {
             SysModuleBuiltins.AuditNode.auditUncached(T_PICKLE_FIND_CLASS, moduleName, globalName);
             // Try to map the old names used in Python 2.x to the new ones used in Python 3.x. We do
             // this only with old pickle protocols and when the user has not disabled the feature.
@@ -617,9 +676,13 @@ public class PUnpickler extends PythonBuiltinObject {
         }
 
         protected int read(VirtualFrame frame, PUnpickler self, int n) {
-            if (CompilerDirectives.injectBranchProbability(CompilerDirectives.FASTPATH_PROBABILITY, n <= self.inputLen - self.nextReadIdx)) {
+            int limit = self.frameEndIdx != -1 ? self.frameEndIdx : self.inputLen;
+            if (CompilerDirectives.injectBranchProbability(CompilerDirectives.FASTPATH_PROBABILITY, n <= limit - self.nextReadIdx)) {
                 int offset = self.nextReadIdx;
                 self.nextReadIdx += n;
+                if (self.nextReadIdx == self.frameEndIdx) {
+                    self.frameEndIdx = -1;
+                }
                 return offset;
             }
             if (!seenFileRead) {
@@ -630,6 +693,17 @@ public class PUnpickler extends PythonBuiltinObject {
         }
 
         private int readImpl(VirtualFrame frame, PUnpickler self, int n) {
+            if (self.frameEndIdx != -1) {
+                if (self.nextReadIdx < self.frameEndIdx) {
+                    throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_PICKLE_EXHAUSTED_BEFORE_END_OF_FRAME);
+                }
+                self.frameEndIdx = -1;
+                if (n <= self.inputLen - self.nextReadIdx) {
+                    int offset = self.nextReadIdx;
+                    self.nextReadIdx += n;
+                    return offset;
+                }
+            }
             int numRead;
             // TODO: when GR-24978 is completed we should use PY_SSIZE_T_MAX
             if (self.nextReadIdx > Integer.MAX_VALUE - 1) {
@@ -656,6 +730,20 @@ public class PUnpickler extends PythonBuiltinObject {
         protected int readInto(VirtualFrame frame, PUnpickler self, byte[] buffer, int numBytes) {
             int n = numBytes;
             assert n != READ_WHOLE_LINE;
+            if (self.frameEndIdx != -1) {
+                if (self.nextReadIdx == self.frameEndIdx) {
+                    self.frameEndIdx = -1;
+                } else if (n > self.frameEndIdx - self.nextReadIdx) {
+                    throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_PICKLE_EXHAUSTED_BEFORE_END_OF_FRAME);
+                } else {
+                    PythonUtils.arraycopy(self.inputBuffer, self.nextReadIdx, buffer, 0, n);
+                    self.nextReadIdx += n;
+                    if (self.nextReadIdx == self.frameEndIdx) {
+                        self.frameEndIdx = -1;
+                    }
+                    return n;
+                }
+            }
             // Read from available buffer data, if any
             int inBuffer = self.inputLen - self.nextReadIdx;
             int bufOffset = 0;
@@ -734,6 +822,24 @@ public class PUnpickler extends PythonBuiltinObject {
 
         protected byte[] readLine(VirtualFrame frame, PUnpickler self) {
             int numRead;
+            if (self.frameEndIdx != -1) {
+                if (self.nextReadIdx == self.frameEndIdx) {
+                    self.frameEndIdx = -1;
+                } else {
+                    for (int i = self.nextReadIdx; i < self.frameEndIdx; i++) {
+                        if (self.inputBuffer[i] == '\n') {
+                            numRead = i - self.nextReadIdx + 1;
+                            final byte[] line = copyLine(self, self.inputBuffer, self.nextReadIdx, numRead);
+                            self.nextReadIdx = i + 1;
+                            if (self.nextReadIdx == self.frameEndIdx) {
+                                self.frameEndIdx = -1;
+                            }
+                            return line;
+                        }
+                    }
+                    throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_PICKLE_EXHAUSTED_BEFORE_END_OF_FRAME);
+                }
+            }
             for (int i = self.nextReadIdx; i < self.inputLen; i++) {
                 if (self.inputBuffer[i] == '\n') {
                     numRead = i - self.nextReadIdx + 1;
@@ -760,7 +866,7 @@ public class PUnpickler extends PythonBuiltinObject {
 
         @Specialization
         Object find(VirtualFrame frame, PUnpickler unpickler, TruffleString module, TruffleString name) {
-            return findClass(frame, PythonContext.get(this).getCore(), unpickler, module, name);
+            return findClassImpl(frame, PythonContext.get(this).getCore(), unpickler, module, name);
         }
     }
 
@@ -1199,7 +1305,7 @@ public class PUnpickler extends PythonBuiltinObject {
 
             int size = calcBinSize(self.inputBuffer, offset, nbytes);
             if (size < 0) {
-                throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.S_EXCEEDS_MAX_SIZE_N_BYTES, "BINSTRING", Integer.MAX_VALUE);
+                throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_BINSTRING_NEG_BYTE_COUNT);
             }
 
             offset = read(frame, self, size);
@@ -1527,26 +1633,23 @@ public class PUnpickler extends PythonBuiltinObject {
         }
 
         private void loadGlobal(VirtualFrame frame, PythonContext ctx, PUnpickler self) {
-            Object global = null;
-            TruffleString globalName;
             byte[] s = readLine(frame, self);
             if (s.length < 2) {
                 throw badReadLine();
             }
-            TruffleString moduleName = PickleUtils.decodeUTF8Strict(s, s.length - 1, ensureTsFromByteArray(), ensureTsSwitchEncodingNode());
+            TruffleString moduleName = castToString(decodeUTF8(frame, s, 0, s.length - 1, T_ERRORS_STRICT));
 
             s = readLine(frame, self);
-            if (s != null) {
-                if (s.length < 2) {
-                    throw badReadLine();
-                }
-                globalName = PickleUtils.decodeUTF8Strict(s, s.length - 1, ensureTsFromByteArray(), ensureTsSwitchEncodingNode());
-                if (globalName != null) {
-                    global = findClass(frame, ctx.getCore(), self, moduleName, globalName);
-                }
+            if (s.length < 2) {
+                throw badReadLine();
             }
-
+            TruffleString globalName = castToString(decodeUTF8(frame, s, 0, s.length - 1, T_ERRORS_STRICT));
+            Object global = findClass(frame, ctx.getCore(), self, moduleName, globalName);
             pDataPush(self, global);
+        }
+
+        private static boolean isExactString(Object obj) {
+            return obj instanceof TruffleString || (obj instanceof PString ps && PGuards.isBuiltinPString(ps));
         }
 
         private void loadStackGlobal(VirtualFrame frame, PythonContext ctx, PUnpickler self) {
@@ -1558,7 +1661,7 @@ public class PUnpickler extends PythonBuiltinObject {
             } catch (PException pe) {
                 pe.expectCached(PythonBuiltinClassType.UnpicklingError, ensureErrProfile());
             }
-            if (!PGuards.isString(moduleName) || !PGuards.isString(globalName)) {
+            if (!isExactString(moduleName) || !isExactString(globalName)) {
                 throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.S_REQ_STR, "STACK_GLOBAL");
             }
             Object global = findClass(frame, ctx.getCore(), self, moduleName, globalName);
@@ -1621,13 +1724,14 @@ public class PUnpickler extends PythonBuiltinObject {
                 HashingStorageIteratorKey getKeyNode = ensureHashingStorageIteratorKey();
                 HashingStorageIteratorValue getValueNode = ensureHashingStorageIteratorValue();
                 while (nextNode.executeCached(storage, it)) {
-                    // normally the keys for instance attributes are interned. we should try to do
-                    // that here.
-                    // TODO: cbasca: GR-28568 when string interning is supported in truffle (intern
-                    // the keys)
-                    // if (PyUnicode_CheckExact(d_key))
-                    // PyUnicode_InternInPlace(&d_key);
-                    pyObjectSetItem(frame, dict, getKeyNode.executeCached(storage, it), getValueNode.executeCached(storage, it));
+                    Object key = getKeyNode.executeCached(storage, it);
+                    if (key instanceof TruffleString ts) {
+                        key = PythonUtils.internString(ts);
+                    } else if (key instanceof PString ps && PGuards.isBuiltinPString(ps)) {
+                        ps.intern();
+                        key = ps.getMaterialized();
+                    }
+                    pyObjectSetItem(frame, dict, key, getValueNode.executeCached(storage, it));
                 }
             }
 
@@ -1845,7 +1949,7 @@ public class PUnpickler extends PythonBuiltinObject {
 
         private void loadPersId(VirtualFrame frame, PUnpickler self) {
             if (self.persFunc == null) {
-                throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.PID_NO_FUNC);
+                throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_PID_NO_FUNC);
             }
             byte[] s = readLine(frame, self);
             if (s.length < 1) {
@@ -1873,7 +1977,7 @@ public class PUnpickler extends PythonBuiltinObject {
 
         private void loadBinPersId(VirtualFrame frame, PUnpickler self) {
             if (self.persFunc == null) {
-                throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.PID_NO_FUNC);
+                throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_PID_NO_FUNC);
             }
             Object pid = pDataPop(self);
             pDataPush(self, callPersistentLoad(frame, self, pid));
@@ -1904,17 +2008,22 @@ public class PUnpickler extends PythonBuiltinObject {
         }
 
         private void loadFrame(VirtualFrame frame, PUnpickler self) {
+            boolean hadActiveFrame = self.frameEndIdx != -1;
             int offset = read(frame, self, 8);
+            if (hadActiveFrame && self.frameEndIdx != -1) {
+                throw raise(PythonBuiltinClassType.UnpicklingError, T_ERR_NEW_FRAME_BEFORE_END);
+            }
 
             int frameLen = calcBinSize(self.inputBuffer, offset, 8);
             if (frameLen < 0) {
                 throw raise(PythonBuiltinClassType.OverflowError, ErrorMessages.S_EXCEEDS_MAX_SIZE_N_BYTES, "FRAME", Integer.MAX_VALUE);
             }
 
-            read(frame, self, frameLen);
-
-            // Rewind to start of frame
-            self.nextReadIdx -= frameLen;
+            if (frameLen > 0) {
+                int start = read(frame, self, frameLen);
+                self.nextReadIdx = start;
+                self.frameEndIdx = start + frameLen;
+            }
         }
 
         private void loadExtension(VirtualFrame frame, PythonContext ctx, PUnpickler self, int nbytes) {
@@ -1937,6 +2046,7 @@ public class PUnpickler extends PythonBuiltinObject {
             if (obj != null) {
                 // Bingo.
                 pDataPush(self, obj);
+                return;
             }
 
             // Look up the (moduleName, className) pair.
@@ -1988,304 +2098,332 @@ public class PUnpickler extends PythonBuiltinObject {
             self.stack.mark = false;
             self.stack.fence = 0;
             self.proto = 0;
+            self.frameEndIdx = -1;
             if (self.stack.getSize() > 0) {
                 self.stack.clear(0);
             }
-            PythonContext ctx = PythonContext.get(this);
 
-            while (true) {
-                try {
-                    s = read(frame, self);
-                } catch (PException pe) {
-                    pe.expectCached(PythonBuiltinClassType.UnpicklingError, ensureErrProfile());
-                    throw raise(PythonBuiltinClassType.EOFError, ErrorMessages.RAN_OUT_OF_INPUT);
+            Object instancePers = self.getInstancePersFunc();
+            if (instancePers != null) {
+                self.setPersFunc(instancePers);
+                self.setPersFuncSelf(null);
+            } else if (isBuiltinClass(getClass(self), PythonBuiltinClassType.Unpickler)) {
+                self.setPersFunc(null);
+                self.setPersFuncSelf(null);
+            } else {
+                Object persAttr = getLookupAttrNode().executeCached(frame, self, T_METHOD_PERSISTENT_LOAD);
+                if (persAttr == PNone.NO_VALUE || (persAttr instanceof PBuiltinMethod bm && bm.getSelf() == self &&
+                                bm.getBuiltinFunction().getBuiltinNodeFactory() instanceof UnpicklerBuiltinsFactory.UnpicklerPersistentLoadNodeFactory)) {
+                    self.setPersFunc(null);
+                    self.setPersFuncSelf(null);
+                } else {
+                    Pair<Object, Object> pair = PickleUtils.unpackMethodRef(persAttr, self);
+                    self.setPersFunc(pair.getLeft());
+                    self.setPersFuncSelf(pair.getRight());
                 }
-                switch (s) {
-                    case OPCODE_NONE:
-                        profileSeen(SEEN_NONE);
-                        loadNone(self);
-                        continue;
-                    case OPCODE_BININT:
-                        profileSeen(SEEN_BININT);
-                        loadBinInt(frame, self);
-                        continue;
-                    case OPCODE_BININT1:
-                        profileSeen(SEEN_BININT1);
-                        loadBinInt1(frame, self);
-                        continue;
-                    case OPCODE_BININT2:
-                        profileSeen(SEEN_BININT2);
-                        loadBinInt2(frame, self);
-                        continue;
-                    case OPCODE_INT:
-                        profileSeen(SEEN_INT);
-                        loadInt(frame, self);
-                        continue;
-                    case OPCODE_LONG:
-                        profileSeen(SEEN_LONG);
-                        loadLong(frame, self);
-                        continue;
-                    case OPCODE_LONG1:
-                        profileSeen(SEEN_LONG1);
-                        loadCountedLong(frame, self, 1);
-                        continue;
-                    case OPCODE_LONG4:
-                        profileSeen(SEEN_LONG4);
-                        loadCountedLong(frame, self, 4);
-                        continue;
-                    case OPCODE_FLOAT:
-                        profileSeen(SEEN_FLOAT);
-                        loadFloat(frame, self);
-                        continue;
-                    case OPCODE_BINFLOAT:
-                        profileSeen(SEEN_BINFLOAT);
-                        loadBinFloat(frame, self);
-                        continue;
-                    case OPCODE_SHORT_BINBYTES:
-                        profileSeen(SEEN_SHORT_BINBYTES);
-                        loadCountedBinBytes(frame, self, 1);
-                        continue;
-                    case OPCODE_BINBYTES:
-                        profileSeen(SEEN_BINBYTES);
-                        loadCountedBinBytes(frame, self, 4);
-                        continue;
-                    case OPCODE_BINBYTES8:
-                        profileSeen(SEEN_BINBYTES8);
-                        loadCountedBinBytes(frame, self, 8);
-                        continue;
-                    case OPCODE_BYTEARRAY8:
-                        profileSeen(SEEN_BYTEARRAY8);
-                        loadCountedByteArray(frame, self);
-                        continue;
-                    case OPCODE_NEXT_BUFFER:
-                        profileSeen(SEEN_NEXT_BUFFER);
-                        loadNextBuffer(frame, self);
-                        continue;
-                    case OPCODE_READONLY_BUFFER:
-                        profileSeen(SEEN_READONLY_BUFFER);
-                        loadReadOnlyBuffer(frame, self);
-                        continue;
-                    case OPCODE_SHORT_BINSTRING:
-                        profileSeen(SEEN_SHORT_BINSTRING);
-                        loadCountedBinString(frame, self, 1);
-                        continue;
-                    case OPCODE_BINSTRING:
-                        profileSeen(SEEN_BINSTRING);
-                        loadCountedBinString(frame, self, 4);
-                        continue;
-                    case OPCODE_STRING:
-                        profileSeen(SEEN_STRING);
-                        loadString(frame, self);
-                        continue;
-                    case OPCODE_UNICODE:
-                        profileSeen(SEEN_UNICODE);
-                        loadUnicode(frame, self);
-                        continue;
-                    case OPCODE_SHORT_BINUNICODE:
-                        profileSeen(SEEN_SHORT_BINUNICODE);
-                        loadBinCountedUnicode(frame, self, 1);
-                        continue;
-                    case OPCODE_BINUNICODE:
-                        profileSeen(SEEN_BINUNICODE);
-                        loadBinCountedUnicode(frame, self, 4);
-                        continue;
-                    case OPCODE_BINUNICODE8:
-                        profileSeen(SEEN_BINUNICODE8);
-                        loadBinCountedUnicode(frame, self, 8);
-                        continue;
-                    case OPCODE_EMPTY_TUPLE:
-                        profileSeen(SEEN_EMPTY_TUPLE);
-                        loadCountedTuple(self, 0);
-                        continue;
-                    case OPCODE_TUPLE1:
-                        profileSeen(SEEN_TUPLE1);
-                        loadCountedTuple(self, 1);
-                        continue;
-                    case OPCODE_TUPLE2:
-                        profileSeen(SEEN_TUPLE2);
-                        loadCountedTuple(self, 2);
-                        continue;
-                    case OPCODE_TUPLE3:
-                        profileSeen(SEEN_TUPLE3);
-                        loadCountedTuple(self, 3);
-                        continue;
-                    case OPCODE_TUPLE:
-                        profileSeen(SEEN_TUPLE);
-                        loadTuple(self);
-                        continue;
-                    case OPCODE_EMPTY_LIST:
-                        profileSeen(SEEN_EMPTY_LIST);
-                        loadEmptyList(self);
-                        continue;
-                    case OPCODE_LIST:
-                        profileSeen(SEEN_LIST);
-                        loadList(self);
-                        continue;
-                    case OPCODE_EMPTY_DICT:
-                        profileSeen(SEEN_EMPTY_DICT);
-                        loadEmptyDict(self);
-                        continue;
-                    case OPCODE_DICT:
-                        profileSeen(SEEN_DICT);
-                        loadDict(frame, self);
-                        continue;
-                    case OPCODE_EMPTY_SET:
-                        profileSeen(SEEN_EMPTY_SET);
-                        loadEmptySet(self);
-                        continue;
-                    case OPCODE_ADDITEMS:
-                        profileSeen(SEEN_ADDITEMS);
-                        loadAddItems(frame, self);
-                        continue;
-                    case OPCODE_FROZENSET:
-                        profileSeen(SEEN_FROZENSET);
-                        loadFrozenSet(frame, self);
-                        continue;
-                    case OPCODE_OBJ:
-                        profileSeen(SEEN_OBJ);
-                        loadObj(frame, inliningTarget, self, callMethod);
-                        continue;
-                    case OPCODE_INST:
-                        profileSeen(SEEN_INST);
-                        loadInst(frame, inliningTarget, ctx, self, callMethod);
-                        continue;
-                    case OPCODE_NEWOBJ:
-                        profileSeen(SEEN_NEWOBJ);
-                        loadNewObj(frame, inliningTarget, self, getSlots, callNew, expandArgs);
-                        continue;
-                    case OPCODE_NEWOBJ_EX:
-                        profileSeen(SEEN_NEWOBJ_EX);
-                        loadNewObjEx(frame, inliningTarget, self, getSlots, callNew, expandArgs, expandKwargs);
-                        continue;
-                    case OPCODE_GLOBAL:
-                        profileSeen(SEEN_GLOBAL);
-                        loadGlobal(frame, ctx, self);
-                        continue;
-                    case OPCODE_STACK_GLOBAL:
-                        profileSeen(SEEN_STACK_GLOBAL);
-                        loadStackGlobal(frame, ctx, self);
-                        continue;
-                    case OPCODE_APPEND:
-                        profileSeen(SEEN_APPEND);
-                        loadAppend(frame, self);
-                        continue;
-                    case OPCODE_APPENDS:
-                        profileSeen(SEEN_APPENDS);
-                        loadAppends(frame, self);
-                        continue;
-                    case OPCODE_BUILD:
-                        profileSeen(SEEN_BUILD);
-                        loadBuild(frame, self);
-                        continue;
-                    case OPCODE_DUP:
-                        profileSeen(SEEN_DUP);
-                        loadDup(self);
-                        continue;
-                    case OPCODE_BINGET:
-                        profileSeen(SEEN_BINGET);
-                        loadBinGet(frame, self);
-                        continue;
-                    case OPCODE_LONG_BINGET:
-                        profileSeen(SEEN_LONG_BINGET);
-                        loadLongBinGet(frame, self);
-                        continue;
-                    case OPCODE_GET:
-                        profileSeen(SEEN_GET);
-                        loadGet(frame, self);
-                        continue;
-                    case OPCODE_MARK:
-                        profileSeen(SEEN_MARK);
-                        loadMark(self);
-                        continue;
-                    case OPCODE_BINPUT:
-                        profileSeen(SEEN_BINPUT);
-                        loadBinPut(frame, self);
-                        continue;
-                    case OPCODE_LONG_BINPUT:
-                        profileSeen(SEEN_LONG_BINPUT);
-                        loadLongBinPut(frame, self);
-                        continue;
-                    case OPCODE_PUT:
-                        profileSeen(SEEN_PUT);
-                        loadPut(frame, self);
-                        continue;
-                    case OPCODE_MEMOIZE:
-                        profileSeen(SEEN_MEMOIZE);
-                        loadMemoize(self);
-                        continue;
-                    case OPCODE_POP:
-                        profileSeen(SEEN_POP);
-                        loadPop(self);
-                        continue;
-                    case OPCODE_POP_MARK:
-                        profileSeen(SEEN_POP_MARK);
-                        loadPopMark(self);
-                        continue;
-                    case OPCODE_SETITEM:
-                        profileSeen(SEEN_SETITEM);
-                        loadSetItem(frame, self);
-                        continue;
-                    case OPCODE_SETITEMS:
-                        profileSeen(SEEN_SETITEMS);
-                        loadSetItems(frame, self);
-                        continue;
-                    case OPCODE_PERSID:
-                        profileSeen(SEEN_PERSID);
-                        loadPersId(frame, self);
-                        continue;
-                    case OPCODE_BINPERSID:
-                        profileSeen(SEEN_BINPERSID);
-                        loadBinPersId(frame, self);
-                        continue;
-                    case OPCODE_REDUCE:
-                        profileSeen(SEEN_REDUCE);
-                        loadReduce(frame, self);
-                        continue;
-                    case OPCODE_PROTO:
-                        profileSeen(SEEN_PROTO);
-                        loadProto(frame, self);
-                        continue;
-                    case OPCODE_FRAME:
-                        profileSeen(SEEN_FRAME);
-                        loadFrame(frame, self);
-                        continue;
-                    case OPCODE_EXT1:
-                        profileSeen(SEEN_EXT1);
-                        loadExtension(frame, ctx, self, 1);
-                        continue;
-                    case OPCODE_EXT2:
-                        profileSeen(SEEN_EXT2);
-                        loadExtension(frame, ctx, self, 2);
-                        continue;
-                    case OPCODE_EXT4:
-                        profileSeen(SEEN_EXT4);
-                        loadExtension(frame, ctx, self, 4);
-                        continue;
-                    case OPCODE_NEWTRUE:
-                        profileSeen(SEEN_NEWTRUE);
-                        loadBool(self, true);
-                        continue;
-                    case OPCODE_NEWFALSE:
-                        profileSeen(SEEN_NEWFALSE);
-                        loadBool(self, false);
-                        continue;
-                    case OPCODE_STOP:
-                        profileSeen(SEEN_STOP);
-                        break;
-                    default:
-                        if (0x20 <= s && s <= 0x7e && s != '\'' && s != '\\') {
-                            throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.INVALID_LOAD_KEY_CHR, s);
-                        } else {
-                            throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.INVALID_LOAD_KEY_HEX, s);
-                        }
-                }
-
-                // and we are done!
-                break;
             }
 
-            skipConsumed(frame, self);
-            return pDataPop(self);
+            PythonContext ctx = PythonContext.get(this);
+
+            try {
+                while (true) {
+                    try {
+                        s = read(frame, self);
+                    } catch (PException pe) {
+                        pe.expectCached(PythonBuiltinClassType.UnpicklingError, ensureErrProfile());
+                        throw raise(PythonBuiltinClassType.EOFError, ErrorMessages.RAN_OUT_OF_INPUT);
+                    }
+                    switch (s) {
+                        case OPCODE_NONE:
+                            profileSeen(SEEN_NONE);
+                            loadNone(self);
+                            continue;
+                        case OPCODE_BININT:
+                            profileSeen(SEEN_BININT);
+                            loadBinInt(frame, self);
+                            continue;
+                        case OPCODE_BININT1:
+                            profileSeen(SEEN_BININT1);
+                            loadBinInt1(frame, self);
+                            continue;
+                        case OPCODE_BININT2:
+                            profileSeen(SEEN_BININT2);
+                            loadBinInt2(frame, self);
+                            continue;
+                        case OPCODE_INT:
+                            profileSeen(SEEN_INT);
+                            loadInt(frame, self);
+                            continue;
+                        case OPCODE_LONG:
+                            profileSeen(SEEN_LONG);
+                            loadLong(frame, self);
+                            continue;
+                        case OPCODE_LONG1:
+                            profileSeen(SEEN_LONG1);
+                            loadCountedLong(frame, self, 1);
+                            continue;
+                        case OPCODE_LONG4:
+                            profileSeen(SEEN_LONG4);
+                            loadCountedLong(frame, self, 4);
+                            continue;
+                        case OPCODE_FLOAT:
+                            profileSeen(SEEN_FLOAT);
+                            loadFloat(frame, self);
+                            continue;
+                        case OPCODE_BINFLOAT:
+                            profileSeen(SEEN_BINFLOAT);
+                            loadBinFloat(frame, self);
+                            continue;
+                        case OPCODE_SHORT_BINBYTES:
+                            profileSeen(SEEN_SHORT_BINBYTES);
+                            loadCountedBinBytes(frame, self, 1);
+                            continue;
+                        case OPCODE_BINBYTES:
+                            profileSeen(SEEN_BINBYTES);
+                            loadCountedBinBytes(frame, self, 4);
+                            continue;
+                        case OPCODE_BINBYTES8:
+                            profileSeen(SEEN_BINBYTES8);
+                            loadCountedBinBytes(frame, self, 8);
+                            continue;
+                        case OPCODE_BYTEARRAY8:
+                            profileSeen(SEEN_BYTEARRAY8);
+                            loadCountedByteArray(frame, self);
+                            continue;
+                        case OPCODE_NEXT_BUFFER:
+                            profileSeen(SEEN_NEXT_BUFFER);
+                            loadNextBuffer(frame, self);
+                            continue;
+                        case OPCODE_READONLY_BUFFER:
+                            profileSeen(SEEN_READONLY_BUFFER);
+                            loadReadOnlyBuffer(frame, self);
+                            continue;
+                        case OPCODE_SHORT_BINSTRING:
+                            profileSeen(SEEN_SHORT_BINSTRING);
+                            loadCountedBinString(frame, self, 1);
+                            continue;
+                        case OPCODE_BINSTRING:
+                            profileSeen(SEEN_BINSTRING);
+                            loadCountedBinString(frame, self, 4);
+                            continue;
+                        case OPCODE_STRING:
+                            profileSeen(SEEN_STRING);
+                            loadString(frame, self);
+                            continue;
+                        case OPCODE_UNICODE:
+                            profileSeen(SEEN_UNICODE);
+                            loadUnicode(frame, self);
+                            continue;
+                        case OPCODE_SHORT_BINUNICODE:
+                            profileSeen(SEEN_SHORT_BINUNICODE);
+                            loadBinCountedUnicode(frame, self, 1);
+                            continue;
+                        case OPCODE_BINUNICODE:
+                            profileSeen(SEEN_BINUNICODE);
+                            loadBinCountedUnicode(frame, self, 4);
+                            continue;
+                        case OPCODE_BINUNICODE8:
+                            profileSeen(SEEN_BINUNICODE8);
+                            loadBinCountedUnicode(frame, self, 8);
+                            continue;
+                        case OPCODE_EMPTY_TUPLE:
+                            profileSeen(SEEN_EMPTY_TUPLE);
+                            loadCountedTuple(self, 0);
+                            continue;
+                        case OPCODE_TUPLE1:
+                            profileSeen(SEEN_TUPLE1);
+                            loadCountedTuple(self, 1);
+                            continue;
+                        case OPCODE_TUPLE2:
+                            profileSeen(SEEN_TUPLE2);
+                            loadCountedTuple(self, 2);
+                            continue;
+                        case OPCODE_TUPLE3:
+                            profileSeen(SEEN_TUPLE3);
+                            loadCountedTuple(self, 3);
+                            continue;
+                        case OPCODE_TUPLE:
+                            profileSeen(SEEN_TUPLE);
+                            loadTuple(self);
+                            continue;
+                        case OPCODE_EMPTY_LIST:
+                            profileSeen(SEEN_EMPTY_LIST);
+                            loadEmptyList(self);
+                            continue;
+                        case OPCODE_LIST:
+                            profileSeen(SEEN_LIST);
+                            loadList(self);
+                            continue;
+                        case OPCODE_EMPTY_DICT:
+                            profileSeen(SEEN_EMPTY_DICT);
+                            loadEmptyDict(self);
+                            continue;
+                        case OPCODE_DICT:
+                            profileSeen(SEEN_DICT);
+                            loadDict(frame, self);
+                            continue;
+                        case OPCODE_EMPTY_SET:
+                            profileSeen(SEEN_EMPTY_SET);
+                            loadEmptySet(self);
+                            continue;
+                        case OPCODE_ADDITEMS:
+                            profileSeen(SEEN_ADDITEMS);
+                            loadAddItems(frame, self);
+                            continue;
+                        case OPCODE_FROZENSET:
+                            profileSeen(SEEN_FROZENSET);
+                            loadFrozenSet(frame, self);
+                            continue;
+                        case OPCODE_OBJ:
+                            profileSeen(SEEN_OBJ);
+                            loadObj(frame, inliningTarget, self, callMethod);
+                            continue;
+                        case OPCODE_INST:
+                            profileSeen(SEEN_INST);
+                            loadInst(frame, inliningTarget, ctx, self, callMethod);
+                            continue;
+                        case OPCODE_NEWOBJ:
+                            profileSeen(SEEN_NEWOBJ);
+                            loadNewObj(frame, inliningTarget, self, getSlots, callNew, expandArgs);
+                            continue;
+                        case OPCODE_NEWOBJ_EX:
+                            profileSeen(SEEN_NEWOBJ_EX);
+                            loadNewObjEx(frame, inliningTarget, self, getSlots, callNew, expandArgs, expandKwargs);
+                            continue;
+                        case OPCODE_GLOBAL:
+                            profileSeen(SEEN_GLOBAL);
+                            loadGlobal(frame, ctx, self);
+                            continue;
+                        case OPCODE_STACK_GLOBAL:
+                            profileSeen(SEEN_STACK_GLOBAL);
+                            loadStackGlobal(frame, ctx, self);
+                            continue;
+                        case OPCODE_APPEND:
+                            profileSeen(SEEN_APPEND);
+                            loadAppend(frame, self);
+                            continue;
+                        case OPCODE_APPENDS:
+                            profileSeen(SEEN_APPENDS);
+                            loadAppends(frame, self);
+                            continue;
+                        case OPCODE_BUILD:
+                            profileSeen(SEEN_BUILD);
+                            loadBuild(frame, self);
+                            continue;
+                        case OPCODE_DUP:
+                            profileSeen(SEEN_DUP);
+                            loadDup(self);
+                            continue;
+                        case OPCODE_BINGET:
+                            profileSeen(SEEN_BINGET);
+                            loadBinGet(frame, self);
+                            continue;
+                        case OPCODE_LONG_BINGET:
+                            profileSeen(SEEN_LONG_BINGET);
+                            loadLongBinGet(frame, self);
+                            continue;
+                        case OPCODE_GET:
+                            profileSeen(SEEN_GET);
+                            loadGet(frame, self);
+                            continue;
+                        case OPCODE_MARK:
+                            profileSeen(SEEN_MARK);
+                            loadMark(self);
+                            continue;
+                        case OPCODE_BINPUT:
+                            profileSeen(SEEN_BINPUT);
+                            loadBinPut(frame, self);
+                            continue;
+                        case OPCODE_LONG_BINPUT:
+                            profileSeen(SEEN_LONG_BINPUT);
+                            loadLongBinPut(frame, self);
+                            continue;
+                        case OPCODE_PUT:
+                            profileSeen(SEEN_PUT);
+                            loadPut(frame, self);
+                            continue;
+                        case OPCODE_MEMOIZE:
+                            profileSeen(SEEN_MEMOIZE);
+                            loadMemoize(self);
+                            continue;
+                        case OPCODE_POP:
+                            profileSeen(SEEN_POP);
+                            loadPop(self);
+                            continue;
+                        case OPCODE_POP_MARK:
+                            profileSeen(SEEN_POP_MARK);
+                            loadPopMark(self);
+                            continue;
+                        case OPCODE_SETITEM:
+                            profileSeen(SEEN_SETITEM);
+                            loadSetItem(frame, self);
+                            continue;
+                        case OPCODE_SETITEMS:
+                            profileSeen(SEEN_SETITEMS);
+                            loadSetItems(frame, self);
+                            continue;
+                        case OPCODE_PERSID:
+                            profileSeen(SEEN_PERSID);
+                            loadPersId(frame, self);
+                            continue;
+                        case OPCODE_BINPERSID:
+                            profileSeen(SEEN_BINPERSID);
+                            loadBinPersId(frame, self);
+                            continue;
+                        case OPCODE_REDUCE:
+                            profileSeen(SEEN_REDUCE);
+                            loadReduce(frame, self);
+                            continue;
+                        case OPCODE_PROTO:
+                            profileSeen(SEEN_PROTO);
+                            loadProto(frame, self);
+                            continue;
+                        case OPCODE_FRAME:
+                            profileSeen(SEEN_FRAME);
+                            loadFrame(frame, self);
+                            continue;
+                        case OPCODE_EXT1:
+                            profileSeen(SEEN_EXT1);
+                            loadExtension(frame, ctx, self, 1);
+                            continue;
+                        case OPCODE_EXT2:
+                            profileSeen(SEEN_EXT2);
+                            loadExtension(frame, ctx, self, 2);
+                            continue;
+                        case OPCODE_EXT4:
+                            profileSeen(SEEN_EXT4);
+                            loadExtension(frame, ctx, self, 4);
+                            continue;
+                        case OPCODE_NEWTRUE:
+                            profileSeen(SEEN_NEWTRUE);
+                            loadBool(self, true);
+                            continue;
+                        case OPCODE_NEWFALSE:
+                            profileSeen(SEEN_NEWFALSE);
+                            loadBool(self, false);
+                            continue;
+                        case OPCODE_STOP:
+                            profileSeen(SEEN_STOP);
+                            break;
+                        default:
+                            if (0x20 <= s && s <= 0x7e && s != '\'' && s != '\\') {
+                                throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.INVALID_LOAD_KEY_CHR, s);
+                            } else {
+                                throw raise(PythonBuiltinClassType.UnpicklingError, ErrorMessages.INVALID_LOAD_KEY_HEX, s);
+                            }
+                    }
+
+                    // and we are done!
+                    break;
+                }
+
+                skipConsumed(frame, self);
+                return pDataPop(self);
+            } finally {
+                self.frameEndIdx = -1;
+                self.setPersFunc(null);
+                self.setPersFuncSelf(null);
+            }
         }
     }
 }

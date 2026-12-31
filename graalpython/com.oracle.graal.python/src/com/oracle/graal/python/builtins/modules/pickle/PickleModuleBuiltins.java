@@ -217,7 +217,7 @@ public final class PickleModuleBuiltins extends PythonBuiltins {
         }
 
         @Specialization
-        static Object load(VirtualFrame frame, @SuppressWarnings("unused") PythonModule self, Object file, @SuppressWarnings("unused") boolean fixImports, TruffleString encoding, TruffleString errors,
+        static Object load(VirtualFrame frame, @SuppressWarnings("unused") PythonModule self, Object file, boolean fixImports, TruffleString encoding, TruffleString errors,
                         Object buffers,
                         @Bind Node inliningTarget,
                         @Bind PythonLanguage language,
@@ -229,6 +229,7 @@ public final class PickleModuleBuiltins extends PythonBuiltins {
             unpickler.setInputStream(frame, inliningTarget, raiseNode, lookup, file);
             unpickler.setInputEncoding(encoding, errors);
             unpickler.setBuffers(frame, inliningTarget, getIter, buffers);
+            unpickler.setFixImports(fixImports);
             return loadNode.execute(frame, unpickler);
         }
     }
