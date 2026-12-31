@@ -173,7 +173,6 @@ public abstract class ArrayNodes {
                 }
                 ensureCapacityNode.execute(inliningTarget, array.getSequenceStorage(), internalCapacity);
             } catch (OverflowException | ArithmeticException | OutOfMemoryError e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
             }
         }

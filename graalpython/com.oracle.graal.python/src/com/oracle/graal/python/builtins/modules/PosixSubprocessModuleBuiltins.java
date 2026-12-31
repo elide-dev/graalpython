@@ -315,9 +315,9 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
             gil.release(true);
             try {
                 PosixSupport posixSupport = context.getPosixSupport();
-                if (posixSupport instanceof NativePosixSupport && cwd == null && executables.length > 0 && errPipeWrite >= 0 && pgidToSet < 0 &&
+                if (posixSupport instanceof NativePosixSupport nativeSupport && cwd == null && executables.length > 0 && errPipeWrite >= 0 && pgidToSet < 0 &&
                                 PGuards.isPNone(uidObject) && PGuards.isPNone(gidObject) && PGuards.isPNone(groupsList) &&
-                                tryFastFailMissingExecutables(posixSupport, executables, errPipeWrite)) {
+                                tryFastFailMissingExecutables(nativeSupport, executables, errPipeWrite)) {
                     return Integer.MAX_VALUE;
                 }
                 return posixSupport.forkExec(executables, processArgs, cwd, env == null ? null : (Object[]) env, stdinRead, stdinWrite, stdoutRead, stdoutWrite, stderrRead,
@@ -334,10 +334,15 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static boolean tryFastFailMissingExecutables(PosixSupport posixSupport, Object[] executables, int errPipeWrite) {
+        private static boolean tryFastFailMissingExecutables(NativePosixSupport posixSupport, Object[] executables, int errPipeWrite) {
             for (Object exe : executables) {
                 try {
-                    posixSupport.fstatat(AT_FDCWD.value, exe, true);
+                    // forkExec takes C strings, while fstatat requires the native path representation.
+                    Object path = posixSupport.createRawPath(posixSupport.getRawStringData(exe), false);
+                    if (path == null) {
+                        return false;
+                    }
+                    posixSupport.fstatat(AT_FDCWD.value, path, true);
                     return false;
                 } catch (PosixException e) {
                     if (!e.hasErrno(OSErrorEnum.ENOENT)) {

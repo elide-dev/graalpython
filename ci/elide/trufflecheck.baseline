@@ -73,8 +73,6 @@ TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/Nativ
 TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long loadLibraryExPtr;
 TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long setLastErrorPtr;
 TruffleBuildTimeMutableStatic	com/oracle/graal/python/util/CharsetMapping.java	private static final ConcurrentMap<String, CharsetWrapper> JAVA_CHARSETS = new ConcurrentHashMap<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/util/CharsetMapping.java	private static final Map<String, TruffleString> CHARSET_NAME_MAP_REVERSE = new HashMap<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/util/CharsetMapping.java	private static final Map<TruffleString, String> CHARSET_NAME_MAP = new HashMap<>();
 TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/PythonAbstractObject.java	for (int i = 0; i < cachedLen; i++) {
 TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	for (Object currentKey : keyList) {
 TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	for (Object key : keys) {
@@ -239,7 +237,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/CodecsModuleBuiltins.java	while (!encoder.encodingStep()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/GcModuleBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/GcModuleBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	while (loopProfile.profile(inliningTarget, !exhausted)) {
@@ -349,7 +346,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/mmap/MMapBuiltins.java
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/namespace/SimpleNamespaceBuiltins.java	while (iteratorNext.execute(inliningTarget, storage, iterator)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/namespace/SimpleNamespaceBuiltins.java	while (iteratorNext.execute(inliningTarget, storage, iterator)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/object/ObjectBuiltins.java	while (base != null) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/ordereddict/OrderedDictBuiltins.java	do {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/ordereddict/OrderedDictBuiltins.java	while (iteratorNext.execute(inliningTarget, storage, iterator)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/ordereddict/OrderedDictBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/ordereddict/OrderedDictBuiltins.java	while (true) {
@@ -374,7 +370,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.jav
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (iterHasNext.execute(inliningTarget, srcStorage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (pos <= cpEnd - subLen) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits < limit && lastEnd < selfLen) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits < maxsplit && end > 0) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits > 0 && lastEnd < selfLen) {
