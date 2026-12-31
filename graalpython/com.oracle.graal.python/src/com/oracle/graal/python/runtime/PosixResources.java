@@ -432,7 +432,7 @@ abstract class PosixResources extends PosixSupport implements Closeable {
     }
 
     @TruffleBoundary
-    public int dup(int fd) {
+    public int dup(int fd) throws PosixException {
         synchronized (files) {
             int dupFd = nextFreeFd();
             dupFD(fd, dupFd);
@@ -443,6 +443,9 @@ abstract class PosixResources extends PosixSupport implements Closeable {
     @TruffleBoundary
     public int dup2(int fd, int fd2) throws IOException {
         synchronized (files) {
+            if (fd == fd2) {
+                return fd2;
+            }
             removeFD(fd2);
             dupFD(fd, fd2);
             return fd2;

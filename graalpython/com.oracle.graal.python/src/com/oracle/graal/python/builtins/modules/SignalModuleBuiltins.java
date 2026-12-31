@@ -622,11 +622,11 @@ public final class SignalModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class SigInterruptNode extends PythonBinaryClinicBuiltinNode {
         @Specialization
-        static PNone doInt(VirtualFrame frame, @SuppressWarnings("unused") int signalnum, boolean flag,
+        static PNone doInt(int signalnum, @SuppressWarnings("unused") boolean flag,
                         @Bind Node inliningTarget,
-                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
-            if (flag) {
-                throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.EINVAL);
+                        @Cached PRaiseNode raiseNode) {
+            if (!Signals.isValidSignal(signalnum)) {
+                throw raiseNode.raise(inliningTarget, PythonErrorType.ValueError, T_SIGNAL_NUMBER_OUT_OF_RANGE);
             }
             return PNone.NONE;
         }

@@ -204,6 +204,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         @DowncallSignature(returnType = SINT64)
         abstract long call_getpid();
 
+        @DowncallSignature(returnType = SINT64)
+        abstract long call_gettid();
+
         @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32})
         abstract int call_umask(int mask);
 
@@ -793,6 +796,15 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @TruffleBoundary
     public long getpid() {
         return posixNativeFunctionInvoker.call_getpid();
+    }
+
+    @Override
+    @TruffleBoundary
+    public long gettid() {
+        if (Thread.currentThread().isVirtual()) {
+            return super.gettid();
+        }
+        return posixNativeFunctionInvoker.call_gettid();
     }
 
     @Override

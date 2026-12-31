@@ -1121,6 +1121,10 @@ GP_EXPORT int64_t call_getpid(void) {
     return _getpid();
 }
 
+GP_EXPORT int64_t call_gettid(void) {
+    return (int64_t) GetCurrentThreadId();
+}
+
 GP_EXPORT int32_t call_umask(int32_t mask) {
     return _umask(mask);
 }
@@ -2828,14 +2832,30 @@ int32_t signal_self_segv(void);
 #endif
 
 #ifndef _WIN32
+#include <pthread.h>
 #include <time.h>
 #include <poll.h>
 #include <limits.h>
 #include <sys/resource.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 int64_t call_getpid(void) {
     return getpid();
+}
+
+int64_t call_gettid(void) {
+#if defined(__linux__)
+    return (int64_t) syscall(SYS_gettid);
+#elif defined(__APPLE__)
+    uint64_t tid = 0;
+    pthread_threadid_np(NULL, &tid);
+    return (int64_t) tid;
+#else
+    return (int64_t) (uintptr_t) pthread_self();
+#endif
 }
 
 int32_t call_umask(int32_t mask) {

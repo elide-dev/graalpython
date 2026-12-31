@@ -152,6 +152,13 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final long gettid() {
+        logEnter("gettid", "");
+        return logExit("gettid", "%d", delegate.gettid());
+    }
+
+    @Override
+    @TruffleBoundary
     public final int umask(int mask) throws PosixException {
         logEnter("umask", "0%o", mask);
         try {

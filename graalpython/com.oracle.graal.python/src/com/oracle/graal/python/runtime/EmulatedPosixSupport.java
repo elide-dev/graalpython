@@ -538,8 +538,11 @@ public final class EmulatedPosixSupport extends PosixResources {
 
     @Override
     @TruffleBoundary
-    public int dup(int fd) {
+    public int dup(int fd) throws PosixException {
         // TODO: will disappear once the super class is merged with this class
+        if (fd < 0 || !hasFsyncResource(fd)) {
+            throw posixException(OSErrorEnum.EBADF);
+        }
         return super.dup(fd);
     }
 
@@ -547,6 +550,12 @@ public final class EmulatedPosixSupport extends PosixResources {
     @TruffleBoundary
     public int dup2(int fd, int fd2, @SuppressWarnings("unused") boolean inheritable) throws PosixException {
         // TODO: will merge with super.dup2 once the super class is merged with this class
+        if (fd < 0 || fd2 < 0 || !hasFsyncResource(fd)) {
+            throw posixException(OSErrorEnum.EBADF);
+        }
+        if (fd == fd2) {
+            return fd2;
+        }
         try {
             return super.dup2(fd, fd2);
         } catch (IOException ex) {
