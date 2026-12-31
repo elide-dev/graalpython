@@ -649,6 +649,10 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         @DowncallSignature(returnType = SINT64, argumentTypes = {SINT32, POINTER, SINT64})
         abstract long call_confstr(int name, long buffer, long bufferSize);
 
+        boolean hasOptionalSymbol(@SuppressWarnings("unused") String symbolName) {
+            return false;
+        }
+
         @TruffleBoundary
         static String getLibPath(PythonContext context) {
             String libPythonName = PythonContext.getSupportLibName(SUPPORTING_NATIVE_LIB_NAME);
@@ -678,6 +682,8 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     private final Map<Long, ChildPipes> childPipes;
     private final PosixNativeFunctionInvoker posixNativeFunctionInvoker;
     @CompilationFinal(dimensions = 1) private long[] constantValues;
+    private volatile int hasNativeGettid;
+    private volatile int hasNativeConfstr;
 
     public NativePosixSupport(PythonContext context, TruffleString nativeBackend) {
         this(context, nativeBackend, null);
@@ -798,10 +804,28 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         return posixNativeFunctionInvoker.call_getpid();
     }
 
+    private boolean supportsNativeGettid() {
+        int state = hasNativeGettid;
+        if (state == 0) {
+            state = posixNativeFunctionInvoker.hasOptionalSymbol("call_gettid") ? 1 : -1;
+            hasNativeGettid = state;
+        }
+        return state > 0;
+    }
+
+    private boolean supportsNativeConfstr() {
+        int state = hasNativeConfstr;
+        if (state == 0) {
+            state = posixNativeFunctionInvoker.hasOptionalSymbol("call_confstr") ? 1 : -1;
+            hasNativeConfstr = state;
+        }
+        return state > 0;
+    }
+
     @Override
     @TruffleBoundary
     public long gettid() {
-        if (Thread.currentThread().isVirtual()) {
+        if (Thread.currentThread().isVirtual() || !supportsNativeGettid()) {
             return super.gettid();
         }
         return posixNativeFunctionInvoker.call_gettid();
@@ -1353,6 +1377,12 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @Override
     @TruffleBoundary
     public String confstr(int name) throws PosixException {
+        if (!supportsNativeConfstr()) {
+            if (PosixConstants._CS_PATH.defined && name == PosixConstants._CS_PATH.getValueIfDefined()) {
+                return "/usr/bin:/bin:/usr/sbin:/sbin";
+            }
+            throw newPosixException(OSErrorEnum.EINVAL.getNumber());
+        }
         int bufLen = 256;
         long buf = NativeMemory.mallocByteArray(bufLen);
         try {
