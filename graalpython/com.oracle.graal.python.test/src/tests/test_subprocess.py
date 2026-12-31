@@ -330,3 +330,19 @@ class TestSubprocess(unittest.TestCase):
             env = env_with_graal_python_args(args)
             result = run_subprocess_with_graalpy_startup_retry([sys.executable], env=env, text=True, check=True).stdout
             self.assertEqual("['-c', 'a1', '', 'a3']\n", result)
+
+    def test_nonexisting_command_fast_fail_and_filename(self):
+        for _ in range(64):
+            with self.assertRaises(FileNotFoundError) as cm:
+                subprocess.Popen(
+                    ["graalpy_nonexisting_cmd_156"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            self.assertEqual(cm.exception.filename, "graalpy_nonexisting_cmd_156")
+
+        if sys.platform != "win32":
+            with self.assertRaises(FileNotFoundError) as cm:
+                subprocess.Popen([sys.executable, "-c", "pass"], cwd="/nonexistent_graalpy_dir_156")
+            self.assertEqual(cm.exception.filename, "/nonexistent_graalpy_dir_156")
+

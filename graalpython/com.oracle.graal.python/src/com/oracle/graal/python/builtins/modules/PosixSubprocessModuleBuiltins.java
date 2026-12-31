@@ -40,10 +40,12 @@
  */
 package com.oracle.graal.python.builtins.modules;
 
+import static com.oracle.graal.python.runtime.PosixConstants.AT_FDCWD;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.RuntimeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -80,6 +82,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.NativePosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.Buffer;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
@@ -311,7 +314,13 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
 
             gil.release(true);
             try {
-                return context.getPosixSupport().forkExec(executables, processArgs, cwd, env == null ? null : (Object[]) env, stdinRead, stdinWrite, stdoutRead, stdoutWrite, stderrRead,
+                PosixSupport posixSupport = context.getPosixSupport();
+                if (posixSupport instanceof NativePosixSupport && cwd == null && executables.length > 0 && errPipeWrite >= 0 && pgidToSet < 0 &&
+                                PGuards.isPNone(uidObject) && PGuards.isPNone(gidObject) && PGuards.isPNone(groupsList) &&
+                                tryFastFailMissingExecutables(posixSupport, executables, errPipeWrite)) {
+                    return Integer.MAX_VALUE;
+                }
+                return posixSupport.forkExec(executables, processArgs, cwd, env == null ? null : (Object[]) env, stdinRead, stdinWrite, stdoutRead, stdoutWrite, stderrRead,
                                 stderrWrite, errPipeRead, errPipeWrite, closeFds, restoreSignals, callSetsid, pgidToSet, fdsToKeep, allowVFork);
             } catch (PosixException e) {
                 gil.acquire();
@@ -321,6 +330,26 @@ public final class PosixSubprocessModuleBuiltins extends PythonBuiltins {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.EPERM);
             } finally {
                 gil.acquire();
+            }
+        }
+
+        @TruffleBoundary
+        private static boolean tryFastFailMissingExecutables(PosixSupport posixSupport, Object[] executables, int errPipeWrite) {
+            for (Object exe : executables) {
+                try {
+                    posixSupport.fstatat(AT_FDCWD.value, exe, true);
+                    return false;
+                } catch (PosixException e) {
+                    if (!e.hasErrno(OSErrorEnum.ENOENT)) {
+                        return false;
+                    }
+                }
+            }
+            byte[] msg = ("OSError:" + Integer.toHexString(OSErrorEnum.ENOENT.getNumber()) + ":").getBytes(StandardCharsets.US_ASCII);
+            try {
+                return posixSupport.write(errPipeWrite, Buffer.wrap(msg)) == msg.length;
+            } catch (PosixException e) {
+                return false;
             }
         }
 

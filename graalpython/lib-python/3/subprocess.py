@@ -1996,7 +1996,7 @@ class Popen:
                             restore_signals, start_new_session,
                             process_group, gid, gids, uid, umask,
                             preexec_fn, _USE_VFORK)
-                    self._child_created = True
+                    self._child_created = 0 < self.pid < 0x7fffffff
                 finally:
                     # be sure the FD is closed no matter what
                     os.close(errpipe_write)
@@ -2018,14 +2018,15 @@ class Popen:
                 os.close(errpipe_read)
 
             if errpipe_data:
-                try:
-                    pid, sts = os.waitpid(self.pid, 0)
-                    if pid == self.pid:
-                        self._handle_exitstatus(sts)
-                    else:
-                        self.returncode = sys.maxsize
-                except ChildProcessError:
-                    pass
+                if 0 < self.pid < 0x7fffffff:
+                    try:
+                        pid, sts = os.waitpid(self.pid, 0)
+                        if pid == self.pid:
+                            self._handle_exitstatus(sts)
+                        else:
+                            self.returncode = sys.maxsize
+                    except ChildProcessError:
+                        pass
 
                 try:
                     exception_name, hex_errno, err_msg = (

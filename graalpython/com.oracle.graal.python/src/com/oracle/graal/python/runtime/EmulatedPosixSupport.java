@@ -2253,10 +2253,8 @@ public final class EmulatedPosixSupport extends PosixResources {
         } catch (IndexOutOfBoundsException e) {
             if (pid < -1) {
                 throw createUnsupportedFeature("Process groups in waitpid");
-            } else if (pid <= 0) {
-                throw posixException(OSErrorEnum.ECHILD);
             } else {
-                throw posixException(OSErrorEnum.ESRCH);
+                throw posixException(OSErrorEnum.ECHILD);
             }
         }
     }
@@ -2532,51 +2530,52 @@ public final class EmulatedPosixSupport extends PosixResources {
         // TODO there are a few arguments we ignore, we should throw an exception or report a
         // compatibility warning
 
-        // TODO do we need to do this check (and the isExecutable() check later)?
         TruffleFile cwdFile = cwd == null ? context.getEnv().getCurrentWorkingDirectory() : getTruffleFile(pathToJavaString(cwd));
-        if (!cwdFile.exists()) {
+        if (cwd != null && !cwdFile.exists()) {
+            if (errPipeWriteFd != -1) {
+                writeErrPipeMessage(errPipeWriteFd, "OSError:" + Long.toHexString(OSErrorEnum.ENOENT.getNumber()) + ":noexec:chdir");
+                return Integer.MAX_VALUE;
+            }
             throw posixException(OSErrorEnum.ENOENT);
         }
 
-        HashMap<String, String> envMap = null;
         if (env != null) {
-            envMap = new HashMap<>(env.length);
             for (Object o : env) {
-                String str = pathToJavaString(o);
-                String[] strings = str.split("=", 2);
-                if (strings.length == 2) {
-                    envMap.put(strings[0], strings[1]);
-                } else {
+                if (pathToJavaString(o).indexOf('=') < 0) {
                     throw createUnsupportedFeature("Only key=value environment variables are supported in fork_exec");
                 }
             }
-        } else {
-            envMap = new HashMap<>(environ);
         }
 
-        String[] argStrings;
-        if (args.length == 0) {
-            // Posix execv() function distinguishes between the name of the file to be executed and
-            // the arguments. It is only a convention that the first argument is the filename of the
-            // executable and is not even mandatory, i.e. it is possible to exec a program with no
-            // arguments at all, but some programs fail by printing "A NULL argv[0] was passed
-            // through an exec system call".
-            // https://stackoverflow.com/questions/36673765/why-can-the-execve-system-call-run-bin-sh-without-any-argv-arguments-but-not
-            // Java's Process API uses the first argument as the executable name so we always need
-            // to provide it.
-            argStrings = new String[1];
-        } else {
-            argStrings = new String[args.length];
-            for (int i = 0; i < args.length; ++i) {
-                argStrings[i] = pathToJavaString(args[i]);
-            }
-        }
-
+        HashMap<String, String> envMap = null;
+        String[] argStrings = null;
         IOException firstError = null;
         for (Object o : executables) {
             String path = pathToJavaString(o);
             TruffleFile executableFile = cwdFile.resolve(path);
             if (isExecutable(executableFile)) {
+                if (envMap == null) {
+                    if (env != null) {
+                        envMap = new HashMap<>(env.length);
+                        for (Object envEntry : env) {
+                            String str = pathToJavaString(envEntry);
+                            int eqIdx = str.indexOf('=');
+                            envMap.put(str.substring(0, eqIdx), str.substring(eqIdx + 1));
+                        }
+                    } else {
+                        envMap = new HashMap<>(environ);
+                    }
+                }
+                if (argStrings == null) {
+                    if (args.length == 0) {
+                        argStrings = new String[1];
+                    } else {
+                        argStrings = new String[args.length];
+                        for (int i = 0; i < args.length; ++i) {
+                            argStrings[i] = pathToJavaString(args[i]);
+                        }
+                    }
+                }
                 argStrings[0] = path;
                 try {
                     return exec(argStrings, cwdFile, envMap, stdinWriteFd, stdinReadFd, stdoutWriteFd, stdoutReadFd, stderrWriteFd, errPipeWriteFd, stderrReadFd);
@@ -2590,18 +2589,14 @@ public final class EmulatedPosixSupport extends PosixResources {
             }
         }
 
-        // TODO we probably do not need to use the pipe at all, CPython uses it to pass errno from
-        // the child to the parent which then raises an OSError. Since we are still in the parent,
-        // we could just throw an exception.
-        // However, there is no errno if the executables array is empty - CPython raises
-        // SubprocessError in that case
         if (errPipeWriteFd != -1) {
-            handleIOError(errPipeWriteFd, firstError);
+            if (executables.length == 0 && firstError == null) {
+                writeErrPipeMessage(errPipeWriteFd, "SubprocessError:0:");
+            } else {
+                handleIOError(errPipeWriteFd, firstError);
+            }
         }
-        // TODO returning -1 is not correct - we should either throw an exception directly or use
-        // the pipe to pretend that there is a child - in which case we should return a valid pid_t
-        // (and pretend that the child exited in the upcoming waitpid call)
-        return -1;
+        return Integer.MAX_VALUE;
     }
 
     private int exec(String[] argStrings, TruffleFile cwd, Map<String, String> env,
@@ -2664,24 +2659,29 @@ public final class EmulatedPosixSupport extends PosixResources {
     }
 
     @TruffleBoundary(allowInlining = true)
-    private void handleIOError(int errpipe_write, IOException e) {
-        // write exec error information here. Data format: "exception name:hex
-        // errno:description". The exception can be null if we did not find any file in the
-        // execList that could be executed
+    private void writeErrPipeMessage(int errpipe_write, String message) {
         Channel err = getFileChannel(errpipe_write);
         if (err instanceof WritableByteChannel errChannel) {
-            ErrorAndMessagePair pair;
-            if (e == null) {
-                pair = new ErrorAndMessagePair(OSErrorEnum.ENOENT, OSErrorEnum.ENOENT.getMessage());
-            } else {
-                pair = OSErrorEnum.fromException(e);
-            }
             try {
-                errChannel.write(ByteBuffer.wrap(("OSError:" + Long.toHexString(pair.oserror.getNumber()) + ":" + pair.message).getBytes()));
+                errChannel.write(ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8)));
             } catch (IOException e1) {
                 // ignored
             }
         }
+    }
+
+    @TruffleBoundary(allowInlining = true)
+    private void handleIOError(int errpipe_write, IOException e) {
+        // write exec error information here. Data format: "exception name:hex
+        // errno:description". The exception can be null if we did not find any file in the
+        // execList that could be executed
+        ErrorAndMessagePair pair;
+        if (e == null) {
+            pair = new ErrorAndMessagePair(OSErrorEnum.ENOENT, OSErrorEnum.ENOENT.getMessage());
+        } else {
+            pair = OSErrorEnum.fromException(e);
+        }
+        writeErrPipeMessage(errpipe_write, "OSError:" + Long.toHexString(pair.oserror.getNumber()) + ":" + pair.message);
     }
 
     @Override
