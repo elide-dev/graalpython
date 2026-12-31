@@ -78,14 +78,15 @@ public final class PythonFrozenModule {
     }
 
     public PythonFrozenModule(String symbol, String originalName, boolean isPackage) {
-        this(symbol, toTruffleStringUncached(originalName), isPackage);
+        this(symbol, toTruffleStringUncached(originalName), isPackage, null);
     }
 
-    private PythonFrozenModule(String symbol, TruffleString originalName, boolean isPackage) {
+    private PythonFrozenModule(String symbol, TruffleString originalName, boolean isPackage, BytecodeDSLCodeUnit code) {
         this.symbol = symbol;
         this.originalName = originalName;
         this.isPackage = isPackage;
-        if (ImageInfo.inImageBuildtimeCode()) {
+        this.code = code;
+        if (this.code == null && ImageInfo.inImageBuildtimeCode()) {
             initCode();
         }
     }
@@ -98,7 +99,7 @@ public final class PythonFrozenModule {
             if (isPackage) {
                 origName = T_LANGLE.concatUncached(originalName, TS_ENCODING, false);
             }
-            return new PythonFrozenModule(symbol, origName, flag);
+            return new PythonFrozenModule(symbol, origName, flag, getCode());
         }
     }
 

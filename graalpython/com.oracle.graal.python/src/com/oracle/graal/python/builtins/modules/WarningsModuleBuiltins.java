@@ -46,12 +46,13 @@ import static com.oracle.graal.python.nodes.BuiltinNames.T_MODULE;
 import static com.oracle.graal.python.nodes.BuiltinNames.T_MODULES;
 import static com.oracle.graal.python.nodes.BuiltinNames.T__WARNINGS;
 import static com.oracle.graal.python.nodes.BuiltinNames.T___MAIN__;
-import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___LOADER__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___NAME__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___SPEC__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T_CLEAR;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T_GET;
 import static com.oracle.graal.python.nodes.StringLiterals.T_COLON;
 import static com.oracle.graal.python.nodes.StringLiterals.T_DEFAULT;
+import static com.oracle.graal.python.nodes.StringLiterals.T_NAME;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NEWLINE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_PY_EXTENSION;
 import static com.oracle.graal.python.nodes.StringLiterals.T_SPACE;
@@ -60,7 +61,6 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_VALUE_UNKNOWN;
 import static com.oracle.graal.python.nodes.StringLiterals.T_VERSION;
 import static com.oracle.graal.python.nodes.StringLiterals.T_WARNINGS;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
-import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsInternedLiteral;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
@@ -94,8 +94,9 @@ import com.oracle.graal.python.lib.PyCallableCheckNode;
 import com.oracle.graal.python.lib.PyExceptionInstanceCheckNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
-import com.oracle.graal.python.lib.PyObjectIsTrueNode;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectIsSubclassNode;
+import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectRichCompareBool.CachedPyObjectRichCompareBool;
@@ -118,7 +119,6 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.GetOrCreateDictNode;
 import com.oracle.graal.python.nodes.statement.AbstractImportNode;
 import com.oracle.graal.python.nodes.util.CannotCastException;
-import com.oracle.graal.python.nodes.util.CastToJavaStringNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.CallerFlags;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
@@ -161,6 +161,10 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
     private static final TruffleString T_IGNORE = tsLiteral("ignore");
     private static final TruffleString T_MATCH = tsLiteral("match");
     private static final TruffleString T_GET_SOURCE = tsLiteral("get_source");
+    private static final TruffleString T_SPLITLINES = tsLiteral("splitlines");
+    private static final TruffleString T__BOOTSTRAP_EXTERNAL = tsLiteral("_bootstrap_external");
+    private static final TruffleString T__BLESS_MY_LOADER = tsLiteral("_bless_my_loader");
+    private static final TruffleString T_MUST_BE_STR_NOT_P = tsLiteral("must be str, not %P");
     private static final TruffleString T__SHOWWARNMSG = tsLiteral("_showwarnmsg");
     private static final TruffleString T_ONCEREGISTRY = tsLiteral("onceregistry");
     private static final TruffleString T_DEFAULTACTION = tsLiteral("defaultaction");
@@ -734,7 +738,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         private void callShowWarning(PythonContext context, Object category, Object text, Object message,
                         TruffleString filename, int lineno, TruffleString sourceline, Object sourceIn) {
-            Object showFn = getWarningsAttr(context, T__SHOWWARNMSG, sourceIn != null);
+            Object showFn = getWarningsAttr(context, T__SHOWWARNMSG, true);
             if (showFn == null) {
                 showWarning(filename, lineno, text, category, sourceline);
                 return;
@@ -749,10 +753,11 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
                 throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.RuntimeError, ErrorMessages.UNABLE_GET_WARN_MSG);
             }
             Object source = sourceIn == null ? PNone.NONE : sourceIn;
+            Object line = sourceline == null ? PNone.NONE : sourceline;
 
             assert message != null && category != null && filename != null && source != null;
             assert message != PNone.NO_VALUE && category != PNone.NO_VALUE && source != PNone.NO_VALUE;
-            Object msg = CallNode.executeUncached(warnmsgCls, message, category, filename, lineno, PNone.NONE, PNone.NONE, source);
+            Object msg = CallNode.executeUncached(warnmsgCls, message, category, filename, lineno, PNone.NONE, line, source);
             CallNode.executeUncached(showFn, msg);
         }
 
@@ -763,11 +768,8 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
          */
         private void warnExplicit(VirtualFrame frame, PythonModule warnings,
                         Object categoryIn, Object messageIn, TruffleString filename, int lineno, Object moduleIn,
-                        Object registryObj, PDict globals /* see comment in method */, Object source,
+                        Object registryObj, TruffleString sourceline, Object source,
                         BoundaryCallData boundaryCallData) {
-            // CPython passes the sourceline directly here where we pass the globals argument. If
-            // it's not null, and we need the source line eventually, we will get it on the slow
-            // path.
             Object module = moduleIn;
             Object category = categoryIn;
             Object message = messageIn;
@@ -823,14 +825,14 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
             PythonLanguage language = context.getLanguage(this);
             Object state = BoundaryCallContext.enter(frame, language, context, boundaryCallData);
             try {
-                warnExplicitPart2(context, warnings, filename, lineno, registry, globals, source, category, message, text, key, item[0], action);
+                warnExplicitPart2(context, warnings, filename, lineno, registry, sourceline, source, category, message, text, key, item[0], action);
             } finally {
                 BoundaryCallContext.exit(frame, language, context, state);
             }
         }
 
         @TruffleBoundary
-        private void warnExplicitPart2(PythonContext context, PythonModule warnings, TruffleString filename, int lineno, PDict registry, PDict globals, Object source,
+        private void warnExplicitPart2(PythonContext context, PythonModule warnings, TruffleString filename, int lineno, PDict registry, TruffleString sourceline, Object source,
                         Object category, Object message, Object text, Object key, Object item, TruffleString action) {
 
             if (action.equalsUncached(T_ERROR, TS_ENCODING)) {
@@ -866,13 +868,6 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
                 if (alreadyWarned) {
                     return;
                 }
-            }
-
-            // CPython does this part eagerly in warn_explicit before ever getting here, but we try
-            // to delay it
-            TruffleString sourceline = null;
-            if (globals != null) {
-                sourceline = getSourceLine(this, globals, lineno);
             }
 
             callShowWarning(context, category, text, message, filename, lineno, sourceline, source);
@@ -950,36 +945,62 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
          * Slow path.
          */
         @TruffleBoundary
-        private static TruffleString getSourceLine(Node node, PDict globals, int lineno) {
-            Object loader = GetItemNode.executeUncached(globals, T___LOADER__);
-            if (loader == null) {
+        static TruffleString getSourceLine(Node node, PythonContext context, PDict globals, int lineno) {
+            Object importlib = context.getImportlib();
+            if (importlib == null) {
                 return null;
             }
-            Object moduleName = GetItemNode.executeUncached(globals, T___NAME__);
+            Object external = PyObjectGetAttr.executeUncached(importlib, T__BOOTSTRAP_EXTERNAL);
+            Object loader = PyObjectCallMethodObjArgs.executeUncached(external, T__BLESS_MY_LOADER, globals);
+            if (loader == PNone.NONE) {
+                return null;
+            }
+
+            Object moduleName = null;
+            Object spec = GetItemNode.executeUncached(globals, T___SPEC__);
+            if (spec != null) {
+                Object specName = PyObjectLookupAttr.executeUncached(spec, T_NAME);
+                if (specName != PNone.NO_VALUE && specName != PNone.NONE) {
+                    moduleName = specName;
+                }
+            }
             if (moduleName == null) {
+                moduleName = GetItemNode.executeUncached(globals, T___NAME__);
+                if (moduleName == null) {
+                    return null;
+                }
+            }
+
+            Object getSource = PyObjectLookupAttr.executeUncached(loader, T_GET_SOURCE);
+            if (getSource == PNone.NO_VALUE) {
                 return null;
             }
             Object source;
             try {
-                source = PyObjectCallMethodObjArgs.executeUncached(loader, T_GET_SOURCE, moduleName);
+                source = CallNode.executeUncached(getSource, moduleName);
             } catch (PException e) {
+                e.expect(null, PythonBuiltinClassType.ImportError, IsBuiltinObjectProfile.getUncached());
                 return null;
             }
             if (source == PNone.NONE) {
                 return null;
             }
-            String src;
+            TruffleString sourceTs;
             try {
-                src = CastToJavaStringNode.getUncached().execute(source);
+                sourceTs = CastToTruffleStringNode.executeUncached(source);
             } catch (CannotCastException e) {
-                throw PRaiseNode.raiseStatic(node, PythonBuiltinClassType.TypeError, ErrorMessages.EXPECTED_S_NOT_P, "str", source);
+                throw PRaiseNode.raiseStatic(node, PythonBuiltinClassType.TypeError, T_MUST_BE_STR_NOT_P, source);
             }
-            String[] lines = src.split("\n");
-            if (lines.length >= lineno) {
-                return toTruffleStringUncached(lines[lineno - 1]);
-            } else {
-                throw PRaiseNode.raiseStatic(node, PythonBuiltinClassType.IndexError, ErrorMessages.INDEX_OUT_OF_BOUNDS);
+            Object linesObj = PyObjectCallMethodObjArgs.executeUncached(sourceTs, T_SPLITLINES);
+            if (!(linesObj instanceof PList linesList)) {
+                return null;
             }
+            SequenceStorage storage = linesList.getSequenceStorage();
+            if (lineno < 1 || lineno > storage.length()) {
+                return null;
+            }
+            Object lineObj = SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, lineno - 1);
+            return CastToTruffleStringNode.executeUncached(lineObj);
         }
     }
 
@@ -1063,12 +1084,19 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
             } else {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.MOD_GLOBALS_MUST_BE_DICT, globals);
             }
-            // CPython calls get_source_line here. But since that's potentially slow, maybe we can
-            // get away with doing that lazily
+            TruffleString sourceline = null;
+            if (globalsDict != null) {
+                Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    sourceline = WarningsModuleNode.getSourceLine(inliningTarget, PythonContext.get(inliningTarget), globalsDict, lineno);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, saved);
+                }
+            }
             moduleFunctionsNode.warnExplicit(frame, mod, category, message, filename, lineno,
                             module == PNone.NO_VALUE ? null : module,
                             registry == PNone.NO_VALUE ? null : registry,
-                            globalsDict,
+                            sourceline,
                             source == PNone.NO_VALUE ? null : source,
                             boundaryCallData);
             return PNone.NONE;

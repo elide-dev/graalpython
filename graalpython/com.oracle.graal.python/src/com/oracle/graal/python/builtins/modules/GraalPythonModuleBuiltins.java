@@ -456,8 +456,13 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             PythonModule sysModule = context.getSysModule();
             boolean needsMainImporter = !inputFilePath.isEmpty() && getImporter(sysModule, inputFilePath);
             if (needsMainImporter) {
-                Object sysPath = sysModule.getAttribute(T_PATH);
-                PyObjectCallMethodObjArgs.getUncached().execute(null, null, sysPath, T_INSERT, 0, inputFilePath);
+                if (!Boolean.TRUE.equals(context.getOption(PythonOptions.SafePathFlag))) {
+                    context.setSysPath0(inputFilePath);
+                    Object sysPath = sysModule.getAttribute(T_PATH);
+                    PyObjectCallMethodObjArgs.getUncached().execute(null, null, sysPath, T_INSERT, 0, inputFilePath);
+                } else {
+                    context.setSysPath0(null);
+                }
             } else {
                 // This is normally done by PythonLanguage, but is suppressed when we have a path
                 // argument

@@ -657,20 +657,59 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         }
     }
 
+    private static final TruffleString T_WARNOPTIONS = tsInternedLiteral("warnoptions");
+    private static final TruffleString T_DEFAULT_WARNOPTION = tsLiteral("default");
+
+    public static boolean hasWarnOptions(PythonModule sys) {
+        Object warnOptions = sys.getAttribute(T_WARNOPTIONS);
+        return warnOptions instanceof PList list && list.getSequenceStorage().length() > 0;
+    }
+
+    private static void appendWarnOption(List<TruffleString> options, TruffleString option) {
+        if (option.isEmpty()) {
+            return;
+        }
+        for (TruffleString existing : options) {
+            if (existing.equalsUncached(option, TS_ENCODING)) {
+                return;
+            }
+        }
+        options.add(option);
+    }
+
+    private static void appendSplitWarnOptions(List<TruffleString> options, TruffleString raw) {
+        if (raw.isEmpty()) {
+            return;
+        }
+        TruffleString[] parts = StringUtils.split(raw, T_COMMA, TruffleString.CodePointLengthNode.getUncached(), TruffleString.IndexOfStringNode.getUncached(),
+                        TruffleString.SubstringNode.getUncached(), TruffleString.EqualNode.getUncached());
+        for (TruffleString part : parts) {
+            appendWarnOption(options, part);
+        }
+    }
+
     private static void initializeFlags(Python3Core core) {
         PythonModule sys = core.getSysModule();
         PythonContext context = core.getContext();
         PythonLanguage language = core.getLanguage();
-        TruffleString strWarnoption = context.getOption(PythonOptions.WarnOptions);
-        Object[] warnoptions;
-        if (!strWarnoption.isEmpty()) {
-            TruffleString[] strWarnoptions = StringUtils.split(strWarnoption, T_COMMA, TruffleString.CodePointLengthNode.getUncached(), TruffleString.IndexOfStringNode.getUncached(),
-                            TruffleString.SubstringNode.getUncached(), TruffleString.EqualNode.getUncached());
-            warnoptions = PythonUtils.convertToObjectArray(strWarnoptions);
-        } else {
-            warnoptions = PythonUtils.EMPTY_OBJECT_ARRAY;
+        List<TruffleString> warnOptionList = new ArrayList<>();
+        if (Boolean.TRUE.equals(context.getOption(PythonOptions.DevModeFlag))) {
+            appendWarnOption(warnOptionList, T_DEFAULT_WARNOPTION);
         }
-        sys.setAttribute(tsInternedLiteral("warnoptions"), PFactory.createList(language, warnoptions));
+        if (!context.getEnv().isPreInitialization() &&
+                        !Boolean.TRUE.equals(context.getOption(PythonOptions.IgnoreEnvironmentFlag)) &&
+                        !Boolean.TRUE.equals(context.getOption(PythonOptions.IsolateFlag))) {
+            String envWarnOptions = context.getEnv().getEnvironment().get("PYTHONWARNINGS");
+            if (envWarnOptions != null && !envWarnOptions.isEmpty()) {
+                appendSplitWarnOptions(warnOptionList, toTruffleStringUncached(envWarnOptions));
+            }
+        }
+        TruffleString strWarnoption = context.getOption(PythonOptions.WarnOptions);
+        if (!strWarnoption.isEmpty()) {
+            appendSplitWarnOptions(warnOptionList, strWarnoption);
+        }
+        Object[] warnoptions = warnOptionList.isEmpty() ? PythonUtils.EMPTY_OBJECT_ARRAY : warnOptionList.toArray(new Object[0]);
+        sys.setAttribute(T_WARNOPTIONS, PFactory.createList(language, warnoptions));
 
         sys.setAttribute(tsInternedLiteral("dont_write_bytecode"), context.getOption(PythonOptions.DontWriteBytecodeFlag));
         sys.setAttribute(tsInternedLiteral("flags"), PFactory.createStructSeq(language, SysModuleBuiltins.FLAGS_DESC,

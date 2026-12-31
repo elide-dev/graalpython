@@ -96,6 +96,7 @@ import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyMemoryViewFromObject;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
+import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
@@ -157,11 +158,11 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
     }
 
     private static class FrozenInfo {
-        @SuppressWarnings("unused") final TruffleString name;
+        final TruffleString name;
         final BytecodeDSLCodeUnit code;
         final boolean isPackage;
         final TruffleString origName;
-        @SuppressWarnings("unused") final boolean isAlias;
+        final boolean isAlias;
 
         FrozenInfo(TruffleString name, BytecodeDSLCodeUnit code, boolean isPackage, TruffleString origName, boolean isAlias) {
             this.name = name;
@@ -479,12 +480,16 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
 
                 try {
                     code = MarshalModuleBuiltins.Marshal.load(context.getLanguage(), bytes, size, 0);
-                } catch (MarshalError | NumberFormatException e) {
+                } catch (MarshalError | NumberFormatException | IndexOutOfBoundsException e) {
                     raiseFrozenError(inliningTarget, raiseNode, FROZEN_INVALID, name);
                 }
 
+                if (code instanceof BytecodeDSLCodeUnit codeUnit) {
+                    return createCode(context, new FrozenInfo(name, codeUnit, false, null, false));
+                }
                 if (!(code instanceof PCode)) {
-                    throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.NOT_A_CODE_OBJECT, name);
+                    TruffleString reprName = PyObjectReprAsTruffleStringNode.executeUncached(name);
+                    throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.NOT_A_CODE_OBJECT, reprName);
                 }
 
                 return code;
@@ -645,19 +650,31 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
 
     private static PCode createCode(PythonContext context, FrozenInfo info) {
         String moduleName = info.name.toJavaStringUncached();
-        String codeName = PythonLanguage.FROZEN_FILENAME_PREFIX + moduleName + PythonLanguage.FROZEN_FILENAME_SUFFIX;
+        String origModuleName = moduleName;
+        boolean origStartedWithLAngle = false;
+        if (info.origName != null) {
+            origModuleName = info.origName.toJavaStringUncached();
+            if (origModuleName.startsWith("<")) {
+                origStartedWithLAngle = true;
+                origModuleName = origModuleName.substring(1);
+            }
+        }
+        String codeName = PythonLanguage.FROZEN_FILENAME_PREFIX + origModuleName + PythonLanguage.FROZEN_FILENAME_SUFFIX;
         TruffleFile file = null;
         String filename = codeName;
-        try {
-            String fs = context.getEnv().getFileNameSeparator();
-            String basename = context.getStdlibHome() + fs + moduleName.replace(".", fs);
-            String path = info.isPackage ? basename + fs + "__init__.py" : basename + J_PY_EXTENSION;
-            file = context.getEnv().getInternalTruffleFile(path);
-            if (file.isReadable()) {
-                filename = path;
+        if (info.origName != null) {
+            try {
+                String fs = context.getEnv().getFileNameSeparator();
+                String basename = context.getStdlibHome() + fs + origModuleName.replace(".", fs);
+                boolean origIsPkg = origStartedWithLAngle || (info.isPackage && !info.isAlias);
+                String path = origIsPkg ? basename + fs + "__init__.py" : basename + J_PY_EXTENSION;
+                file = context.getEnv().getInternalTruffleFile(path);
+                if (file.isReadable()) {
+                    filename = path;
+                }
+            } catch (UnsupportedOperationException | IllegalArgumentException | SecurityException e) {
+                // Fallthrough
             }
-        } catch (UnsupportedOperationException | IllegalArgumentException | SecurityException e) {
-            // Fallthrough
         }
         TruffleFile originalFile = file;
         boolean isInternal = PythonLanguage.shouldMarkSourceInternal(context);
@@ -686,12 +703,26 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
      * argument clinic to convert the name first. The only exception is
      * PyImport_ImportFrozenModuleObject, which we don't expose as C API and handle differently_
      */
+    private static boolean isEssentialFrozenModule(String name) {
+        return switch (name) {
+            case "_frozen_importlib", "_frozen_importlib_external", "zipimport",
+                            "polyglot.arrow", "_polyglot", "_polyglot_time",
+                            "graalpy.__graalpython__", "graalpy._sre", "graalpy._sysconfig", "graalpy.java" -> true;
+            default -> false;
+        };
+    }
+
     private static FrozenResult findFrozen(PythonContext context, TruffleString name) {
+        if (name.indexOfCodePointUncached(0, 0, name.codePointLengthUncached(TS_ENCODING), TS_ENCODING) >= 0) {
+            return new FrozenResult(FrozenStatus.FROZEN_BAD_NAME);
+        }
+        String nameStr = name.toJavaStringUncached();
         TriState override = context.getOverrideFrozenModules();
-        if (override == TriState.FALSE || (override == TriState.UNDEFINED && context.getOption(PythonOptions.DisableFrozenModules))) {
+        boolean disabled = override == TriState.FALSE || (override == TriState.UNDEFINED && Boolean.TRUE.equals(context.getOption(PythonOptions.DisableFrozenModules)));
+        if (disabled && !isEssentialFrozenModule(nameStr)) {
             return new FrozenResult(FROZEN_DISABLED);
         }
-        PythonFrozenModule module = FrozenModules.lookup(name.toJavaStringUncached());
+        PythonFrozenModule module = FrozenModules.lookup(nameStr);
 
         if (module == null) {
             return new FrozenResult(FROZEN_NOT_FOUND);
@@ -702,10 +733,10 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
                         module.getCode(),
                         module.isPackage(),
                         module.getOriginalName(),
-                        !isAlias);
+                        isAlias);
 
         if (info.code == null) {
-            return new FrozenResult(FROZEN_INVALID, info);
+            return disabled ? new FrozenResult(FROZEN_DISABLED) : new FrozenResult(FROZEN_INVALID, info);
         }
 
         return new FrozenResult(FROZEN_OKAY, info);
@@ -724,7 +755,8 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
             case FROZEN_INVALID -> ErrorMessages.FROZEN_INVALID;
             default -> throw CompilerDirectives.shouldNotReachHere("unknown frozen status");
         };
-        throw raiseNode.get(inliningTarget).raiseImportErrorWithModule(null, moduleName, PNone.NONE, message, moduleName);
+        TruffleString reprName = PyObjectReprAsTruffleStringNode.executeUncached(moduleName);
+        throw raiseNode.get(inliningTarget).raiseImportErrorWithModule(null, moduleName, PNone.NONE, message, reprName);
     }
 
     @Builtin(name = "source_hash", minNumOfPositionalArgs = 2, parameterNames = {"key", "source"})
@@ -870,7 +902,11 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         private static Object doCreate(PythonObject moduleSpec, Node inliningTarget, PythonContext context) {
             try {
                 TruffleString name = CastToTruffleStringNode.executeUncached(PyObjectGetAttr.executeUncached(moduleSpec, T_NAME));
-                TruffleString path = CastToTruffleStringNode.executeUncached(PyObjectGetAttr.executeUncached(moduleSpec, T_ORIGIN));
+                Object originObj = PyObjectGetAttr.executeUncached(moduleSpec, T_ORIGIN);
+                TruffleString path = CastToTruffleStringNode.executeUncached(originObj);
+                if (containsNullCharacter(name) || containsNullCharacter(path)) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.EMBEDDED_NULL_CHARACTER);
+                }
                 ModuleSpec spec = new ModuleSpec(name, path, moduleSpec);
                 CApiContext cApiContext = context.getCApiContext();
                 if (cApiContext != null) {
@@ -897,6 +933,10 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
             } catch (IOException e) {
                 throw PConstructAndRaiseNode.getUncached().raiseOSError(null, e);
             }
+        }
+
+        private static boolean containsNullCharacter(TruffleString s) {
+            return s.indexOfCodePointUncached(0, 0, s.codePointLengthUncached(TS_ENCODING), TS_ENCODING) >= 0;
         }
     }
 
