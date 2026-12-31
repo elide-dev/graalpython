@@ -112,6 +112,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.bytecode.BytecodeFrame;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -336,6 +337,7 @@ public final class FrameLocalsProxyBuiltins extends PythonBuiltins {
             HashingStorageIterator iterator = getIterator.execute(inliningTarget, storage);
             int count = 0;
             while (iteratorNext.execute(inliningTarget, storage, iterator)) {
+                TruffleSafepoint.poll(inliningTarget);
                 Object key = iteratorKey.execute(inliningTarget, storage, iterator);
                 Object value = iteratorValue.execute(inliningTarget, storage, iterator);
                 putItem(frame, inliningTarget, language, self, key, value, hashNode, stringHashNode, equals, setItemWithHash);

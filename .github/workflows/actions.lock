@@ -45,6 +45,8 @@ workflows:
         - 'docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130'
     '.github/workflows/rules-mx-fork-tip.yml':
         - 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd'
+    '.github/workflows/trufflecheck.yml':
+        - 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd'
 dependencies:
     'actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6':
         ref: 'v1.16.1'

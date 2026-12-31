@@ -128,6 +128,8 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
         }
     }
 
+    // Only used to initialize the single-context inline cache.
+    @TruffleBoundary
     static Object lookupUncached(Node inliningTarget, Object foreignObject, Object metaObject) {
         return lookup(inliningTarget, InlinedConditionProfile.getUncached(), foreignObject, metaObject, InteropLibrary.getUncached(), GetItemWithHashNode.getUncached());
     }
@@ -153,22 +155,25 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
             // For now, we assume that the keys in the InteropGeneratedClassCache and
             // InteropTypeRegistry do not call back to any python code.
             // Otherwise, the pattern listed in IndirectCallContext#enter must be used.
+            int hash = metaObjectLibrary.identityHashCode(metaObject);
             var possiblePythonClass = getNode.execute(null,
                             inliningTarget,
                             PythonContext.get(inliningTarget).interopGeneratedClassCache,
                             metaObject,
-                            metaObjectLibrary.identityHashCode(metaObject));
+                            hash);
 
             return builtClassFoundProfile.profile(inliningTarget, possiblePythonClass != null)
                             ? possiblePythonClass
-                            : lookupWithInheritance(inliningTarget, foreignObject, metaObject);
+                            : lookupWithInheritance(inliningTarget, foreignObject, metaObject, hash);
         } catch (UnsupportedMessageException e) {
             throw CompilerDirectives.shouldNotReachHere(e);
         }
     }
 
+    @TruffleBoundary
     private static PythonClass buildClassAndRegister(Object foreignObject,
                     Object metaObject,
+                    int hash,
                     Object[] bases,
                     Node inliningTarget,
                     SetItemWithHashNode putNode) throws UnsupportedMessageException {
@@ -214,10 +219,11 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
         // set module attribute for nicer debug print, but don't add it to the module to prevent
         // access to the class
         pythonClass.setAttribute(SpecialAttributeNames.T___MODULE__, module.getAttribute(SpecialAttributeNames.T___NAME__));
-        putNode.execute(null, inliningTarget, context.interopGeneratedClassCache, metaObject, InteropLibrary.getUncached().identityHashCode(metaObject), pythonClass);
+        putNode.execute(null, inliningTarget, context.interopGeneratedClassCache, metaObject, hash, pythonClass);
         return pythonClass;
     }
 
+    @TruffleBoundary
     private static String getLanguageName(Map<String, LanguageInfo> languages, String languageId) {
         LanguageInfo languageInfo = languages.get(languageId);
         if (languageInfo != null) {
@@ -227,8 +233,7 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
     }
 
     @TruffleBoundary
-    private static Object lookupWithInheritance(Node inliningTarget, Object foreignObject, Object metaObject) {
-        InteropLibrary interopLibrary = InteropLibrary.getUncached();
+    private static Object lookupWithInheritance(Node inliningTarget, Object foreignObject, Object metaObject, int hash) {
         // Try the full and expensive lookup
         try {
             var registry = PythonContext.get(inliningTarget).interopTypeRegistry;
@@ -240,18 +245,19 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
                             inliningTarget,
                             registry,
                             metaObject,
-                            interopLibrary.identityHashCode(metaObject));
+                            hash);
             if (possiblePythonClasses != null) {
                 Collections.addAll(foundClasses, possiblePythonClasses);
             }
 
             // Now search also for parent classes
-            searchAllParentClassesBfs(new Object[]{metaObject}, foundClasses, registry, getNode, inliningTarget);
+            searchAllParentClassesBfs(metaObject, foundClasses, registry, getNode, inliningTarget);
 
             return foundClasses.isEmpty()
                             ? GetForeignObjectClassNode.getUncached().execute(foreignObject)
                             : buildClassAndRegister(foreignObject,
                                             metaObject,
+                                            hash,
                                             foundClasses.toArray(),
                                             inliningTarget,
                                             SetItemWithHashNode.getUncached());
@@ -260,18 +266,18 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
         }
     }
 
-    private static void searchAllParentClassesBfs(Object[] children,
+    @TruffleBoundary
+    private static void searchAllParentClassesBfs(Object root,
                     LinkedHashSet<Object> foundClasses,
                     PDict registry,
                     GetItemWithHashNode getNode,
                     Node inliningTarget) throws UnsupportedMessageException, InvalidArrayIndexException {
-        if (children == null || children.length == 0) {
-            // branch finished
-            return;
-        }
-        ArrayBuilder<Object> grandChildren = new ArrayBuilder<>();
+        // Append parents in discovery order to preserve breadth-first MRO precedence.
+        ArrayBuilder<Object> queue = new ArrayBuilder<>();
+        queue.add(root);
         var interopLibrary = InteropLibrary.getUncached();
-        for (var child : children) {
+        for (int index = 0; index < queue.size(); index++) {
+            Object child = queue.get(index);
             if (!interopLibrary.hasMetaParents(child)) {
                 continue;
             }
@@ -295,13 +301,8 @@ public abstract class GetRegisteredClassNode extends PNodeWithContext {
                 if (possibleClasses != null) {
                     Collections.addAll(foundClasses, possibleClasses);
                 }
-                grandChildren.add(metaObject);
+                queue.add(metaObject);
             }
         }
-        searchAllParentClassesBfs(grandChildren.toArray(PythonUtils.EMPTY_OBJECT_ARRAY),
-                        foundClasses,
-                        registry,
-                        getNode,
-                        inliningTarget);
     }
 }

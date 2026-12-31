@@ -158,9 +158,6 @@ public final class XMLParserBuiltins extends PythonBuiltins {
     private static final String JAXP_ENTITY_EXPANSION_LIMIT = "http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit";
     private static final String JAXP_TOTAL_ENTITY_SIZE_LIMIT = "http://www.oracle.com/xml/jaxp/properties/totalEntitySizeLimit";
     private static final String JAXP_ENTITY_REPLACEMENT_LIMIT = "http://www.oracle.com/xml/jaxp/properties/entityReplacementLimit";
-    private static final String ENTITY_EXPANSION_LIMIT_VALUE = getParserLimit(JDK_ENTITY_EXPANSION_LIMIT_PROPERTY, ENTITY_EXPANSION_LIMIT);
-    private static final String TOTAL_ENTITY_SIZE_LIMIT_VALUE = getParserLimit(JDK_TOTAL_ENTITY_SIZE_LIMIT_PROPERTY, TOTAL_ENTITY_SIZE_LIMIT);
-    private static final String ENTITY_REPLACEMENT_LIMIT_VALUE = getParserLimit(JDK_ENTITY_REPLACEMENT_LIMIT_PROPERTY, ENTITY_REPLACEMENT_LIMIT);
     private static final String SAX_EXTERNAL_GENERAL_ENTITIES = "http://xml.org/sax/features/external-general-entities";
     private static final String SAX_EXTERNAL_PARAMETER_ENTITIES = "http://xml.org/sax/features/external-parameter-entities";
     private static final String SAX_LOAD_EXTERNAL_DTD = "http://apache.org/xml/features/nonvalidating/load-external-dtd";
@@ -1874,9 +1871,10 @@ public final class XMLParserBuiltins extends PythonBuiltins {
             factory.setNamespaceAware(parser.getNamespaceSeparator() != null);
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             SAXParser saxParser = factory.newSAXParser();
-            saxParser.setProperty(JAXP_ENTITY_EXPANSION_LIMIT, ENTITY_EXPANSION_LIMIT_VALUE);
+            // Parser limits belong to the running process, including when the class was initialized at image build time.
+            saxParser.setProperty(JAXP_ENTITY_EXPANSION_LIMIT, Integer.toString(getParserLimit(JDK_ENTITY_EXPANSION_LIMIT_PROPERTY, ENTITY_EXPANSION_LIMIT)));
             saxParser.setProperty(JAXP_TOTAL_ENTITY_SIZE_LIMIT, expansionSizeLimit(parser, parser.getFeed().totalLength()));
-            saxParser.setProperty(JAXP_ENTITY_REPLACEMENT_LIMIT, ENTITY_REPLACEMENT_LIMIT_VALUE);
+            saxParser.setProperty(JAXP_ENTITY_REPLACEMENT_LIMIT, Integer.toString(getParserLimit(JDK_ENTITY_REPLACEMENT_LIMIT_PROPERTY, ENTITY_REPLACEMENT_LIMIT)));
             saxParser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             XMLReader reader = saxParser.getXMLReader();
             setFeatureIfSupported(reader, SAX_EXTERNAL_GENERAL_ENTITIES, false);
@@ -2896,7 +2894,7 @@ public final class XMLParserBuiltins extends PythonBuiltins {
     }
 
     private static String expansionSizeLimit(PXMLParser parser, int directBytes) {
-        int processLimit = Integer.parseInt(TOTAL_ENTITY_SIZE_LIMIT_VALUE);
+        int processLimit = getParserLimit(JDK_TOTAL_ENTITY_SIZE_LIMIT_PROPERTY, TOTAL_ENTITY_SIZE_LIMIT);
         long threshold = parser.getExpansionProtectionActivationThreshold();
         if (threshold < 0) {
             return Integer.toString(processLimit);
@@ -2908,18 +2906,19 @@ public final class XMLParserBuiltins extends PythonBuiltins {
         return Integer.toString(limit);
     }
 
-    private static String getParserLimit(String property, int defaultLimit) {
+    private static int getParserLimit(String property, int defaultLimit) {
         String configuredLimit = System.getProperty(property);
         if (configuredLimit != null) {
             try {
                 int limit = Integer.parseInt(configuredLimit);
                 if (limit > 0 && limit < defaultLimit) {
-                    return configuredLimit;
+                    // Preserve a user-configured process-wide limit when it is stricter than GraalPy's default.
+                    return limit;
                 }
             } catch (NumberFormatException ignored) {
             }
         }
-        return Integer.toString(defaultLimit);
+        return defaultLimit;
     }
 
     private static void setFeatureIfSupported(XMLReader reader, String feature, boolean value) {

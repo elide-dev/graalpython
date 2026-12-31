@@ -290,7 +290,7 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
             return PNone.NONE;
         }
 
-        @Specialization(guards = {"!isNoValue(value)", "!check.execute(inliningTarget, value)"})
+        @Specialization(guards = {"!isPNone(value)", "!check.execute(inliningTarget, value)"})
         public static Object cause(@SuppressWarnings("unused") Object self, @SuppressWarnings("unused") Object value,
                         @SuppressWarnings("unused") @Shared @Cached PyExceptionInstanceCheckNode check,
                         @Bind Node inliningTarget) {
@@ -325,7 +325,7 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
             return PNone.NONE;
         }
 
-        @Specialization(guards = {"!isNoValue(value)", "!check.execute(inliningTarget, value)"})
+        @Specialization(guards = {"!isPNone(value)", "!check.execute(inliningTarget, value)"})
         public static Object context(@SuppressWarnings("unused") Object self, @SuppressWarnings("unused") Object value,
                         @SuppressWarnings("unused") @Shared @Cached PyExceptionInstanceCheckNode check,
                         @Bind Node inliningTarget) {

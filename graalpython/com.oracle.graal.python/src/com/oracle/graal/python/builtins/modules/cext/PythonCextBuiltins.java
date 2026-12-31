@@ -87,8 +87,8 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.logging.Level;
 
@@ -563,6 +563,8 @@ public final class PythonCextBuiltins {
             return nodes;
         }
 
+        // The registry allocates a fresh node, initialized here before publication.
+        @SuppressWarnings("TruffleCompilationFinalWrite")
         public CApiBuiltinNode createBuiltinNode() {
             CApiBuiltinNode node = PythonCextBuiltinRegistry.createBuiltinNode(id);
             node.ret = ret;
@@ -1518,7 +1520,7 @@ public final class PythonCextBuiltins {
     @CApiBuiltin(ret = Void, args = {Pointer}, call = Ignored, retConversion = void.class, argConversions = {long.class})
     @TruffleBoundary
     static void GraalPyPrivate_InitBuiltinTypesAndStructs(long builtinTypesArrayPointer) {
-        List<ClassPtrPair> builtinTypes = new LinkedList<>();
+        List<ClassPtrPair> builtinTypes = new ArrayList<>();
         PythonContext context = PythonContext.get(null);
         try {
             // first phase: lookup built-in type by name, create wrappers and set native pointer

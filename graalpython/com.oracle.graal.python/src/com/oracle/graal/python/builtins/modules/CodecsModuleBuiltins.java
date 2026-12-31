@@ -566,7 +566,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         private static ByteBuffer growByteBuffer(ByteBuffer buf) {
             int newCapacity = 2 * buf.capacity() + 1;
             if (newCapacity < 0) {
-                throw new OutOfMemoryError();
+                throw PRaiseNode.raiseStatic(null, MemoryError);
             }
             ByteBuffer newBuffer = ByteBuffer.allocate(newCapacity);
             buf.flip();
@@ -1953,6 +1953,7 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
             return target;
         }
 
+        @TruffleBoundary
         private static void flushShiftOut(TruffleStringBuilderUTF32 out, int[] shiftOut, int shiftOutLen) {
             for (int i = 0; i < shiftOutLen; i++) {
                 TruffleStringBuilder.AppendCodePointNode.getUncached().execute(out, shiftOut[i], 1, true);

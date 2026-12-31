@@ -63,6 +63,7 @@ import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiBuil
 import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiCallPath;
 import com.oracle.graal.python.builtins.modules.cext.PythonCextBuiltins.CApiUnaryBuiltinNode;
 import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.bytes.BytesCommonBuiltins;
 import com.oracle.graal.python.builtins.objects.bytes.BytesNodes;
 import com.oracle.graal.python.builtins.objects.bytes.BytesNodes.GetBytesStorage;
@@ -86,7 +87,6 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
-import com.oracle.graal.python.nodes.util.CastToByteNode;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
@@ -202,10 +202,7 @@ public final class PythonCextBytesBuiltins {
         int newSize = PyNumberAsSizeNode.executeExactUncached(newSizeL);
         int len = storage.length();
         byte[] resized = new byte[newSize];
-        CastToByteNode castToByteNode = CastToByteNode.getUncached();
-        for (int i = 0; i < newSize && i < len; i++) {
-            resized[i] = castToByteNode.execute(null, GetItemScalarNode.executeUncached(storage, i));
-        }
+        PythonBufferAccessLibrary.getUncached().readIntoByteArray(storage, 0, resized, 0, Math.min(newSize, len));
         bytesLike.setSequenceStorage(new ByteSequenceStorage(resized));
         return 0;
     }

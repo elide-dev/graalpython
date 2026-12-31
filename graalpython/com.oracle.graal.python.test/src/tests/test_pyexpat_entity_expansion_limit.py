@@ -54,6 +54,28 @@ def entity_expansion_payload(levels=5, fanout=8):
 
 class PyExpatEntityExpansionLimitTest(unittest.TestCase):
 
+    @unittest.skipUnless(sys.implementation.name == "graalpy" and not __graalpython__.is_native, "needs JVM host access")
+    def test_java_backend_respects_stricter_process_limit_after_first_parse(self):
+        # Use a separate VM so the process-wide setting cannot affect other tests.
+        code = textwrap.dedent("""
+            import java
+            from xml.parsers import expat
+
+            document = b'<!DOCTYPE doc [<!ENTITY e "x">]><doc>&e;&e;</doc>'
+            expat.ParserCreate().Parse(document, True)
+            java.type("java.lang.System").setProperty("jdk.xml.entityExpansionLimit", "1")
+            try:
+                expat.ParserCreate().Parse(document, True)
+            except expat.ExpatError as error:
+                if error.code != expat.errors.codes[expat.errors.XML_ERROR_AMPLIFICATION_LIMIT_BREACH]:
+                    raise
+            else:
+                raise SystemExit("parser ignored the stricter process limit")
+        """)
+        result = subprocess.run([sys.executable, "--python.PyExpatModuleBackend=java", "-c", code],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     @unittest.skipUnless(sys.implementation.name == "graalpy", "GraalPy-specific test")
     def test_java_backend_internal_entity_expansion_is_limited(self):
         code = textwrap.dedent(f"""

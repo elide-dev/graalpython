@@ -275,6 +275,7 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
     }
 
     /** Build and initialize Python with this context's complete POSIX implementation. */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     public static Context createContext(Context.Builder builder, ElidePosixSupport backend) {
         return createContext(builder, backend, Context.Builder::build);
     }
@@ -283,6 +284,7 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
      * Compose with another initializer such as {@code clock::createContext}. The function must
      * build a fresh context from the supplied builder on this thread.
      */
+    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     public static Context createContext(Context.Builder builder, ElidePosixSupport backend, Function<Context.Builder, Context> create) {
         Objects.requireNonNull(backend);
         builder.option("python.PosixModuleBackend", "elide");

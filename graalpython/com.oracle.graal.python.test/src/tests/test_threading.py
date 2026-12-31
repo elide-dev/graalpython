@@ -65,6 +65,91 @@ del threading._shutdown
     assert not output, "No output expected"
 
 
+def test_shutdown_with_daemon_making_python_calls():
+    import subprocess
+
+    if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+        return
+
+    # Finalization must stop a daemon even if its call sites were compiled before shutdown.
+    script = dedent("""
+        import threading
+
+        ready = threading.Event()
+
+        def leaf(n):
+            return n + 1
+
+        def batch():
+            for i in range(100000):
+                leaf(i)
+
+        def busy():
+            batch()
+            ready.set()
+            while True:
+                batch()
+
+        threading.Thread(target=busy, daemon=True).start()
+        assert ready.wait(20)
+    """)
+    result = subprocess.run([sys.executable, "-c", script], stderr=subprocess.PIPE, check=True, timeout=60)
+    assert b"Could not stop thread" not in result.stderr, result.stderr
+
+
+def test_interrupt_main_during_recursive_exception_handling():
+    import subprocess
+
+    if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+        return
+
+    # A stalled GIL handoff must not hang the test runner. Wait until the main
+    # thread is handling recursion errors before requesting the interrupt.
+    script = dedent("""
+        import _thread
+        import signal
+        import sys
+        import threading
+        import time
+
+        def handle_interrupt(signum, frame):
+            raise KeyboardInterrupt
+
+        # A Python signal handler must still be entered at the call limit.
+        if sys.implementation.name == "graalpy":
+            signal.signal(signal.SIGINT, handle_interrupt)
+        hit_limit = False
+
+        def recurse():
+            global hit_limit
+            try:
+                recurse()
+            except RecursionError:
+                hit_limit = True
+                recurse()
+
+        def interrupt():
+            while not hit_limit:
+                time.sleep(0.01)
+            _thread.interrupt_main()
+
+        worker = threading.Thread(target=interrupt)
+        worker.start()
+        try:
+            try:
+                raise ValueError
+            except* ValueError:
+                recurse()
+        except KeyboardInterrupt:
+            worker.join()
+            print("interrupted")
+    """)
+
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-2000:]
+    assert result.stdout.strip() == b"interrupted"
+
+
 def test_threads_joining_main_thread_at_shutdown():
     import subprocess
 
@@ -218,6 +303,16 @@ def test_rlock_new_ignores_arguments():
 
     assert type(_thread.RLock(0)) is _thread.RLock
     assert type(_thread.RLock(x=1)) is _thread.RLock
+
+
+class ThreadExceptHookTests(unittest.TestCase):
+    def test_argument_type(self):
+        import _thread
+
+        with self.assertRaises(TypeError):
+            _thread._excepthook(1)
+        args = _thread._ExceptHookArgs((SystemExit, SystemExit(), None, None))
+        self.assertIsNone(_thread._excepthook(args))
 
 
 class ThreadHandleTests(unittest.TestCase):

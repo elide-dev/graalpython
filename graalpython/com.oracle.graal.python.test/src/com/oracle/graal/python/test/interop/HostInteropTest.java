@@ -43,6 +43,7 @@ package com.oracle.graal.python.test.interop;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.math.BigInteger;
@@ -56,6 +57,7 @@ import java.time.ZonedDateTime;
 import java.util.Date;
 
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.io.ByteSequence;
 import org.junit.After;
@@ -536,6 +538,27 @@ public class HostInteropTest extends PythonTests {
         t.putHashEntry("a", 10);
         assertEquals(3, t.getHashSize());
         assertEquals(10, t.getHashValue("a").asInt());
+    }
+
+    @Test
+    public void testInvalidTimeZoneResult() {
+        Value value = context.eval("python", """
+                        import polyglot
+
+                        class Zone:
+                            pass
+
+                        polyglot.register_interop_behavior(Zone, is_time_zone=True, as_time_zone=lambda t: t.offset)
+                        Zone()
+                        """);
+        value.putMember("offset", 1.5);
+        PolyglotException type = assertThrows(PolyglotException.class, value::asTimeZone);
+        assertTrue(type.getMessage(), type.getMessage().startsWith("TypeError:"));
+        value.putMember("offset", Long.MAX_VALUE);
+        PolyglotException overflow = assertThrows(PolyglotException.class, value::asTimeZone);
+        assertTrue(overflow.getMessage(), overflow.getMessage().startsWith("OverflowError:"));
+        value.putMember("offset", 3600);
+        assertEquals(ZoneId.of("UTC+1"), value.asTimeZone());
     }
 
     @Test

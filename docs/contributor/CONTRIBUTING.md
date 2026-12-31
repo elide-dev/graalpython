@@ -21,7 +21,7 @@ mise exec -- bazel test //graal/graalpy:test
 ```
 
 You can also use `bazelisk` directly with the same arguments.
-Both commands select [Banda with TruffleStar Preview 9](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.9).
+Both commands select [Banda with TruffleStar Preview 11](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.11).
 The launcher downloads pinned GraalVM and [rules_mx](https://github.com/elide-dev/rules_mx) sources and generates targets from your working tree, including local edits.
 Set `GRAAL_SOURCE` to test against a local GraalVM checkout.
 Set `BAZEL_OUTPUT_USER_ROOT` to choose a cache directory with room for the toolchains and generated files.

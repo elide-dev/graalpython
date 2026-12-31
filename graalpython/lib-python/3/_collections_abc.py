@@ -94,8 +94,7 @@ generator = type((lambda: (yield))())
 async def _coro(): pass
 _coro = _coro()
 coroutine = type(_coro)
-# TODO: remove me
-# _coro.close()  # Prevent ResourceWarning
+_coro.close()  # Prevent RuntimeWarning
 del _coro
 ## asynchronous generator ##
 async def _ag(): yield
