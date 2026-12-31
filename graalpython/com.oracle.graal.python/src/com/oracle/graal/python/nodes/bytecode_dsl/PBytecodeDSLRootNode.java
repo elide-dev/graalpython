@@ -146,6 +146,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrGet.CallSl
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrSet;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.CallSlotGetAttrNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotIterNext.CallSlotTpIterNextNode;
+import com.oracle.graal.python.builtins.objects.typing.PNoDefault;
 import com.oracle.graal.python.builtins.objects.typing.PTypeAliasType;
 import com.oracle.graal.python.compiler.MakeTypeParamKind;
 import com.oracle.graal.python.compiler.ParserCallbacksImpl;
@@ -5745,8 +5746,22 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     @ConstantOperand(type = int.class)
     public static final class MakeTypeParam {
         @Specialization
-        public static Object doObject(int kind, TruffleString name, Object boundOrConstraint,
+        public static Object doObject(int kindWithFlags, TruffleString name, Object boundOrDefault,
                         @Bind PBytecodeDSLRootNode rootNode) {
+            int kind = kindWithFlags & ~MakeTypeParamKind.HAS_DEFAULT;
+            boolean hasDefault = (kindWithFlags & MakeTypeParamKind.HAS_DEFAULT) != 0;
+            Object boundOrConstraint = boundOrDefault;
+            Object evaluateDefault = null;
+            if (hasDefault) {
+                if (kind == MakeTypeParamKind.TYPE_VAR_WITH_BOUND || kind == MakeTypeParamKind.TYPE_VAR_WITH_CONSTRAINTS) {
+                    Object[] pair = ((ObjectSequenceStorage) ((PTuple) boundOrDefault).getSequenceStorage()).getInternalObjectArray();
+                    boundOrConstraint = pair[0];
+                    evaluateDefault = pair[1];
+                } else {
+                    boundOrConstraint = null;
+                    evaluateDefault = boundOrDefault;
+                }
+            }
             Object evaluateBound = null;
             Object evaluateConstraints = null;
 
@@ -5755,6 +5770,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             } else if (kind == MakeTypeParamKind.TYPE_VAR_WITH_CONSTRAINTS) {
                 evaluateConstraints = boundOrConstraint;
             }
+            Object defaultValue = evaluateDefault == null ? PNoDefault.NO_DEFAULT : null;
 
             PythonLanguage language = PythonLanguage.get(rootNode);
             return switch (kind) {
@@ -5762,10 +5778,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                                 MakeTypeParamKind.TYPE_VAR_WITH_CONSTRAINTS -> PFactory.createTypeVar(language, name,
                                                 evaluateBound == null ? PNone.NONE : null, evaluateBound,
                                                 evaluateConstraints == null ? PFactory.createEmptyTuple(language) : null, evaluateConstraints,
-                                                false, false, true);
+                                                false, false, true, defaultValue, evaluateDefault);
                 case MakeTypeParamKind.PARAM_SPEC ->
-                    PFactory.createParamSpec(language, name, PNone.NONE, false, false, true);
-                case MakeTypeParamKind.TYPE_VAR_TUPLE -> PFactory.createTypeVarTuple(language, name);
+                    PFactory.createParamSpec(language, name, PNone.NONE, false, false, true, defaultValue, evaluateDefault);
+                case MakeTypeParamKind.TYPE_VAR_TUPLE -> PFactory.createTypeVarTuple(language, name, defaultValue, evaluateDefault);
                 default -> throw shouldNotReachHere();
             };
         }

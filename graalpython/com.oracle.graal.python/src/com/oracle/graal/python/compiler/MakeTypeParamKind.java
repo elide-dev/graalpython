@@ -46,4 +46,5 @@ public final class MakeTypeParamKind {
     public static final int PARAM_SPEC = 2;
     public static final int TYPE_VAR_WITH_BOUND = 3;
     public static final int TYPE_VAR_WITH_CONSTRAINTS = 4;
+    public static final int HAS_DEFAULT = 0x10;
 }

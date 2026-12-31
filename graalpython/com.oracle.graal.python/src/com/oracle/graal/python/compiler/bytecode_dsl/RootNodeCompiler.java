@@ -1323,6 +1323,32 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         });
     }
 
+    private BytecodeDSLCompilerResult compileTypeParamDefault(String name, ExprTy defaultValue, boolean allowStarred) {
+        assert defaultValue != null;
+        return compileRootNode(name, ArgumentInfo.NO_ARGS, defaultValue, b -> {
+            // Make None the first constant, so the evaluate function can't have a docstring.
+            addObject(constants, PNone.NONE);
+            beginRootNode(defaultValue, null, b);
+            currentLocation = defaultValue.getSourceRange();
+            if (allowStarred && defaultValue instanceof ExprTy.Starred starred) {
+                b.beginBlock();
+                BytecodeLocal unpacked = beginTemporaryLocal(b);
+                b.beginUnpackToLocals(new BytecodeLocal[]{unpacked});
+                starred.value.accept(new StatementCompiler(b));
+                b.endUnpackToLocals();
+                b.beginReturn();
+                loadAndEndTemporaryLocal(unpacked, b);
+                b.endReturn();
+                b.endBlock();
+            } else {
+                b.beginReturn();
+                defaultValue.accept(new StatementCompiler(b));
+                b.endReturn();
+            }
+            endRootNode(b);
+        });
+    }
+
     private BytecodeDSLCompilerResult compileTypeAliasBody(TypeAlias node) {
         String name = ((ExprTy.Name) node.name).id;
         return compileRootNode(name, ArgumentInfo.NO_ARGS, node, b -> {
@@ -5299,6 +5325,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             return new RootNodeCompiler(ctx, RootNodeCompiler.this, node, futureFeatures);
         }
 
+        private RootNodeCompiler createRootNodeCompilerForScope(SSTNode node, Object scopeKey) {
+            return new RootNodeCompiler(ctx, RootNodeCompiler.this, null, node, scopeKey, futureFeatures);
+        }
+
         @Override
         public Void visit(StmtTy.Global node) {
             return null;
@@ -7529,28 +7559,45 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             // @formatter:on
         }
 
+        private void emitTypeParamDefault(String name, ExprTy defaultValue, Object scopeKey, boolean allowStarred) {
+            assert defaultValue != null;
+            BytecodeDSLCompilerResult defaultCode = createRootNodeCompilerForScope(defaultValue, scopeKey).compileTypeParamDefault(name, defaultValue, allowStarred);
+            emitMakeFunction(defaultCode.codeUnit(), scopeKey, name, null, null);
+        }
+
         @Override
         public Void visit(TypeVar node) {
             b.beginBlock();
 
             b.beginBindStackValue();
+            int kind;
             if (node.bound != null) {
-                BytecodeDSLCompilerResult code = createRootNodeCompilerFor(node).compileBoundTypeVar(node);
-                int kind = node.bound instanceof Tuple ? MakeTypeParamKind.TYPE_VAR_WITH_CONSTRAINTS : MakeTypeParamKind.TYPE_VAR_WITH_BOUND;
-                // @formatter:off
-                b.beginMakeTypeParam(kind);
-                    emitPythonConstant(toInternedTruffleStringUncached(node.name), b);
-                    emitMakeFunction(code.codeUnit(), node, node.name, null, null);
-                b.endMakeTypeParam();
-                // @formatter:on
+                kind = node.bound instanceof Tuple ? MakeTypeParamKind.TYPE_VAR_WITH_CONSTRAINTS : MakeTypeParamKind.TYPE_VAR_WITH_BOUND;
             } else {
-                // @formatter:off
-                b.beginMakeTypeParam(MakeTypeParamKind.TYPE_VAR);
-                    emitPythonConstant(toInternedTruffleStringUncached(node.name), b);
-                    b.emitLoadNull(); // boundOrConstraints
-                b.endMakeTypeParam();
-                // @formatter:on
+                kind = MakeTypeParamKind.TYPE_VAR;
             }
+            if (node.defaultValue != null) {
+                kind |= MakeTypeParamKind.HAS_DEFAULT;
+            }
+            // @formatter:off
+            b.beginMakeTypeParam(kind);
+                emitPythonConstant(toInternedTruffleStringUncached(node.name), b);
+                if (node.bound != null && node.defaultValue != null) {
+                    b.beginMakeTuple();
+                        BytecodeDSLCompilerResult code = createRootNodeCompilerFor(node).compileBoundTypeVar(node);
+                        emitMakeFunction(code.codeUnit(), node, node.name, null, null);
+                        emitTypeParamDefault(node.name, node.defaultValue, ScopeEnvironment.typeVarDefaultScopeKey(node), false);
+                    b.endMakeTuple();
+                } else if (node.bound != null) {
+                    BytecodeDSLCompilerResult code = createRootNodeCompilerFor(node).compileBoundTypeVar(node);
+                    emitMakeFunction(code.codeUnit(), node, node.name, null, null);
+                } else if (node.defaultValue != null) {
+                    emitTypeParamDefault(node.name, node.defaultValue, ScopeEnvironment.typeVarDefaultScopeKey(node), false);
+                } else {
+                    b.emitLoadNull(); // boundOrConstraints
+                }
+            b.endMakeTypeParam();
+            // @formatter:on
             StackValue typeParam = b.endBindStackValue();
 
             beginStoreLocal(node.name, b);
@@ -7570,10 +7617,15 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             b.beginBlock();
 
             b.beginBindStackValue();
+            int kind = MakeTypeParamKind.PARAM_SPEC | (node.defaultValue != null ? MakeTypeParamKind.HAS_DEFAULT : 0);
             // @formatter:off
-            b.beginMakeTypeParam(MakeTypeParamKind.PARAM_SPEC);
+            b.beginMakeTypeParam(kind);
                 emitPythonConstant(toInternedTruffleStringUncached(node.name), b);
-                b.emitLoadNull();
+                if (node.defaultValue != null) {
+                    emitTypeParamDefault(node.name, node.defaultValue, node, false);
+                } else {
+                    b.emitLoadNull();
+                }
             b.endMakeTypeParam();
             StackValue typeParam = b.endBindStackValue();
 
@@ -7593,10 +7645,15 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             b.beginBlock();
 
             b.beginBindStackValue();
+            int kind = MakeTypeParamKind.TYPE_VAR_TUPLE | (node.defaultValue != null ? MakeTypeParamKind.HAS_DEFAULT : 0);
             // @formatter:off
-            b.beginMakeTypeParam(MakeTypeParamKind.TYPE_VAR_TUPLE);
+            b.beginMakeTypeParam(kind);
                 emitPythonConstant(toInternedTruffleStringUncached(node.name), b);
-                b.emitLoadNull(); // boundOrConstraints
+                if (node.defaultValue != null) {
+                    emitTypeParamDefault(node.name, node.defaultValue, node, true);
+                } else {
+                    b.emitLoadNull(); // boundOrConstraints
+                }
             b.endMakeTypeParam();
             StackValue typeParam = b.endBindStackValue();
 

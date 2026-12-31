@@ -48,8 +48,10 @@ import static com.oracle.graal.python.nodes.ErrorMessages.CONSTRAINTS_CANNOT_BE_
 import static com.oracle.graal.python.nodes.ErrorMessages.VARIANCE_CANNOT_BE_SPECIFIED_WITH_INFER_VARIANCE;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___NAME__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___PARAMETERS__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___MRO_ENTRIES__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___REDUCE__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___TYPING_PREPARE_SUBST__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___TYPING_SUBST__;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
@@ -70,22 +72,31 @@ import com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.CallerNode;
 import com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.CheckBoundNode;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
+import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.BinaryOpBuiltinNode;
 import com.oracle.graal.python.builtins.objects.typing.TypeVarBuiltinsClinicProviders.TypeVarNodeClinicProviderGen;
+import com.oracle.graal.python.lib.PyObjectGetAttr;
+import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
+import com.oracle.graal.python.lib.PySequenceConcatNode;
+import com.oracle.graal.python.lib.PySequenceIterSearchNode;
+import com.oracle.graal.python.lib.PySequenceSizeNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonTernaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.CallerFlags;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.GenerateCached;
+import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -230,9 +241,11 @@ public final class TypeVarBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "__default__", minNumOfPositionalArgs = 1, isGetter = true)
-    @GenerateNodeFactory
-    public abstract static class GetDefaultNode extends PythonUnaryBuiltinNode {
+    @GenerateInline
+    @GenerateCached(false)
+    abstract static class GetDefaultHelperNode extends Node {
+        abstract Object execute(VirtualFrame frame, Node inliningTarget, PTypeVar self);
+
         @Specialization(guards = "self.defaultValue != null")
         static Object doEvaluated(PTypeVar self) {
             return self.defaultValue;
@@ -240,11 +253,22 @@ public final class TypeVarBuiltins extends PythonBuiltins {
 
         @Specialization(guards = "self.defaultValue == null")
         static Object doEvaluate(VirtualFrame frame, PTypeVar self,
-                        @Cached CallNode callNode) {
+                        @Cached(inline = false) CallNode callNode) {
             assert self.evaluateDefault != null;
             self.defaultValue = callNode.execute(frame, self.evaluateDefault);
             self.evaluateDefault = null;
             return self.defaultValue;
+        }
+    }
+
+    @Builtin(name = "__default__", minNumOfPositionalArgs = 1, isGetter = true)
+    @GenerateNodeFactory
+    public abstract static class GetDefaultNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object doDefault(VirtualFrame frame, PTypeVar self,
+                        @Bind Node inliningTarget,
+                        @Cached GetDefaultHelperNode getDefaultNode) {
+            return getDefaultNode.execute(frame, inliningTarget, self);
         }
     }
 
@@ -284,6 +308,39 @@ public final class TypeVarBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached CallTypingFuncObjectNode callTypingFuncObjectNode) {
             return callTypingFuncObjectNode.execute(frame, inliningTarget, T_TYPEVAR_SUBST, self, arg);
+        }
+    }
+
+    @Builtin(name = J___TYPING_PREPARE_SUBST__, minNumOfPositionalArgs = 3, parameterNames = {"$self", "alias", "args"})
+    @GenerateNodeFactory
+    abstract static class TypingPrepareSubstNode extends PythonTernaryBuiltinNode {
+        private static final TruffleString TOO_FEW_ARGUMENTS_FOR_S_ACTUAL_D_EXPECTED_AT_LEAST_D = tsLiteral("Too few arguments for %s; actual %d, expected at least %d");
+
+        @Specialization
+        static Object doTypingPrepareSubst(VirtualFrame frame, PTypeVar self, Object alias, Object args,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyObjectGetAttr getAttrNode,
+                        @Cached PySequenceIterSearchNode searchNode,
+                        @Cached PySequenceSizeNode sizeNode,
+                        @Cached GetDefaultHelperNode getDefaultNode,
+                        @Cached PySequenceConcatNode concatNode,
+                        @Cached PyObjectReprAsTruffleStringNode reprNode,
+                        @Cached PRaiseNode raiseNode) {
+            Object params = getAttrNode.execute(frame, inliningTarget, alias, T___PARAMETERS__);
+            int paramIndex = searchNode.execute(frame, inliningTarget, params, self, PySequenceIterSearchNode.PY_ITERSEARCH_INDEX);
+            int argsLen = sizeNode.execute(frame, inliningTarget, args);
+            boolean hasDefault = self.evaluateDefault != null || self.defaultValue != PNoDefault.NO_DEFAULT;
+            if (argsLen < paramIndex || (argsLen == paramIndex && !hasDefault)) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, TOO_FEW_ARGUMENTS_FOR_S_ACTUAL_D_EXPECTED_AT_LEAST_D,
+                                reprNode.execute(frame, inliningTarget, alias), argsLen, paramIndex + 1);
+            }
+            if (argsLen == paramIndex) {
+                Object defaultValue = getDefaultNode.execute(frame, inliningTarget, self);
+                PTuple addition = PFactory.createTuple(language, new Object[]{defaultValue});
+                return concatNode.execute(frame, inliningTarget, args, addition);
+            }
+            return args;
         }
     }
 

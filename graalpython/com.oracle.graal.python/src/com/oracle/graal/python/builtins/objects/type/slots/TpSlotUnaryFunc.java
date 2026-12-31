@@ -40,11 +40,15 @@
  */
 package com.oracle.graal.python.builtins.objects.type.slots;
 
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T___ITER__;
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.lang.ref.Reference;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionInvoker;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes.EnsurePythonObjectNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.ExternalFunctionNodes.PExternalFunctionWrapper;
@@ -53,22 +57,32 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTiming
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeToPythonInternalNode;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.function.PArguments;
+import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.type.slots.PythonDispatchers.UnaryPythonSlotDispatcherNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotBuiltinBase;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotCExtNative;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotPythonSingle;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotUnaryFuncFactory.CallSlotUnaryNodeGen;
+import com.oracle.graal.python.lib.PySequenceCheckNode;
+import com.oracle.graal.python.nodes.ErrorMessages;
+import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.call.BoundDescriptor;
 import com.oracle.graal.python.nodes.call.CallDispatchers;
+import com.oracle.graal.python.nodes.call.CallNode;
+import com.oracle.graal.python.nodes.call.special.MaybeBindDescriptorNode;
 import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonContext.GetThreadStateNode;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
+import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -164,11 +178,55 @@ public final class TpSlotUnaryFunc {
     abstract static class CallSlotUnaryPythonNode extends Node {
         abstract Object execute(VirtualFrame frame, TpSlotPythonSingle slot, Object obj);
 
-        @Specialization
-        static Object doIt(VirtualFrame frame, TpSlotPythonSingle slot, Object self,
+        static boolean isIterSlot(TpSlotPythonSingle slot, TruffleString.EqualNode equalNode) {
+            return equalNode.execute(slot.getName(), T___ITER__, TS_ENCODING);
+        }
+
+        @Specialization(guards = "!isIterSlot(slot, equalNode)", limit = "1")
+        static Object doOther(VirtualFrame frame, TpSlotPythonSingle slot, Object self,
                         @Bind Node inliningTarget,
-                        @Cached UnaryPythonSlotDispatcherNode dispatcherNode) {
+                        @SuppressWarnings("unused") @Shared @Cached TruffleString.EqualNode equalNode,
+                        @Shared @Cached UnaryPythonSlotDispatcherNode dispatcherNode) {
             return dispatcherNode.execute(frame, inliningTarget, slot.getCallableOrRaise(inliningTarget), slot.getType(), self);
+        }
+
+        @Specialization(guards = "isIterSlot(slot, equalNode)", limit = "1")
+        static Object doIter(VirtualFrame frame, TpSlotPythonSingle slot, Object self,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @SuppressWarnings("unused") @Shared @Cached TruffleString.EqualNode equalNode,
+                        @Shared @Cached UnaryPythonSlotDispatcherNode dispatcherNode,
+                        @Cached PySequenceCheckNode sequenceCheckNode,
+                        @Cached MaybeBindDescriptorNode bindDescriptorNode,
+                        @Cached CallNode callNode,
+                        @Cached PRaiseNode raiseNode) {
+            Object callableObj = slot.getCallable();
+            if (callableObj == null) {
+                if (sequenceCheckNode.execute(inliningTarget, self)) {
+                    return PFactory.createSequenceIterator(language, self);
+                }
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.OBJ_NOT_ITERABLE, self);
+            }
+            if (callableObj == PNone.NONE) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.OBJ_NOT_ITERABLE, self);
+            }
+            if (callableObj instanceof PFunction) {
+                return dispatcherNode.execute(frame, inliningTarget, callableObj, slot.getType(), self);
+            }
+            Object bound = bindDescriptorNode.execute(frame, inliningTarget, callableObj, self, slot.getType());
+            Object callable;
+            Object[] arguments;
+            if (bound instanceof BoundDescriptor boundDescr) {
+                callable = boundDescr.descriptor;
+                arguments = PythonUtils.EMPTY_OBJECT_ARRAY;
+            } else {
+                callable = bound;
+                arguments = new Object[]{self};
+            }
+            if (callable == PNone.NONE) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.OBJ_NOT_ITERABLE, self);
+            }
+            return callNode.execute(frame, callable, arguments);
         }
     }
 }
