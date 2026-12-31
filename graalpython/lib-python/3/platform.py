@@ -187,8 +187,22 @@ def libc_ver(executable=None, lib='', version='', chunksize=16384):
         executable = sys.executable
 
     if sys.implementation.name == "graalpy":
-        if executable == sys.executable and not os.path.exists(executable):
-            return lib, version
+        if executable == sys.executable:
+            if not os.path.exists(executable):
+                return lib, version
+            try:
+                ver = os.confstr('CS_GNU_LIBC_VERSION')
+                parts = ver.split(maxsplit=1)
+                if len(parts) == 2:
+                    return tuple(parts)
+            except (AttributeError, ValueError, OSError):
+                pass
+            try:
+                # Avoid chunk-scanning multi-hundred-MiB native-image launchers on non-glibc hosts.
+                if os.path.getsize(executable) > 16 * 1024 * 1024:
+                    return lib, version
+            except OSError:
+                return lib, version
 
     libc_search = re.compile(b'(__libc_init)'
                           b'|'

@@ -2719,6 +2719,7 @@ GP_EXPORT int32_t get_getpwent_data(void *p, char *buffer, int32_t bufferSize, u
 GP_EXPORT int32_t call_ioctl_bytes(int32_t fd, uint64_t request, char* buffer) { return unsupported(); }
 GP_EXPORT int32_t call_ioctl_int(int32_t fd, uint64_t request, int32_t arg) { return unsupported(); }
 GP_EXPORT int64_t call_sysconf(int32_t name) { set_posix_errno(EINVAL); return -1; }
+GP_EXPORT int64_t call_confstr(int32_t name, char *buffer, int64_t bufferSize) { (void) name; (void) buffer; (void) bufferSize; set_posix_errno(EINVAL); return -1; }
 GP_EXPORT int32_t get_errno(void) { return errno_capture; }
 GP_EXPORT int32_t get_winerror(void) { return winerror_capture; }
 GP_EXPORT int32_t get_wsaerror(void) { return wsaerror_capture; }
@@ -4053,6 +4054,16 @@ int64_t call_sysconf(int32_t name) {
         return INT64_MIN;
     }
     return result;
+}
+
+int64_t call_confstr(int32_t name, char *buffer, int64_t bufferSize) {
+    errno = 0;
+    size_t result = confstr(name, buffer, (size_t) bufferSize);
+    if (result == 0 && errno != 0) {
+        capture_errno();
+        return -1;
+    }
+    return (int64_t) result;
 }
 
 int32_t get_errno() {

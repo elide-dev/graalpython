@@ -402,6 +402,13 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final String confstr(int name) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.confstr(name);
+    }
+
+    @Override
+    @TruffleBoundary
     public final long[] fstatat(int dirFd, Object pathname, boolean followSymlinks) throws PosixException {
         if (inPreInitialization) {
             return emulatedPosixSupport.fstatat(dirFd, pathname, followSymlinks);
