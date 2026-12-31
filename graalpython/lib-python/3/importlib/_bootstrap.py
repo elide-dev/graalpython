@@ -1495,7 +1495,10 @@ def __import__(name, globals=None, locals=None, fromlist=(), level=0):
     else:
         globals_ = globals if globals is not None else {}
         package = _calc___package__(globals_)
-        module = _gcd_import(name, package, level)
+        # GraalPy change: resolve abs_name upfront and match CPython's KeyError when parent is missing from sys.modules
+        _sanity_check(name, package, level)
+        abs_name = _resolve_name(name, package, level)
+        module = _find_and_load(abs_name, _gcd_import)
     if not fromlist:
         # Return up to the first dot in 'name'. This is complicated by the fact
         # that 'name' may be relative.
@@ -1509,7 +1512,12 @@ def __import__(name, globals=None, locals=None, fromlist=(), level=0):
             cut_off = len(name) - len(name.partition('.')[0])
             # Slice end needs to be positive to alleviate need to special-case
             # when ``'.' not in name``.
-            return sys.modules[module.__name__[:len(module.__name__)-cut_off]]
+            # GraalPy change: slice resolved abs_name rather than module.__name__ and match CPython KeyError message
+            to_return = abs_name[:len(abs_name)-cut_off]
+            try:
+                return sys.modules[to_return]
+            except KeyError:
+                raise KeyError(f'{to_return!r} not in sys.modules as expected') from None
     elif hasattr(module, '__path__'):
         return _handle_fromlist(module, fromlist, _gcd_import)
     else:

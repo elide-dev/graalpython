@@ -110,6 +110,7 @@ import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
 import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
+import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.io.PendingWriter;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeClass;
@@ -248,6 +249,16 @@ public final class PythonContext extends Python3Core {
 
     /* Counter used to give code compiled from interactive sources unique filenames. */
     private long interactiveSourceCount;
+
+    private TruffleString sysPath0;
+
+    public TruffleString getSysPath0() {
+        return sysPath0;
+    }
+
+    public void setSysPath0(TruffleString sysPath0) {
+        this.sysPath0 = sysPath0;
+    }
 
     // Used for testing only.
     public boolean wasStackWalk;
@@ -1592,7 +1603,7 @@ public final class PythonContext extends Python3Core {
             if (getOption(PythonOptions.ForceImportSite)) {
                 AbstractImportNode.importModule(T_SITE);
             }
-            if (!getOption(PythonOptions.WarnOptions).isEmpty()) {
+            if (!getOption(PythonOptions.WarnOptions).isEmpty() || SysModuleBuiltins.hasWarnOptions(getSysModule())) {
                 // we must force an import of the warnings module here if warnings were passed
                 AbstractImportNode.importModule(T_WARNINGS);
             }
@@ -1607,13 +1618,16 @@ public final class PythonContext extends Python3Core {
     }
 
     public void addSysPath0() {
-        if (!getOption(PythonOptions.SafePathFlag)) {
+        if (!Boolean.TRUE.equals(getOption(PythonOptions.SafePathFlag))) {
             TruffleString path0 = computeSysPath0();
+            sysPath0 = path0;
             if (path0 != null) {
                 PythonModule sys = getSysModule();
                 Object path = sys.getAttribute(T_PATH);
                 PyObjectCallMethodObjArgs.executeUncached(path, T_INSERT, 0, path0);
             }
+        } else {
+            sysPath0 = null;
         }
     }
 

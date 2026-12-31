@@ -47,6 +47,7 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___DICT__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___ANNOTATIONS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DICT__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DOC__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___FILE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___LOADER__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___NAME__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___PACKAGE__;
@@ -55,6 +56,7 @@ import static com.oracle.graal.python.nodes.SpecialMethodNames.J___DIR__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___DIR__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___GETATTRIBUTE__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___GETATTR__;
+import static com.oracle.graal.python.nodes.StringLiterals.T_DOT;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.AttributeError;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
@@ -71,19 +73,27 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
+import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemNode;
 import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemStringKeyNode;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.module.ModuleBuiltinsClinicProviders.ModuleNodeClinicProviderGen;
 import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
+import com.oracle.graal.python.builtins.objects.set.PBaseSet;
 import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked1Node;
+import com.oracle.graal.python.builtins.objects.str.StringUtils;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.GetAttrBuiltinNode;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
+import com.oracle.graal.python.lib.PyObjectReprAsTruffleStringNode;
+import com.oracle.graal.python.lib.PyObjectSetAttr;
+import com.oracle.graal.python.lib.PySequenceContainsNode;
+import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
+import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.attributes.ReadAttributeFromModuleNode;
@@ -99,11 +109,16 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetDictIfExistsNode;
-import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.graal.python.nodes.util.PosixSupportNodes;
+import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
+import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
+import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -126,7 +141,32 @@ public final class ModuleBuiltins extends PythonBuiltins {
     public static final TpSlots SLOTS = ModuleBuiltinsSlotsGen.SLOTS;
 
     public static final TruffleString T__INITIALIZING = tsLiteral("_initializing");
+    private static final TruffleString T__UNINITIALIZED_SUBMODULES = tsLiteral("_uninitialized_submodules");
+    private static final TruffleString T_HAS_LOCATION = tsLiteral("has_location");
     private static final TruffleString T_ORIGIN = tsLiteral("origin");
+    private static final TruffleString T_STDLIB_MODULE_NAMES = tsLiteral("stdlib_module_names");
+    private static final TruffleString T_NAME_FROM = tsLiteral("name_from");
+    private static final TruffleString T_UNKNOWN_MODULE_NAME = tsLiteral("<unknown module name>");
+
+    private static final TruffleString T_MODULE_SHADOWING_STDLIB_ATTR_ERROR = tsLiteral(
+                    "module '%s' has no attribute '%s' (consider renaming '%s' since it has the same name as the standard library module named '%s' and prevents importing that standard library module)");
+    private static final TruffleString T_MODULE_SHADOWING_THIRD_PARTY_ATTR_ERROR = tsLiteral(
+                    "module '%s' has no attribute '%s' (consider renaming '%s' if it has the same name as a library you intended to import)");
+    private static final TruffleString T_CANNOT_ACCESS_SUBMODULE_CIRCULAR = tsLiteral(
+                    "cannot access submodule '%s' of module '%s' (most likely due to a circular import)");
+
+    private static final TruffleString T_CANNOT_IMPORT_SHADOWING_STDLIB = tsLiteral(
+                    "cannot import name %s from %s (consider renaming %s since it has the same name as the standard library module named %s and prevents importing that standard library module)");
+    private static final TruffleString T_CANNOT_IMPORT_SHADOWING_THIRD_PARTY = tsLiteral(
+                    "cannot import name %s from %s (consider renaming %s if it has the same name as a library you intended to import)");
+    private static final TruffleString T_CANNOT_IMPORT_CIRCULAR_WITH_ORIGIN = tsLiteral(
+                    "cannot import name %s from partially initialized module %s (most likely due to a circular import) (%s)");
+    private static final TruffleString T_CANNOT_IMPORT_CIRCULAR_NO_ORIGIN = tsLiteral(
+                    "cannot import name %s from partially initialized module %s (most likely due to a circular import)");
+    private static final TruffleString T_CANNOT_IMPORT_WITH_ORIGIN = tsLiteral(
+                    "cannot import name %s from %s (%s)");
+    private static final TruffleString T_CANNOT_IMPORT_UNKNOWN_LOCATION = tsLiteral(
+                    "cannot import name %s from %s (unknown location)");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -279,47 +319,216 @@ public final class ModuleBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached IsBuiltinObjectProfile isAttrError,
                         @Cached ReadAttributeFromModuleNode readGetattr,
-                        @Cached ReadAttributeFromModuleNode readName,
-                        @Cached ReadAttributeFromModuleNode readSpec,
-                        @Cached ReadAttributeFromObjectNode readInitializing,
-                        @Cached ReadAttributeFromObjectNode readOrigin,
                         @Cached InlinedConditionProfile customGetAttr,
                         @Cached CallNode callNode,
-                        @Cached PyObjectIsTrueNode castToBooleanNode,
-                        @Cached CastToTruffleStringNode castNameToStringNode,
-                        @Cached PRaiseNode raiseNode) {
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             e.expect(inliningTarget, PythonBuiltinClassType.AttributeError, isAttrError);
             Object getAttr = readGetattr.execute(frame, self, T___GETATTR__);
             if (customGetAttr.profile(inliningTarget, getAttr != PNone.NO_VALUE)) {
                 return callNode.execute(frame, getAttr, key);
             } else {
-                TruffleString moduleName;
+                Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
                 try {
-                    moduleName = castNameToStringNode.execute(inliningTarget, readName.execute(frame, self, T___NAME__));
-                } catch (CannotCastException ce) {
-                    // we just don't have the module name
-                    moduleName = null;
+                    throw raiseModuleAttributeError(inliningTarget, self, key);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, saved);
                 }
-                if (moduleName != null) {
-                    Object moduleSpec = readSpec.execute(frame, self, T___SPEC__);
-                    if (moduleSpec != PNone.NO_VALUE) {
-                        Object isInitializing = readInitializing.execute(frame, moduleSpec, T__INITIALIZING);
-                        if (isInitializing != PNone.NO_VALUE && castToBooleanNode.execute(frame, isInitializing)) {
-                            Object origin = readOrigin.execute(frame, moduleSpec, T_ORIGIN);
-                            try {
-                                TruffleString originString = castNameToStringNode.execute(inliningTarget, origin);
-                                throw raiseNode.raise(inliningTarget, AttributeError, ErrorMessages.MODULE_PARTIALLY_INITIALIZED_S_FROM_S_HAS_NO_ATTR_S, moduleName, originString, key);
-                            } catch (CannotCastException ce) {
-                                // CPython only includes the origin when spec.origin is a string.
-                            }
-                            throw raiseNode.raise(inliningTarget, AttributeError, ErrorMessages.MODULE_PARTIALLY_INITIALIZED_S_HAS_NO_ATTR_S, moduleName, key);
-                        }
-                    }
-                    throw raiseNode.raise(inliningTarget, AttributeError, ErrorMessages.MODULE_S_HAS_NO_ATTR_S, moduleName, key);
-                }
-                throw raiseNode.raise(inliningTarget, AttributeError, ErrorMessages.MODULE_HAS_NO_ATTR_S, key);
             }
         }
+    }
+
+    @TruffleBoundary
+    private static Object getModuleSpecFileOriginObject(Object spec) {
+        if (spec == null) {
+            return null;
+        }
+        Object hasLocation = PyObjectLookupAttr.executeUncached(spec, T_HAS_LOCATION);
+        if (hasLocation == PNone.NO_VALUE || !PyObjectIsTrueNode.executeUncached(hasLocation)) {
+            return null;
+        }
+        Object origin = PyObjectLookupAttr.executeUncached(spec, T_ORIGIN);
+        if (origin == PNone.NO_VALUE || !PyUnicodeCheckNode.executeUncached(origin)) {
+            return null;
+        }
+        return origin;
+    }
+
+    @TruffleBoundary
+    private static boolean isModuleSpecInitializing(Object spec) {
+        if (spec == null) {
+            return false;
+        }
+        Object value = PyObjectLookupAttr.executeUncached(spec, T__INITIALIZING);
+        if (value != PNone.NO_VALUE) {
+            return PyObjectIsTrueNode.executeUncached(value);
+        }
+        return false;
+    }
+
+    @TruffleBoundary
+    private static boolean isModuleSpecUninitializedSubmodule(Object spec, TruffleString name) {
+        if (spec == null) {
+            return false;
+        }
+        Object value = PyObjectLookupAttr.executeUncached(spec, T__UNINITIALIZED_SUBMODULES);
+        if (value != PNone.NO_VALUE) {
+            return PySequenceContainsNode.executeUncached(value, name);
+        }
+        return false;
+    }
+
+    @TruffleBoundary
+    private static boolean isModulePossiblyShadowing(PythonContext context, Object originObj) {
+        if (originObj == null || Boolean.TRUE.equals(context.getOption(PythonOptions.SafePathFlag))) {
+            return false;
+        }
+        String root = CastToTruffleStringNode.executeUncached(originObj).toJavaStringUncached();
+        char sep = context.getEnv().getFileNameSeparator().charAt(0);
+        int sepIdx = root.lastIndexOf(sep);
+        if (sepIdx < 0) {
+            return false;
+        }
+        if (root.substring(sepIdx + 1).equals("__init__.py")) {
+            root = root.substring(0, sepIdx);
+            sepIdx = root.lastIndexOf(sep);
+            if (sepIdx < 0) {
+                return false;
+            }
+        }
+        root = root.substring(0, sepIdx);
+
+        TruffleString sysPath0Ts = context.getSysPath0();
+        if (sysPath0Ts == null) {
+            return false;
+        }
+        String sysPath0 = sysPath0Ts.toJavaStringUncached();
+        if (sysPath0.isEmpty()) {
+            try {
+                Object cwdObj = context.getPosixSupport().getcwd();
+                sysPath0 = PosixSupportNodes.GetPathAsStringNode.executeUncached(context.getPosixSupport(), cwdObj).toJavaStringUncached();
+            } catch (PosixException e) {
+                return false;
+            }
+        }
+        return sysPath0.equals(root);
+    }
+
+    @TruffleBoundary
+    private static boolean isPossiblyShadowingStdlib(PythonContext context, Object modNameObj) {
+        Object stdlibModules = PyObjectLookupAttr.executeUncached(context.getSysModule(), T_STDLIB_MODULE_NAMES);
+        if (stdlibModules instanceof PBaseSet stdlibSet) {
+            return GetItemNode.executeUncached(stdlibSet, modNameObj) != null;
+        }
+        return false;
+    }
+
+    @TruffleBoundary
+    private static PException raiseModuleAttributeError(Node location, PythonModule self, TruffleString key) {
+        PDict dict = GetDictIfExistsNode.getUncached().execute(self);
+        Object modNameObj = dict != null ? GetItemNode.executeUncached(dict, T___NAME__) : null;
+        if (modNameObj == null || !PyUnicodeCheckNode.executeUncached(modNameObj)) {
+            throw PRaiseNode.raiseStatic(location, AttributeError, ErrorMessages.MODULE_HAS_NO_ATTR_S, key);
+        }
+        TruffleString moduleName = CastToTruffleStringNode.executeUncached(modNameObj);
+        Object spec = GetItemNode.executeUncached(dict, T___SPEC__);
+        if (spec == null) {
+            throw PRaiseNode.raiseStatic(location, AttributeError, ErrorMessages.MODULE_S_HAS_NO_ATTR_S, moduleName, key);
+        }
+
+        PythonContext context = PythonContext.get(location);
+        Object originObj = getModuleSpecFileOriginObject(spec);
+        boolean isPossiblyShadowing = isModulePossiblyShadowing(context, originObj);
+        boolean isShadowingStdlib = isPossiblyShadowing && isPossiblyShadowingStdlib(context, modNameObj);
+
+        if (isShadowingStdlib) {
+            TruffleString originStr = CastToTruffleStringNode.executeUncached(originObj);
+            throw PRaiseNode.raiseStatic(location, AttributeError, T_MODULE_SHADOWING_STDLIB_ATTR_ERROR, moduleName, key, originStr, moduleName);
+        }
+
+        if (isModuleSpecInitializing(spec)) {
+            if (isPossiblyShadowing) {
+                TruffleString originStr = CastToTruffleStringNode.executeUncached(originObj);
+                throw PRaiseNode.raiseStatic(location, AttributeError, T_MODULE_SHADOWING_THIRD_PARTY_ATTR_ERROR, moduleName, key, originStr);
+            } else if (originObj != null) {
+                TruffleString originStr = CastToTruffleStringNode.executeUncached(originObj);
+                throw PRaiseNode.raiseStatic(location, AttributeError, ErrorMessages.MODULE_PARTIALLY_INITIALIZED_S_FROM_S_HAS_NO_ATTR_S, moduleName, originStr, key);
+            } else {
+                throw PRaiseNode.raiseStatic(location, AttributeError, ErrorMessages.MODULE_PARTIALLY_INITIALIZED_S_HAS_NO_ATTR_S, moduleName, key);
+            }
+        }
+
+        if (isModuleSpecUninitializedSubmodule(spec, key)) {
+            throw PRaiseNode.raiseStatic(location, AttributeError, T_CANNOT_ACCESS_SUBMODULE_CIRCULAR, key, moduleName);
+        }
+        throw PRaiseNode.raiseStatic(location, AttributeError, ErrorMessages.MODULE_S_HAS_NO_ATTR_S, moduleName, key);
+    }
+
+    @TruffleBoundary
+    public static Object handleImportFromFailure(PythonContext context, Object module, TruffleString name) {
+        Object modNameObj = PyObjectLookupAttr.executeUncached(module, T___NAME__);
+        if (modNameObj == PNone.NO_VALUE || !PyUnicodeCheckNode.executeUncached(modNameObj)) {
+            modNameObj = null;
+        } else {
+            TruffleString modNameStr = CastToTruffleStringNode.executeUncached(modNameObj);
+            TruffleString fullname = StringUtils.cat(modNameStr, T_DOT, name);
+            Object imported = GetItemNode.executeUncached(context.getSysModules(), fullname);
+            if (imported != null && imported != PNone.NONE) {
+                return imported;
+            }
+        }
+
+        Object modNameOrUnknown = modNameObj != null ? modNameObj : T_UNKNOWN_MODULE_NAME;
+        Object importErrName = modNameObj != null ? modNameObj : PNone.NONE;
+        TruffleString reprName = PyObjectReprAsTruffleStringNode.executeUncached(name);
+        TruffleString reprModName = PyObjectReprAsTruffleStringNode.executeUncached(modNameOrUnknown);
+
+        Object spec = PyObjectLookupAttr.executeUncached(module, T___SPEC__);
+        if (spec == PNone.NO_VALUE) {
+            throw raiseImportFromError(name, importErrName, PNone.NONE, T_CANNOT_IMPORT_UNKNOWN_LOCATION, reprName, reprModName);
+        }
+
+        Object originObj = getModuleSpecFileOriginObject(spec);
+        boolean isPossiblyShadowing = isModulePossiblyShadowing(context, originObj);
+        boolean isShadowingStdlib = isPossiblyShadowing && isPossiblyShadowingStdlib(context, modNameOrUnknown);
+
+        if (originObj == null && module instanceof PythonModule pyMod) {
+            PDict dict = GetDictIfExistsNode.getUncached().execute(pyMod);
+            Object fileObj = dict != null ? GetItemNode.executeUncached(dict, T___FILE__) : null;
+            if (fileObj != null && PyUnicodeCheckNode.executeUncached(fileObj)) {
+                originObj = fileObj;
+            }
+        }
+
+        Object importErrPath = originObj != null ? originObj : PNone.NONE;
+        if (isShadowingStdlib) {
+            TruffleString reprOrigin = PyObjectReprAsTruffleStringNode.executeUncached(originObj);
+            throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_SHADOWING_STDLIB, reprName, reprModName, reprOrigin, reprModName);
+        }
+
+        if (isModuleSpecInitializing(spec)) {
+            if (isPossiblyShadowing) {
+                TruffleString reprOrigin = PyObjectReprAsTruffleStringNode.executeUncached(originObj);
+                throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_SHADOWING_THIRD_PARTY, reprName, reprModName, reprOrigin);
+            } else if (originObj != null) {
+                TruffleString originStr = CastToTruffleStringNode.executeUncached(originObj);
+                throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_CIRCULAR_WITH_ORIGIN, reprName, reprModName, originStr);
+            } else {
+                throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_CIRCULAR_NO_ORIGIN, reprName, reprModName);
+            }
+        }
+
+        if (originObj != null) {
+            TruffleString originStr = CastToTruffleStringNode.executeUncached(originObj);
+            throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_WITH_ORIGIN, reprName, reprModName, originStr);
+        } else {
+            throw raiseImportFromError(name, importErrName, importErrPath, T_CANNOT_IMPORT_UNKNOWN_LOCATION, reprName, reprModName);
+        }
+    }
+
+    private static PException raiseImportFromError(TruffleString nameFrom, Object modName, Object origin, TruffleString format, Object... formatArgs) {
+        PException pException = PConstructAndRaiseNode.getUncached().raiseImportErrorWithModule(null, modName, origin, format, formatArgs);
+        PyObjectSetAttr.executeUncached(pException.getUnreifiedException(), T_NAME_FROM, nameFrom);
+        throw pException;
     }
 
     // GR-67751: Should be HandleGetattrExceptionNode.Lazy but that fails to compile
