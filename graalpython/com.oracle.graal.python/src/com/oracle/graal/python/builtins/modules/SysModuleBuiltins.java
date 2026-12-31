@@ -687,8 +687,8 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                         PInt.intValue(context.getOption(PythonOptions.QuietFlag)), // quiet
                         0, // hash_randomization
                         PInt.intValue(context.getOption(PythonOptions.IsolateFlag)), // isolated
-                        false, // dev_mode
-                        0, // utf8_mode
+                        context.getOption(PythonOptions.DevModeFlag), // dev_mode
+                        PInt.intValue(context.getOption(PythonOptions.Utf8ModeFlag)), // utf8_mode
                         PInt.intValue(context.getOption(PythonOptions.WarnDefaultEncodingFlag)), // warn_default_encoding
                         context.getOption(PythonOptions.SafePathFlag), // safe_path
                         context.getOption(PythonOptions.IntMaxStrDigits) // int_max_str_digits
@@ -1449,6 +1449,30 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             } else {
                 state.setProfileFun(inliningTarget, function, language);
             }
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = "_settraceallthreads", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"function"})
+    @GenerateNodeFactory
+    abstract static class SetTraceAllThreads extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object settraceAll(Object function,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context) {
+            context.setTraceAllThreads(inliningTarget, function == PNone.NONE ? null : function);
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = "_setprofileallthreads", minNumOfPositionalArgs = 1, numOfPositionalOnlyArgs = 1, parameterNames = {"function"})
+    @GenerateNodeFactory
+    abstract static class SetProfileAllThreads extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object setprofileAll(Object function,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context) {
+            context.setProfileAllThreads(inliningTarget, function == PNone.NONE ? null : function);
             return PNone.NONE;
         }
     }

@@ -2976,6 +2976,18 @@ public final class PythonContext extends Python3Core {
     }
 
     @TruffleBoundary
+    public void setTraceAllThreads(Node location, Object traceFun) {
+        PythonLanguage language = getLanguage();
+        applyToAllThreadStates(ts -> ts.setTraceFun(location, traceFun, language));
+    }
+
+    @TruffleBoundary
+    public void setProfileAllThreads(Node location, Object profileFun) {
+        PythonLanguage language = getLanguage();
+        applyToAllThreadStates(ts -> ts.setProfileFun(location, profileFun, language));
+    }
+
+    @TruffleBoundary
     public void setSentinelLockWeakref(WeakReference<PLock> sentinelLock) {
         getThreadState(getLanguage()).sentinelLock = sentinelLock;
     }

@@ -65,6 +65,7 @@ import static com.oracle.graal.python.nodes.ErrorMessages.MODE_U_CANNOT_BE_COMBI
 import static com.oracle.graal.python.nodes.ErrorMessages.MUST_HAVE_EXACTLY_ONE_OF_CREATE_READ_WRITE_APPEND_MODE;
 import static com.oracle.graal.python.nodes.ErrorMessages.UNKNOWN_MODE_S;
 import static com.oracle.graal.python.nodes.StringLiterals.T_STRICT;
+import static com.oracle.graal.python.nodes.StringLiterals.T_UTF8;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.RuntimeWarning;
 
 import java.util.List;
@@ -412,10 +413,11 @@ public final class IOModuleBuiltins extends PythonBuiltins {
         @Specialization
         Object textEncoding(VirtualFrame frame, @SuppressWarnings("unused") PNone encoding, int stacklevel,
                         @Cached WarningsModuleBuiltins.WarnNode warnNode) {
-            if (PythonContext.get(this).getOption(PythonOptions.WarnDefaultEncodingFlag)) {
+            PythonContext context = PythonContext.get(this);
+            if (context.getOption(PythonOptions.WarnDefaultEncodingFlag)) {
                 warnNode.warnEx(frame, EncodingWarning, ErrorMessages.WARN_ENCODING_ARGUMENT_NOT_SPECIFIED, stacklevel);
             }
-            return T_LOCALE;
+            return context.getOption(PythonOptions.Utf8ModeFlag) ? T_UTF8 : T_LOCALE;
         }
 
         @Fallback
