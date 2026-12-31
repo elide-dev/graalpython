@@ -195,7 +195,8 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
      * skip all codepoint in the private use areas.
      */
     public static String getUnicodeName(int cp) {
-        if (cp <= 0x1F || (0x7F <= cp && cp <= 0x9F) || (0xD800 <= cp && cp <= 0xF8FF) || (0xF0000 <= cp && cp <= 0x10FFFF)) {
+        if (cp <= 0x1F || (0x7F <= cp && cp <= 0x9F) || (0xD800 <= cp && cp <= 0xF8FF) || cp >= 0xF0000 ||
+                        (cp & 0xFFFE) == 0xFFFE || (0xFDD0 <= cp && cp <= 0xFDEF)) {
             return null;
         }
         return getUnicodeNameTB(cp);
@@ -356,19 +357,21 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
                 throw PRaiseNode.raiseStatic(inliningTarget, KeyError, ErrorMessages.NAME_TOO_LONG);
             }
 
-            int codepoint = lookupCodePointBoundary(nameString);
+            int codepoint = StringUtils.getCodePoint(nameString);
             if (codepoint >= 0) {
                 return fromCodePointNode.execute(codepoint, TS_ENCODING, true);
             }
 
-            Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
-            try {
-                Object result = lookupNamedSequenceBoundary(lang, name);
-                if (result != null) {
-                    return result;
+            if (lang.getEngineOption(PythonOptions.UnicodeCharacterDatabaseNativeFallback)) {
+                Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    Object result = lookupNamedSequenceBoundary(name);
+                    if (result != null) {
+                        return result;
+                    }
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, saved);
                 }
-            } finally {
-                BoundaryCallContext.exit(frame, boundaryCallData, saved);
             }
             throw PRaiseNode.raiseStatic(inliningTarget, KeyError, ErrorMessages.UNDEFINED_CHARACTER_NAME, name);
         }
@@ -379,25 +382,15 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static int lookupCodePointBoundary(String unicodeName) {
-            return StringUtils.getCodePoint(unicodeName);
-        }
-
-        @TruffleBoundary
-        private static Object lookupNamedSequenceBoundary(PythonLanguage lang, TruffleString name) {
-            return lookupNamedSequenceFromFallback(lang, name);
-        }
-
-        private static Object lookupNamedSequenceFromFallback(PythonLanguage lang, TruffleString name) {
-            if (lang.getEngineOption(PythonOptions.UnicodeCharacterDatabaseNativeFallback)) {
-                try {
-                    PythonModule cpythonUnicodeData = AbstractImportNode.importModule(T__CPYTHON_UNICODEDATA);
-                    Object lookup = PyObjectGetAttr.executeUncached(cpythonUnicodeData, T_LOOKUP);
-                    return CallNode.executeUncached(lookup, name);
-                } catch (PException e) {
-                    if (!IsBuiltinObjectProfile.profileObjectUncached(e.getUnreifiedException(), PythonBuiltinClassType.ImportError)) {
-                        throw e;
-                    }
+        private static Object lookupNamedSequenceBoundary(TruffleString name) {
+            try {
+                PythonModule cpythonUnicodeData = AbstractImportNode.importModule(T__CPYTHON_UNICODEDATA);
+                Object lookup = PyObjectGetAttr.executeUncached(cpythonUnicodeData, T_LOOKUP);
+                return CallNode.executeUncached(lookup, name);
+            } catch (PException e) {
+                if (!IsBuiltinObjectProfile.profileObjectUncached(
+                                e.getUnreifiedException(), PythonBuiltinClassType.ImportError)) {
+                    throw e;
                 }
             }
             return null;
