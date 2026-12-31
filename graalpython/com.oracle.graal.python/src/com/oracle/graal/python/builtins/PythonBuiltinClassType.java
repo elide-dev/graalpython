@@ -850,7 +850,7 @@ public enum PythonBuiltinClassType implements TruffleObject {
      */
     IOUnsupportedOperation("UnsupportedOperation", OSError, newBuilder().publishInModule("io").basetype().addDict()),
 
-    Empty("Empty", Exception, newBuilder().publishInModule("_queue").basetype().addDict()),
+    Empty("Empty", Exception, newBuilder().publishInModule("_queue").basetype().addDict().weakListOffset(-32)),
 
     UnsupportedMessage("UnsupportedMessage", Exception, newBuilder().publishInModule(J_POLYGLOT).basetype().addDict()),
 

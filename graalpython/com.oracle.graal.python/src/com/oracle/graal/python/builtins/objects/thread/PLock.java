@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,8 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.thread;
 
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
@@ -49,18 +49,36 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
 
 public final class PLock extends AbstractPythonLock {
-    private final Semaphore semaphore;
+    private static final class Sync extends AbstractQueuedSynchronizer {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean tryAcquire(int acquires) {
+            return compareAndSetState(0, 1);
+        }
+
+        @Override
+        protected boolean tryRelease(int releases) {
+            return compareAndSetState(1, 0);
+        }
+
+        boolean isLocked() {
+            return getState() != 0;
+        }
+    }
+
+    private final Sync sync;
 
     @TruffleBoundary
     public PLock(Object cls, Shape instanceShape) {
         super(cls, instanceShape);
-        semaphore = new Semaphore(1);
+        sync = new Sync();
     }
 
     @Override
     @TruffleBoundary
     public boolean acquireNonBlocking() {
-        return semaphore.tryAcquire();
+        return sync.tryAcquire(1);
     }
 
     @Override
@@ -68,9 +86,9 @@ public final class PLock extends AbstractPythonLock {
     public boolean acquireBlocking(Node node) {
         boolean[] b = new boolean[1];
         TruffleSafepoint.setBlockedThreadInterruptible(node, (s) -> {
-            s.acquire();
+            s.acquireInterruptibly(1);
             b[0] = true;
-        }, semaphore);
+        }, sync);
         return b[0];
     }
 
@@ -78,19 +96,24 @@ public final class PLock extends AbstractPythonLock {
     @TruffleBoundary
     public boolean acquireTimeout(Node node, long timeout) {
         boolean[] b = new boolean[1];
-        TruffleSafepoint.setBlockedThreadInterruptible(node, (s) -> b[0] = s.tryAcquire(timeout, TimeUnit.MILLISECONDS), semaphore);
+        TruffleSafepoint.setBlockedThreadInterruptible(node, (s) -> b[0] = s.tryAcquireNanos(1, TimeUnit.MILLISECONDS.toNanos(timeout)), sync);
         return b[0];
+    }
+
+    @TruffleBoundary
+    public boolean tryRelease() {
+        return sync.release(1);
     }
 
     @Override
     @TruffleBoundary
     public void release() {
-        semaphore.release();
+        sync.release(1);
     }
 
     @Override
     @TruffleBoundary
     public boolean locked() {
-        return semaphore.availablePermits() == 0;
+        return sync.isLocked();
     }
 }

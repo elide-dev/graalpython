@@ -970,6 +970,7 @@ public abstract class ErrorMessages {
     public static final TruffleString WILD_CARD_RESOLVED_TO_MULTIPLE_ADDRESS = tsLiteral("wildcard resolved to multiple address");
     public static final TruffleString ADDRESS_FAMILY_MISMATCHED = tsLiteral("address family mismatched");
     public static final TruffleString LOCK_NOT_HELD = tsLiteral("lock not held");
+    public static final TruffleString RELEASE_UNLOCKED_LOCK = tsLiteral("release unlocked lock");
     public static final TruffleString TRACEBACK_LOOP_DETECTED = tsLiteral("traceback loop detected");
     public static final TruffleString EXPECTED_TRACEBACK_OBJ = tsLiteral("expected traceback object, got '%p'");
     public static final TruffleString EXPECTED_TRACEBACK_OBJ_OR_NONE = tsLiteral("expected traceback object or None, got '%p'");

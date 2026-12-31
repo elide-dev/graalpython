@@ -259,3 +259,19 @@ class ThreadHandleTests(unittest.TestCase):
             sys.implementation.name != "graalpy" or __graalpython__.posix_module_backend() == "native"
         ):
             self.assertTrue(os.path.exists(f"/proc/self/task/{tid}"), f"missing /proc/self/task/{tid}")
+
+    def test_release_unlocked_lock(self):
+        import threading
+
+        lock = threading.Lock()
+        with self.assertRaisesRegex(RuntimeError, "release unlocked lock"):
+            lock.release()
+        with self.assertRaisesRegex(RuntimeError, "release unlocked lock"):
+            lock.__exit__(None, None, None)
+        self.assertTrue(lock.acquire(False))
+        lock.release()
+        with self.assertRaisesRegex(RuntimeError, "release unlocked lock"):
+            lock.release()
+        self.assertTrue(lock.acquire(False))
+        self.assertFalse(lock.acquire(False))
+        lock.release()
