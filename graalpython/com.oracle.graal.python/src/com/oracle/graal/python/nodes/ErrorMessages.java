@@ -1501,8 +1501,17 @@ public abstract class ErrorMessages {
     public static final TruffleString AGEN_ALREADY_RUNNING = tsLiteral("anext(): asynchronous generator is already running");
     public static final TruffleString CORO_ALREADY_AWAITED = tsLiteral("coroutine is being awaited already");
     public static final TruffleString ANEXT_INVALID_OBJECT = tsLiteral("'async for' received an invalid object from __anext__: %p");
+    public static final TruffleString ASYNC_WITH_INVALID_OBJECT_AENTER = tsLiteral("'async with' received an object from __aenter__ that does not implement __await__: %p");
+    public static final TruffleString ASYNC_WITH_INVALID_OBJECT_AEXIT = tsLiteral("'async with' received an object from __aexit__ that does not implement __await__: %p");
+    public static final TruffleString COROUTINE_IGNORED_EXIT = tsLiteral("coroutine ignored GeneratorExit");
+    public static final TruffleString COROUTINE_RAISED_STOPITER = tsLiteral("coroutine raised StopIteration");
+    public static final TruffleString COROUTINE_ALREADY_EXECUTING = tsLiteral("coroutine already executing");
+    public static final TruffleString SEND_NON_NONE_TO_UNSTARTED_COROUTINE = tsLiteral("can't send non-None value to a just-started coroutine");
+    public static final TruffleString ASYNCGEN_ALREADY_EXECUTING = tsLiteral("async generator already executing");
     public static final TruffleString ASYNCGEN_IGNORED_EXIT = tsLiteral("async generator ignored GeneratorExit");
+    public static final TruffleString ASYNCGEN_RAISED_STOPITER = tsLiteral("async generator raised StopIteration");
     public static final TruffleString ASYNCGEN_RAISED_ASYNCSTOPITER = tsLiteral("async generator raised StopAsyncIteration");
+    public static final TruffleString SEND_NON_NONE_TO_UNSTARTED_ASYNCGEN = tsLiteral("can't send non-None value to a just-started async generator");
     public static final TruffleString MAXSIZE_SHOULD_BE_INTEGER_OR_NONE = tsLiteral("maxsize should be integer or None");
     public static final TruffleString THE_FIRST_ARGUMENT_MUST_BE_CALLABLE = tsLiteral("the first argument must be callable");
     public static final TruffleString S_MUST_BE_A_S_TUPLE = tsLiteral("%s must be a %s-tuple");

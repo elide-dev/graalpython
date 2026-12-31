@@ -105,6 +105,7 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(extendClasses = {PythonBuiltinClassType.PCoroutine, PythonBuiltinClassType.PGenerator})
 public final class CommonGeneratorBuiltins extends PythonBuiltins {
@@ -112,6 +113,15 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
         return CommonGeneratorBuiltinsFactory.getFactories();
+    }
+
+    private static TruffleString alreadyExecutingMessage(PGenerator self) {
+        if (self.isCoroutine()) {
+            return ErrorMessages.COROUTINE_ALREADY_EXECUTING;
+        } else if (self.isAsyncGen()) {
+            return ErrorMessages.ASYNCGEN_ALREADY_EXECUTING;
+        }
+        return ErrorMessages.GENERATOR_ALREADY_EXECUTING;
     }
 
     private static void checkResumable(Node inliningTarget, PGenerator self, PRaiseNode raiseNode) {
@@ -125,7 +135,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
             throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.StopIteration);
         }
         if (self.isRunning()) {
-            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.GENERATOR_ALREADY_EXECUTING);
+            throw raiseNode.raise(inliningTarget, ValueError, alreadyExecutingMessage(self));
         }
     }
 
@@ -289,7 +299,9 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
             // PEP 479 - StopIteration raised from generator body needs to be wrapped in
             // RuntimeError
             e.expectStopIteration(inliningTarget, profile);
-            throw raiseNode.raiseWithCause(inliningTarget, RuntimeError, e, ErrorMessages.GENERATOR_RAISED_STOPITER);
+            TruffleString msg = self.isCoroutine() ? ErrorMessages.COROUTINE_RAISED_STOPITER
+                            : (self.isAsyncGen() ? ErrorMessages.ASYNCGEN_RAISED_STOPITER : ErrorMessages.GENERATOR_RAISED_STOPITER);
+            throw raiseNode.raiseWithCause(inliningTarget, RuntimeError, e, msg);
         }
 
         private static PException handleReturn(Node inliningTarget, PGenerator self, Object returnValue) {
@@ -318,7 +330,9 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
             // generators by PAsyncGenSend
             checkResumable(inliningTarget, self, raiseNode);
             if (!self.isStarted() && value != PNone.NONE) {
-                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.SEND_NON_NONE_TO_UNSTARTED_GENERATOR);
+                TruffleString msg = self.isCoroutine() ? ErrorMessages.SEND_NON_NONE_TO_UNSTARTED_COROUTINE
+                                : (self.isAsyncGen() ? ErrorMessages.SEND_NON_NONE_TO_UNSTARTED_ASYNCGEN : ErrorMessages.SEND_NON_NONE_TO_UNSTARTED_GENERATOR);
+                throw raiseNode.raise(inliningTarget, TypeError, msg);
             }
             try {
                 return resumeGeneratorNode.execute(frame, inliningTarget, self, value);
@@ -358,7 +372,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
             }
             if (self.isRunning()) {
                 runningProfile.enter(inliningTarget);
-                throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.GENERATOR_ALREADY_EXECUTING);
+                throw raiseNode.raise(inliningTarget, ValueError, alreadyExecutingMessage(self));
             }
             Object instance = prepareExceptionNode.execute(frame, typ, val);
             if (hasTb) {
@@ -413,7 +427,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                         @Cached InlinedConditionProfile isStartedPorfile,
                         @Cached PRaiseNode raiseNode) {
             if (self.isRunning()) {
-                throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.GENERATOR_ALREADY_EXECUTING);
+                throw raiseNode.raise(inliningTarget, ValueError, alreadyExecutingMessage(self));
             }
             if (isStartedPorfile.profile(inliningTarget, self.isStarted() && !self.isFinished())) {
                 PBaseException pythonException = PFactory.createBaseException(PythonLanguage.get(inliningTarget), GeneratorExit);
@@ -434,7 +448,9 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                 } finally {
                     self.markAsFinished();
                 }
-                throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.GENERATOR_IGNORED_EXIT);
+                TruffleString msg = self.isCoroutine() ? ErrorMessages.COROUTINE_IGNORED_EXIT
+                                : (self.isAsyncGen() ? ErrorMessages.ASYNCGEN_IGNORED_EXIT : ErrorMessages.GENERATOR_IGNORED_EXIT);
+                throw raiseNode.raise(inliningTarget, RuntimeError, msg);
             } else {
                 self.markAsFinished();
                 return PNone.NONE;
