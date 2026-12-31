@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -44,16 +44,20 @@ import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_ATTR
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METHOD_FIND_CLASS;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METHOD_LOAD;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.J_METHOD_PERSISTENT_LOAD;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_MEMO_MUST_BE_UNPICKLER_MEMO_PROXY;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_PID_NO_FUNC;
+import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_ERR_UNPICKLER_ALREADY_USED;
 import static com.oracle.graal.python.builtins.modules.pickle.PickleUtils.T_METHOD_PERSISTENT_LOAD;
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
+import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
-import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
@@ -66,9 +70,12 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.Hashi
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorValue;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
+import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
+import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked1Node;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
-import com.oracle.graal.python.lib.PyCallableCheckNode;
+import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.GetAttrBuiltinNode;
+import com.oracle.graal.python.builtins.objects.type.slots.TpSlotSetAttr.SetAttrBuiltinNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
@@ -78,15 +85,18 @@ import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -133,13 +143,59 @@ public class UnpicklerBuiltins extends PythonBuiltins {
                         @Cached PyObjectLookupAttr lookup,
                         @Cached PyObjectGetIter getIter,
                         @Exclusive @Cached PRaiseNode raiseNode) {
-            self.setInputStream(frame, inliningTarget, raiseNode, lookup, file);
-            self.setInputEncoding(encoding, errors);
-            self.setBuffers(frame, inliningTarget, getIter, buffers);
-            self.setFixImports(fixImports);
-            self.initInternals(frame, inliningTarget, lookup);
-            self.setProto(0);
+            if (self.isInUse()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, T_ERR_UNPICKLER_ALREADY_USED);
+            }
+            self.setInUse(true);
+            try {
+                self.setInputStream(frame, inliningTarget, raiseNode, lookup, file);
+                self.setInputEncoding(encoding, errors);
+                self.setBuffers(frame, inliningTarget, getIter, buffers);
+                self.setFixImports(fixImports);
+                self.initInternals();
+                self.setProto(0);
+            } finally {
+                self.setInUse(false);
+            }
             return PNone.NONE;
+        }
+    }
+
+    @Slot(value = SlotKind.tp_getattro, isComplex = true)
+    @GenerateNodeFactory
+    public abstract static class TpGetattroNode extends GetAttrBuiltinNode {
+        @Specialization
+        static Object get(VirtualFrame frame, PUnpickler self, Object name,
+                        @Bind Node inliningTarget,
+                        @Cached CastToTruffleStringChecked1Node castName,
+                        @Cached TruffleString.EqualNode equal,
+                        @Cached ObjectBuiltins.GetAttributeNode genericGet) {
+            TruffleString key = castName.cast(inliningTarget, name, ErrorMessages.ATTR_NAME_MUST_BE_STRING, name);
+            if (equal.execute(key, T_METHOD_PERSISTENT_LOAD, TS_ENCODING)) {
+                Object persFunc = self.getInstancePersFunc();
+                if (persFunc != null) {
+                    return persFunc;
+                }
+            }
+            return genericGet.execute(frame, self, key);
+        }
+    }
+
+    @Slot(value = SlotKind.tp_setattro, isComplex = true)
+    @GenerateNodeFactory
+    public abstract static class TpSetattroNode extends SetAttrBuiltinNode {
+        @Specialization
+        static void set(VirtualFrame frame, PUnpickler self, Object name, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached CastToTruffleStringChecked1Node castName,
+                        @Cached TruffleString.EqualNode equal,
+                        @Cached ObjectBuiltins.SetattrNode genericSet) {
+            TruffleString key = castName.cast(inliningTarget, name, ErrorMessages.ATTR_NAME_MUST_BE_STRING, name);
+            if (equal.execute(key, T_METHOD_PERSISTENT_LOAD, TS_ENCODING)) {
+                self.setInstancePersFunc(value == PNone.NO_VALUE ? null : value);
+            } else {
+                genericSet.execute(frame, self, key, value);
+            }
         }
     }
 
@@ -152,10 +208,18 @@ public class UnpicklerBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached PUnpickler.LoadNode loadNode,
                         @Exclusive @Cached PRaiseNode raiseNode) {
+            if (self.isInUse()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, T_ERR_UNPICKLER_ALREADY_USED);
+            }
             if (self.getRead() == null) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.UnpicklingError, ErrorMessages.INIT_CALLED_WITH, "Unpickler", self);
             }
-            return loadNode.execute(frame, self);
+            self.setInUse(true);
+            try {
+                return loadNode.execute(frame, self);
+            } finally {
+                self.setInUse(false);
+            }
         }
     }
 
@@ -176,45 +240,31 @@ public class UnpicklerBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J_METHOD_PERSISTENT_LOAD, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_METHOD_PERSISTENT_LOAD, minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 2, parameterNames = {"$self", "pid"})
     @GenerateNodeFactory
-    public abstract static class UnpicklerPersistentLoadNode extends PythonBuiltinNode {
-        @Specialization(guards = "isNoValue(none)")
-        static Object get(PUnpickler self, @SuppressWarnings("unused") PNone none,
+    public abstract static class UnpicklerPersistentLoadNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object persistentLoad(@SuppressWarnings("unused") PUnpickler self, @SuppressWarnings("unused") Object pid,
                         @Bind Node inliningTarget,
-                        @Bind PythonLanguage language,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
-            final Object persFunc = self.getPersFunc();
-            if (persFunc == null) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.AttributeError, T_METHOD_PERSISTENT_LOAD);
-            }
-            return PickleUtils.reconstructMethod(language, persFunc, self.getPersFuncSelf());
-        }
-
-        @Specialization(guards = "!isNoValue(obj)")
-        static Object set(PUnpickler self, Object obj,
-                        @Bind Node inliningTarget,
-                        @Cached PyCallableCheckNode callableCheck,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
-            if (PGuards.isDeleteMarker(obj)) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATRIBUTE_DELETION_NOT_SUPPORTED);
-            }
-            if (!callableCheck.execute(inliningTarget, obj)) {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTR_MUST_BE_A_CALLABLE, T_METHOD_PERSISTENT_LOAD, "one argument");
-            }
-            self.setPersFuncSelf(null);
-            self.setPersFunc(obj);
-            return PNone.NONE;
+                        @Cached PRaiseNode raiseNode) {
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.UnpicklingError, T_ERR_PID_NO_FUNC);
         }
     }
 
-    @Builtin(name = J_ATTR_MEMO, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J_ATTR_MEMO, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class UnpicklerMemoNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(none)")
         static Object get(PUnpickler self, @SuppressWarnings("unused") PNone none,
                         @Bind PythonLanguage language) {
             return PFactory.createUnpicklerMemoProxy(language, self);
+        }
+
+        @Specialization(guards = "isDeleteMarker(marker)")
+        static Object delete(@SuppressWarnings("unused") PUnpickler self, @SuppressWarnings("unused") Object marker,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATRIBUTE_DELETION_NOT_SUPPORTED);
         }
 
         @Specialization(guards = {"!isNoValue(obj)", "!isDeleteMarker(obj)"})
@@ -226,12 +276,13 @@ public class UnpicklerBuiltins extends PythonBuiltins {
                         @Cached HashingStorageIteratorNext storageIterNext,
                         @Cached HashingStorageIteratorKey storageIterKey,
                         @Cached HashingStorageIteratorValue storageIterValue,
-                        @Cached PRaiseNode raiseNode) {
+                        @Shared @Cached PRaiseNode raiseNode) {
             if (obj instanceof PUnpicklerMemoProxy) {
                 final PUnpickler unpickler = ((PUnpicklerMemoProxy) obj).getUnpickler();
-                self.setMemo(unpickler.getMemoCopy());
+                self.setMemo(unpickler.getMemoCopy(), unpickler.getMemoLen());
             } else if (obj instanceof PDict dict) {
-                self.setMemo(new Object[sizeNode.execute(frame, inliningTarget, obj)]);
+                Object[] newMemo = new Object[Math.max(32, sizeNode.execute(frame, inliningTarget, obj))];
+                int newMemoLen = 0;
                 final HashingStorage dictStorage = dict.getDictStorage();
                 HashingStorageIterator it = getStorageIter.execute(inliningTarget, dictStorage);
                 while (storageIterNext.execute(inliningTarget, dictStorage, it)) {
@@ -244,10 +295,17 @@ public class UnpicklerBuiltins extends PythonBuiltins {
                     if (idx < 0) {
                         throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.MEMO_KEY_MUST_BE_POS_INT);
                     }
-                    self.memoPut(idx, value);
+                    if (idx >= newMemo.length) {
+                        newMemo = PythonUtils.arrayCopyOf(newMemo, Math.max(newMemo.length * 2, idx + 1));
+                    }
+                    if (newMemo[idx] == null) {
+                        newMemoLen++;
+                    }
+                    newMemo[idx] = value;
                 }
+                self.setMemo(newMemo, newMemoLen);
             } else {
-                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTR_MUST_BE_A_OR_B_NOT_C, "memo", "UnpicklerMemoProxy", "dict", obj);
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, T_ERR_MEMO_MUST_BE_UNPICKLER_MEMO_PROXY, obj);
             }
             return PNone.NONE;
         }

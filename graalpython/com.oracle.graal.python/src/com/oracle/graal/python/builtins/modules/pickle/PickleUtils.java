@@ -99,7 +99,18 @@ public final class PickleUtils {
     public static final TruffleString T_METHOD_PERSISTENT_LOAD = tsLiteral(J_METHOD_PERSISTENT_LOAD);
 
     public static final String J_METHOD_FIND_CLASS = "find_class";
+    public static final TruffleString T_METHOD_FIND_CLASS = tsLiteral(J_METHOD_FIND_CLASS);
     public static final String J_METHOD_CLEAR_MEMO = "clear_memo";
+
+    public static final TruffleString T_ERR_PICKLEBUFF_PROTO5 = tsLiteral("PickleBuffer can only be pickled with protocol >= 5");
+    public static final TruffleString T_ERR_PICKLEBUFF_NON_CONTIGUOUS = tsLiteral("PickleBuffer can not be pickled when pointing to a non-contiguous buffer");
+    public static final TruffleString T_ERR_BINSTRING_NEG_BYTE_COUNT = tsLiteral("BINSTRING pickle has negative byte count");
+    public static final TruffleString T_ERR_PICKLE_EXHAUSTED_BEFORE_END_OF_FRAME = tsLiteral("pickle exhausted before end of frame");
+    public static final TruffleString T_ERR_NEW_FRAME_BEFORE_END = tsLiteral("beginning of a new frame before end of current frame");
+    public static final TruffleString T_ERR_MEMO_MUST_BE_UNPICKLER_MEMO_PROXY = tsLiteral("'memo' attribute must be an UnpicklerMemoProxy object or dict, not %p");
+    public static final TruffleString T_ERR_PICKLER_ALREADY_USED = tsLiteral("Pickler object is already used");
+    public static final TruffleString T_ERR_UNPICKLER_ALREADY_USED = tsLiteral("Unpickler object is already used");
+    public static final TruffleString T_ERR_PID_NO_FUNC = tsLiteral("A load persistent id instruction was encountered, but no persistent_load function was specified.");
 
     public static final String J_ATTR_DISPATCH_TABLE = "dispatch_table";
     public static final TruffleString T_ATTR_DISPATCH_TABLE = tsLiteral(J_ATTR_DISPATCH_TABLE);
@@ -278,7 +289,11 @@ public final class PickleUtils {
 
     public static Pair<Object, Object> initMethodRef(VirtualFrame frame, Node inliningTarget, PyObjectLookupAttr lookup, Object receiver, TruffleString identifier) {
         final Object func = lookup.execute(frame, inliningTarget, receiver, identifier);
-        if (func == PNone.NO_VALUE) {
+        return unpackMethodRef(func, receiver);
+    }
+
+    public static Pair<Object, Object> unpackMethodRef(Object func, Object receiver) {
+        if (func == PNone.NO_VALUE || func == null) {
             return Pair.create(null, null);
         }
 
