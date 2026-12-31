@@ -121,18 +121,18 @@ public final class GcModuleBuiltins extends PythonBuiltins {
         long freeMemory = runtime.freeMemory();
         try {
             PythonUtils.forceFullGC();
-            try {
-                Thread.sleep(15);
-            } catch (InterruptedException e) {
-                // doesn't matter, just trying to give the GC more time
-            }
+            Thread.yield();
         } finally {
             gil.acquire();
         }
-        // collect some weak references now
+        // Drain weakref and finalizer queues synchronously instead of sleeping for the 25ms async poller.
+        PythonContext context = PythonContext.get(null);
+        Thread currentThread = Thread.currentThread();
+        WeakRefModuleBuiltins.schedulePendingCallbacks(context, currentThread);
+        context.getSharedFinalizer().schedulePendingActions(currentThread);
         PythonContext.triggerAsyncActions(inliningTarget);
-        PythonContext.get(null).flushCollectedWriters();
-        CApiTransitions.pollReferenceQueueIfPending(PythonContext.get(null));
+        context.flushCollectedWriters();
+        CApiTransitions.pollReferenceQueueIfPending(context);
         /*
          * CPython's GC returns the number of collected cycles. This is not something we can
          * determine, but to return some useful info to the Python program, we return the amount

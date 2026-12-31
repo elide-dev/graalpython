@@ -865,14 +865,12 @@ def gc_collect(until = None):
     """
     import gc
     gc.collect()
-    if is_graalpy:
-        time.sleep(0.1)
     gc.collect()
     if until:
         i = 0
         while until():
             if is_graalpy:
-                time.sleep(0.1)
+                time.sleep(0.01)
             gc.collect()
             i += 1
             if i > 1000:

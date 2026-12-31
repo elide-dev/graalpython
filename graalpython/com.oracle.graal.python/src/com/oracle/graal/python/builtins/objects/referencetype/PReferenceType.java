@@ -56,11 +56,11 @@ public class PReferenceType extends PythonBuiltinObject {
         private final long pointer;
         private final long subclassKey;
 
-        private WeakRefStorage(PReferenceType ref, Object referent, Object callback, ReferenceQueue<Object> queue, long subclassKey) {
-            super(referent, queue);
+        private WeakRefStorage(PReferenceType ref, Object referent, Object callback, ReferenceQueue<Object> queue, long pointer, long subclassKey) {
+            super(referent, (callback != null || pointer != 0 || subclassKey != 0) ? queue : null);
             this.callback = callback;
             this.ref = ref;
-            this.pointer = CApiTransitions.getNativePointer(referent);
+            this.pointer = pointer;
             this.subclassKey = subclassKey;
             assert pointer == 0 || subclassKey == 0;
         }
@@ -99,7 +99,7 @@ public class PReferenceType extends PythonBuiltinObject {
     @TruffleBoundary
     public PReferenceType(Object cls, Shape instanceShape, Object pythonObject, Object callback, ReferenceQueue<Object> queue, long subclassKey) {
         super(cls, instanceShape);
-        this.store = new WeakRefStorage(this, pythonObject, callback, queue, subclassKey);
+        this.store = new WeakRefStorage(this, pythonObject, callback, queue, CApiTransitions.getNativePointer(pythonObject), subclassKey);
     }
 
     /**

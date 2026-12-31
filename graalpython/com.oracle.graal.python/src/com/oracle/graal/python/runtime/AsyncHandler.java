@@ -266,48 +266,58 @@ public class AsyncHandler {
             if (asyncAction != null) {
                 final PythonContext ctx = context.get();
                 if (ctx != null) {
-                    Thread mainThread = ctx.getMainThread();
-                    if (mainThread != null) {
-                        ctx.getEnv().submitThreadLocal(new Thread[]{mainThread}, new ThreadLocalAction(true, false) {
-                            @Override
-                            @SuppressWarnings("try")
-                            protected void perform(ThreadLocalAction.Access access) {
-                                /*
-                                 * Explanation of the rescheduling mechanism: We don't want async
-                                 * actions to trigger within async other async actions as it causes
-                                 * weird behavior when, for example, a signal handler triggers in a
-                                 * weakref callback. So we have a boolean "lock" that doesn't allow
-                                 * us to enter async action handler if another one is already in
-                                 * progress and instead we put those into a queue. The queue is then
-                                 * drained by the outer async handler that was holding the "lock".
-                                 * This all happens on the main thread, so if something holds the
-                                 * lock, it's above us on the stack.
-                                 */
-                                AsyncAction action = asyncAction;
-                                do {
-                                    if (ctx.tryEnterAsyncHandler()) {
-                                        try {
-                                            GilNode gil = GilNode.getUncached();
-                                            boolean mustRelease = gil.acquire();
-                                            try {
-                                                action.execute(ctx, access);
-                                            } finally {
-                                                gil.release(mustRelease);
-                                            }
-                                        } finally {
-                                            ctx.leaveAsyncHandler();
-                                        }
-                                        action = rescheduled.poll();
-                                    } else {
-                                        rescheduled.add(action);
-                                        return;
-                                    }
-                                } while (action != null);
-                            }
-                        });
-                    }
+                    submitAction(ctx, asyncAction, ctx.getMainThread());
                 }
             }
+        }
+    }
+
+    public void submitAction(AsyncAction asyncAction, Thread targetThread) {
+        final PythonContext ctx = context.get();
+        if (ctx == null || ctx.getEnv().isPreInitialization() || ctx.getOption(PythonOptions.NoAsyncActions)) {
+            return;
+        }
+        submitAction(ctx, asyncAction, targetThread);
+    }
+
+    private void submitAction(PythonContext ctx, AsyncAction asyncAction, Thread targetThread) {
+        if (targetThread != null) {
+            ctx.getEnv().submitThreadLocal(new Thread[]{targetThread}, new ThreadLocalAction(true, false) {
+                @Override
+                @SuppressWarnings("try")
+                protected void perform(ThreadLocalAction.Access access) {
+                    /*
+                     * Explanation of the rescheduling mechanism: We don't want async actions to
+                     * trigger within async other async actions as it causes weird behavior when,
+                     * for example, a signal handler triggers in a weakref callback. So we have a
+                     * boolean "lock" that doesn't allow us to enter async action handler if another
+                     * one is already in progress and instead we put those into a queue. The queue
+                     * is then drained by the outer async handler that was holding the "lock". This
+                     * all happens on the target thread, so if something holds the lock, it's above
+                     * us on the stack.
+                     */
+                    AsyncAction action = asyncAction;
+                    do {
+                        if (ctx.tryEnterAsyncHandler()) {
+                            try {
+                                GilNode gil = GilNode.getUncached();
+                                boolean mustRelease = gil.acquire();
+                                try {
+                                    action.execute(ctx, access);
+                                } finally {
+                                    gil.release(mustRelease);
+                                }
+                            } finally {
+                                ctx.leaveAsyncHandler();
+                            }
+                            action = rescheduled.poll();
+                        } else {
+                            rescheduled.add(action);
+                            return;
+                        }
+                    } while (action != null);
+                }
+            });
         }
     }
 
@@ -653,6 +663,37 @@ public class AsyncHandler {
             }
         }
 
+        private AsyncAction drainQueue(Reference<?> first) {
+            Reference<?> reference = first != null ? first : queue.poll();
+            if (reference == null) {
+                return null;
+            }
+            ArrayList<AsyncAction> actions = null;
+            do {
+                if (reference instanceof FinalizableReference finalizable) {
+                    if (actions == null) {
+                        actions = new ArrayList<>();
+                    }
+                    collectAction(finalizable, actions);
+                }
+                reference = queue.poll();
+            } while (reference != null);
+            if (actions != null && !actions.isEmpty()) {
+                return new AsyncActionsList(actions.toArray(new AsyncAction[0]));
+            }
+            return null;
+        }
+
+        public void schedulePendingActions(Thread targetThread) {
+            if (pythonContext.getOption(PythonOptions.HoldCollectorActions)) {
+                return;
+            }
+            AsyncAction action = drainQueue(null);
+            if (action != null) {
+                pythonContext.getAsyncHandler().submitAction(action, targetThread);
+            }
+        }
+
         /**
          * We register the Async action once on the first encounter of a creation of
          * {@link FinalizableReference}. This will reduce unnecessary Async thread load when there
@@ -671,21 +712,12 @@ public class AsyncHandler {
                         reference = queue.remove();
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                        return null;
                     }
                 } else {
                     reference = queue.poll();
                 }
-                ArrayList<AsyncAction> actions = new ArrayList<>();
-                do {
-                    if (reference instanceof FinalizableReference) {
-                        collectAction((FinalizableReference) reference, actions);
-                    }
-                    reference = queue.poll();
-                } while (reference != null);
-                if (!actions.isEmpty()) {
-                    return new AsyncActionsList(actions.toArray(new AsyncAction[0]));
-                }
-                return null;
+                return drainQueue(reference);
             });
 
         }

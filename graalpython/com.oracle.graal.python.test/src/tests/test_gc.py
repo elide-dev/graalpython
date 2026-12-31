@@ -1,4 +1,4 @@
-# Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+# Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
 # DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
 #
 # The Universal Permissive License (UPL), Version 1.0
@@ -44,6 +44,20 @@ import sys
 
 def test_gc_collect():
     assert isinstance(gc.collect(), (int, type(None)))
+
+
+def test_gc_collect_runs_weakref_callback_promptly():
+    called = []
+
+    class C:
+        pass
+
+    obj = C()
+    wr = ref(obj, lambda r: called.append(True))
+    del obj
+    gc.collect()
+    assert wr() is None
+    assert called == [True]
 
 
 if not (sys.implementation.name == "graalpy" and __graalpython__.is_native): # GR-15504
