@@ -555,6 +555,12 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         public static Object[] decodeSlowPath(Object input, TruffleString encoding, TruffleString errors, boolean finalData, CharsetMapping.CharsetWrapper charset, Object buffer) {
+            return decodeSlowPath(input, encoding, errors, finalData, charset, buffer, 0);
+        }
+
+        @TruffleBoundary
+        public static Object[] decodeSlowPath(Object input, TruffleString encoding, TruffleString errors, boolean finalData, CharsetMapping.CharsetWrapper charset, Object buffer,
+                        int initialPosition) {
             boolean releaseBuffer = false;
             PythonBufferAccessLibrary bufferLib = PythonBufferAccessLibrary.getFactory().getUncached(buffer);
             try {
@@ -565,6 +571,9 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
                 TruffleDecoder decoder;
                 try {
                     decoder = new TruffleDecoder(charset.charset(), bytes, len, errorAction);
+                    if (initialPosition > 0) {
+                        decoder.setInputPosition(initialPosition);
+                    }
                     while (!decoder.decodingStep(finalData)) {
                         int pos = decoder.getInputPosition();
                         ErrorHandlers.DecodingErrorHandlerResult result = CallDecodingErrorHandlerNodeGen.getUncached().execute(null, null, handlerCache, errors, encoding, input,
@@ -818,7 +827,8 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
     }
 
     private static boolean hasTruffleEncodingNormalized(TruffleString normalizedEncoding) {
-        return CharsetMapping.getCharsetNormalized(normalizedEncoding) != null;
+        CharsetMapping.CharsetWrapper charset = CharsetMapping.getCharsetNormalized(normalizedEncoding);
+        return charset != null && charset.bom() == null;
     }
 
     @Builtin(name = "lookup", minNumOfPositionalArgs = 1, parameterNames = {"encoding"})
@@ -1138,12 +1148,20 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
     }
 
     @Builtin(name = "utf_16_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "byteorder"})
+    @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT", useDefaultForNone = true)
+    @ArgumentClinic(name = "byteorder", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
     @GenerateNodeFactory
-    abstract static class UTF16EncodeNode extends PythonTernaryBuiltinNode {
+    abstract static class UTF16EncodeNode extends PythonTernaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return CodecsModuleBuiltinsClinicProviders.UTF16EncodeNodeClinicProviderGen.INSTANCE;
+        }
+
         @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors, @SuppressWarnings("unused") Object byteorder,
+        static Object encode(VirtualFrame frame, Object obj, TruffleString errors, int byteorder,
                         @Cached CodecsEncodeNode encode) {
-            return encode.execute(frame, obj, T_UTF_16, errors);
+            TruffleString encoding = byteorder == 0 ? T_UTF_16 : (byteorder < 0 ? T_UTF_16_LE : T_UTF_16_BE);
+            return encode.execute(frame, obj, encoding, errors);
         }
     }
 
@@ -1197,24 +1215,106 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "utf_16_ex_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "byteorder", "final"})
+    private static PTuple utfExDecode(VirtualFrame frame, Node inliningTarget, PythonLanguage language, Object obj, TruffleString errors, int byteorder, boolean ffinal, boolean isUtf32,
+                    PyObjectGetBuffer getBuffer, PythonBufferAccessLibrary bufferLib, TruffleString.FromByteArrayNode fromByteArrayNode, TruffleString.IsValidNode isValidNode,
+                    TruffleString.SwitchEncodingNode switchEncodingNode, InlinedConditionProfile fastPathProfile, CharsetLookupNode charsetLookupNode,
+                    BoundaryCallData boundaryCallData, PyBufferRelease releaseBuffer) {
+        Object buffer = getBuffer.executeReadonly(frame, obj);
+        try {
+            int len = bufferLib.getBufferLength(buffer);
+            byte[] bytes = bufferLib.getInternalOrCopiedByteArray(buffer);
+            int stride = isUtf32 ? 4 : 2;
+            int detectedOrder = byteorder;
+            int offset = 0;
+            if (detectedOrder == 0) {
+                if (len < stride) {
+                    if (!ffinal || len == 0) {
+                        return PFactory.createTuple(language, new Object[]{T_EMPTY_STRING, 0, 0});
+                    }
+                } else if (!isUtf32) {
+                    if ((bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe) {
+                        detectedOrder = -1;
+                        offset = 2;
+                    } else if ((bytes[0] & 0xff) == 0xfe && (bytes[1] & 0xff) == 0xff) {
+                        detectedOrder = 1;
+                        offset = 2;
+                    }
+                } else {
+                    if ((bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe && bytes[2] == 0 && bytes[3] == 0) {
+                        detectedOrder = -1;
+                        offset = 4;
+                    } else if (bytes[0] == 0 && bytes[1] == 0 && (bytes[2] & 0xff) == 0xfe && (bytes[3] & 0xff) == 0xff) {
+                        detectedOrder = 1;
+                        offset = 4;
+                    }
+                }
+            }
+            boolean little = detectedOrder < 0 || (detectedOrder == 0 && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
+            TruffleString targetEncoding = isUtf32 ? (little ? T_UTF_32_LE : T_UTF_32_BE) : (little ? T_UTF_16_LE : T_UTF_16_BE);
+            CharsetMapping.CharsetWrapper charset = charsetLookupNode.execute(inliningTarget, targetEncoding);
+            TruffleString.Encoding tStringEncoding = charset.tStringEncoding();
+            if (tStringEncoding != null && ((len - offset) & (stride - 1)) == 0) {
+                TruffleString direct = fromByteArrayNode.execute(bytes, offset, len - offset, tStringEncoding, true);
+                if (fastPathProfile.profile(inliningTarget, isValidNode.execute(direct, tStringEncoding))) {
+                    return PFactory.createTuple(language, new Object[]{switchEncodingNode.execute(direct, TS_ENCODING), len, detectedOrder});
+                }
+            }
+            Object savedState = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                Object[] items = CodecsDecodeNode.decodeSlowPath(obj, targetEncoding, errors, ffinal, charset, buffer, offset);
+                return PFactory.createTuple(language, new Object[]{items[0], items[1], detectedOrder});
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, savedState);
+            }
+        } finally {
+            releaseBuffer.execute(frame, buffer);
+        }
+    }
+
+    @Builtin(name = "utf_16_ex_decode", minNumOfPositionalArgs = 1, parameterNames = {"data", "errors", "byteorder", "final"})
+    @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT", useDefaultForNone = true)
+    @ArgumentClinic(name = "byteorder", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
+    @ArgumentClinic(name = "final", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false", useDefaultForNone = true)
     @GenerateNodeFactory
-    abstract static class UTF16EXDecodeNode extends PythonQuaternaryBuiltinNode {
-        @SuppressWarnings("unused")
+    abstract static class UTF16EXDecodeNode extends PythonQuaternaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return CodecsModuleBuiltinsClinicProviders.UTF16EXDecodeNodeClinicProviderGen.INSTANCE;
+        }
+
         @Specialization
-        static Object encode(VirtualFrame frame, Object obj, Object errors, Object byteorder, Object ffinal,
-                        @Bind Node inliningTarget) {
-            throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError, toTruffleStringUncached("utf_16_ex_decode"));
+        static Object decode(VirtualFrame frame, Object obj, TruffleString errors, int byteorder, boolean ffinal,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
+                        @Cached TruffleString.IsValidNode isValidNode,
+                        @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
+                        @Cached InlinedConditionProfile fastPathProfile,
+                        @Cached(inline = true) CharsetLookupNode charsetLookupNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PyBufferRelease releaseBuffer) {
+            return utfExDecode(frame, inliningTarget, language, obj, errors, byteorder, ffinal, false,
+                            getBuffer, bufferLib, fromByteArrayNode, isValidNode, switchEncodingNode, fastPathProfile, charsetLookupNode, boundaryCallData, releaseBuffer);
         }
     }
 
     @Builtin(name = "utf_32_encode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "byteorder"})
+    @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT", useDefaultForNone = true)
+    @ArgumentClinic(name = "byteorder", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
     @GenerateNodeFactory
-    abstract static class UTF32EncodeNode extends PythonTernaryBuiltinNode {
+    abstract static class UTF32EncodeNode extends PythonTernaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return CodecsModuleBuiltinsClinicProviders.UTF32EncodeNodeClinicProviderGen.INSTANCE;
+        }
+
         @Specialization
-        Object encode(VirtualFrame frame, Object obj, Object errors, @SuppressWarnings("unused") Object byteorder,
+        static Object encode(VirtualFrame frame, Object obj, TruffleString errors, int byteorder,
                         @Cached CodecsEncodeNode encode) {
-            return encode.execute(frame, obj, T_UTF_32, errors);
+            TruffleString encoding = byteorder == 0 ? T_UTF_32 : (byteorder < 0 ? T_UTF_32_LE : T_UTF_32_BE);
+            return encode.execute(frame, obj, encoding, errors);
         }
     }
 
@@ -1268,14 +1368,32 @@ public final class CodecsModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "utf_32_ex_decode", minNumOfPositionalArgs = 1, parameterNames = {"obj", "errors", "final", "byteorder"})
+    @Builtin(name = "utf_32_ex_decode", minNumOfPositionalArgs = 1, parameterNames = {"data", "errors", "byteorder", "final"})
+    @ArgumentClinic(name = "errors", conversion = ArgumentClinic.ClinicConversion.TString, defaultValue = "T_STRICT", useDefaultForNone = true)
+    @ArgumentClinic(name = "byteorder", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
+    @ArgumentClinic(name = "final", conversion = ArgumentClinic.ClinicConversion.Boolean, defaultValue = "false", useDefaultForNone = true)
     @GenerateNodeFactory
-    abstract static class UTF32EXDecodeNode extends PythonQuaternaryBuiltinNode {
-        @SuppressWarnings("unused")
+    abstract static class UTF32EXDecodeNode extends PythonQuaternaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return CodecsModuleBuiltinsClinicProviders.UTF32EXDecodeNodeClinicProviderGen.INSTANCE;
+        }
+
         @Specialization
-        @TruffleBoundary
-        Object encode(Object obj, Object errors, Object byteorder, Object ffinal) {
-            throw PRaiseNode.raiseStatic(this, NotImplementedError, toTruffleStringUncached("utf_32_ex_decode"));
+        static Object decode(VirtualFrame frame, Object obj, TruffleString errors, int byteorder, boolean ffinal,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
+                        @Cached TruffleString.IsValidNode isValidNode,
+                        @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
+                        @Cached InlinedConditionProfile fastPathProfile,
+                        @Cached(inline = true) CharsetLookupNode charsetLookupNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PyBufferRelease releaseBuffer) {
+            return utfExDecode(frame, inliningTarget, language, obj, errors, byteorder, ffinal, true,
+                            getBuffer, bufferLib, fromByteArrayNode, isValidNode, switchEncodingNode, fastPathProfile, charsetLookupNode, boundaryCallData, releaseBuffer);
         }
     }
 

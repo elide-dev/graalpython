@@ -488,6 +488,15 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             memoryview(m)
 
+    def test_close_after_temporary_memoryview_slice(self):
+        m = mmap.mmap(-1, 4096)
+        m[:5] = b"hello"
+        view = memoryview(m)
+        self.assertEqual(bytes(view[:5]), b"hello")
+        view.release()
+        m.close()
+        self.assertTrue(m.closed)
+
     def test_ctypes_export(self):
         import ctypes
         m = mmap.mmap(-1, 4096)
