@@ -27,6 +27,7 @@
 package com.oracle.graal.python.builtins.objects.function;
 
 import static com.oracle.graal.python.nodes.BuiltinNames.T_LAMBDA_NAME;
+import static com.oracle.graal.python.nodes.BuiltinNames.T___BUILTINS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___CODE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___DEFAULTS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___DOC__;
@@ -34,6 +35,7 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___KWDEFAULTS
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___NAME__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___QUALNAME__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.J___TYPE_PARAMS__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___CODE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DEFAULTS__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___NAME__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___QUALNAME__;
@@ -42,6 +44,7 @@ import static com.oracle.graal.python.nodes.SpecialMethodNames.J_TRUFFLE_SOURCE;
 import static com.oracle.graal.python.nodes.truffle.TruffleStringMigrationHelpers.assertNoJavaString;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,11 +74,14 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.ToAr
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.method.PMethod;
+import com.oracle.graal.python.builtins.objects.module.PythonModule;
+import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.builtins.objects.str.StringNodes;
 import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrGet.DescrGetBuiltinNode;
+import com.oracle.graal.python.lib.PyObjectGetItem.PyObjectGetItemOrNull;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
@@ -89,6 +95,8 @@ import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
+import com.oracle.graal.python.nodes.object.GetOrCreateDictNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -103,11 +111,13 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(extendClasses = PythonBuiltinClassType.PFunction)
 public final class FunctionBuiltins extends PythonBuiltins {
     public static final TpSlots SLOTS = FunctionBuiltinsSlotsGen.SLOTS;
+    private static final TruffleString T___KWDEFAULTS__ = tsLiteral(J___KWDEFAULTS__);
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -316,7 +326,38 @@ public final class FunctionBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J___KWDEFAULTS__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = "__builtins__", minNumOfPositionalArgs = 1, isGetter = true)
+    @GenerateNodeFactory
+    public abstract static class GetBuiltinsNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object getBuiltins(VirtualFrame frame, PFunction self,
+                        @Bind Node inliningTarget,
+                        @Cached ReadAttributeFromObjectNode readModuleAttr,
+                        @Cached PyObjectGetItemOrNull getItemNode,
+                        @Cached GetOrCreateDictNode getDict,
+                        @Cached InlinedConditionProfile isModuleGlobals,
+                        @Cached InlinedConditionProfile isModuleBuiltins) {
+            PythonObject globals = self.getGlobals();
+            Object builtins;
+            if (isModuleGlobals.profile(inliningTarget, globals instanceof PythonModule)) {
+                builtins = readModuleAttr.execute(frame, globals, T___BUILTINS__);
+                if (builtins == PNone.NO_VALUE) {
+                    builtins = PythonContext.get(inliningTarget).getBuiltins();
+                }
+            } else {
+                builtins = getItemNode.execute(frame, inliningTarget, globals, T___BUILTINS__);
+                if (builtins == null) {
+                    builtins = PythonContext.get(inliningTarget).getBuiltins();
+                }
+            }
+            if (isModuleBuiltins.profile(inliningTarget, builtins instanceof PythonModule)) {
+                return getDict.execute(inliningTarget, (PythonModule) builtins);
+            }
+            return builtins;
+        }
+    }
+
+    @Builtin(name = J___KWDEFAULTS__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class GetKeywordDefaultsNode extends PythonBinaryBuiltinNode {
         @Specialization(guards = "isNoValue(arg)")
@@ -326,9 +367,14 @@ public final class FunctionBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "!isNoValue(arg)")
-        static Object set(PFunction self, @SuppressWarnings("unused") PNone arg,
-                        @Bind PythonLanguage language) {
-            self.setKwDefaultsDict(PFactory.createDict(language, PKeyword.EMPTY_KEYWORDS));
+        static Object set(PFunction self, @SuppressWarnings("unused") PNone arg) {
+            self.setKwDefaultsDict(null);
+            return PNone.NONE;
+        }
+
+        @Specialization
+        static Object delete(PFunction self, @SuppressWarnings("unused") DescriptorDeleteMarker arg) {
+            self.setKwDefaultsDict(null);
             return PNone.NONE;
         }
 
@@ -353,6 +399,13 @@ public final class FunctionBuiltins extends PythonBuiltins {
             }
             self.setKwDefaultsDict(arg);
             return PNone.NONE;
+        }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object setInvalid(Object self, Object arg,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.MUST_BE_SET_TO_S_OBJ, T___KWDEFAULTS__, "dict");
         }
     }
 
@@ -389,7 +442,7 @@ public final class FunctionBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = J___CODE__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true)
+    @Builtin(name = J___CODE__, minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class GetCodeNode extends PythonBinaryBuiltinNode {
         @Specialization(guards = {"isNoValue(none)"})
@@ -411,6 +464,13 @@ public final class FunctionBuiltins extends PythonBuiltins {
             }
             self.setCode(code);
             return PNone.NONE;
+        }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object setCodeInvalid(Object self, Object code,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.MUST_BE_SET_TO_S_OBJ, T___CODE__, "code");
         }
     }
 

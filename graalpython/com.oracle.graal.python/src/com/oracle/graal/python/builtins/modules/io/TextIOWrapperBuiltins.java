@@ -600,19 +600,31 @@ public final class TextIOWrapperBuiltins extends PythonBuiltins {
             if (isTrueNode.execute(frame, res)) {
                 return PNone.NONE;
             } else {
+                if (self.isDetached() || self.getBuffer() == null) {
+                    return PNone.NONE;
+                }
                 if (self.isFinalizing()) {
                     callMethodDeallocWarn.execute(frame, inliningTarget, self.getBuffer(), T__DEALLOC_WARN);
+                    if (self.isDetached() || self.getBuffer() == null) {
+                        return PNone.NONE;
+                    }
                 }
 
                 try {
                     callMethodFlush.execute(frame, inliningTarget, self, T_FLUSH);
                 } catch (PException e) {
+                    if (self.isDetached() || self.getBuffer() == null) {
+                        throw e;
+                    }
                     try {
                         callMethodClose.execute(frame, inliningTarget, self.getBuffer(), T_CLOSE);
                         throw e;
                     } catch (PException ee) {
                         throw chainExceptions.execute(inliningTarget, ee, e);
                     }
+                }
+                if (self.isDetached() || self.getBuffer() == null) {
+                    return PNone.NONE;
                 }
                 return callMethodClose.execute(frame, inliningTarget, self.getBuffer(), T_CLOSE);
             }

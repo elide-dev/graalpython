@@ -59,6 +59,7 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_ELLIPSIS_IN_BRACKET
 import static com.oracle.graal.python.nodes.StringLiterals.T_LPAREN;
 import static com.oracle.graal.python.nodes.StringLiterals.T_RPAREN;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.Iterator;
 import java.util.List;
@@ -125,6 +126,7 @@ import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
+import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.NodeFactory;
@@ -142,6 +144,11 @@ import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 @HashNotImplemented
 public final class DequeBuiltins extends PythonBuiltins {
     public static final TpSlots SLOTS = DequeBuiltinsSlotsGen.SLOTS;
+    private static final TruffleString T_DESCR_DOESNT_APPLY = tsLiteral("descriptor '%s' for 'collections.deque' objects doesn't apply to a '%p' object");
+
+    private static PException notDeque(Node inliningTarget, String methodName, Object self) {
+        throw PRaiseNode.raiseStatic(inliningTarget, TypeError, T_DESCR_DOESNT_APPLY, methodName, self);
+    }
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -254,6 +261,13 @@ public final class DequeBuiltins extends PythonBuiltins {
             self.append(arg);
             return PNone.NONE;
         }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object doNotDeque(Object self, Object arg,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, J_APPEND, self);
+        }
     }
 
     // deque.appendleft(x)
@@ -265,6 +279,13 @@ public final class DequeBuiltins extends PythonBuiltins {
         static PNone doGeneric(PDeque self, Object arg) {
             self.appendLeft(arg);
             return PNone.NONE;
+        }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object doNotDeque(Object self, Object arg,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "appendleft", self);
         }
     }
 
@@ -278,6 +299,12 @@ public final class DequeBuiltins extends PythonBuiltins {
         static PNone doGeneric(PDeque self) {
             self.clear();
             return PNone.NONE;
+        }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "clear", self);
         }
     }
 
@@ -297,6 +324,12 @@ public final class DequeBuiltins extends PythonBuiltins {
             copy.setMaxLength(self.getMaxLength());
             copy.addAll(self);
             return copy;
+        }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "copy", self);
         }
     }
 
@@ -324,6 +357,13 @@ public final class DequeBuiltins extends PythonBuiltins {
             LoopNode.reportLoopCount(inliningTarget, self.getSize());
             return n;
         }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static int doNotDeque(Object self, Object value,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "count", self);
+        }
     }
 
     // deque.extend()
@@ -334,6 +374,10 @@ public final class DequeBuiltins extends PythonBuiltins {
 
         void appendOperation(PDeque self, Object item) {
             self.append(item);
+        }
+
+        String methodName() {
+            return J_EXTEND;
         }
 
         @Specialization(guards = "self == other")
@@ -375,6 +419,13 @@ public final class DequeBuiltins extends PythonBuiltins {
             return PNone.NONE;
         }
 
+        @Fallback
+        @SuppressWarnings("unused")
+        Object doNotDeque(Object self, Object other,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, methodName(), self);
+        }
+
         private static void consumeIterator(VirtualFrame frame, Object it, PyIterNextNode getNextNode, Node inliningTarget) {
             while (true) {
                 try {
@@ -393,6 +444,11 @@ public final class DequeBuiltins extends PythonBuiltins {
         @Override
         void appendOperation(PDeque self, Object item) {
             self.appendLeft(item);
+        }
+
+        @Override
+        String methodName() {
+            return "extendleft";
         }
     }
 
@@ -466,6 +522,13 @@ public final class DequeBuiltins extends PythonBuiltins {
             return doWithIntSlice(frame, self, value, istart, istop, inliningTarget, eqNode, raiseNode);
         }
 
+        @Fallback
+        @SuppressWarnings("unused")
+        static int doNotDeque(Object self, Object value, Object start, Object stop,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "index", self);
+        }
+
         private static int normalize(int i, int size) {
             int res = i;
             if (res < 0) {
@@ -516,6 +579,13 @@ public final class DequeBuiltins extends PythonBuiltins {
 
             return PNone.NONE;
         }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object doNotDeque(Object self, Object index, Object value,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "insert", self);
+        }
     }
 
     // deque.pop()
@@ -533,6 +603,12 @@ public final class DequeBuiltins extends PythonBuiltins {
             }
             return value;
         }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "pop", self);
+        }
     }
 
     // deque.popleft()
@@ -549,6 +625,12 @@ public final class DequeBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.POP_FROM_EMPTY_DEQUE);
             }
             return value;
+        }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "popleft", self);
         }
     }
 
@@ -593,6 +675,13 @@ public final class DequeBuiltins extends PythonBuiltins {
             }
             throw raiseNode.raise(inliningTarget, ValueError, DEQUE_REMOVE_X_NOT_IN_DEQUE);
         }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object doNotDeque(Object self, Object value,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "remove", self);
+        }
     }
 
     // deque.reverse()
@@ -611,6 +700,12 @@ public final class DequeBuiltins extends PythonBuiltins {
                 self.data.addLast(items[i]);
             }
             return PNone.NONE;
+        }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "reverse", self);
         }
     }
 
@@ -654,6 +749,13 @@ public final class DequeBuiltins extends PythonBuiltins {
                 }
             }
             return PNone.NONE;
+        }
+
+        @Fallback
+        @SuppressWarnings("unused")
+        static Object doNotDeque(Object self, Object n,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, "rotate", self);
         }
 
         static void rotate(PDeque self, int n) {
@@ -883,6 +985,12 @@ public final class DequeBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language) {
             return PFactory.createDequeRevIter(language, self);
         }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, J___REVERSED__, self);
+        }
     }
 
     // deque.__repr__()
@@ -944,6 +1052,12 @@ public final class DequeBuiltins extends PythonBuiltins {
             }
             return PFactory.createTuple(language, new Object[]{clazz, emptyTuple, state, it});
 
+        }
+
+        @Fallback
+        static Object doNotDeque(Object self,
+                        @Bind Node inliningTarget) {
+            throw notDeque(inliningTarget, J___REDUCE__, self);
         }
     }
 

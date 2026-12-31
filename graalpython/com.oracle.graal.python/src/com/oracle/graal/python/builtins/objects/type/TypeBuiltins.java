@@ -378,6 +378,9 @@ public final class TypeBuiltins extends PythonBuiltins {
             Object winner = calculateMetaclass(frame, inliningTarget, metaclass, basesTuple, getClassNode, isTypeNode, lookupMroEntriesNode, getObjectArrayNode);
             if (winner != metaclass) {
                 TpSlot winnerNew = getSlots.execute(inliningTarget, winner).tp_new();
+                if (winnerNew == null) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.CANNOT_CREATE_N_INSTANCES, winner);
+                }
                 if (winnerNew != SLOTS.tp_new()) {
                     // Pass it to the winner
                     return callNew.execute(frame, inliningTarget, winnerNew, winner, new Object[]{name, basesTuple, namespaceOrig}, kwds);

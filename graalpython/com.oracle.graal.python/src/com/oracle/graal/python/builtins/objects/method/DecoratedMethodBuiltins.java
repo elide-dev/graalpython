@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -110,8 +110,9 @@ public final class DecoratedMethodBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class FuncNode extends PythonUnaryBuiltinNode {
         @Specialization
-        protected Object func(PDecoratedMethod self) {
-            return self.getCallable();
+        protected static Object func(PDecoratedMethod self) {
+            Object callable = self.getCallable();
+            return callable != null ? callable : PNone.NONE;
         }
     }
 
@@ -150,7 +151,11 @@ public final class DecoratedMethodBuiltins extends PythonBuiltins {
                         @Cached PyObjectLookupAttr lookup,
                         @Cached PyObjectIsTrueNode isTrue,
                         @Cached InlinedConditionProfile hasAttrProfile) {
-            Object result = lookup.execute(frame, inliningTarget, self.getCallable(), T___ISABSTRACTMETHOD__);
+            Object callable = self.getCallable();
+            if (callable == null) {
+                return false;
+            }
+            Object result = lookup.execute(frame, inliningTarget, callable, T___ISABSTRACTMETHOD__);
             if (hasAttrProfile.profile(inliningTarget, result != PNone.NO_VALUE)) {
                 return isTrue.execute(frame, result);
             }
