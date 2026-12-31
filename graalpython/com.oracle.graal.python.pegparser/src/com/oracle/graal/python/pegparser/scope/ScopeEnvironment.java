@@ -495,9 +495,7 @@ public class ScopeEnvironment {
             }
             scope.symbols.put(mangled, flags);
             if (newFlags.contains(DefUse.DefParam)) {
-                if (scope.varnames.contains(mangled)) {
-                    throw env.parserCallbacks.onError(ParserCallbacks.ErrorType.Syntax, node.getSourceRange(), "duplicate argument '%s' in function definition", mangled);
-                }
+                // Duplicate DefParam is already rejected above via flags.contains(DefUse.DefParam).
                 scope.varnames.add(mangled);
             } else if (newFlags.contains(DefUse.DefGlobal)) {
                 EnumSet<DefUse> globalFlags = globals.get(mangled);
