@@ -299,5 +299,6 @@ class PosixConstantsDarwin {
         constants.put("_SC_PHYS_PAGES", 200);
         constants.put("_SC_NPROCESSORS_CONF", 83);
         constants.put("_SC_NPROCESSORS_ONLN", 84);
+        constants.put("_CS_PATH", 1);
     }
 }

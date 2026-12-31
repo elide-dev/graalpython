@@ -643,6 +643,9 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         @DowncallSignature(returnType = SINT64, argumentTypes = {SINT32})
         abstract long call_sysconf(int name);
 
+        @DowncallSignature(returnType = SINT64, argumentTypes = {SINT32, POINTER, SINT64})
+        abstract long call_confstr(int name, long buffer, long bufferSize);
+
         @TruffleBoundary
         static String getLibPath(PythonContext context) {
             String libPythonName = PythonContext.getSupportLibName(SUPPORTING_NATIVE_LIB_NAME);
@@ -1333,6 +1336,43 @@ public final class NativePosixSupport extends EncodedPosixSupport {
             throw getErrnoAndThrowPosixException();
         }
         return result;
+    }
+
+    @Override
+    @TruffleBoundary
+    public String confstr(int name) throws PosixException {
+        int bufLen = 256;
+        long buf = NativeMemory.mallocByteArray(bufLen);
+        try {
+            long needed = posixNativeFunctionInvoker.call_confstr(name, buf, bufLen);
+            if (needed < 0) {
+                throw getErrnoAndThrowPosixException();
+            }
+            if (needed == 0) {
+                return null;
+            }
+            if (needed > bufLen) {
+                if (needed > PythonUtils.MAX_ARRAY_SIZE) {
+                    throw newPosixException(OSErrorEnum.ENOMEM.getNumber());
+                }
+                NativeMemory.free(buf);
+                bufLen = (int) needed;
+                buf = NativeMemory.mallocByteArray(bufLen);
+                needed = posixNativeFunctionInvoker.call_confstr(name, buf, bufLen);
+                if (needed < 0) {
+                    throw getErrnoAndThrowPosixException();
+                }
+                if (needed == 0) {
+                    return null;
+                }
+            }
+            int strLen = (int) Math.min(needed - 1, bufLen - 1);
+            byte[] bytes = new byte[strLen];
+            NativeMemory.readByteArrayElements(buf, 0, bytes, 0, strLen);
+            return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            NativeMemory.free(buf);
+        }
     }
 
     @Override

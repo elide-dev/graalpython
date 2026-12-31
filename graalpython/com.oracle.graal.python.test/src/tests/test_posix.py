@@ -1225,6 +1225,16 @@ class SysconfTests(unittest.TestCase):
                 return
         raise unittest.SkipTest("platform has no sysconf name returning valid -1")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix confstr test")
+    def test_confstr(self):
+        self.assertIn("CS_PATH", os.confstr_names)
+        path_val = os.confstr("CS_PATH")
+        self.assertIsInstance(path_val, str)
+        self.assertGreater(len(path_val), 0)
+        self.assertEqual(path_val, os.confstr(os.confstr_names["CS_PATH"]))
+        self.assertRaises(ValueError, os.confstr, "CS_NONEXISTENT_KEY")
+        self.assertRaises(TypeError, os.confstr, None)
+
 
 if __name__ == '__main__':
     unittest.main()

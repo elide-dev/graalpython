@@ -401,5 +401,8 @@ class PosixConstantsLinux {
         constants.put("_SC_AVPHYS_PAGES", 86);
         constants.put("_SC_NPROCESSORS_CONF", 83);
         constants.put("_SC_NPROCESSORS_ONLN", 84);
+        constants.put("_CS_PATH", 0);
+        constants.put("_CS_GNU_LIBC_VERSION", 2);
+        constants.put("_CS_GNU_LIBPTHREAD_VERSION", 3);
     }
 }

@@ -592,6 +592,11 @@ u x S_IFCHR
 * i _SC_AVPHYS_PAGES
 9 i _SC_NPROCESSORS_CONF
 9 i _SC_NPROCESSORS_ONLN
+
+[confstrNames]
+* i _CS_PATH
+* i _CS_GNU_LIBC_VERSION
+* i _CS_GNU_LIBPTHREAD_VERSION
 '''
 
 layout_defs = '''

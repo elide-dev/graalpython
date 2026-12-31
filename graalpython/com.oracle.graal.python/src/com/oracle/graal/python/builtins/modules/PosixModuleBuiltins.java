@@ -301,6 +301,17 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
         }
         addBuiltinConstant("sysconf_names", PFactory.createDictFromMap(language, sysconfigNames));
 
+        if (PythonLanguage.getPythonOS() != PythonOS.PLATFORM_WIN32) {
+            LinkedHashMap<String, Object> confstrNames = new LinkedHashMap<>();
+            for (IntConstant name : PosixConstants.confstrNames) {
+                if (name.defined) {
+                    String pythonName = name.name.startsWith("_") ? name.name.substring(1) : name.name;
+                    confstrNames.put(pythonName, name.getValueIfDefined());
+                }
+            }
+            addBuiltinConstant("confstr_names", PFactory.createDictFromMap(language, confstrNames));
+        }
+
         StructSequence.initType(core, STAT_RESULT_DESC);
         StructSequence.initType(core, STATVFS_RESULT_DESC);
         StructSequence.initType(core, TERMINAL_SIZE_DESC);
@@ -408,6 +419,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             posix.setAttribute(toTruffleStringUncached("chown"), PNone.NO_VALUE);
             posix.setAttribute(toTruffleStringUncached("fchown"), PNone.NO_VALUE);
             posix.setAttribute(toTruffleStringUncached("lchown"), PNone.NO_VALUE);
+            posix.setAttribute(toTruffleStringUncached("confstr"), PNone.NO_VALUE);
         } else {
             posix = core.lookupBuiltinModule(T_POSIX);
         }
@@ -3036,6 +3048,47 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
             }
             try {
                 return context.getPosixSupport().sysconf(id);
+            } catch (PosixException e) {
+                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            }
+        }
+    }
+
+    @Builtin(name = "confstr", minNumOfPositionalArgs = 2, parameterNames = {"$self", "name"}, declaresExplicitSelf = true)
+    @GenerateNodeFactory
+    abstract static class ConfstrNode extends PythonBinaryBuiltinNode {
+
+        private static final TruffleString T_CONFSTR_NAMES = tsLiteral("confstr_names");
+
+        @Specialization
+        static Object confstr(VirtualFrame frame, PythonModule self, Object arg,
+                        @Bind Node inliningTarget,
+                        @Cached PyLongCheckNode longCheckNode,
+                        @Cached PyLongAsIntNode asIntNode,
+                        @Cached PyUnicodeCheckNode unicodeCheckNode,
+                        @Cached PyObjectGetAttr getAttr,
+                        @Cached PyObjectGetItem getItem,
+                        @Cached TruffleString.FromJavaStringNode fromJavaStringNode,
+                        @Cached PRaiseNode raiseNode,
+                        @Bind PythonContext context,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
+            int id;
+            if (longCheckNode.execute(inliningTarget, arg)) {
+                id = asIntNode.execute(frame, inliningTarget, arg);
+            } else if (unicodeCheckNode.execute(inliningTarget, arg)) {
+                try {
+                    Object confstrNamesObject = getAttr.execute(frame, inliningTarget, self, T_CONFSTR_NAMES);
+                    Object idObj = getItem.execute(frame, inliningTarget, confstrNamesObject, arg);
+                    id = asIntNode.execute(frame, inliningTarget, idObj);
+                } catch (PException e) {
+                    throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.UNRECOGNIZED_CONF_NAME);
+                }
+            } else {
+                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CONFIGURATION_NAMES_MUST_BE_STRINGS_OR_INTEGERS);
+            }
+            try {
+                String value = context.getPosixSupport().confstr(id);
+                return value == null ? PNone.NONE : fromJavaStringNode.execute(value, TS_ENCODING);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }

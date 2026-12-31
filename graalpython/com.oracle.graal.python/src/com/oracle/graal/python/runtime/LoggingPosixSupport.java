@@ -483,6 +483,17 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final String confstr(int name) throws PosixException {
+        logEnter("confstr", "%d", name);
+        try {
+            return logExit("confstr", "%s", delegate.confstr(name));
+        } catch (PosixException e) {
+            throw logException("confstr", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
     public final long[] fstatat(int dirFd, Object pathname, boolean followSymlinks) throws PosixException {
         logEnter("fstatAt", "%d, %s, %b", dirFd, pathname, followSymlinks);
         try {
