@@ -556,22 +556,26 @@ public final class ListBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached GetListStorageNode getStorageNode,
                         @Cached("createNotNormalized()") SequenceStorageNodes.GetItemNode getItemNode,
-                        @Cached InlinedLoopConditionProfile loopProfile,
                         @Cached SequenceStorageNodes.DeleteNode deleteNode,
                         @Cached PyObjectRichCompareBool eqNode,
                         @Cached PRaiseNode raiseNode) {
-            SequenceStorage listStore = getStorageNode.execute(inliningTarget, list);
-            int len = listStore.length();
-            loopProfile.profileCounted(inliningTarget, len);
-            for (int i = 0; i < len; i++) {
+            int i = 0;
+            for (; ; i++) {
+                SequenceStorage listStore = getStorageNode.execute(inliningTarget, list);
+                if (i >= listStore.length()) {
+                    break;
+                }
                 Object object = getItemNode.execute(listStore, i);
                 if (eqNode.execute(frame, inliningTarget, object, value, RichCmpOp.Py_EQ)) {
-                    deleteNode.execute(frame, listStore, i);
+                    listStore = getStorageNode.execute(inliningTarget, list);
+                    if (i < listStore.length()) {
+                        deleteNode.execute(frame, listStore, i);
+                    }
                     LoopNode.reportLoopCount(inliningTarget, i);
                     return PNone.NONE;
                 }
             }
-            LoopNode.reportLoopCount(inliningTarget, len);
+            LoopNode.reportLoopCount(inliningTarget, i);
             throw raiseNode.raise(inliningTarget, PythonErrorType.ValueError, ErrorMessages.NOT_IN_LIST_MESSAGE);
         }
     }

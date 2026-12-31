@@ -410,3 +410,8 @@ class StrftimeTests(unittest.TestCase):
                 text=True,
             ).strip()
             self.assertEqual(expected, out)
+
+    def test_struct_time_optional_fields_default_to_none(self):
+        st = time.struct_time((2026, 1, 2, 3, 4, 5, 0, 2, 0))
+        self.assertIsNone(st.tm_zone)
+        self.assertIsNone(st.tm_gmtoff)

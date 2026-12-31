@@ -1160,5 +1160,29 @@ def test_repeat_maxsize_overflow():
             assert False, "expected MemoryError/OverflowError for sys.maxsize allocation"
 
 
+def test_list_remove_shrinking_eq():
+    class Shrinker:
+        def __eq__(self, other):
+            lst.clear()
+            return False
+
+    lst = [1, 2, 3]
+    try:
+        lst.remove(Shrinker())
+    except ValueError:
+        pass
+    else:
+        assert False, "expected ValueError when __eq__ clears list"
+
+    class MatchAndClear:
+        def __eq__(self, other):
+            lst2.clear()
+            return True
+
+    lst2 = [1, 2]
+    lst2.remove(MatchAndClear())
+    assert lst2 == []
+
+
 if __name__ == '__main__':
     unittest.main()

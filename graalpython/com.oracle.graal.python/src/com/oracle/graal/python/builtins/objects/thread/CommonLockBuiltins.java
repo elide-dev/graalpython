@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -70,7 +70,6 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.runtime.GilNode;
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -221,15 +220,19 @@ public final class CommonLockBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class ReleaseLockNode extends PythonUnaryBuiltinNode {
         @Specialization
-        static Object doRelease(PLock self) {
-            self.release();
+        static Object doRelease(PLock self,
+                        @Bind Node inliningTarget,
+                        @Shared("raise") @Cached PRaiseNode raiseNode) {
+            if (!self.tryRelease()) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.RELEASE_UNLOCKED_LOCK);
+            }
             return PNone.NONE;
         }
 
         @Specialization
         static Object doRelease(PRLock self,
                         @Bind Node inliningTarget,
-                        @Cached PRaiseNode raiseNode) {
+                        @Shared("raise") @Cached PRaiseNode raiseNode) {
             if (!self.isOwned()) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.LOCK_NOT_HELD);
             }
@@ -238,20 +241,38 @@ public final class CommonLockBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "release_lock", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    public abstract static class ReleaseLockLockNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object doRelease(VirtualFrame frame, PLock self,
+                        @Cached ReleaseLockNode releaseLockNode) {
+            return releaseLockNode.execute(frame, self);
+        }
+    }
+
     @Builtin(name = J___EXIT__, minNumOfPositionalArgs = 4)
     @GenerateNodeFactory
     abstract static class ExitLockNode extends PythonBuiltinNode {
         @Specialization
-        @TruffleBoundary
-        static Object exit(AbstractPythonLock self, @SuppressWarnings("unused") Object type, @SuppressWarnings("unused") Object value, @SuppressWarnings("unused") Object traceback) {
-            self.release();
-            return PNone.NONE;
+        static Object exit(VirtualFrame frame, AbstractPythonLock self, @SuppressWarnings("unused") Object type, @SuppressWarnings("unused") Object value, @SuppressWarnings("unused") Object traceback,
+                        @Cached ReleaseLockNode releaseLockNode) {
+            return releaseLockNode.execute(frame, self);
         }
     }
 
     @Builtin(name = "locked", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     abstract static class IsLockedLockNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static boolean isLocked(PLock self) {
+            return self.locked();
+        }
+    }
+
+    @Builtin(name = "locked_lock", minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    abstract static class IsLockedLockLockNode extends PythonUnaryBuiltinNode {
         @Specialization
         static boolean isLocked(PLock self) {
             return self.locked();

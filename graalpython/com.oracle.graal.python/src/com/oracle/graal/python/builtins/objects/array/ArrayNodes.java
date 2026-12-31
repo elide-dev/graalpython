@@ -40,11 +40,13 @@
  */
 package com.oracle.graal.python.builtins.objects.array;
 
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.IndexError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.common.BufferStorageNodes;
 import com.oracle.graal.python.builtins.objects.common.BufferStorageNodes.UnpackValueNode;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
@@ -59,11 +61,13 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.ValueProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -110,10 +114,28 @@ public abstract class ArrayNodes {
     public abstract static class PutValueNode extends Node {
         public abstract void execute(VirtualFrame frame, Node inliningTarget, PArray array, int index, Object value);
 
-        @Specialization
-        static void put(VirtualFrame frame, Node inliningTarget, PArray array, int index, Object value,
-                        @Cached BufferStorageNodes.PackValueNode packValueNode) {
+        static boolean isNonReentrantPrimitive(Object value) {
+            return value instanceof Integer || value instanceof Long || value instanceof Double || value instanceof Boolean || value instanceof TruffleString;
+        }
+
+        @Specialization(guards = "isNonReentrantPrimitive(value)")
+        static void putPrimitive(VirtualFrame frame, Node inliningTarget, PArray array, int index, Object value,
+                        @Shared @Cached BufferStorageNodes.PackValueNode packValueNode) {
             packValueNode.execute(frame, inliningTarget, array.getFormat(), value, array.getBuffer(), index << array.getItemSizeShift());
+        }
+
+        @Specialization(guards = "!isNonReentrantPrimitive(value)")
+        static void putGeneric(VirtualFrame frame, Node inliningTarget, PArray array, int index, Object value,
+                        @Shared @Cached BufferStorageNodes.PackValueNode packValueNode,
+                        @CachedLibrary(limit = "2") PythonBufferAccessLibrary bufferLib,
+                        @Cached PRaiseNode raiseNode) {
+            ByteSequenceStorage tmp = new ByteSequenceStorage(new byte[8]);
+            packValueNode.execute(frame, inliningTarget, array.getFormat(), value, tmp, 0);
+            if (index < 0 || index >= array.getLength()) {
+                throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.ARRAY_ASSIGN_OUT_OF_BOUNDS);
+            }
+            int itemShift = array.getItemSizeShift();
+            bufferLib.readIntoBuffer(tmp, 0, array.getBuffer(), index << itemShift, 1 << itemShift, bufferLib);
         }
     }
 

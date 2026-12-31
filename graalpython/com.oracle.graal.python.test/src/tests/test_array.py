@@ -170,3 +170,25 @@ def test_mul():
     a[2] = 42
     assert list(a) == [1, 2, 42]
     assert list(b) == [1, 2, 3]
+
+
+def test_setitem_shrinking_conversion_and_queue_empty_weakref():
+    import _queue
+    import weakref
+
+    class Shrinker:
+        def __index__(self):
+            arr.clear()
+            return 7
+
+    arr = array('i', [1, 2])
+    try:
+        arr[1] = Shrinker()
+    except IndexError:
+        pass
+    else:
+        assert False, "expected IndexError when __index__ shrinks array"
+
+    err = _queue.Empty()
+    ref = weakref.ref(err)
+    assert ref() is err
