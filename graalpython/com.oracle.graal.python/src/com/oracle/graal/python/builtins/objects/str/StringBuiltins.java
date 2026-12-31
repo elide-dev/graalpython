@@ -609,7 +609,9 @@ public final class StringBuiltins extends PythonBuiltins {
                         @Cached TruffleString.IndexOfStringNode indexOfStringNode) {
             TruffleString selfStr = castStr.cast(inliningTarget, self, ErrorMessages.REQUIRES_STRING_AS_LEFT_OPERAND, other);
             TruffleString otherStr = castStr.cast(inliningTarget, other, ErrorMessages.REQUIRES_STRING_AS_LEFT_OPERAND, other);
-            return indexOfStringNode.execute(selfStr, otherStr, 0, codePointLengthNode.execute(selfStr, TS_ENCODING), TS_ENCODING) >= 0;
+            int selfLen = codePointLengthNode.execute(selfStr, TS_ENCODING);
+            int otherLen = codePointLengthNode.execute(otherStr, TS_ENCODING);
+            return StringUtils.indexOf(selfStr, otherStr, 0, selfLen, otherLen, indexOfStringNode) >= 0;
         }
     }
 
@@ -867,7 +869,7 @@ public final class StringBuiltins extends PythonBuiltins {
             int pos = cpStart;
             int cnt = 0;
             while (pos <= cpEnd - subLen) {
-                int i = indexOfStringNode.execute(self, sub, pos, cpEnd, TS_ENCODING);
+                int i = StringUtils.indexOf(self, sub, pos, cpEnd, subLen, indexOfStringNode);
                 if (i < 0) {
                     break;
                 }
@@ -1211,14 +1213,15 @@ public final class StringBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.EMPTY_SEPARATOR);
             }
             int selfLen = codePointLengthNode.execute(selfStr, TS_ENCODING);
-            int indexOf = indexOfStringNode.execute(selfStr, sepStr, 0, selfLen, TS_ENCODING);
+            int sepLen = codePointLengthNode.execute(sepStr, TS_ENCODING);
+            int indexOf = StringUtils.indexOf(selfStr, sepStr, 0, selfLen, sepLen, indexOfStringNode);
             TruffleString[] partitioned = new TruffleString[3];
             if (indexOf < 0) {
                 partitioned[0] = selfStr;
                 partitioned[1] = T_EMPTY_STRING;
                 partitioned[2] = T_EMPTY_STRING;
             } else {
-                int o = indexOf + codePointLengthNode.execute(sepStr, TS_ENCODING);
+                int o = indexOf + sepLen;
                 partitioned[0] = substringNode.execute(selfStr, 0, indexOf, TS_ENCODING, false);
                 partitioned[1] = sepStr;
                 partitioned[2] = substringNode.execute(selfStr, o, selfLen - o, TS_ENCODING, false);
@@ -1247,14 +1250,15 @@ public final class StringBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.EMPTY_SEPARATOR);
             }
             int selfLen = codePointLengthNode.execute(selfStr, TS_ENCODING);
-            int lastIndexOf = lastIndexOfStringNode.execute(selfStr, sepStr, selfLen, 0, TS_ENCODING);
+            int sepLen = codePointLengthNode.execute(sepStr, TS_ENCODING);
+            int lastIndexOf = StringUtils.lastIndexOf(selfStr, sepStr, 0, selfLen, sepLen, lastIndexOfStringNode);
             TruffleString[] partitioned = new TruffleString[3];
             if (lastIndexOf < 0) {
                 partitioned[0] = T_EMPTY_STRING;
                 partitioned[1] = T_EMPTY_STRING;
                 partitioned[2] = selfStr;
             } else {
-                int o = lastIndexOf + codePointLengthNode.execute(sepStr, TS_ENCODING);
+                int o = lastIndexOf + sepLen;
                 partitioned[0] = substringNode.execute(selfStr, 0, lastIndexOf, TS_ENCODING, false);
                 partitioned[1] = sepStr;
                 partitioned[2] = substringNode.execute(selfStr, o, selfLen - o, TS_ENCODING, false);
@@ -1335,7 +1339,7 @@ public final class StringBuiltins extends PythonBuiltins {
             int selfLen = codePointLengthNode.execute(self, TS_ENCODING);
             int sepLen = codePointLengthNode.execute(sep, TS_ENCODING);
             while (splits > 0 && lastEnd < selfLen) {
-                int nextIndex = indexOfStringNode.execute(self, sep, lastEnd, selfLen, TS_ENCODING);
+                int nextIndex = StringUtils.indexOf(self, sep, lastEnd, selfLen, sepLen, indexOfStringNode);
                 if (nextIndex < 0) {
                     break;
                 }
@@ -1443,7 +1447,7 @@ public final class StringBuiltins extends PythonBuiltins {
             int end = codePointLengthNode.execute(self, TS_ENCODING);
             int sepLength = codePointLengthNode.execute(sep, TS_ENCODING);
             while (splits < maxsplit && end > 0) {
-                int idx = lastIndexOfStringNode.execute(self, sep, end, 0, TS_ENCODING);
+                int idx = StringUtils.lastIndexOf(self, sep, 0, end, sepLength, lastIndexOfStringNode);
 
                 if (idx < 0) {
                     break;
@@ -1759,7 +1763,8 @@ public final class StringBuiltins extends PythonBuiltins {
         int cpStart = adjustStartIndex(start, cpLen);
         int cpEnd = adjustEndIndex(end, cpLen);
         if (cpStart < cpEnd) {
-            return indexOfStringNode.execute(self, sub, cpStart, cpEnd, TS_ENCODING);
+            int subLen = codePointLengthNode.execute(sub, TS_ENCODING);
+            return StringUtils.indexOf(self, sub, cpStart, cpEnd, subLen, indexOfStringNode);
         } else if (sub.isEmpty() && cpStart == cpEnd && cpStart <= cpLen) {
             return cpStart;
         }
@@ -1771,7 +1776,8 @@ public final class StringBuiltins extends PythonBuiltins {
         int cpStart = adjustStartIndex(start, cpLen);
         int cpEnd = adjustEndIndex(end, cpLen);
         if (cpStart < cpEnd) {
-            return lastIndexOfStringNode.execute(self, sub, cpEnd, cpStart, TS_ENCODING);
+            int subLen = codePointLengthNode.execute(sub, TS_ENCODING);
+            return StringUtils.lastIndexOf(self, sub, cpStart, cpEnd, subLen, lastIndexOfStringNode);
         } else if (sub.isEmpty() && cpStart == cpEnd && cpStart <= cpLen) {
             return cpStart;
         }

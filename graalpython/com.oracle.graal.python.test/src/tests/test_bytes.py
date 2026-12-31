@@ -923,6 +923,19 @@ class BaseLikeBytes:
         self.assertEqual(b'\xff'.translate(t), b'\xff')
         self.assertEqual(b'\xff'.translate(t, t), b'')
 
+    def test_periodic_subsequence_search(self):
+        haystack = self.type2test(b'abcab' * 40_000 + b'da')
+        needle = self.type2test(b'abcab' * 20_000 + b'da')
+        expected = len(haystack) - len(needle)
+        self.assertEqual(haystack.find(needle), expected)
+        self.assertEqual(haystack.rfind(needle), expected)
+        self.assertEqual(haystack.index(needle), expected)
+        self.assertEqual(haystack.rindex(needle), expected)
+        self.assertEqual(haystack.count(needle), 1)
+        missing = self.type2test(b'abcab' * 20_000 + b'dz')
+        self.assertEqual(haystack.find(missing), -1)
+        self.assertEqual(haystack.rfind(missing), -1)
+
 class BytesTest(BaseLikeBytes, unittest.TestCase):
     type2test = bytes
 

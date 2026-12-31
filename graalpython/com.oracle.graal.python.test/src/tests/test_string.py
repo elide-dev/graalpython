@@ -1242,3 +1242,19 @@ def test_fstring():
     assert f"hello {FunkyFormat('world')}!" == "hello world!"
     assert f"hello {FunkyStr('world')}!" == "hello world!"
     assertRaises(TypeError, lambda: f"hello {FunkyFormat(33)}!")
+
+
+def test_periodic_substring_search():
+    haystack = "abcab" * 40_000 + "da"
+    needle = "abcab" * 20_000 + "da"
+    expected = len(haystack) - len(needle)
+    assert haystack.find(needle) == expected
+    assert haystack.rfind(needle) == expected
+    assert haystack.index(needle) == expected
+    assert haystack.rindex(needle) == expected
+    assert needle in haystack
+    assert haystack.count(needle) == 1
+    missing = "abcab" * 20_000 + "dz"
+    assert haystack.find(missing) == -1
+    assert haystack.rfind(missing) == -1
+

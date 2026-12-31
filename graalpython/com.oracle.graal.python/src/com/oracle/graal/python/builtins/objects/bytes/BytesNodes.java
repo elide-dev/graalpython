@@ -108,6 +108,7 @@ import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.graal.python.util.TwoWaySearch;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
@@ -360,17 +361,7 @@ public abstract class BytesNodes {
             return findSubSequence(haystack, needle, len2, start, end, reverse);
         }
 
-        private static int isEqual(int i, byte[] haystack, byte[] needle, int len2) {
-            for (int j = 0; j < len2; j++) {
-                if (haystack[i + j] != needle[j]) {
-                    return -1;
-                }
-            }
-            return i;
-        }
-
         private static int findSubSequence(byte[] haystack, byte[] needle, int len2, int start, int end, boolean reverse) {
-            // TODO implement a more efficient algorithm
             if (!reverse) {
                 return findSubSequenceForward(haystack, needle, len2, start, end);
             } else {
@@ -380,22 +371,20 @@ public abstract class BytesNodes {
 
         @TruffleBoundary(allowInlining = true)
         private static int findSubSequenceForward(byte[] haystack, byte[] needle, int len2, int start, int end) {
-            for (int i = start; i < end - len2 + 1; i++) {
-                if (isEqual(i, haystack, needle, len2) != -1) {
-                    return i;
-                }
+            int clampedEnd = Math.min(end, haystack.length);
+            if (start < 0 || clampedEnd - start < len2) {
+                return -1;
             }
-            return -1;
+            return TwoWaySearch.indexOf(haystack, start, clampedEnd, needle, len2);
         }
 
         @TruffleBoundary(allowInlining = true)
         private static int findSubSequenceReverse(byte[] haystack, byte[] needle, int len2, int start, int end) {
-            for (int i = end - len2; i >= start; i--) {
-                if (isEqual(i, haystack, needle, len2) != -1) {
-                    return i;
-                }
+            int clampedEnd = Math.min(end, haystack.length);
+            if (start < 0 || clampedEnd - start < len2) {
+                return -1;
             }
-            return -1;
+            return TwoWaySearch.lastIndexOf(haystack, start, clampedEnd, needle, len2);
         }
 
         private static int findElement(byte[] haystack, byte sub, int start, int end, boolean reverse) {

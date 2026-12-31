@@ -52,6 +52,7 @@ import org.graalvm.shadowed.com.ibm.icu.lang.UProperty;
 
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.graal.python.util.TwoWaySearch;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -337,6 +338,25 @@ public final class StringUtils {
         return sb.toStringUncached();
     }
 
+    private static final int TWO_WAY_MIN_SUB_LEN = 32;
+    private static final int TWO_WAY_MIN_HAYSTACK_LEN = 64;
+
+    public static int indexOf(TruffleString self, TruffleString sub, int cpStart, int cpEnd, int subLen, TruffleString.IndexOfStringNode indexOfStringNode) {
+        int span = cpEnd - cpStart;
+        if (subLen >= TWO_WAY_MIN_SUB_LEN && span >= TWO_WAY_MIN_HAYSTACK_LEN) {
+            return span < subLen ? -1 : TwoWaySearch.indexOf(self, cpStart, cpEnd, sub, subLen);
+        }
+        return indexOfStringNode.execute(self, sub, cpStart, cpEnd, TS_ENCODING);
+    }
+
+    public static int lastIndexOf(TruffleString self, TruffleString sub, int cpStart, int cpEnd, int subLen, TruffleString.LastIndexOfStringNode lastIndexOfStringNode) {
+        int span = cpEnd - cpStart;
+        if (subLen >= TWO_WAY_MIN_SUB_LEN && span >= TWO_WAY_MIN_HAYSTACK_LEN) {
+            return span < subLen ? -1 : TwoWaySearch.lastIndexOf(self, cpStart, cpEnd, sub, subLen);
+        }
+        return lastIndexOfStringNode.execute(self, sub, cpEnd, cpStart, TS_ENCODING);
+    }
+
     public static TruffleString[] split(TruffleString s, TruffleString sep, TruffleString.CodePointLengthNode codePointLengthNode, TruffleString.IndexOfStringNode indexOfStringNode,
                     TruffleString.SubstringNode substringNode, TruffleString.EqualNode eqNode) {
         int selfLen = codePointLengthNode.execute(s, TS_ENCODING);
@@ -347,7 +367,7 @@ public final class StringUtils {
         }
         ArrayBuilder<TruffleString> l = new ArrayBuilder<>();
         while (lastEnd < selfLen) {
-            int nextIndex = indexOfStringNode.execute(s, sep, lastEnd, selfLen, TS_ENCODING);
+            int nextIndex = indexOf(s, sep, lastEnd, selfLen, sepLen, indexOfStringNode);
             if (nextIndex < 0) {
                 break;
             }

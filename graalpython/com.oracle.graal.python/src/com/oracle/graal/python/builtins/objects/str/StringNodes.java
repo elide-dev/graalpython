@@ -766,7 +766,7 @@ public abstract class StringNodes {
             } else {
                 int selfCpLen = codePointLengthNode.execute(self, TS_ENCODING);
                 int oldCpLen = codePointLengthNode.execute(old, TS_ENCODING);
-                int idx = indexOfStringNode.execute(self, old, 0, selfCpLen, TS_ENCODING);
+                int idx = StringUtils.indexOf(self, old, 0, selfCpLen, oldCpLen, indexOfStringNode);
                 if (idx < 0) {
                     return self;
                 } else {
@@ -781,7 +781,7 @@ public abstract class StringNodes {
                         if (++replacements >= maxCount || start >= selfCpLen) {
                             break;
                         }
-                        idx = indexOfStringNode.execute(self, old, start, selfCpLen, TS_ENCODING);
+                        idx = StringUtils.indexOf(self, old, start, selfCpLen, oldCpLen, indexOfStringNode);
                     } while (idx >= 0);
                     LoopNode.reportLoopCount(inliningTarget, replacements);
                     TruffleString rest = substringNode.execute(self, start, selfCpLen - start, TS_ENCODING, true);
