@@ -103,6 +103,7 @@ import com.oracle.graal.python.lib.PyObjectSetAttr;
 import com.oracle.graal.python.lib.PySequenceContainsNode;
 import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.ErrorMessages;
+import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.StringLiterals;
 import com.oracle.graal.python.nodes.builtins.ListNodes;
@@ -248,14 +249,14 @@ public final class GenericAliasBuiltins extends PythonBuiltins {
                         @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
             try {
-                return reprBoundary(self);
+                return reprBoundary(inliningTarget, self);
             } finally {
                 BoundaryCallContext.exit(frame, boundaryCallData, saved);
             }
         }
 
         @TruffleBoundary
-        static Object reprBoundary(PGenericAlias self) {
+        static Object reprBoundary(Node inliningTarget, PGenericAlias self) {
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32();
             if (self.isStarred()) {
                 sb.appendCodePointUncached('*');
@@ -268,8 +269,8 @@ public final class GenericAliasBuiltins extends PythonBuiltins {
                     sb.appendStringUncached(SEPARATOR);
                 }
                 Object p = SequenceStorageNodes.GetItemScalarNode.executeUncached(argsStorage, i);
-                if (p instanceof PList list) {
-                    reprItemsList(sb, list);
+                if (p instanceof PList list && PGuards.isBuiltinList(list)) {
+                    reprItemsList(inliningTarget, sb, list);
                 } else {
                     reprItem(sb, p);
                 }
@@ -292,12 +293,16 @@ public final class GenericAliasBuiltins extends PythonBuiltins {
             GenericTypeNodes.reprItem(sb, obj);
         }
 
-        private static void reprItemsList(TruffleStringBuilderUTF32 sb, PList list) {
+        private static void reprItemsList(Node inliningTarget, TruffleStringBuilderUTF32 sb, PList list) {
             sb.appendCodePointUncached('[');
-            SequenceStorage storage = list.getSequenceStorage();
-            for (int i = 0; i < storage.length(); i++) {
+            int len = list.getSequenceStorage().length();
+            for (int i = 0; i < len; i++) {
                 if (i > 0) {
                     sb.appendStringUncached(SEPARATOR);
+                }
+                SequenceStorage storage = list.getSequenceStorage();
+                if (i >= storage.length()) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.IndexError, ErrorMessages.LIST_INDEX_OUT_OF_RANGE);
                 }
                 Object p = SequenceStorageNodes.GetItemScalarNode.executeUncached(storage, i);
                 reprItem(sb, p);

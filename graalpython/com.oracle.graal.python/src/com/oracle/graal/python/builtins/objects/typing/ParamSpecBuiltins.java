@@ -66,7 +66,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.CallTypingFuncObjectNode;
 import com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.CallerNode;
-import com.oracle.graal.python.builtins.modules.TypingModuleBuiltins.CheckBoundNode;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
@@ -120,7 +120,6 @@ public final class ParamSpecBuiltins extends PythonBuiltins {
         @Specialization
         static PParamSpec newParamSpec(VirtualFrame frame, Object cls, TruffleString name, Object bound, Object defaultValue, boolean covariant, boolean contravariant, boolean inferVariance,
                         @Bind Node inliningTarget,
-                        @Cached CheckBoundNode checkBoundNode,
                         @Cached CallerNode callerNode,
                         @Cached PRaiseNode raiseNode,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape,
@@ -133,7 +132,7 @@ public final class ParamSpecBuiltins extends PythonBuiltins {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, VARIANCE_CANNOT_BE_SPECIFIED_WITH_INFER_VARIANCE);
             }
 
-            Object boundChecked = checkBoundNode.execute(frame, inliningTarget, bound);
+            Object boundChecked = bound == PNone.NO_VALUE ? PNone.NONE : bound;
 
             Object module = callerNode.execute(frame, inliningTarget);
 

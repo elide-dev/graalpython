@@ -991,18 +991,27 @@ final class Validator implements SSTreeVisitor<Void> {
         if (node.bound != null) {
             validateExpr(node.bound, Load);
         }
+        if (node.defaultValue != null) {
+            validateExpr(node.defaultValue, Load);
+        }
         return null;
     }
 
     @Override
     public Void visit(ParamSpec node) {
         validateName(node.name);
+        if (node.defaultValue != null) {
+            validateExpr(node.defaultValue, Load);
+        }
         return null;
     }
 
     @Override
     public Void visit(TypeVarTuple node) {
         validateName(node.name);
+        if (node.defaultValue != null) {
+            validateExpr(node.defaultValue, Load);
+        }
         return null;
     }
 

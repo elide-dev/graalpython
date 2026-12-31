@@ -432,6 +432,9 @@ public class ScopeEnvironment {
                 if (prev.type.isFunctionLike() || prev.isNested()) {
                     scope.flags.add(ScopeFlags.IsNested);
                 }
+                if (prev.mangledNames != null && type != Scope.ScopeType.Class) {
+                    scope.mangledNames = prev.mangledNames;
+                }
             }
             currentScope = scope;
             if (type == Scope.ScopeType.Annotation) {
@@ -1079,7 +1082,7 @@ public class ScopeEnvironment {
                 if (isGeneric) {
                     currentClassName = node.name;
                     currentScope.mangledNames = new HashSet<>();
-                    visitSequence(node.typeParams);
+                    visitTypeParams(node.typeParams);
                 }
                 visitSequence(node.bases);
                 visitSequence(node.keywords);
@@ -1146,7 +1149,7 @@ public class ScopeEnvironment {
             }
             try {
                 if (typeParams != null) {
-                    visitSequence(typeParams);
+                    visitTypeParams(typeParams);
                 }
                 visitAnnotations(node, args, returns);
                 enterBlock(name, ScopeType.Function, node);
@@ -1430,7 +1433,7 @@ public class ScopeEnvironment {
             }
             try {
                 if (isGeneric) {
-                    visitSequence(node.typeParams);
+                    visitTypeParams(node.typeParams);
                 }
                 enterBlock(name, ScopeType.TypeAlias, node);
                 try {
@@ -1448,6 +1451,32 @@ public class ScopeEnvironment {
                 }
             }
             return null;
+        }
+
+        private void visitTypeParams(TypeParamTy[] typeParams) {
+            boolean seenDefault = false;
+            for (TypeParamTy param : typeParams) {
+                ExprTy defaultValue;
+                String paramName;
+                if (param instanceof TypeVar tv) {
+                    defaultValue = tv.defaultValue;
+                    paramName = tv.name;
+                } else if (param instanceof ParamSpec ps) {
+                    defaultValue = ps.defaultValue;
+                    paramName = ps.name;
+                } else {
+                    TypeVarTuple tvt = (TypeVarTuple) param;
+                    defaultValue = tvt.defaultValue;
+                    paramName = tvt.name;
+                }
+                if (defaultValue != null) {
+                    seenDefault = true;
+                } else if (seenDefault) {
+                    throw env.parserCallbacks.onError(ParserCallbacks.ErrorType.Syntax, param.getSourceRange(),
+                                    "non-default type parameter '%s' follows default type parameter", paramName);
+                }
+                param.accept(this);
+            }
         }
 
         @Override

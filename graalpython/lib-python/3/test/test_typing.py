@@ -45,7 +45,8 @@ import typing
 import weakref
 import types
 
-from test.support import captured_stderr, cpython_only, infinite_recursion, requires_docstrings, import_helper
+# GraalPy change: import gc_collect
+from test.support import captured_stderr, cpython_only, gc_collect, infinite_recursion, requires_docstrings, import_helper
 from test.support.testcase import ExtraAssertions
 from test.typinganndata import ann_module695, mod_generics_cache, _typed_dict_helper
 
@@ -586,8 +587,7 @@ class TypeVarTests(BaseTestCase):
         self.assertEqual(T.__name__, "T")
         self.assertEqual(T.__constraints__, ())
         self.assertIs(T.__bound__, None)
-        # GraalPy change: don't compare with is
-        self.assertEqual(T.__default__, ())
+        self.assertIs(T.__default__, ())
         self.assertIs(T.__covariant__, False)
         self.assertIs(T.__contravariant__, False)
         self.assertIs(T.__infer_variance__, False)
@@ -9776,6 +9776,7 @@ class ParamSpecTests(BaseTestCase):
                 attr = getattr(P, attr_name)
                 ref = weakref.ref(attr, lambda _: callback_fired.append(True))
                 del attr
+                gc_collect()  # GraalPy change: trigger GC for weakref callback
                 self.assertEqual(callback_fired, [True])
                 self.assertIsNone(ref())
 

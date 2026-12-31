@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.builtins.objects.str.PString;
+import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.expression.BinaryOp;
@@ -227,6 +228,14 @@ public abstract class IsNode extends Node implements BinaryOp {
             return true;
         }
         return PGuards.isBuiltinPString(left) && PGuards.isBuiltinPString(right) && left.isMaterialized() && right.isMaterialized() && left.getMaterialized() == right.getMaterialized();
+    }
+
+    @Specialization
+    public static boolean doPTuple(PTuple left, PTuple right) {
+        if (left == right) {
+            return true;
+        }
+        return PGuards.isBuiltinTuple(left) && PGuards.isBuiltinTuple(right) && left.getSequenceStorage().length() == 0 && right.getSequenceStorage().length() == 0;
     }
 
     // everything else

@@ -387,6 +387,10 @@ public abstract class TpSlot {
         public Object getType() {
             return safeGet(type);
         }
+
+        TruffleString getName() {
+            return name;
+        }
     }
 
     /**
