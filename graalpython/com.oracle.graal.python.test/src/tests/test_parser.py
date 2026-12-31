@@ -1061,3 +1061,18 @@ def test_ComprehensionListExpr():
 
 def test_BYTE_ORDER_MARK():
     assert eval('u"\N{BYTE ORDER MARK}"') == '\ufeff'
+
+
+def test_named_expr_comprehension_conflict_message():
+    for src in (
+        "[i := 0 for i in range(2)]",
+        "{i := 0 for i in range(2)}",
+        "(i := 0 for i in range(2))",
+    ):
+        try:
+            compile(src, "<test>", "eval")
+        except SyntaxError as e:
+            assert "assignment expression cannot rebind comprehension iteration variable 'i'" in str(e), str(e)
+        else:
+            assert False, f"expected SyntaxError for {src}"
+

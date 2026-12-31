@@ -796,3 +796,93 @@ if sys.implementation.name != 'graalpy':
             g.throw(AttributeError())
         except NameError as e:
             assert e == original_ex
+
+
+def test_coroutine_and_async_with_error_messages():
+    async def c_stop():
+        raise StopIteration("stop")
+
+    c = c_stop()
+    try:
+        c.send(1)
+    except TypeError as e:
+        assert str(e) == "can't send non-None value to a just-started coroutine", str(e)
+    else:
+        assert False
+    c.close()
+
+    c = c_stop()
+    try:
+        c.send(None)
+    except RuntimeError as e:
+        assert str(e) == "coroutine raised StopIteration", str(e)
+    else:
+        assert False
+
+    class YieldOnce:
+        def __await__(self):
+            yield 1
+
+    async def c_ign():
+        try:
+            await YieldOnce()
+        except GeneratorExit:
+            await YieldOnce()
+
+    c = c_ign()
+    c.send(None)
+    try:
+        c.close()
+    except RuntimeError as e:
+        assert str(e) == "coroutine ignored GeneratorExit", str(e)
+    else:
+        assert False
+
+    running_ref = []
+
+    class Reenter:
+        def __await__(self):
+            running_ref[0].send(None)
+            yield
+
+    async def c_run():
+        await Reenter()
+
+    running_ref.append(c_run())
+    try:
+        running_ref[0].send(None)
+    except ValueError as e:
+        assert str(e) == "coroutine already executing", str(e)
+    else:
+        assert False
+
+    class BadAEnter:
+        def __aenter__(self):
+            return 42
+
+        async def __aexit__(self, *args):
+            pass
+
+    class BadAExit:
+        async def __aenter__(self):
+            return 1
+
+        def __aexit__(self, *args):
+            return "nope"
+
+    for cls, expected in (
+        (BadAEnter, "'async with' received an object from __aenter__ that does not implement __await__: int"),
+        (BadAExit, "'async with' received an object from __aexit__ that does not implement __await__: str"),
+    ):
+        async def run_cm(cm_cls=cls):
+            async with cm_cls():
+                pass
+
+        coro = run_cm()
+        try:
+            coro.send(None)
+        except TypeError as e:
+            assert str(e) == expected, (str(e), expected)
+        else:
+            assert False
+

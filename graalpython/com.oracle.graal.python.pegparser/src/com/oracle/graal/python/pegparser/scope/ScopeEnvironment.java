@@ -835,7 +835,7 @@ public class ScopeEnvironment {
                     // If we find a comprehension scope, check for conflict
                     if (s.flags.contains(ScopeFlags.IsComprehension)) {
                         if (s.getUseOfName(maybeMangle(targetName)).contains(DefUse.DefCompIter)) {
-                            throw env.parserCallbacks.onError(ParserCallbacks.ErrorType.Syntax, node.getSourceRange(), NAMED_EXPR_COMP_CONFLICT);
+                            throw env.parserCallbacks.onError(ParserCallbacks.ErrorType.Syntax, node.getSourceRange(), NAMED_EXPR_COMP_CONFLICT, targetName);
                         }
                         continue;
                     }

@@ -5020,6 +5020,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Cached LookupSpecialMethodNode.Dynamic lookupEnter,
                         @Cached LookupSpecialMethodNode.Dynamic lookupExit,
                         @Cached CallUnaryMethodNode callEnter,
+                        @Cached GetObjectSlotsNode getResultSlots,
                         @Cached PRaiseNode raiseNode) {
             Object type = getClass.execute(inliningTarget, contextManager);
             Object enter = lookupEnter.execute(frame, inliningTarget, type, T___AENTER__, contextManager);
@@ -5031,6 +5032,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.N_OBJECT_DOES_NOT_SUPPORT_THE_ASYNC_CONTEXT_MANAGER_PROTOCOL_AEXIT, type);
             }
             Object result = callEnter.executeObject(frame, enter, contextManager);
+            if (!(result instanceof PGenerator g && g.isCoroutine()) && getResultSlots.execute(inliningTarget, result).am_await() == null) {
+                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.ASYNC_WITH_INVALID_OBJECT_AENTER, result);
+            }
             exitSetter.setObject(bytecode, frame, exit);
             resultSetter.setObject(bytecode, frame, result);
         }
@@ -5043,8 +5047,15 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @InliningCutoff
         public static Object doRegular(VirtualFrame frame,
                         PNone none, Object exit, Object contextManager,
-                        @Shared @Cached CallQuaternaryMethodNode callExit) {
-            return callExit.execute(frame, exit, contextManager, PNone.NONE, PNone.NONE, PNone.NONE);
+                        @Bind Node inliningTarget,
+                        @Shared @Cached CallQuaternaryMethodNode callExit,
+                        @Shared @Cached GetObjectSlotsNode getResultSlots,
+                        @Shared @Cached PRaiseNode raiseNode) {
+            Object result = callExit.execute(frame, exit, contextManager, PNone.NONE, PNone.NONE, PNone.NONE);
+            if (!(result instanceof PGenerator g && g.isCoroutine()) && getResultSlots.execute(inliningTarget, result).am_await() == null) {
+                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.ASYNC_WITH_INVALID_OBJECT_AEXIT, result);
+            }
+            return result;
         }
 
         @Specialization(guards = "!isNone(exception)")
@@ -5054,9 +5065,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind Node inliningTarget,
                         @Bind PBytecodeDSLRootNode rootNode,
                         @Shared @Cached CallQuaternaryMethodNode callExit,
-                        @Cached GetClassNode getClass,
-                        @Cached ExceptionNodes.GetTracebackNode getTraceback,
-                        @Cached PyObjectIsTrueNode isTrue) {
+                        @Exclusive @Cached GetClassNode getClass,
+                        @Exclusive @Cached ExceptionNodes.GetTracebackNode getTraceback,
+                        @Exclusive @Cached PyObjectIsTrueNode isTrue,
+                        @Shared @Cached GetObjectSlotsNode getResultSlots,
+                        @Shared @Cached PRaiseNode raiseNode) {
             // The exception should be set as the current exception already
             assert exception == PArguments.getException(frame) : String.format("%s != %s", exception, PArguments.getException(frame));
             Object pythonException = exception;
@@ -5065,7 +5078,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             }
             Object excType = getClass.execute(inliningTarget, pythonException);
             Object excTraceback = getTraceback.execute(inliningTarget, pythonException);
-            return callExit.execute(frame, exit, contextManager, excType, pythonException, excTraceback);
+            Object result = callExit.execute(frame, exit, contextManager, excType, pythonException, excTraceback);
+            if (!(result instanceof PGenerator g && g.isCoroutine()) && getResultSlots.execute(inliningTarget, result).am_await() == null) {
+                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.ASYNC_WITH_INVALID_OBJECT_AEXIT, result);
+            }
+            return result;
         }
     }
 
