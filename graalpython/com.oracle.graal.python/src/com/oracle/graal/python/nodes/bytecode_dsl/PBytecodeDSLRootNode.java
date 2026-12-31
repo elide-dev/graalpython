@@ -727,6 +727,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         public static void doExit(VirtualFrame frame, AbstractTruffleException ate,
                         @Bind PBytecodeDSLRootNode root,
                         @Bind BytecodeNode location) {
+            int currentBci = location.getBytecodeIndex(frame);
+            int effectiveBci = resolveEffectiveExceptionBci(frame, location, currentBci);
+            if (effectiveBci != currentBci) {
+                location.setBytecodeIndex(frame, effectiveBci);
+            }
             if (ate instanceof PException pe) {
                 pe.notifyAddedTracebackFrame(frame, !root.isInternal());
             }
@@ -1434,13 +1439,51 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         return wrapped != null ? wrapped : throwable;
     }
 
+    @TruffleBoundary
+    private static boolean isArtificialCleanupThrow(int bci, BytecodeNode bytecodeNode) {
+        if (bci < 0 || bytecodeNode == null) {
+            return false;
+        }
+        Instruction instruction = bytecodeNode.getInstruction(bci);
+        if (instruction == null) {
+            return false;
+        }
+        Class<?> op = instruction.getDescriptor().getOperationClass();
+        if (op != Reraise.class && op != Throw.class) {
+            return false;
+        }
+        BytecodeLocation location;
+        try {
+            location = bytecodeNode.getBytecodeLocation(bci).ensureSourceInformation();
+        } catch (MarshalModuleBuiltins.ReparseError e) {
+            return false;
+        }
+        SourceSection section = location != null ? location.getSourceLocation() : null;
+        return section != null && !section.isAvailable();
+    }
+
+    private static int resolveEffectiveExceptionBci(VirtualFrame frame, BytecodeNode bytecodeNode, int bci) {
+        PFrame.Reference frameInfo = PArguments.getFrameInfo(frame);
+        if (frameInfo != null) {
+            int override = frameInfo.consumeOverrideBci();
+            if (override >= 0) {
+                return override;
+            }
+            if (frameInfo.getLastCaughtBci() >= 0 && isArtificialCleanupThrow(bci, bytecodeNode)) {
+                return frameInfo.getLastCaughtBci();
+            }
+        }
+        return bci;
+    }
+
     @Override
     public AbstractTruffleException interceptTruffleException(AbstractTruffleException ex, VirtualFrame frame, BytecodeNode bytecodeNode, int bci) {
+        int effectiveBci = resolveEffectiveExceptionBci(frame, bytecodeNode, bci);
         if (ex instanceof PException pe) {
-            pe.setCatchLocation(bci, bytecodeNode);
+            pe.setCatchLocation(effectiveBci, bytecodeNode);
 
             if (needsTraceAndProfileInstrumentation() && !getThreadState().isTracing()) {
-                pe = traceException(frame, bytecodeNode, bci, pe);
+                pe = traceException(frame, bytecodeNode, effectiveBci, pe);
             }
 
             // Fill in the __context__, if available.
@@ -1506,8 +1549,12 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         if (co.startLine == 0) {
             return 0;
         }
+        if (bci < 0) {
+            SourceSection rootSection = getSourceSection();
+            return rootSection != null && rootSection.isAvailable() ? rootSection.getStartLine() : co.startLine;
+        }
         SourceSection sourceSection = getSourceSectionForLocation(bci, bytecodeNode);
-        if (sourceSection != null) {
+        if (sourceSection != null && sourceSection.isAvailable()) {
             return sourceSection.getStartLine();
         }
         return -1;
@@ -4476,6 +4523,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         public static void doPException(VirtualFrame frame, PException ex,
                         @Bind PBytecodeDSLRootNode rootNode) {
             ex.markAsCaught(frame, rootNode);
+            PFrame.Reference frameInfo = PArguments.getFrameInfo(frame);
+            if (frameInfo != null) {
+                frameInfo.setLastCaughtBci(ex.getCatchBci());
+            }
         }
 
         @Fallback
@@ -4990,6 +5041,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 Object result = callExit.execute(frame, exit, contextManager, excType, pythonException, excTraceback);
                 if (!isTrue.execute(frame, result)) {
                     if (exception instanceof PException pException) {
+                        PFrame.Reference frameInfo = PArguments.getFrameInfo(frame);
+                        if (frameInfo != null) {
+                            frameInfo.setOverrideBci(pException.getCatchBci());
+                        }
                         PException reraisedException = pException.getExceptionForReraise(inliningTarget, !rootNode.isInternal());
                         reraisedException.dontTraceOnReraise();
                         throw reraisedException;
@@ -5104,8 +5159,12 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Cached ExceptionNodes.GetTracebackNode getTraceback,
                         @Cached PyObjectIsTrueNode isTrue) {
             if (!isTrue.execute(frame, result)) {
-                if (exception instanceof PException) {
-                    throw ((PException) exception).getExceptionForReraise(inliningTarget, !rootNode.isInternal());
+                if (exception instanceof PException pException) {
+                    PFrame.Reference frameInfo = PArguments.getFrameInfo(frame);
+                    if (frameInfo != null) {
+                        frameInfo.setOverrideBci(pException.getCatchBci());
+                    }
+                    throw pException.getExceptionForReraise(inliningTarget, !rootNode.isInternal());
                 } else if (exception instanceof AbstractTruffleException) {
                     throw (AbstractTruffleException) exception;
                 } else {

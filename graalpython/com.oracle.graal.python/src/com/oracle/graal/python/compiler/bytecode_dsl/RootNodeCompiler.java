@@ -1555,7 +1555,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         if (comp.isAsync) {
             if (index == 0) {
                 assert initialIterator != null;
-                statementCompiler.emitAsyncFor(initialIterator, comp.target, null, true, index,
+                statementCompiler.emitAsyncFor(initialIterator, comp.iter.getSourceRange(), comp.target, null, true, index,
                                 (stmtComp, idx) -> emitComprehensionBody(generators, idx, type, collection, accumulateProducer, stmtComp));
             } else {
                 statementCompiler.emitAsyncFor(comp.iter, comp.target, null, true, index,
@@ -1571,9 +1571,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 iter = initialIterator;
             } else {
                 b.beginBindStackValue();
+                beginSourceSectionInner(b, comp.iter.getSourceRange());
                 b.beginGetIter();
                 comp.iter.accept(statementCompiler);
                 b.endGetIter();
+                endSourceSection(b);
                 iter = b.endBindStackValue();
             }
 
@@ -1588,11 +1590,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 lastTracedLine = comp.iter.getSourceRange().startLine;
                 b.emitTraceLine(lastTracedLine);
             }
+            beginSourceSectionInner(b, comp.iter.getSourceRange());
             boolean tagged = beginDirectVariableWrite(comp.target, localValue, b);
             b.beginForIterate(localValue);
             b.emitLoadStackValue(iter);
             b.endForIterate();
             endDirectVariableWrite(tagged, b);
+            endSourceSection(b);
             b.endBlock();
 
             b.beginBlock();
@@ -3392,20 +3396,29 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             beginTraceLineChecked(b);
             Scope comprehensionScope = ctx.scopeEnvironment.lookupScope(node);
             if (comprehensionScope.isCoroutine() && type != ComprehensionType.GENEXPR) {
+                beginSourceSectionInner(b, generators[0].iter.getSourceRange());
                 emitYieldFrom(() -> {
                     // @formatter:off
                     b.beginGetAwaitable();
                         b.beginCallComprehension();
+                            beginSourceSectionInner(b, node.getSourceRange());
                             emitMakeFunction(node, type.name, COMPREHENSION_ARGS);
+                            endSourceSection(b);
                             emitGetIter(generators);
                         b.endCallComprehension();
                     b.endGetAwaitable();
                     // @formatter:on
                 });
+                endSourceSection(b);
             } else {
+                if (type != ComprehensionType.GENEXPR) {
+                    beginSourceSectionInner(b, generators[0].iter.getSourceRange());
+                }
                 // @formatter:off
                 b.beginCallComprehension();
+                    beginSourceSectionInner(b, node.getSourceRange());
                     emitMakeFunction(node, type.name, COMPREHENSION_ARGS);
+                    endSourceSection(b);
                     if (type != ComprehensionType.GENEXPR) {
                         beginTraceLineChecked(b);
                     }
@@ -3415,12 +3428,16 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     }
                 b.endCallComprehension();
                 // @formatter:on
+                if (type != ComprehensionType.GENEXPR) {
+                    endSourceSection(b);
+                }
             }
             endTraceLineChecked(node, b);
             endSourceSection(b);
         }
 
         private void emitGetIter(ComprehensionTy[] generators) {
+            beginSourceSectionInner(b, generators[0].iter.getSourceRange());
             if (generators[0].isAsync) {
                 b.beginGetAIter();
                 generators[0].iter.accept(this);
@@ -3430,6 +3447,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 generators[0].iter.accept(this);
                 b.endGetIter();
             }
+            endSourceSection(b);
         }
 
         @Override
@@ -4029,6 +4047,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 node.test.accept(this);
                 b.endNot();
 
+                beginSourceSectionInner(b, node.test.getSourceRange());
                 b.beginAssertFailed();
                 if (node.msg == null) {
                     b.emitLoadConstant(PNone.NO_VALUE);
@@ -4036,6 +4055,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     node.msg.accept(this);
                 }
                 b.endAssertFailed();
+                endSourceSection(b);
 
                 b.endIfThen();
                 emitTraceLineChecked(node, b);
@@ -4535,15 +4555,17 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                         T arg, BiConsumer<StatementCompiler, T> body) {
             b.beginBlock();
             b.beginBindStackValue();
+            beginSourceSectionInner(b, iterExpr.getSourceRange());
             b.beginGetAIter();
             iterExpr.accept(this);
             b.endGetAIter();
+            endSourceSection(b);
             StackValue iterStackValue = b.endBindStackValue();
-            emitAsyncFor(iterStackValue, target, orElse, isComprehension, arg, body);
+            emitAsyncFor(iterStackValue, iterExpr.getSourceRange(), target, orElse, isComprehension, arg, body);
             b.endBlock();
         }
 
-        private <T> void emitAsyncFor(StackValue iterStackValue, ExprTy target, StmtTy[] orElse, boolean isComprehension,
+        private <T> void emitAsyncFor(StackValue iterStackValue, SourceRange iterRange, ExprTy target, StmtTy[] orElse, boolean isComprehension,
                         T arg, BiConsumer<StatementCompiler, T> body) {
             assert !isComprehension || orElse == null;
             b.beginBlock();
@@ -4571,11 +4593,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                         b.beginBlock();
                             b.beginTryCatch();
                                 // try:
+                                beginSourceSectionInner(b, iterRange);
                                 emitYieldFrom(() -> {
                                     b.beginGetANext();
                                         b.emitLoadStackValue(iterStackValue);
                                     b.endGetANext();
                                 }, result);
+                                endSourceSection(b);
                                 // catch:
                                 b.beginBlock();
                                     // rethrows the exception unless its StopAsyncIteration
@@ -4986,9 +5010,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             BytecodeLocal value = beginTemporaryLocalOrGetLocal(node.target, b);
 
             b.beginBindStackValue();
+            beginSourceSectionInner(b, node.iter.getSourceRange());
             b.beginGetIter();
             node.iter.accept(this);
             b.endGetIter();
+            endSourceSection(b);
             StackValue iter = b.endBindStackValue();
 
             BytecodeLabel oldBreakLabel = breakLabel;
@@ -5002,11 +5028,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             // condition
             b.beginBlock();
             b.emitTraceLineAtLoopHeader(currentLocation.startLine);
+            beginSourceSectionInner(b, node.iter.getSourceRange());
             boolean tagged = beginDirectVariableWrite(node.target, value, b);
             b.beginForIterate(value);
             b.emitLoadStackValue(iter);
             b.endForIterate();
             endDirectVariableWrite(tagged, b);
+            endSourceSection(b);
             b.endBlock();
 
             // body
@@ -6596,6 +6624,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             b.endBlock(); // try finally body
 
                             b.beginBlock(); // catch exception in finally
+                                beginSourceSectionInner(b, SourceRange.ARTIFICIAL_RANGE);
                                 emitRestoreCurrentException(savedException);
 
                                 b.beginMarkExceptionAsCaught();
@@ -6605,12 +6634,16 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                 b.beginReraise();
                                     b.emitLoadException();
                                 b.endReraise();
+                                endSourceSection(b);
                             b.endBlock(); // catch exception in finally
                         b.endTryCatchOtherwise();
 
+                        SSTNode lastFinalStmt = node.finalBody[node.finalBody.length - 1];
+                        beginSourceSectionInner(b, (lastFinalStmt instanceof StmtTy.Expr expr ? expr.value : lastFinalStmt).getSourceRange());
                         b.beginReraise();
                             b.emitLoadException();
                         b.endReraise();
+                        endSourceSection(b);
 
                         exitSaveExceptionBlock(prevPrevSaved);
                         endTemporaryLocal(savedException);
@@ -6742,12 +6775,22 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                             b.endUnwrapException();
                                         endStoreLocal(handler.name, b);
 
-                                        b.beginTryCatchOtherwise(() -> emitUnbindHandlerVariable(handler));
+                                        b.beginTryCatchOtherwise(() -> {
+                                            if (handler.body != null && handler.body.length > 0) {
+                                                SSTNode lastHandlerStmt = handler.body[handler.body.length - 1];
+                                                beginSourceSectionInner(b, (lastHandlerStmt instanceof StmtTy.Expr expr ? expr.value : lastHandlerStmt).getSourceRange());
+                                                emitUnbindHandlerVariable(handler);
+                                                endSourceSection(b);
+                                            } else {
+                                                emitUnbindHandlerVariable(handler);
+                                            }
+                                        });
                                             b.beginBlock(); // try
                                                 visitSequence(handler.body);
                                             b.endBlock(); // try
 
                                             b.beginBlock(); // catch
+                                                beginSourceSectionInner(b, SourceRange.ARTIFICIAL_RANGE);
                                                 emitUnbindHandlerVariable(handler);
 
                                                 b.beginMarkExceptionAsCaught();
@@ -6757,6 +6800,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                                 b.beginThrow();
                                                     b.emitLoadException(); // handler_i_ex
                                                 b.endThrow();
+                                                endSourceSection(b);
                                             b.endBlock(); // catch
                                         b.endTryCatchOtherwise();
                                     } else { // bare except
@@ -6778,6 +6822,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             b.endBlock(); // try
 
                             b.beginBlock(); // catch
+                                beginSourceSectionInner(b, SourceRange.ARTIFICIAL_RANGE);
                                 emitRestoreCurrentException(savedException);
 
                                 b.beginMarkExceptionAsCaught();
@@ -6787,6 +6832,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                 b.beginReraise();
                                     b.emitLoadException(); // handler_ex
                                 b.endReraise();
+                                endSourceSection(b);
                             b.endBlock(); // catch
                         b.endTryCatchOtherwise();
 
@@ -6797,9 +6843,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                          * and we can omit the rethrow.
                          */
                         if (bareExceptRange == null) {
+                            beginSourceSectionInner(b, node.handlers[node.handlers.length - 1].getSourceRange());
                             b.beginReraise();
                                 b.emitLoadException(); // ex
                             b.endReraise();
+                            endSourceSection(b);
                         }
 
                         exitSaveExceptionBlock(prevPrevEx);
@@ -7237,6 +7285,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             b.endBlock(); // try finally body
 
                             b.beginBlock(); // catch exception in finally
+                                beginSourceSectionInner(b, SourceRange.ARTIFICIAL_RANGE);
                                 emitRestoreCurrentException(savedException);
 
                                 b.beginMarkExceptionAsCaught();
@@ -7246,12 +7295,16 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                                 b.beginReraise();
                                     b.emitLoadException();
                                 b.endReraise();
+                                endSourceSection(b);
                             b.endBlock(); // catch exception in finally
                         b.endTryCatchOtherwise();
 
+                        SSTNode lastFinalStmt = node.finalBody[node.finalBody.length - 1];
+                        beginSourceSectionInner(b, (lastFinalStmt instanceof StmtTy.Expr expr ? expr.value : lastFinalStmt).getSourceRange());
                         b.beginReraise();
                             b.emitLoadException();
                         b.endReraise();
+                        endSourceSection(b);
 
                         exitSaveExceptionBlock(prevPrevSaved);
                         endTemporaryLocal(savedException);

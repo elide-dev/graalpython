@@ -166,6 +166,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
     private boolean devMode = false;
     private boolean utf8Mode = false;
     private boolean utf8ModeSet = false;
+    private boolean noDebugRanges = false;
     private final List<String> xOptions = new ArrayList<>();
     private int intMaxStrDigits = -1;
     private int cpuCount = -1;
@@ -473,6 +474,8 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                             } else if ("utf8=0".equals(xOption)) {
                                 utf8Mode = false;
                                 utf8ModeSet = true;
+                            } else if ("no_debug_ranges".equals(xOption)) {
+                                noDebugRanges = true;
                             } else if (xOption.startsWith("int_max_str_digits")) {
                                 int eq = xOption.indexOf('=');
                                 if (eq > 0) {
@@ -824,6 +827,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
             dontWriteBytecode = dontWriteBytecode || getBoolEnv("PYTHONDONTWRITEBYTECODE");
             warnDefaultEncoding = warnDefaultEncoding || getBoolEnv("PYTHONWARNDEFAULTENCODING");
             devMode = devMode || getBoolEnv("PYTHONDEVMODE");
+            noDebugRanges = noDebugRanges || getBoolEnv("PYTHONNODEBUGRANGES");
             if (!utf8ModeSet) {
                 String utf8Env = getEnv("PYTHONUTF8");
                 if ("1".equals(utf8Env)) {
@@ -909,6 +913,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
         contextBuilder.option("python.WarnDefaultEncodingFlag", Boolean.toString(warnDefaultEncoding));
         contextBuilder.option("python.DevModeFlag", Boolean.toString(devMode));
         contextBuilder.option("python.Utf8ModeFlag", Boolean.toString(utf8Mode));
+        contextBuilder.option("python.NoDebugRangesFlag", Boolean.toString(noDebugRanges));
         if (intMaxStrDigits > 0) {
             contextBuilder.option("python.IntMaxStrDigits", Integer.toString(intMaxStrDigits));
         }
@@ -1334,7 +1339,7 @@ public final class GraalPythonMain extends AbstractLanguageLauncher {
                         "-V     : print the Python version number and exit (also --version)\n" +
                         "         when given twice, print more information about the build\n" +
                         "-X opt : set implementation-specific option\n" +
-                        "         CPython-compatible options supported by GraalPy: dev, utf8, warn_default_encoding, int_max_str_digits, cpu_count\n" +
+                        "         CPython-compatible options supported by GraalPy: dev, utf8, no_debug_ranges, warn_default_encoding, int_max_str_digits, cpu_count\n" +
                         "         GraalPy implementation-specific options: jit=0|1|2 (default: jit=1)\n" +
                         "-W arg : warning control; arg is action:message:category:module:lineno\n" +
                         "         also PYTHONWARNINGS=arg\n" +

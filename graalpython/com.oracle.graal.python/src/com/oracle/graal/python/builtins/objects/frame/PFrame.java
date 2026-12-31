@@ -185,10 +185,30 @@ public final class PFrame extends PythonBuiltinObject {
         private boolean escaped = false;
 
         private Reference callerInfo;
+        private int lastCaughtBci = -1;
+        private int overrideBci = -1;
 
         public Reference(RootNode rootNode, Reference callerInfo) {
             this.rootNode = rootNode;
             this.callerInfo = callerInfo;
+        }
+
+        public void setLastCaughtBci(int bci) {
+            this.lastCaughtBci = bci;
+        }
+
+        public int getLastCaughtBci() {
+            return lastCaughtBci;
+        }
+
+        public void setOverrideBci(int bci) {
+            this.overrideBci = bci;
+        }
+
+        public int consumeOverrideBci() {
+            int result = overrideBci;
+            overrideBci = -1;
+            return result;
         }
 
         public RootNode getRootNode() {
@@ -360,6 +380,10 @@ public final class PFrame extends PythonBuiltinObject {
             if (bytecodeNode == null) {
                 line = -1;
             } else {
+                PCode currentCode = getCode();
+                if (currentCode != null && currentCode.hasCustomLinetable()) {
+                    return currentCode.lastiToLine(bciToLasti(getBci(), bytecodeNode));
+                }
                 PBytecodeDSLRootNode rootNode = (PBytecodeDSLRootNode) bytecodeNode.getRootNode();
                 return rootNode.bciToLine(getBci(), bytecodeNode);
             }

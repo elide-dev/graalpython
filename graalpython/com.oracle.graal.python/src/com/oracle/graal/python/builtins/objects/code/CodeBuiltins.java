@@ -73,9 +73,12 @@ import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.Instruction;
 import com.oracle.truffle.api.bytecode.SourceInformationTree;
@@ -385,7 +388,10 @@ public final class CodeBuiltins extends PythonBuiltins {
             PythonLanguage language = PythonLanguage.get(null);
             PTuple tuple;
             BytecodeDSLCodeUnit co = self.getCodeUnit();
-            if (co != null) {
+            if (self.hasCustomLinetable()) {
+                List<PTuple> lines = self.decodeLinetableLines(language);
+                tuple = PFactory.createTuple(language, lines.toArray());
+            } else if (co != null) {
                 PBytecodeDSLRootNode rootNode = self.getRootNode();
                 List<PTuple> lines = computeLinesForBytecodeDSLInterpreter(rootNode);
                 tuple = PFactory.createTuple(language, lines.toArray());
@@ -403,8 +409,17 @@ public final class CodeBuiltins extends PythonBuiltins {
                 // Unreachable statements can produce a synthetic root with overlapping children.
                 // Use the same instruction locations as co_positions in this case.
                 for (Instruction instruction : bytecodeNode.getInstructions()) {
-                    SourceSection section = root.getSourceSectionForLocation(instruction.getLocation());
-                    int line = section != null ? section.getStartLine() : root.getFirstLineno();
+                    BytecodeLocation loc = instruction.getLocation();
+                    SourceSection section = loc != null ? loc.getSourceLocation() : null;
+                    int line;
+                    if (section == null) {
+                        SourceSection rootSection = root.getSourceSection();
+                        line = (rootSection != null && rootSection.isAvailable()) ? rootSection.getStartLine() : root.getFirstLineno();
+                    } else if (!section.isAvailable()) {
+                        line = -1;
+                    } else {
+                        line = section.getStartLine();
+                    }
                     triples.add(new int[]{instruction.getBytecodeIndex(), instruction.getNextBytecodeIndex(), line});
                 }
             } else {
@@ -427,7 +442,8 @@ public final class CodeBuiltins extends PythonBuiltins {
          */
         private static void traverseSourceInformationTree(SourceInformationTree tree, List<int[]> triples) {
             int startIndex = tree.getStartBytecodeIndex();
-            int startLine = tree.getSourceSection().getStartLine();
+            SourceSection section = tree.getSourceSection();
+            int startLine = (section != null && section.isAvailable()) ? section.getStartLine() : -1;
             for (SourceInformationTree child : tree.getChildren()) {
                 if (startIndex < child.getStartBytecodeIndex()) {
                     // range before child.start is uncovered
@@ -468,7 +484,7 @@ public final class CodeBuiltins extends PythonBuiltins {
                     // If this new triple has a different line, emit a tuple for the previous line.
                     // Otherwise, continue (this new triple's range is combined with the previous).
                     if (pendingLine != triple[2] /* line */) {
-                        result.add(PFactory.createTuple(language, new int[]{startInstructionIndex, instructionIndex, pendingLine}));
+                        result.add(createLineRangeTuple(language, startInstructionIndex, instructionIndex, pendingLine));
                         startInstructionIndex = instructionIndex;
                         pendingLine = triple[2];
                     }
@@ -481,11 +497,18 @@ public final class CodeBuiltins extends PythonBuiltins {
             }
 
             // Emit a tuple for the remaining range.
-            result.add(PFactory.createTuple(language, new int[]{startInstructionIndex, instructionIndex, pendingLine}));
+            result.add(createLineRangeTuple(language, startInstructionIndex, instructionIndex, pendingLine));
             assert tripleIndex == triples.size() - 1 : String.format("every bytecode range should have been converted to " +
                             "an instruction range, %d != %d, function: %s", tripleIndex, triples.size() - 1, bytecodeNode.getRootNode());
 
             return result;
+        }
+
+        private static PTuple createLineRangeTuple(PythonLanguage language, int start, int end, int line) {
+            if (line < 0) {
+                return PFactory.createTuple(language, new Object[]{start, end, PNone.NONE});
+            }
+            return PFactory.createTuple(language, new int[]{start, end, line});
         }
 
     }
@@ -497,10 +520,15 @@ public final class CodeBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         Object positions(PCode self) {
-            PythonLanguage language = PythonLanguage.get(null);
+            PythonContext context = PythonContext.get(this);
+            PythonLanguage language = context.getLanguage(this);
+            boolean noDebugRanges = PythonOptions.isNoDebugRanges(context);
             PTuple tuple;
             BytecodeDSLCodeUnit co = self.getCodeUnit();
-            if (co != null) {
+            if (self.hasCustomLinetable()) {
+                List<PTuple> lines = self.decodeLinetablePositions(language, noDebugRanges);
+                tuple = PFactory.createTuple(language, lines.toArray());
+            } else if (co != null) {
                 List<PTuple> lines = new ArrayList<>();
                 PBytecodeDSLRootNode rootNode = self.getRootNode();
                 BytecodeNode bytecodeNode = rootNode.getBytecodeNode();
@@ -513,16 +541,29 @@ public final class CodeBuiltins extends PythonBuiltins {
                         // with the logical instruction index.
                         continue;
                     }
-                    SourceSection section = rootNode.getSourceSectionForLocation(instruction.getLocation());
-                    if (section != null) {
-                        lines.add(PFactory.createTuple(language, new int[]{
-                                        section.getStartLine(),
-                                        section.getEndLine(),
-                                        // 1-based inclusive to 0-based inclusive
-                                        section.getStartColumn() - 1,
-                                        // 1-based inclusive to 0-based exclusive (-1 + 1 = 0)
-                                        section.getEndColumn()
-                        }));
+                    BytecodeLocation loc = instruction.getLocation();
+                    SourceSection section = loc != null ? loc.getSourceLocation() : null;
+                    if (section == null) {
+                        section = rootNode.getSourceSection();
+                    }
+                    if (section != null && section.isAvailable()) {
+                        int startLine = section.getStartLine();
+                        if (noDebugRanges) {
+                            lines.add(PFactory.createTuple(language, new Object[]{startLine, startLine, PNone.NONE, PNone.NONE}));
+                        } else if (instruction.getDescriptor().getOperationClass() == PBytecodeDSLRootNode.EnterCalleeContext.class) {
+                            lines.add(PFactory.createTuple(language, new int[]{startLine, startLine, 0, 0}));
+                        } else if (!section.hasColumns()) {
+                            lines.add(PFactory.createTuple(language, new Object[]{startLine, section.getEndLine(), PNone.NONE, PNone.NONE}));
+                        } else {
+                            lines.add(PFactory.createTuple(language, new int[]{
+                                            startLine,
+                                            section.getEndLine(),
+                                            // 1-based inclusive to 0-based inclusive
+                                            section.getStartColumn() - 1,
+                                            // 1-based inclusive to 0-based exclusive (-1 + 1 = 0)
+                                            section.getEndColumn()
+                            }));
+                        }
                     } else {
                         lines.add(PFactory.createTuple(language, new Object[]{PNone.NONE, PNone.NONE, PNone.NONE, PNone.NONE}));
                     }
