@@ -641,12 +641,12 @@ public final class PythonUtils {
         if (OBJECT_NAME != null && SERVER != null) {
             try {
                 SERVER.invoke(OBJECT_NAME, OPERATION_NAME, PARAMS, SIGNATURE);
+                return;
             } catch (InstanceNotFoundException | ReflectionException | MBeanException e) {
                 // use fallback
             }
         }
         System.gc();
-        Runtime.getRuntime().freeMemory();
     }
 
     @TruffleBoundary

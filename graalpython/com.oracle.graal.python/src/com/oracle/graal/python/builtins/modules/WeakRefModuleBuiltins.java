@@ -146,6 +146,56 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
         registerCallbackAction(core.getContext());
     }
 
+    private static WeakrefCallbackAction drainWeakRefQueue(PythonContext ctx, ReferenceQueue<?> queue, Reference<?> first) {
+        Reference<?> reference = first != null ? first : queue.poll();
+        if (reference == null) {
+            return null;
+        }
+        ArrayList<PReferenceType.WeakRefStorage> refs = null;
+        do {
+            if (reference instanceof PReferenceType.WeakRefStorage ref) {
+                long ptr = ref.getPointer();
+                boolean canRunCallback = true;
+                if (ptr > 0) {
+                    if (!ctx.isFinalizing()) {
+                        /* avoid race condition of deallocating an object at exit */
+                        removeNativeWeakRef(ctx, ptr);
+                    } else {
+                        canRunCallback = false;
+                    }
+                }
+                if (canRunCallback && ref.getCallback() != null) {
+                    if (refs == null) {
+                        refs = new ArrayList<>();
+                    }
+                    refs.add(ref);
+                }
+            }
+            reference = queue.poll();
+        } while (reference != null);
+        if (refs != null && !refs.isEmpty()) {
+            return new WeakrefCallbackAction(refs.toArray(new PReferenceType.WeakRefStorage[0]));
+        }
+        return null;
+    }
+
+    public static void schedulePendingCallbacks(PythonContext ctx, Thread targetThread) {
+        if (!ctx.getGcState().isEnabled() || ctx.getOption(PythonOptions.HoldCollectorActions)) {
+            return;
+        }
+        PythonModule weakrefModule = ctx.lookupBuiltinModule(T__WEAKREF);
+        if (weakrefModule == null) {
+            return;
+        }
+        Object queueObj = HiddenAttr.ReadNode.executeUncached(weakrefModule, WEAK_REF_QUEUE, null);
+        if (queueObj instanceof ReferenceQueue<?> queue) {
+            WeakrefCallbackAction action = drainWeakRefQueue(ctx, queue, null);
+            if (action != null) {
+                ctx.getAsyncHandler().submitAction(action, targetThread);
+            }
+        }
+    }
+
     private void registerCallbackAction(PythonContext ctx) {
         if (ctx.getOption(PythonOptions.HoldCollectorActions)) {
             // weakref.finalize has its own atexit hook. Ordinary callbacks stay suppressed.
@@ -161,30 +211,12 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
                     reference = weakRefQueue.remove();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    return null;
                 }
             } else {
                 reference = weakRefQueue.poll();
             }
-            ArrayList<PReferenceType.WeakRefStorage> refs = new ArrayList<>();
-            do {
-                if (reference instanceof PReferenceType.WeakRefStorage ref) {
-                    long ptr = ref.getPointer();
-                    if (ptr > 0) {
-                        if (!ctx.isFinalizing()) {
-                            /* avoid race condition of deallocating an object at exit */
-                            refs.add(ref);
-                            removeNativeWeakRef(ctx, ptr);
-                        }
-                    } else {
-                        refs.add(ref);
-                    }
-                }
-                reference = weakRefQueue.poll();
-            } while (reference != null);
-            if (!refs.isEmpty()) {
-                return new WeakrefCallbackAction(refs.toArray(new PReferenceType.WeakRefStorage[0]));
-            }
-            return null;
+            return drainWeakRefQueue(ctx, weakRefQueue, reference);
         });
     }
 
