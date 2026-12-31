@@ -796,11 +796,16 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
                 long mi = ARRAY_ACCESSOR_LE.getLong(src, offset);
                 offset += Long.BYTES;
                 v3 ^= mi;
-                long[] state = singleRound(v0, v1, v2, v3);
-                v0 = state[0];
-                v1 = state[1];
-                v2 = state[2];
-                v3 = state[3];
+                v0 += v1;
+                v2 += v3;
+                v1 = Long.rotateLeft(v1, 13) ^ v0;
+                v3 = Long.rotateLeft(v3, 16) ^ v2;
+                v0 = Long.rotateLeft(v0, 32);
+                v2 += v1;
+                v0 += v3;
+                v1 = Long.rotateLeft(v1, 17) ^ v2;
+                v3 = Long.rotateLeft(v3, 21) ^ v0;
+                v2 = Long.rotateLeft(v2, 32);
                 v0 ^= mi;
             }
             long tail = 0;
@@ -810,24 +815,6 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
             }
             b |= tail;
             v3 ^= b;
-            long[] state = singleRound(v0, v1, v2, v3);
-            v0 = state[0];
-            v1 = state[1];
-            v2 = state[2];
-            v3 = state[3];
-            v0 ^= b;
-            v2 ^= 0xff;
-            for (int i = 0; i < 3; i++) {
-                state = singleRound(v0, v1, v2, v3);
-                v0 = state[0];
-                v1 = state[1];
-                v2 = state[2];
-                v3 = state[3];
-            }
-            return (v0 ^ v1) ^ (v2 ^ v3);
-        }
-
-        private static long[] singleRound(long v0, long v1, long v2, long v3) {
             v0 += v1;
             v2 += v3;
             v1 = Long.rotateLeft(v1, 13) ^ v0;
@@ -838,7 +825,21 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
             v1 = Long.rotateLeft(v1, 17) ^ v2;
             v3 = Long.rotateLeft(v3, 21) ^ v0;
             v2 = Long.rotateLeft(v2, 32);
-            return new long[]{v0, v1, v2, v3};
+            v0 ^= b;
+            v2 ^= 0xff;
+            for (int i = 0; i < 3; i++) {
+                v0 += v1;
+                v2 += v3;
+                v1 = Long.rotateLeft(v1, 13) ^ v0;
+                v3 = Long.rotateLeft(v3, 16) ^ v2;
+                v0 = Long.rotateLeft(v0, 32);
+                v2 += v1;
+                v0 += v3;
+                v1 = Long.rotateLeft(v1, 17) ^ v2;
+                v3 = Long.rotateLeft(v3, 21) ^ v0;
+                v2 = Long.rotateLeft(v2, 32);
+            }
+            return (v0 ^ v1) ^ (v2 ^ v3);
         }
 
         @Override
