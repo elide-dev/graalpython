@@ -840,7 +840,7 @@ public final class ErrorHandlers {
     public static final class ErrorHandlerCache {
         ErrorHandler errorHandlerEnum = ErrorHandler.UNKNOWN;
         Object errorHandlerObject;
-        PBaseException exceptionObject;
+        public PBaseException exceptionObject;
     }
 
     @ValueType
@@ -848,6 +848,7 @@ public final class ErrorHandlers {
         public final TruffleString str;
         public int newPos;
         public Object newSrcObj;
+        public boolean srcObjChanged;
 
         DecodingErrorHandlerResult(TruffleString str, int newPos) {
             this.str = str;
@@ -908,9 +909,11 @@ public final class ErrorHandlers {
                         @Cached PRaiseNode raiseNode) {
             cache.errorHandlerObject = cache.errorHandlerObject == null ? lookupErrorNode.execute(frame, inliningTarget, errors) : cache.errorHandlerObject;
             cache.exceptionObject = makeDecodeExceptionNode.execute(frame, inliningTarget, cache.exceptionObject, encoding, srcObj, startPos, endPos, reason);
+            Object beforeObj = getObjectNode.execute(inliningTarget, cache.exceptionObject);
             Object resultObj = callNode.execute(frame, cache.errorHandlerObject, cache.exceptionObject);
             DecodingErrorHandlerResult result = parseResultNode.execute(frame, inliningTarget, resultObj);
             result.newSrcObj = getObjectNode.execute(inliningTarget, cache.exceptionObject);
+            result.srcObjChanged = result.newSrcObj != beforeObj;
             int newSize = sizeNode.execute(frame, inliningTarget, result.newSrcObj);
             result.newPos = adjustAndCheckPos(result.newPos, newSize, inliningTarget, raiseNode);
             return result;

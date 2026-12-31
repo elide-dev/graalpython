@@ -117,6 +117,9 @@ public final class UnicodeDecodeErrorBuiltins extends PythonBuiltins {
                         @Cached CastToJavaLongExactNode toJavaLongExactNode,
                         @Cached BaseExceptionBuiltins.BaseExceptionInitNode baseInitNode,
                         @Cached PRaiseNode raiseNode) {
+            if (keywords.length > 0 || args.length != 5) {
+                throw raiseNode.raise(inliningTarget, TypeError);
+            }
             baseInitNode.execute(frame, self, args, keywords);
             // PyArg_ParseTuple(args, "UOnnU"), TODO: add proper error messages
             self.setExceptionAttributes(new Object[]{

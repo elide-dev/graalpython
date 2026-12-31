@@ -206,14 +206,14 @@ public final class BytesCommonBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached GetBytesStorage getBytesStorage,
                         @Cached InlinedConditionProfile emptyStringProfile,
-                        @Cached CodecsModuleBuiltins.DecodeNode decodeNode,
+                        @Cached CodecsModuleBuiltins.PyCodecDecodeTextNode decodeTextNode,
                         @Cached PyUnicodeCheckNode unicodeCheckNode,
                         @Cached PRaiseNode raiseNode) {
             // like CPython's PyUnicode_FromEncodedObject: no codec lookup for empty input
             if (emptyStringProfile.profile(inliningTarget, getBytesStorage.execute(inliningTarget, self).length() == 0)) {
                 return T_EMPTY_STRING;
             }
-            Object result = decodeNode.executeWithStrings(frame, self, encoding, errors);
+            Object result = decodeTextNode.execute(frame, inliningTarget, self, encoding, errors);
             if (!unicodeCheckNode.execute(inliningTarget, result)) {
                 throw raiseNode.raise(inliningTarget, TypeError, DECODER_RETURNED_P_INSTEAD_OF_BYTES, encoding, result);
             }
