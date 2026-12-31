@@ -665,3 +665,6 @@ class MemoryBIOPeerTests(unittest.TestCase):
         self.assertEqual(bio.pending, 4096 * 512)
         self.assertEqual(len(bio.read()), 4096 * 512)
         self.assertEqual(bio.pending, 0)
+
+    def test_rand_status(self):
+        self.assertIs(ssl.RAND_status(), True)

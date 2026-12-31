@@ -71,6 +71,7 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_CRLF;
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NEWLINE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_STRICT;
+import static com.oracle.graal.python.nodes.StringLiterals.T_UTF8;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.OSError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
@@ -826,8 +827,12 @@ public abstract class TextIOWrapperNodes {
             TruffleString encoding = encodingArg == PNone.NONE ? null : (TruffleString) encodingArg;
             TruffleString newline = newlineArg == PNone.NONE ? null : (TruffleString) newlineArg;
             if (encoding == null) {
-                if (PythonContext.get(inliningTarget).getOption(PythonOptions.WarnDefaultEncodingFlag)) {
+                PythonContext context = PythonContext.get(inliningTarget);
+                if (context.getOption(PythonOptions.WarnDefaultEncodingFlag)) {
                     warnNode.warnEx(frame, EncodingWarning, ErrorMessages.WARN_ENCODING_ARGUMENT_NOT_SPECIFIED, 1);
+                }
+                if (context.getOption(PythonOptions.Utf8ModeFlag)) {
+                    encoding = T_UTF8;
                 }
             } else if (equalNode.execute(T_LOCALE, encoding, TS_ENCODING)) {
                 encoding = null;

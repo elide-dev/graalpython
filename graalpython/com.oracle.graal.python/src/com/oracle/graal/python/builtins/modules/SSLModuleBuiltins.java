@@ -397,9 +397,8 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class RandStatusNode extends PythonBuiltinNode {
         @Specialization
-        static Object randStatus(
-                        @Bind Node inliningTarget) {
-            throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError);
+        static boolean randStatus() {
+            return true;
         }
     }
 

@@ -196,6 +196,45 @@ class SysFlagsTests(unittest.TestCase):
         # CPython sets sys.flags.debug only when -d is given, not from -O.
         self.assertEqual(sys.flags.debug, 0)
 
+    def test_dev_and_utf8_flags_and_trace_all_threads(self):
+        import threading
+
+        script = """
+import io, sys
+assert sys.flags.dev_mode is True, sys.flags.dev_mode
+assert sys.flags.utf8_mode == 1, sys.flags.utf8_mode
+assert io.text_encoding(None) == "utf-8", io.text_encoding(None)
+assert io.TextIOWrapper(io.BytesIO()).encoding == "utf-8"
+"""
+        subprocess.run([sys.executable, "-X", "dev", "-X", "utf8", "-c", script], check=True, timeout=60)
+
+        ready = threading.Event()
+        release = threading.Event()
+        worker_trace_seen = []
+
+        def worker():
+            ready.set()
+            release.wait(10)
+            worker_trace_seen.append((sys.gettrace(), sys.getprofile()))
+
+        def hook(frame, event, arg):
+            return hook
+
+        t = threading.Thread(target=worker)
+        t.start()
+        assert ready.wait(10)
+        try:
+            sys._settraceallthreads(hook)
+            sys._setprofileallthreads(hook)
+            self.assertIs(sys.gettrace(), hook)
+            self.assertIs(sys.getprofile(), hook)
+            release.set()
+            t.join(10)
+        finally:
+            sys._settraceallthreads(None)
+            sys._setprofileallthreads(None)
+        self.assertEqual(worker_trace_seen, [(hook, hook)])
+
 
 class ProfilerTests(unittest.TestCase):
     def test_sampler_ownership(self):
