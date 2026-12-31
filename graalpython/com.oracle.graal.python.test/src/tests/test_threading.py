@@ -247,3 +247,15 @@ class ThreadHandleTests(unittest.TestCase):
         self.assertTrue(handle.is_done())
         self.assertEqual(errors, ["Cannot join current thread"])
         handle.join(0)
+
+    def test_native_id(self):
+        import os
+        import threading
+
+        tid = threading.get_native_id()
+        self.assertIsInstance(tid, int)
+        self.assertGreater(tid, 0)
+        if sys.platform.startswith("linux") and (
+            sys.implementation.name != "graalpy" or __graalpython__.posix_module_backend() == "native"
+        ):
+            self.assertTrue(os.path.exists(f"/proc/self/task/{tid}"), f"missing /proc/self/task/{tid}")

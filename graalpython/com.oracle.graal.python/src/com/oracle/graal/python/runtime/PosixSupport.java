@@ -1040,6 +1040,11 @@ public abstract class PosixSupport {
     public abstract long getpid();
 
     @TruffleBoundary
+    public long gettid() {
+        return NativeThreadAffinity.logicalThread().threadId();
+    }
+
+    @TruffleBoundary
     public abstract int umask(int mask) throws PosixException;
 
     @TruffleBoundary

@@ -551,6 +551,18 @@ sys.stdout = StdoutAtShutdown()
             with open(path, 'r') as f:
                 self.assertEqual(f.read(), "hello\nworld\n")
 
+    @unittest.skipIf(sys.platform == "win32" or sys.platform == "darwin", "Non-UTF-8 raw bytes filename test on Linux")
+    def test_open_non_utf8_bytes_path_surrogateescape(self):
+        if sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java":
+            self.skipTest("Java NIO emulated FS requires valid UTF-8 filenames")
+        with tempfile.TemporaryDirectory() as d:
+            raw_path = os.fsencode(d) + b"/nonutf8_\xff.bin"
+            with open(raw_path, "wb") as f:
+                f.write(b"ok")
+            with open(raw_path, "rb") as f:
+                self.assertEqual(f.read(), b"ok")
+            self.assertIn("nonutf8_\udcff.bin", os.listdir(d))
+
 
 if __name__ == '__main__':
     unittest.main()

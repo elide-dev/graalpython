@@ -172,6 +172,15 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final long gettid() {
+        if (inPreInitialization) {
+            return emulatedPosixSupport.gettid();
+        }
+        return nativePosixSupport.gettid();
+    }
+
+    @Override
+    @TruffleBoundary
     public final int umask(int mask) throws PosixException {
         checkNotInPreInitialization();
         return nativePosixSupport.umask(mask);

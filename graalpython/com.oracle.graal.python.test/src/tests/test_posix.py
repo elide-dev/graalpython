@@ -1235,6 +1235,28 @@ class SysconfTests(unittest.TestCase):
         self.assertRaises(ValueError, os.confstr, "CS_NONEXISTENT_KEY")
         self.assertRaises(TypeError, os.confstr, None)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix _have_functions lstat test")
+    def test_have_lstat_advertised(self):
+        self.assertIn("HAVE_LSTAT", os._have_functions)
+        self.assertIn(os.lstat, os.supports_follow_symlinks)
+
+    def test_dup2_negative_fd_ebadf(self):
+        for args in ((-1, 0), (0, -1), (-1, -1)):
+            with self.assertRaises(OSError) as cm:
+                os.dup2(*args)
+            self.assertEqual(cm.exception.errno, errno.EBADF)
+
+    @unittest.skipIf(sys.platform == "win32", "Unix siginterrupt test")
+    def test_siginterrupt_flags_and_range(self):
+        import signal
+        self.assertIsNone(signal.siginterrupt(signal.SIGINT, False))
+        self.assertIsNone(signal.siginterrupt(signal.SIGINT, True))
+        self.assertIsNone(signal.siginterrupt(signal.SIGINT, False))
+        with self.assertRaises(ValueError):
+            signal.siginterrupt(0, False)
+        with self.assertRaises(ValueError):
+            signal.siginterrupt(99999, True)
+
 
 if __name__ == '__main__':
     unittest.main()

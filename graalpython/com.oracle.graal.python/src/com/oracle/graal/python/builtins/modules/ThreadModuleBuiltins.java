@@ -176,9 +176,9 @@ public final class ThreadModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class GetNativeIdNode extends PythonBuiltinNode {
         @Specialization
-        @TruffleBoundary
-        public static long getId() {
-            return NativeThreadAffinity.logicalThread().threadId();
+        public static long getId(
+                        @Bind PythonContext context) {
+            return context.getPosixSupport().gettid();
         }
     }
 

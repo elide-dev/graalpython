@@ -87,6 +87,7 @@ import com.oracle.graal.python.lib.PyObjectCheckBuffer;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.lib.PyUnicodeCheckNode;
+import com.oracle.graal.python.lib.PyUnicodeFSDecoderNode;
 import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
@@ -823,6 +824,7 @@ public abstract class BytesNodes {
                         @Cached CastToTruffleStringNode toString,
                         @Cached PyOSFSPathNode fsPath,
                         @Cached TruffleString.FromByteArrayNode fromByteArrayNode,
+                        @Cached TruffleString.IsValidNode isValidNode,
                         @Cached TruffleString.SwitchEncodingNode switchEncodingNode,
                         @Cached PyBufferRelease releaseBuffer) {
             Object path = fsPath.execute(frame, inliningTarget, value);
@@ -830,12 +832,15 @@ public abstract class BytesNodes {
                 Object buffer = getBuffer.executeReadonly(frame, path);
                 try {
                     /*-
-                     * This should be equivalent to PyUnicode_EncodeFSDefault
+                     * This should be equivalent to PyUnicode_FSDecoder
                      * TODO: encoding preference is set per context but will force
                      * it to UTF-8 for the time being.
                      */
-                    TruffleString utf8 = fromByteArrayNode.execute(bufferLib.getCopiedByteArray(path), Encoding.UTF_8, false);
-                    return switchEncodingNode.execute(utf8, TS_ENCODING);
+                    TruffleString utf8 = fromByteArrayNode.execute(bufferLib.getCopiedByteArray(buffer), Encoding.UTF_8, false);
+                    if (isValidNode.execute(utf8, Encoding.UTF_8)) {
+                        return switchEncodingNode.execute(utf8, TS_ENCODING);
+                    }
+                    return switchEncodingNode.execute(utf8, TS_ENCODING, PyUnicodeFSDecoderNode.SURROGATE_ESCAPE_FROM_UTF8_TRANSCODING_ERROR_HANDLER);
                 } finally {
                     releaseBuffer.execute(frame, buffer);
                 }
