@@ -428,8 +428,24 @@ def _read_directory(archive):
                 fp.seek(header_position)
             except OSError:
                 raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+            remaining_bytes = file_size - header_position
+            cd_data = None
+            cd_pos = 0
+            if 0 <= remaining_bytes <= 64 * 1024 * 1024:
+                try:
+                    cd_data = fp.read()
+                except OSError:
+                    raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+            fast_posix_join = (not alt_path_sep and path_sep == '/')
+            archive_stripped = archive.rstrip(path_sep) if fast_posix_join else ''
+            archive_prefix = (archive_stripped + path_sep) if archive_stripped else ''
+            struct_unpack_from = None
             while True:
-                buffer = fp.read(46)
+                if cd_data is not None:
+                    buffer = cd_data[cd_pos:cd_pos + 46]
+                    cd_pos += len(buffer)
+                else:
+                    buffer = fp.read(46)
                 if len(buffer) < 4:
                     raise EOFError('EOF read where not expected')
                 # Start of file header
@@ -455,23 +471,33 @@ def _read_directory(archive):
                 file_offset = _unpack_uint32(buffer[42:46])
                 header_size = name_size + extra_size + comment_size
 
-                try:
-                    name = fp.read(name_size)
-                except OSError:
-                    raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
-                if len(name) != name_size:
-                    raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
-                # On Windows, calling fseek to skip over the fields we don't use is
-                # slower than reading the data because fseek flushes stdio's
-                # internal buffers.    See issue #8745.
-                try:
+                if cd_data is not None:
+                    name = cd_data[cd_pos:cd_pos + name_size]
+                    cd_pos += len(name)
+                    if len(name) != name_size:
+                        raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
                     extra_data_len = header_size - name_size
-                    extra_data = memoryview(fp.read(extra_data_len))
-
+                    extra_data = cd_data[cd_pos:cd_pos + extra_data_len]
+                    cd_pos += len(extra_data)
                     if len(extra_data) != extra_data_len:
                         raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
-                except OSError:
-                    raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+                else:
+                    try:
+                        name = fp.read(name_size)
+                    except OSError:
+                        raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+                    if len(name) != name_size:
+                        raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+                    # On Windows, calling fseek to skip over the fields we don't use is
+                    # slower than reading the data because fseek flushes stdio's
+                    # internal buffers.    See issue #8745.
+                    try:
+                        extra_data_len = header_size - name_size
+                        extra_data = fp.read(extra_data_len)
+                        if len(extra_data) != extra_data_len:
+                            raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
+                    except OSError:
+                        raise ZipImportError(f"can't read Zip file: {archive!r}", path=archive)
 
                 if flags & 0x800:
                     # UTF-8 file names extension
@@ -483,8 +509,13 @@ def _read_directory(archive):
                     except UnicodeDecodeError:
                         name = name.decode('latin1').translate(cp437_table)
 
-                name = name.replace('/', path_sep)
-                path = _bootstrap_external._path_join(archive, name)
+                if path_sep != '/':
+                    name = name.replace('/', path_sep)
+                if fast_posix_join and name and not name.startswith('/'):
+                    name_stripped = name.rstrip('/')
+                    path = (archive_prefix + name_stripped) if name_stripped else archive_stripped
+                else:
+                    path = _bootstrap_external._path_join(archive, name)
 
                 # Ordering matches unpacking below.
                 if (
@@ -494,38 +525,44 @@ def _read_directory(archive):
                 ):
                     # need to decode extra_data looking for a zip64 extra (which might not
                     # be present)
-                    while extra_data:
-                        if len(extra_data) < 4:
+                    extra_offset = 0
+                    extra_len = len(extra_data)
+                    while extra_offset < extra_len:
+                        remaining_extra = extra_len - extra_offset
+                        if remaining_extra < 4:
                             raise ZipImportError(f"can't read header extra: {archive!r}", path=archive)
-                        tag = _unpack_uint16(extra_data[:2])
-                        size = _unpack_uint16(extra_data[2:4])
-                        if len(extra_data) < 4 + size:
+                        tag = _unpack_uint16(extra_data[extra_offset:extra_offset + 2])
+                        size = _unpack_uint16(extra_data[extra_offset + 2:extra_offset + 4])
+                        if remaining_extra < 4 + size:
                             raise ZipImportError(f"can't read header extra: {archive!r}", path=archive)
                         if tag == ZIP64_EXTRA_TAG:
-                            if (len(extra_data) - 4) % 8 != 0:
+                            if (remaining_extra - 4) % 8 != 0:
                                 raise ZipImportError(f"can't read header extra: {archive!r}", path=archive)
-                            num_extra_values = (len(extra_data) - 4) // 8
+                            num_extra_values = (remaining_extra - 4) // 8
                             if num_extra_values > 3:
                                 raise ZipImportError(f"can't read header extra: {archive!r}", path=archive)
-                            import struct
-                            values = list(struct.unpack_from(f"<{min(num_extra_values, 3)}Q",
-                                                             extra_data, offset=4))
+                            if struct_unpack_from is None:
+                                import struct
+                                struct_unpack_from = struct.unpack_from
+                            values = struct_unpack_from(f"<{min(num_extra_values, 3)}Q",
+                                                        extra_data, extra_offset + 4)
+                            val_idx = 0
 
                             # N.b. Here be dragons: the ordering of these is different than
                             # the header fields, and it's really easy to get it wrong since
                             # naturally-occuring zips that use all 3 are >4GB
                             if file_size == MAX_UINT32:
-                                file_size = values.pop(0)
+                                file_size = values[val_idx]
+                                val_idx += 1
                             if data_size == MAX_UINT32:
-                                data_size = values.pop(0)
+                                data_size = values[val_idx]
+                                val_idx += 1
                             if file_offset == MAX_UINT32:
-                                file_offset = values.pop(0)
+                                file_offset = values[val_idx]
 
                             break
 
-                        # For a typical zip, this bytes-slicing only happens 2-3 times, on
-                        # small data like timestamps and filesizes.
-                        extra_data = extra_data[4+size:]
+                        extra_offset += 4 + size
                     else:
                         _bootstrap._verbose_message(
                             "zipimport: suspected zip64 but no zip64 extra for {!r}",

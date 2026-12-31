@@ -78,6 +78,24 @@ class ChecksumTests(unittest.TestCase):
 
     def test_index(self):
         self.assertEqual(zlib.crc32(b'ahoj', MyIndexObject(10)), 3299199656)
+
+    def test_streaming_chunks_roundtrip(self):
+        payload = (b"graalpy-stream-chunk-test-" * 1024)
+        comp = zlib.compressobj()
+        compressed = b"".join([
+            comp.compress(payload[:5000]),
+            comp.compress(payload[5000:15000]),
+            comp.compress(payload[15000:]),
+            comp.flush(),
+        ])
+        decomp = zlib.decompressobj()
+        decompressed = b"".join([
+            decomp.decompress(compressed[:200]),
+            decomp.decompress(compressed[200:]),
+            decomp.flush(),
+        ])
+        self.assertEqual(decompressed, payload)
+        self.assertEqual(decomp.unconsumed_tail, b"")
         self.assertEqual(zlib.adler32(b'ahoj', MyIndexObject(10)), 69992876)
 
     def test_wrong_inputs(self):

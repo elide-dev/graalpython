@@ -52,6 +52,16 @@ class TestUnicodedata(unittest.TestCase):
         self.assertRaises(TypeError, unicodedata.normalize)
         self.assertRaises(ValueError, unicodedata.normalize, 'unknown', 'xx')
         assert unicodedata.normalize('NFKC', '') == ''
+        ascii_str = 'hello_ascii_123'
+        for form in ('NFC', 'NFD', 'NFKC', 'NFKD'):
+            self.assertEqual(unicodedata.normalize(form, ascii_str), ascii_str)
+            self.assertTrue(unicodedata.is_normalized(form, ascii_str))
+        self.assertFalse(unicodedata.is_normalized('NFC', 'e\u0301'))
+        self.assertEqual(unicodedata.normalize('NFC', 'e\u0301'), '\u00e9')
+        with self.assertRaises(ValueError):
+            unicodedata.name('\x00')
+        with self.assertRaises(ValueError):
+            unicodedata.name('\ue000')
 
 
     def test_category(self):

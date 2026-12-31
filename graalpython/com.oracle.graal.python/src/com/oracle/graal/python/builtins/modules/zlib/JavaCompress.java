@@ -49,6 +49,7 @@ import static com.oracle.graal.python.runtime.exception.PythonErrorType.ZLibErro
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipException;
@@ -56,6 +57,7 @@ import java.util.zip.ZipException;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
@@ -113,9 +115,7 @@ public final class JavaCompress extends JavaZlibCompObject {
 
     @TruffleBoundary
     protected void setDeflaterInput(byte[] data, int length) {
-        canCopy = inputData == null;
-        inputData = data;
-        inputLen = length;
+        recordCopyInput(data, length);
         stream.deflater.setInput(data, 0, length);
     }
 
@@ -146,13 +146,22 @@ public final class JavaCompress extends JavaZlibCompObject {
         }
     }
 
-    private static void compress(CompressStream stream, ByteArrayOutputStream out, int mode) {
-        byte[] result = new byte[DEF_BUF_SIZE];
-        int bytesWritten = result.length;
+    private byte[] deflateWithScratch(int mode) {
+        byte[] result = getScratchBuffer(DEF_BUF_SIZE);
+        int firstWritten = stream.deflater.deflate(result, 0, result.length, mode);
+        if (firstWritten < result.length) {
+            return firstWritten == 0 ? PythonUtils.EMPTY_BYTE_ARRAY : Arrays.copyOf(result, firstWritten);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(result.length * 2);
+        baos.write(result, 0, firstWritten);
+        int bytesWritten = firstWritten;
         while (bytesWritten == result.length) {
             bytesWritten = stream.deflater.deflate(result, 0, result.length, mode);
-            out.write(result, 0, bytesWritten);
+            if (bytesWritten > 0) {
+                baos.write(result, 0, bytesWritten);
+            }
         }
+        return baos.toByteArray();
     }
 
     @TruffleBoundary
@@ -160,51 +169,56 @@ public final class JavaCompress extends JavaZlibCompObject {
         if (mode == Z_FINISH) {
             return compressFinish();
         }
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        compress(stream, baos, mode);
-        return baos.toByteArray();
-    }
-
-    @TruffleBoundary
-    private static void compressFinish(CompressStream stream, ByteArrayOutputStream out) {
-        stream.deflater.finish();
-        compress(stream, out, Z_SYNC_FLUSH);
-        stream.deflater.end();
+        return deflateWithScratch(mode);
     }
 
     @TruffleBoundary
     private byte[] compressFinish() {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        compressFinish(stream, baos);
-        setUninitialized();
-        return baos.toByteArray();
+        stream.deflater.finish();
+        byte[] out;
+        try {
+            out = deflateWithScratch(Z_SYNC_FLUSH);
+        } finally {
+            stream.deflater.end();
+            setUninitialized();
+        }
+        return out;
     }
 
     @TruffleBoundary
     protected static byte[] compressFinish(byte[] bytes, int length, int level, int wbits, Node node) {
         CompressStream stream = createStream(level, wbits);
-        if (stream.stream != null) {
-            try {
-                stream.stream.write(bytes, 0, length);
-                stream.stream.finish();
-                return stream.out.toByteArray();
-            } catch (ZipException ze) {
-                throw PRaiseNode.raiseStatic(node, ZLibError, ze);
-            } catch (IOException e) {
-                throw CompilerDirectives.shouldNotReachHere(e);
+        try {
+            if (stream.stream != null) {
+                try {
+                    stream.stream.write(bytes, 0, length);
+                    stream.stream.finish();
+                    return stream.out.toByteArray();
+                } catch (ZipException ze) {
+                    throw PRaiseNode.raiseStatic(node, ZLibError, ze);
+                } catch (IOException e) {
+                    throw CompilerDirectives.shouldNotReachHere(e);
+                }
             }
+            Deflater compresser = stream.deflater();
+            compresser.setInput(bytes, 0, length);
+            compresser.finish();
+            byte[] resultArray = new byte[DEF_BUF_SIZE];
+            int first = compresser.deflate(resultArray);
+            if (compresser.finished()) {
+                return first == 0 ? PythonUtils.EMPTY_BYTE_ARRAY : Arrays.copyOf(resultArray, first);
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(DEF_BUF_SIZE * 2, length / 2));
+            baos.write(resultArray, 0, first);
+            while (!compresser.finished()) {
+                int howmany = compresser.deflate(resultArray);
+                if (howmany > 0) {
+                    baos.write(resultArray, 0, howmany);
+                }
+            }
+            return baos.toByteArray();
+        } finally {
+            stream.deflater().end();
         }
-        Deflater compresser = stream.deflater();
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        compresser.setInput(bytes, 0, length);
-        compresser.finish();
-        byte[] resultArray = new byte[DEF_BUF_SIZE];
-        while (!compresser.finished()) {
-            int howmany = compresser.deflate(resultArray);
-            baos.write(resultArray, 0, howmany);
-        }
-        compresser.end();
-        return baos.toByteArray();
-
     }
 }
