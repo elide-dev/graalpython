@@ -549,7 +549,6 @@ public final class StringUtils {
     }
 
     private static final int MAX_CHARACTER_NAME_LENGTH = 256;
-    private static volatile UnicodeNameIndex unicodeNameIndex;
 
     @TruffleBoundary
     public static int getCodePoint(String characterName) {
@@ -575,22 +574,13 @@ public final class StringUtils {
         return getUnicodeNameIndex().lookup(normalizedName);
     }
 
+    // Native Image initializes this holder at run time, after ICU becomes available.
+    private static final class UnicodeNameIndexHolder {
+        static final UnicodeNameIndex INSTANCE = UnicodeNameIndex.build();
+    }
+
     private static UnicodeNameIndex getUnicodeNameIndex() {
-        UnicodeNameIndex index = unicodeNameIndex;
-        if (index != null) {
-            return index;
-        }
-        if (ImageInfo.inImageBuildtimeCode()) {
-            return UnicodeNameIndex.build();
-        }
-        synchronized (UnicodeNameIndex.class) {
-            index = unicodeNameIndex;
-            if (index == null) {
-                index = UnicodeNameIndex.build();
-                unicodeNameIndex = index;
-            }
-            return index;
-        }
+        return ImageInfo.inImageBuildtimeCode() ? UnicodeNameIndex.build() : UnicodeNameIndexHolder.INSTANCE;
     }
 
     /**
