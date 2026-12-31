@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.asyncio;
 import static com.oracle.graal.python.builtins.objects.asyncio.PAsyncGenASend.AwaitableState;
 import static com.oracle.graal.python.nodes.ErrorMessages.ASYNCGEN_IGNORED_EXIT;
 import static com.oracle.graal.python.nodes.ErrorMessages.SEND_NON_NONE_TO_UNSTARTED_GENERATOR;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -73,10 +74,14 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.strings.TruffleString;
 
 @CoreFunctions(extendClasses = PythonBuiltinClassType.PAsyncGenAThrow)
 public final class AsyncGenThrowBuiltins extends PythonBuiltins {
     public static final TpSlots SLOTS = AsyncGenThrowBuiltinsSlotsGen.SLOTS;
+
+    private static final TruffleString T_ATHROW_ALREADY_RUNNING = tsLiteral("athrow(): asynchronous generator is already running");
+    private static final TruffleString T_ACLOSE_ALREADY_RUNNING = tsLiteral("aclose(): asynchronous generator is already running");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -121,7 +126,7 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
                         @Cached PRaiseNode raiseAlreadyRunning,
                         @Cached PRaiseNode raiseStopAsyncIteration,
                         @Cached PRaiseNode raiseNonNodeToNewCoro,
-                        @Cached CommonGeneratorBuiltins.ThrowNode throwNode,
+                        @Cached CommonGeneratorBuiltins.GeneratorThrowNode throwNode,
                         @Cached IsBuiltinObjectExactProfile isAGWrappedValue,
                         @Cached IsBuiltinObjectProfile isStopAsyncIter,
                         @Cached IsBuiltinObjectProfile isGeneratorExit,
@@ -145,9 +150,8 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
             if (self.getState() == AwaitableState.INIT) {
                 if (gen.isRunningAsync()) {
                     self.setState(AwaitableState.CLOSED);
-                    throw raiseAlreadyRunning.raise(inliningTarget, PythonBuiltinClassType.RuntimeError); // todo
-                    // error
-                    // msg
+                    throw raiseAlreadyRunning.raise(inliningTarget, PythonBuiltinClassType.RuntimeError,
+                                    self.arg1 == null ? T_ACLOSE_ALREADY_RUNNING : T_ATHROW_ALREADY_RUNNING);
                 }
 
                 if (gen.isClosed()) {
@@ -167,7 +171,7 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
                     gen.markClosed();
 
                     try {
-                        retval = throwNode.execute(frame, gen, PythonBuiltinClassType.GeneratorExit, PNone.NO_VALUE, PNone.NO_VALUE);
+                        retval = throwNode.execute(frame, inliningTarget, gen, PythonBuiltinClassType.GeneratorExit, PNone.NO_VALUE, PNone.NO_VALUE, false);
                     } catch (PException e) {
                         throw checkError(self, gen, e, inliningTarget, isStopAsyncIter, isGeneratorExit);
                     }
@@ -178,12 +182,17 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
                 } else {
                     // athrow mode
                     try {
-                        retval = throwNode.execute(frame, gen, self.arg1, self.arg2, self.arg3);
+                        retval = throwNode.execute(frame, inliningTarget, gen, self.arg1, self.arg2, self.arg3, false);
                     } catch (PException e) {
                         PException exception = AsyncGenSendBuiltins.handleAGError(gen, e, inliningTarget, isStopAsyncIter, isGeneratorExit);
                         throw checkError(self, gen, exception, inliningTarget, isStopAsyncIter, isGeneratorExit);
                     }
-                    return AsyncGenSendBuiltins.unwrapAGYield(gen, retval, inliningTarget, isAGWrappedValue);
+                    try {
+                        return AsyncGenSendBuiltins.unwrapAGYield(gen, retval, inliningTarget, isAGWrappedValue);
+                    } catch (PException e) {
+                        self.setState(AwaitableState.CLOSED);
+                        throw e;
+                    }
                 }
             }
 
@@ -192,7 +201,8 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
                 retval = sendNode.execute(frame, gen, sent);
             } catch (PException e) {
                 if (self.arg1 != null) {
-                    throw AsyncGenSendBuiltins.handleAGError(gen, e, inliningTarget, isStopAsyncIter, isGeneratorExit);
+                    PException exception = AsyncGenSendBuiltins.handleAGError(gen, e, inliningTarget, isStopAsyncIter, isGeneratorExit);
+                    throw checkError(self, gen, exception, inliningTarget, isStopAsyncIter, isGeneratorExit);
                 } else {
                     // aclose
                     throw checkError(self, gen, e, inliningTarget, isStopAsyncIter, isGeneratorExit);
@@ -244,6 +254,7 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
         public Object doThrow(VirtualFrame frame, PAsyncGenAThrow self, Object arg1, Object arg2, Object arg3,
                         @Bind Node inliningTarget,
                         @Cached PRaiseNode raiseReuse,
+                        @Cached PRaiseNode raiseAlreadyRunning,
                         @Cached CommonGeneratorBuiltins.ThrowNode throwNode,
                         @Cached IsBuiltinObjectProfile isStopAsyncIteration,
                         @Cached IsBuiltinObjectProfile isGeneratorExit,
@@ -254,22 +265,32 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
                 throw raiseReuse.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.CANNOT_REUSE_ATHROW);
             }
 
+            if (self.getState() == AwaitableState.INIT) {
+                if (self.receiver.isRunningAsync()) {
+                    self.setState(AwaitableState.CLOSED);
+                    throw raiseAlreadyRunning.raise(inliningTarget, PythonBuiltinClassType.RuntimeError,
+                                    self.arg1 == null ? T_ACLOSE_ALREADY_RUNNING : T_ATHROW_ALREADY_RUNNING);
+                }
+                self.setState(AwaitableState.ITER);
+                self.receiver.setRunningAsync(true);
+                if (self.arg1 == null) {
+                    self.receiver.markClosed();
+                }
+            }
+
             try {
                 retval = throwNode.execute(frame, self.receiver, arg1, arg2, arg3);
             } catch (PException e) {
-                if (self.arg1 != null) {
-                    throw AsyncGenSendBuiltins.handleAGError(self.receiver, e, inliningTarget, isStopAsyncIteration, isGeneratorExit);
-                } else {
-                    // aclose()
-                    if (isStopAsyncIteration.profileException(inliningTarget, e, PythonBuiltinClassType.StopAsyncIteration) ||
-                                    isGeneratorExit.profileException(inliningTarget, e, PythonBuiltinClassType.GeneratorExit)) {
-                        throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.StopIteration);
-                    }
-                    throw e;
-                }
+                PException exception = AsyncGenSendBuiltins.handleAGError(self.receiver, e, inliningTarget, isStopAsyncIteration, isGeneratorExit);
+                throw Send.checkError(self, self.receiver, exception, inliningTarget, isStopAsyncIteration, isGeneratorExit);
             }
             if (self.arg1 != null) {
-                return AsyncGenSendBuiltins.unwrapAGYield(self.receiver, retval, inliningTarget, isAGWrappedValue);
+                try {
+                    return AsyncGenSendBuiltins.unwrapAGYield(self.receiver, retval, inliningTarget, isAGWrappedValue);
+                } catch (PException e) {
+                    self.setState(AwaitableState.CLOSED);
+                    throw e;
+                }
             } else {
                 if (isAGWrappedValue.profileObject(inliningTarget, retval, PythonBuiltinClassType.PAsyncGenAWrappedValue)) {
                     throw Send.yieldClose(inliningTarget, self, self.receiver);
@@ -283,9 +304,31 @@ public final class AsyncGenThrowBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class Close extends PythonUnaryBuiltinNode {
         @Specialization
-        public static Object close(PAsyncGenAThrow self) {
-            self.setState(AwaitableState.CLOSED);
-            return PNone.NONE;
+        public static Object close(VirtualFrame frame, PAsyncGenAThrow self,
+                        @Bind Node inliningTarget,
+                        @Cached Throw throwNode,
+                        @Cached IsBuiltinObjectProfile isGeneratorExit,
+                        @Cached IsBuiltinObjectProfile isStopIteration,
+                        @Cached IsBuiltinObjectProfile isStopAsyncIteration,
+                        @Cached PRaiseNode raiseNode) {
+            if (self.getState() == AwaitableState.CLOSED) {
+                return PNone.NONE;
+            }
+            if (self.getState() == AwaitableState.INIT) {
+                self.setState(AwaitableState.CLOSED);
+                return PNone.NONE;
+            }
+            try {
+                throwNode.execute(frame, self, PythonBuiltinClassType.GeneratorExit, PNone.NO_VALUE, PNone.NO_VALUE);
+            } catch (PException e) {
+                if (isGeneratorExit.profileException(inliningTarget, e, PythonBuiltinClassType.GeneratorExit) ||
+                                isStopIteration.profileException(inliningTarget, e, PythonBuiltinClassType.StopIteration) ||
+                                isStopAsyncIteration.profileException(inliningTarget, e, PythonBuiltinClassType.StopAsyncIteration)) {
+                    return PNone.NONE;
+                }
+                throw e;
+            }
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.COROUTINE_IGNORED_EXIT);
         }
     }
 }

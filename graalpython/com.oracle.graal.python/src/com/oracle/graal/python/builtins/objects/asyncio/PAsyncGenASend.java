@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,17 +40,25 @@
  */
 package com.oracle.graal.python.builtins.objects.asyncio;
 
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
+import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PAsyncGenASend extends PythonBuiltinObject {
+    private static final TruffleString T_ASEND = tsLiteral("asend");
+
     public AwaitableState getState() {
         return state;
     }
 
     public void setState(AwaitableState state) {
         this.state = state;
+        if (state != AwaitableState.INIT) {
+            this.finalizerRef.markAwaitedOrClosed();
+        }
     }
 
     public enum AwaitableState {
@@ -62,11 +70,13 @@ public final class PAsyncGenASend extends PythonBuiltinObject {
     public final PAsyncGen receiver;
     public final Object message;
     private AwaitableState state = AwaitableState.INIT;
+    private final PAsyncGen.AsyncGenAwaitableFinalizerRef finalizerRef;
 
     public PAsyncGenASend(PythonLanguage lang, PAsyncGen receiver, Object message) {
         super(PythonBuiltinClassType.PAsyncGenASend, PythonBuiltinClassType.PAsyncGenASend.getInstanceShape(lang));
         this.receiver = receiver;
         this.message = message;
+        this.finalizerRef = PAsyncGen.registerAwaitableFinalizer(this, T_ASEND, receiver);
     }
 
 }

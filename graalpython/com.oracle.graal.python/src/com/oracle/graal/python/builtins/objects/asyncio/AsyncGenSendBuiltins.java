@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -66,6 +66,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
@@ -118,6 +119,7 @@ public final class AsyncGenSendBuiltins extends PythonBuiltins {
 
             if (self.getState() == AwaitableState.INIT) {
                 if (self.receiver.isRunningAsync()) {
+                    self.setState(AwaitableState.CLOSED);
                     throw raiseAlreadyRunning.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.AGEN_ALREADY_RUNNING);
                 }
                 if (sent == null || sent == PNone.NONE) {
@@ -175,10 +177,16 @@ public final class AsyncGenSendBuiltins extends PythonBuiltins {
     public abstract static class Throw extends PythonBuiltinNode {
         public abstract Object execute(VirtualFrame frame, PAsyncGenASend self, Object arg1, Object arg2, Object arg3);
 
+        @NeverDefault
+        public static Throw create() {
+            return AsyncGenSendBuiltinsFactory.ThrowFactory.create(null);
+        }
+
         @Specialization
         public Object doThrow(VirtualFrame frame, PAsyncGenASend self, Object arg1, Object arg2, Object arg3,
                         @Bind Node inliningTarget,
                         @Cached PRaiseNode raiseReuse,
+                        @Cached PRaiseNode raiseAlreadyRunning,
                         @Cached CommonGeneratorBuiltins.ThrowNode throwNode,
                         @Cached IsBuiltinObjectProfile isStopIteration,
                         @Cached IsBuiltinObjectProfile isGeneratorExit,
@@ -188,6 +196,14 @@ public final class AsyncGenSendBuiltins extends PythonBuiltins {
             if (self.getState() == AwaitableState.CLOSED) {
                 throw raiseReuse.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.CANNOT_REUSE_ASEND);
             }
+            if (self.getState() == AwaitableState.INIT) {
+                if (self.receiver.isRunningAsync()) {
+                    self.setState(AwaitableState.CLOSED);
+                    throw raiseAlreadyRunning.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.AGEN_ALREADY_RUNNING);
+                }
+                self.setState(AwaitableState.ITER);
+            }
+            self.receiver.setRunningAsync(true);
             try {
                 result = throwNode.execute(frame, self.receiver, arg1, arg2, arg3);
             } catch (PException e) {
@@ -217,9 +233,31 @@ public final class AsyncGenSendBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class Close extends PythonUnaryBuiltinNode {
         @Specialization
-        public Object close(PAsyncGenASend self) {
-            self.setState(AwaitableState.CLOSED);
-            return PNone.NONE;
+        public Object close(VirtualFrame frame, PAsyncGenASend self,
+                        @Bind Node inliningTarget,
+                        @Cached Throw throwNode,
+                        @Cached IsBuiltinObjectProfile isGeneratorExit,
+                        @Cached IsBuiltinObjectProfile isStopIteration,
+                        @Cached IsBuiltinObjectProfile isStopAsyncIteration,
+                        @Cached PRaiseNode raiseNode) {
+            if (self.getState() == AwaitableState.CLOSED) {
+                return PNone.NONE;
+            }
+            if (self.getState() == AwaitableState.INIT) {
+                self.setState(AwaitableState.CLOSED);
+                return PNone.NONE;
+            }
+            try {
+                throwNode.execute(frame, self, PythonBuiltinClassType.GeneratorExit, PNone.NO_VALUE, PNone.NO_VALUE);
+            } catch (PException e) {
+                if (isGeneratorExit.profileException(inliningTarget, e, PythonBuiltinClassType.GeneratorExit) ||
+                                isStopIteration.profileException(inliningTarget, e, PythonBuiltinClassType.StopIteration) ||
+                                isStopAsyncIteration.profileException(inliningTarget, e, PythonBuiltinClassType.StopAsyncIteration)) {
+                    return PNone.NONE;
+                }
+                throw e;
+            }
+            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ErrorMessages.COROUTINE_IGNORED_EXIT);
         }
     }
 }

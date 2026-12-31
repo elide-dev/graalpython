@@ -1541,20 +1541,35 @@ public final class SysModuleBuiltins extends PythonBuiltins {
     abstract static class GetCoroOriginTrackingDepth extends PythonBuiltinNode {
 
         @Specialization
-        static Object getCoroDepth() {
-            // TODO: Implement
-            return 0;
+        static int getCoroDepth(
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context) {
+            return context.getThreadState(context.getLanguage(inliningTarget)).getCoroutineOriginTrackingDepth();
         }
     }
 
-    @Builtin(name = "set_coroutine_origin_tracking_depth", minNumOfPositionalArgs = 1)
+    private static final TruffleString T_CORO_ORIGIN_DEPTH_ERROR = tsLiteral("depth must be >= 0");
+
+    @Builtin(name = "set_coroutine_origin_tracking_depth", minNumOfPositionalArgs = 1, parameterNames = {"depth"})
+    @ArgumentClinic(name = "depth", conversion = ClinicConversion.Int)
     @GenerateNodeFactory
-    abstract static class SetCoroOriginTrackingDepth extends PythonUnaryBuiltinNode {
+    abstract static class SetCoroOriginTrackingDepth extends PythonUnaryClinicBuiltinNode {
 
         @Specialization
-        static Object setCoroDepth(Object newValue) {
-            // TODO: Implement
+        static Object setCoroDepth(int depth,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached PRaiseNode raiseNode) {
+            if (depth < 0) {
+                throw raiseNode.raise(inliningTarget, ValueError, T_CORO_ORIGIN_DEPTH_ERROR);
+            }
+            context.getThreadState(context.getLanguage(inliningTarget)).setCoroutineOriginTrackingDepth(depth);
             return PNone.NONE;
+        }
+
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return SysModuleBuiltinsClinicProviders.SetCoroOriginTrackingDepthClinicProviderGen.INSTANCE;
         }
     }
 
