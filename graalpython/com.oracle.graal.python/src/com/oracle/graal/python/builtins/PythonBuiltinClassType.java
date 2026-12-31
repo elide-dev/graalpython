@@ -466,7 +466,7 @@ public enum PythonBuiltinClassType implements TruffleObject {
                     newBuilder().publishInModule(J_BUILTINS).basetype().matchSelf().slots(FloatBuiltins.SLOTS).doc("""
                                     Convert a string or number to a floating point number, if possible.""")),
     PFrame("frame", PythonObject, newBuilder().haveGC().disallowInstantiation().itemsize(8).slots(FrameBuiltins.SLOTS)),
-    PFrameLocalsProxy("FrameLocalsProxy", PythonObject, newBuilder().disallowInstantiation().slots(FrameLocalsProxyBuiltins.SLOTS)),
+    PFrameLocalsProxy("FrameLocalsProxy", PythonObject, newBuilder().haveGC().mapping().slots(FrameLocalsProxyBuiltins.SLOTS)),
     PFrozenSet(
                     "frozenset",
                     PythonObject,

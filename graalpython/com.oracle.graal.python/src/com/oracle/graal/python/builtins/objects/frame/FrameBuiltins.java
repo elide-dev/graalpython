@@ -26,6 +26,7 @@
 package com.oracle.graal.python.builtins.objects.frame;
 
 import static com.oracle.graal.python.builtins.objects.PythonAbstractObject.objectHashCodeAsHexString;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
@@ -35,10 +36,11 @@ import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
-import com.oracle.graal.python.builtins.modules.WarningsModuleBuiltins.WarnNode;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.modules.WarningsModuleBuiltins.WarnNode;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.code.PCode;
+import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
@@ -50,7 +52,9 @@ import com.oracle.graal.python.lib.PyLongAsLongAndOverflowNode;
 import com.oracle.graal.python.lib.PyLongCheckExactNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLFrameInfo;
 import com.oracle.graal.python.nodes.bytecode_dsl.LineJump;
+import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.frame.ReadFrameNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -63,12 +67,21 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.RootCallTarget;
+import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.bytecode.BytecodeFrame;
+import com.oracle.truffle.api.bytecode.BytecodeNode;
+import com.oracle.truffle.api.bytecode.ContinuationRootNode;
+import com.oracle.truffle.api.bytecode.Instruction;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -77,6 +90,9 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class FrameBuiltins extends PythonBuiltins {
 
     public static final TpSlots SLOTS = FrameBuiltinsSlotsGen.SLOTS;
+
+    private static final TruffleString ERR_CANNOT_CLEAR_EXECUTING_FRAME = tsLiteral("cannot clear an executing frame");
+    private static final TruffleString ERR_CANNOT_CLEAR_SUSPENDED_FRAME = tsLiteral("cannot clear a suspended frame");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -223,7 +239,7 @@ public final class FrameBuiltins extends PythonBuiltins {
         }
     }
 
-    @Builtin(name = "f_trace_lines", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isSetter = true, isGetter = true)
+    @Builtin(name = "f_trace_lines", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isSetter = true, isGetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class TraceLinesNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(v)")
@@ -231,9 +247,10 @@ public final class FrameBuiltins extends PythonBuiltins {
             return self.getTraceLine();
         }
 
-        @Specialization(guards = "!isNoValue(v)")
-        static Object doSet(PFrame self, Object v, @Bind Node inliningTarget,
-                        @Cached PRaiseNode raise,
+        @Specialization(guards = {"!isNoValue(v)", "!isDeleteMarker(v)"})
+        static Object doSet(PFrame self, Object v,
+                        @Bind Node inliningTarget,
+                        @Cached @Cached.Exclusive PRaiseNode raise,
                         @Cached CastToJavaBooleanNode cast) {
             try {
                 self.setTraceLine(cast.execute(inliningTarget, v));
@@ -242,9 +259,16 @@ public final class FrameBuiltins extends PythonBuiltins {
             }
             return PNone.NONE;
         }
+
+        @Specialization
+        static Object doDel(@SuppressWarnings("unused") PFrame self, @SuppressWarnings("unused") DescriptorDeleteMarker ignored,
+                        @Bind Node inliningTarget,
+                        @Cached @Cached.Exclusive PRaiseNode raise) {
+            throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.CAN_T_DELETE_NUMERIC_CHAR_ATTRIBUTE);
+        }
     }
 
-    @Builtin(name = "f_trace_opcodes", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isSetter = true, isGetter = true)
+    @Builtin(name = "f_trace_opcodes", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isSetter = true, isGetter = true, allowsDelete = true)
     @GenerateNodeFactory
     public abstract static class TraceOpcodesNode extends PythonBuiltinNode {
         @Specialization(guards = "isNoValue(v)")
@@ -252,9 +276,10 @@ public final class FrameBuiltins extends PythonBuiltins {
             return self.getTraceOpcodes();
         }
 
-        @Specialization(guards = "!isNoValue(v)")
-        static Object doSet(PFrame self, Object v, @Bind Node inliningTarget,
-                        @Cached PRaiseNode raise,
+        @Specialization(guards = {"!isNoValue(v)", "!isDeleteMarker(v)"})
+        static Object doSet(PFrame self, Object v,
+                        @Bind Node inliningTarget,
+                        @Cached @Cached.Exclusive PRaiseNode raise,
                         @Cached CastToJavaBooleanNode cast) {
             try {
                 self.setTraceOpcodes(cast.execute(inliningTarget, v));
@@ -262,6 +287,13 @@ public final class FrameBuiltins extends PythonBuiltins {
                 throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTRIBUTE_VALUE_MUST_BE_BOOL);
             }
             return PNone.NONE;
+        }
+
+        @Specialization
+        static Object doDel(@SuppressWarnings("unused") PFrame self, @SuppressWarnings("unused") DescriptorDeleteMarker ignored,
+                        @Bind Node inliningTarget,
+                        @Cached @Cached.Exclusive PRaiseNode raise) {
+            throw raise.raise(inliningTarget, PythonBuiltinClassType.AttributeError, ErrorMessages.CANNOT_DELETE);
         }
     }
 
@@ -323,12 +355,90 @@ public final class FrameBuiltins extends PythonBuiltins {
 
     @Builtin(name = "clear", minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
-    public abstract static class FrameClearNode extends PythonBuiltinNode {
+    public abstract static class FrameClearNode extends PythonUnaryBuiltinNode {
         @Specialization
-        Object clear(@SuppressWarnings("unused") PFrame self) {
-            // TODO: implement me
-            // see: https://github.com/python/cpython/blob/master/Objects/frameobject.c#L503
+        static Object clear(PFrame self,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached PRaiseNode raise) {
+            if (isFrameExecuting(self)) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ERR_CANNOT_CLEAR_EXECUTING_FRAME);
+            }
+            if (isSuspendedFrame(self)) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ERR_CANNOT_CLEAR_SUSPENDED_FRAME);
+            }
+            clearFrameState(self, language);
             return PNone.NONE;
+        }
+
+        @TruffleBoundary
+        private static boolean isFrameExecuting(PFrame self) {
+            PFrame.Reference targetRef = self.getRef();
+            if (targetRef == null || targetRef == PFrame.Reference.EMPTY) {
+                return false;
+            }
+            Thread frameThread = self.getThread();
+            if (frameThread != null && frameThread != Thread.currentThread()) {
+                return false;
+            }
+            Boolean found = Truffle.getRuntime().iterateFrames(frameInstance -> {
+                Frame f = frameInstance.getFrame(FrameInstance.FrameAccess.READ_ONLY);
+                if (frameInstance.getCallTarget() instanceof RootCallTarget rct && rct.getRootNode() instanceof ContinuationRootNode) {
+                    Object[] args = f.getArguments();
+                    if (args.length > 0 && args[0] instanceof Frame unwrapped) {
+                        f = unwrapped;
+                    }
+                }
+                if (PArguments.isPythonFrame(f) && PArguments.getFrameInfo(f) == targetRef) {
+                    return Boolean.TRUE;
+                }
+                return null;
+            });
+            return Boolean.TRUE.equals(found);
+        }
+
+        @TruffleBoundary
+        private static boolean isSuspendedFrame(PFrame self) {
+            BytecodeNode bytecodeNode = self.getBytecodeNode();
+            int bci = self.getBci();
+            if (bytecodeNode == null || bci < 0) {
+                return false;
+            }
+            Instruction instruction = bytecodeNode.getInstruction(bci);
+            if (instruction == null) {
+                return false;
+            }
+            Class<?> op = instruction.getDescriptor().getOperationClass();
+            return op == PBytecodeDSLRootNode.YieldValue.class ||
+                            op == PBytecodeDSLRootNode.PreResumeYield.class ||
+                            op == PBytecodeDSLRootNode.ResumeInstrumentedYield.class ||
+                            op == PBytecodeDSLRootNode.ResumeYield.class;
+        }
+
+        @TruffleBoundary
+        private static void clearFrameState(PFrame self, PythonLanguage language) {
+            BytecodeFrame bytecodeFrame = self.getBytecodeFrame();
+            if (bytecodeFrame != null) {
+                BytecodeDSLFrameInfo info = (BytecodeDSLFrameInfo) bytecodeFrame.getFrameDescriptorInfo();
+                int regularVarCount = info == null ? 0 : info.getRegularVariableCount();
+                int varCount = info == null ? 0 : info.getVariableCount();
+                int localCount = bytecodeFrame.getLocalCount();
+                for (int i = 0; i < localCount; i++) {
+                    if (i >= regularVarCount && i < varCount) {
+                        bytecodeFrame.setLocalValue(i, PFactory.createCell(language, Truffle.getRuntime().createAssumption()));
+                    } else {
+                        bytecodeFrame.setLocalValue(i, null);
+                    }
+                }
+                int argCount = bytecodeFrame.getArgumentCount();
+                if (argCount >= PArguments.USER_ARGUMENTS_OFFSET) {
+                    for (int i = PArguments.USER_ARGUMENTS_OFFSET - 1; i < argCount; i++) {
+                        bytecodeFrame.setArgument(i, null);
+                    }
+                }
+            }
+            self.setExtraLocals(null);
+            self.setEvalLocalsCache(null);
         }
     }
 }

@@ -47,12 +47,10 @@ import com.oracle.truffle.api.object.Shape;
 /** A live mapping view of the local slots in a materialized {@link BytecodeFrame}. */
 public final class PFrameLocalsProxy extends PythonBuiltinObject {
     private final PFrame frame;
-    private final BytecodeFrame bytecodeFrame;
 
     public PFrameLocalsProxy(Object cls, Shape shape, PFrame frame) {
         super(cls, shape);
         this.frame = frame;
-        this.bytecodeFrame = frame.getBytecodeFrame();
     }
 
     public PFrame getFrame() {
@@ -60,6 +58,6 @@ public final class PFrameLocalsProxy extends PythonBuiltinObject {
     }
 
     public BytecodeFrame getBytecodeFrame() {
-        return bytecodeFrame;
+        return frame.getBytecodeFrame();
     }
 }
