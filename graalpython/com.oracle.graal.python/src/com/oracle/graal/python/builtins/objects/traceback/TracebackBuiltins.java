@@ -190,15 +190,34 @@ public final class TracebackBuiltins extends PythonBuiltins {
              * must be the same.
              */
             PException pException = lazyTraceback.getException();
-            List<TruffleStackTraceElement> stackTrace = TruffleStackTrace.getStackTrace(pException);
-            if (stackTrace != null) {
-                for (int truffleIndex = pException.getTracebackStartIndex(), pyIndex = 0; truffleIndex < stackTrace.size() && pyIndex < pException.getTracebackFrameCount(); truffleIndex++) {
-                    TruffleStackTraceElement element = stackTrace.get(truffleIndex);
-                    if (LazyTraceback.elementWantedForTraceback(element)) {
-                        PFrame pFrame = materializeFrame(element, materializeFrameNode, pException, stackTrace);
+            int frameCount = pException.getTracebackFrameCount();
+            if (frameCount > 0) {
+                boolean canUseUnwoundFrames = true;
+                for (int i = 0; i < frameCount; i++) {
+                    Reference ref = pException.getUnwoundFrame(i);
+                    if (ref == null || ref.getPyFrame() == null) {
+                        canUseUnwoundFrames = false;
+                        break;
+                    }
+                }
+                if (canUseUnwoundFrames) {
+                    for (int i = 0; i < frameCount; i++) {
+                        PFrame pFrame = pException.getUnwoundFrame(i).getPyFrame();
                         next = PFactory.createTraceback(language, pFrame, pFrame.getLine(), next);
                         next.setLocation(pFrame.getBci(), pFrame.getBytecodeNode());
-                        pyIndex++;
+                    }
+                } else {
+                    List<TruffleStackTraceElement> stackTrace = TruffleStackTrace.getStackTrace(pException);
+                    if (stackTrace != null) {
+                        for (int truffleIndex = pException.getTracebackStartIndex(), pyIndex = 0; truffleIndex < stackTrace.size() && pyIndex < frameCount; truffleIndex++) {
+                            TruffleStackTraceElement element = stackTrace.get(truffleIndex);
+                            if (LazyTraceback.elementWantedForTraceback(element)) {
+                                PFrame pFrame = materializeFrame(element, materializeFrameNode, pException, stackTrace);
+                                next = PFactory.createTraceback(language, pFrame, pFrame.getLine(), next);
+                                next.setLocation(pFrame.getBci(), pFrame.getBytecodeNode());
+                                pyIndex++;
+                            }
+                        }
                     }
                 }
             }

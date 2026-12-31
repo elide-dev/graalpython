@@ -58,6 +58,7 @@ import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -119,6 +120,7 @@ public final class PException extends AbstractTruffleException {
 
     // See the docs of MaterializeLazyTracebackNode
     private int tracebackFrameCount;
+    private transient PFrame.Reference[] unwoundFrames;
     private boolean shouldTrace;
 
     private static Node validateLocation(Node location) {
@@ -365,7 +367,7 @@ public final class PException extends AbstractTruffleException {
         }
     }
 
-    private void markFrameEscaped(Frame frame) {
+    private PFrame.Reference markFrameEscaped(Frame frame) {
         if (frame != null) {
             PFrame.Reference currentFrameInfo = PArguments.getFrameInfo(frame);
             if (currentFrameInfo != null) {
@@ -373,8 +375,10 @@ public final class PException extends AbstractTruffleException {
                 if (escapedFrameThread == null) {
                     escapedFrameThread = Thread.currentThread();
                 }
+                return currentFrameInfo;
             }
         }
+        return null;
     }
 
     public Thread getEscapedFrameThread() {
@@ -415,11 +419,35 @@ public final class PException extends AbstractTruffleException {
         return tracebackFrameCount;
     }
 
+    public PFrame.Reference getUnwoundFrame(int index) {
+        return unwoundFrames != null && index >= 0 && index < unwoundFrames.length ? unwoundFrames[index] : null;
+    }
+
     public void notifyAddedTracebackFrame(Frame frame, boolean visible) {
         if (visible) {
-            tracebackFrameCount++;
-            markFrameEscaped(frame);
+            int idx = tracebackFrameCount++;
+            PFrame.Reference currentFrameInfo = markFrameEscaped(frame);
+            if (idx >= 0 && currentFrameInfo != null) {
+                recordUnwoundFrame(idx, currentFrameInfo);
+            }
         }
+    }
+
+    private void recordUnwoundFrame(int idx, PFrame.Reference info) {
+        PFrame.Reference[] frames = this.unwoundFrames;
+        if (frames == null) {
+            frames = new PFrame.Reference[4];
+            this.unwoundFrames = frames;
+        } else if (idx >= frames.length) {
+            frames = growUnwoundFrames(frames);
+            this.unwoundFrames = frames;
+        }
+        frames[idx] = info;
+    }
+
+    @TruffleBoundary
+    private static PFrame.Reference[] growUnwoundFrames(PFrame.Reference[] frames) {
+        return PythonUtils.arrayCopyOf(frames, frames.length << 1);
     }
 
     /**
