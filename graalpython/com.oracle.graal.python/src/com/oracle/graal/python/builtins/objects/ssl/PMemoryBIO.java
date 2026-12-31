@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -166,7 +166,10 @@ public class PMemoryBIO extends PythonObject {
         if (bytes.length - writePosition < capacity) {
             int pending = getPending();
             if (bytes.length - pending < capacity) {
-                byte[] newBytes = new byte[PythonUtils.addExact(capacity, pending)];
+                int needed = PythonUtils.addExact(capacity, pending);
+                long grown = Math.max((long) bytes.length + (bytes.length >> 1), needed + (long) (needed >> 1));
+                int newCapacity = needed > PythonUtils.MAX_ARRAY_SIZE ? needed : (int) Math.min(grown, PythonUtils.MAX_ARRAY_SIZE);
+                byte[] newBytes = new byte[newCapacity];
                 PythonUtils.arraycopy(bytes, readPosition, newBytes, 0, pending);
                 bytes = newBytes;
             } else {

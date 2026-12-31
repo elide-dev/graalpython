@@ -563,6 +563,19 @@ sys.stdout = StdoutAtShutdown()
                 self.assertEqual(f.read(), b"ok")
             self.assertIn("nonutf8_\udcff.bin", os.listdir(d))
 
+    def test_utf16_and_utf32_append_no_duplicate_bom(self):
+        with tempfile.TemporaryDirectory() as d:
+            for enc in ("utf-16", "utf-32"):
+                path = os.path.join(d, f"sample_{enc}.txt")
+                with open(path, "w", encoding=enc) as f:
+                    f.write("hello ")
+                with open(path, "a", encoding=enc) as f:
+                    f.write("world")
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), "hello world".encode(enc), enc)
+                with open(path, "r", encoding=enc) as f:
+                    self.assertEqual(f.read(), "hello world", enc)
+
 
 if __name__ == '__main__':
     unittest.main()

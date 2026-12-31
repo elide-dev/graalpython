@@ -656,3 +656,12 @@ class MemoryBIOPeerTests(unittest.TestCase):
             with self.assertRaises(ssl.SSLCertVerificationError):
                 tls.send(b"x")
         thread.join(30)
+
+    def test_memory_bio_multi_chunk_growth(self):
+        bio = ssl.MemoryBIO()
+        chunk = b"x" * 4096
+        for _ in range(512):
+            self.assertEqual(bio.write(chunk), len(chunk))
+        self.assertEqual(bio.pending, 4096 * 512)
+        self.assertEqual(len(bio.read()), 4096 * 512)
+        self.assertEqual(bio.pending, 0)

@@ -84,6 +84,7 @@ import com.oracle.graal.python.annotations.Slot.SlotSignature;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.modules.GcModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
@@ -136,6 +137,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.LongIndexConverter
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PosixSupport;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PythonContext;
@@ -646,9 +648,13 @@ public final class MMapBuiltins extends PythonBuiltins {
         @Specialization
         static PNone close(PMMap self,
                         @Bind Node inliningTarget,
-                        @Bind PythonContext context) {
+                        @Bind PythonContext context,
+                        @Cached GilNode gil) {
             if (self.hasExports()) {
-                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_CLOSE_EXPORTED);
+                GcModuleBuiltins.javaCollect(inliningTarget, gil);
+                if (self.hasExports()) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_CLOSE_EXPORTED);
+                }
             }
             self.close(context.getPosixSupport());
             return PNone.NONE;
@@ -696,12 +702,16 @@ public final class MMapBuiltins extends PythonBuiltins {
         @Specialization
         @SuppressWarnings("unused")
         static long resize(PMMap self, Object n,
-                        @Bind Node inliningTarget) {
+                        @Bind Node inliningTarget,
+                        @Cached GilNode gil) {
             if (self.isClosed()) {
                 throw PRaiseNode.raiseStatic(inliningTarget, ValueError, MMAP_CLOSED_OR_INVALID);
             }
             if (self.hasExports()) {
-                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_RESIZE_EXPORTED);
+                GcModuleBuiltins.javaCollect(inliningTarget, gil);
+                if (self.hasExports()) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.BufferError, ErrorMessages.MMAP_RESIZE_EXPORTED);
+                }
             }
             if (!self.tracksFd()) {
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.MMAP_CANNOT_RESIZE_WITH_TRACKFD_FALSE);
