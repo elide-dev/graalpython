@@ -925,13 +925,19 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
         return newSource(ctxt, tsrc, name, mayBeFile, inputType, optimize, flags, true);
     }
 
+    private static boolean isPseudoFilename(String name) {
+        int len = name.length();
+        return len >= 2 && name.charAt(0) == '<' && name.charAt(len - 1) == '>';
+    }
+
     public static Source newSource(PythonContext ctxt, TruffleString tsrc, TruffleString name, boolean mayBeFile, InputType inputType, int optimize, int flags, boolean cached) {
         try {
             SourceBuilder sourceBuilder = null;
             String src = tsrc.toJavaStringUncached();
-            if (mayBeFile) {
+            String nameStr = name.toJavaStringUncached();
+            if (mayBeFile && !isPseudoFilename(nameStr)) {
                 try {
-                    TruffleFile truffleFile = ctxt.getPublicTruffleFileRelaxed(name.toJavaStringUncached(), PythonLanguage.T_DEFAULT_PYTHON_EXTENSIONS);
+                    TruffleFile truffleFile = ctxt.getPublicTruffleFileRelaxed(nameStr, PythonLanguage.T_DEFAULT_PYTHON_EXTENSIONS);
                     if (truffleFile.exists()) {
                         // XXX: (tfel): We don't know if the expression has anything to do with the
                         // filename that's given. We would really have to compare the entire
@@ -943,7 +949,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
                             sourceBuilder.content(src);
                             // The path of the source is canonical; SyntaxError.filename uses the
                             // given name, like co_filename.
-                            sourceBuilder.option("python.Filename", name.toJavaStringUncached());
+                            sourceBuilder.option("python.Filename", nameStr);
                         }
                     }
                 } catch (SecurityException | IOException | InvalidPathException e) {
@@ -951,7 +957,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
                 }
             }
             if (sourceBuilder == null) {
-                sourceBuilder = Source.newBuilder(ID, src, name.toJavaStringUncached());
+                sourceBuilder = Source.newBuilder(ID, src, nameStr);
             }
             sourceBuilder = PythonLanguage.setPythonOptions(sourceBuilder, inputType, optimize, flags);
             sourceBuilder.cached(cached);
