@@ -98,7 +98,6 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotRichCompare.Ric
 import com.oracle.graal.python.lib.IteratorExhausted;
 import com.oracle.graal.python.lib.PyIterNextNode;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
-import com.oracle.graal.python.lib.PyObjectDelItem;
 import com.oracle.graal.python.lib.PyObjectGetItem;
 import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.lib.PyObjectGetStateNode;
@@ -178,21 +177,19 @@ public class OrderedDictBuiltins extends PythonBuiltins {
         }
     }
 
-    @Slot(value = SlotKind.mp_ass_subscript, isComplex = true)
-    @GenerateNodeFactory
-    abstract static class SetItemNode extends MpAssSubscriptBuiltinNode {
-        // @Exclusive for truffle-interpreted-performance
-        @Specialization(guards = "!isNoValue(value)")
-        static void setitem(VirtualFrame frame, POrderedDict self, Object key, Object value,
-                        @Bind Node inliningTarget,
-                        @Exclusive @Cached PyObjectHashNode hashNode,
+    @GenerateInline
+    @GenerateCached(false)
+    abstract static class SetOrderedDictItemWithHashNode extends Node {
+        abstract void execute(VirtualFrame frame, Node inliningTarget, POrderedDict self, Object key, long hash, Object value);
+
+        @Specialization
+        static void setitem(VirtualFrame frame, Node inliningTarget, POrderedDict self, Object key, long hash, Object value,
                         @Cached SetItemWithHashNode setItemWithHash,
                         @Cached HashingStorageGetItemWithHash getOrderNode,
                         @Cached GetItemWithHashNode getItem,
                         @Cached InlinedConditionProfile emptyProfile,
                         @Cached InlinedBranchProfile insertedProfile,
                         @Cached InlinedBranchProfile retryProfile) {
-            long hash = hashNode.execute(frame, inliningTarget, key);
             setItemWithHash.execute(frame, inliningTarget, self, key, hash, value);
             while (true) {
                 HashingStorage storage = self.nodes.getDictStorage();
@@ -217,6 +214,20 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                     }
                 }
             }
+        }
+    }
+
+    @Slot(value = SlotKind.mp_ass_subscript, isComplex = true)
+    @GenerateNodeFactory
+    abstract static class SetItemNode extends MpAssSubscriptBuiltinNode {
+        // @Exclusive for truffle-interpreted-performance
+        @Specialization(guards = "!isNoValue(value)")
+        static void setitem(VirtualFrame frame, POrderedDict self, Object key, Object value,
+                        @Bind Node inliningTarget,
+                        @Exclusive @Cached PyObjectHashNode hashNode,
+                        @Cached SetOrderedDictItemWithHashNode setOrderedItem) {
+            long hash = hashNode.execute(frame, inliningTarget, key);
+            setOrderedItem.execute(frame, inliningTarget, self, key, hash, value);
         }
 
         @Specialization(guards = "isNoValue(value)")
@@ -494,14 +505,19 @@ public class OrderedDictBuiltins extends PythonBuiltins {
         @Specialization
         static Object pop(VirtualFrame frame, POrderedDict self, Object key, Object defaultValue,
                         @Bind Node inliningTarget,
-                        @Cached PySequenceContainsNode containsNode,
-                        @Cached PyObjectGetItem getItem,
-                        @Cached PyObjectDelItem delItem,
+                        @Cached PyObjectHashNode hashNode,
+                        @Cached PopItemWithHashNode removeNode,
                         @Cached PRaiseNode raiseNode) {
-            // XXX the CPython implementation is weird when self is a subclass
-            if (containsNode.execute(frame, inliningTarget, self, key)) {
-                Object value = getItem.execute(frame, inliningTarget, self, key);
-                delItem.execute(frame, inliningTarget, self, key);
+            long hash = hashNode.execute(frame, inliningTarget, key);
+            Object value = null;
+            if (self.first != null) {
+                ODictNode node = (ODictNode) removeNode.execute(frame, inliningTarget, self.nodes, key, hash);
+                if (node != null) {
+                    self.remove(node);
+                    value = removeNode.execute(frame, inliningTarget, self, key, hash);
+                }
+            }
+            if (value != null) {
                 return value;
             } else if (defaultValue != PNone.NO_VALUE) {
                 return defaultValue;
@@ -546,10 +562,59 @@ public class OrderedDictBuiltins extends PythonBuiltins {
         @Specialization
         static Object copy(VirtualFrame frame, POrderedDict self,
                         @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
                         @Cached GetClassNode getClassNode,
-                        @Cached CallNode callNode) {
+                        @Cached TypeNodes.IsSameTypeNode isSameTypeNode,
+                        @Cached TypeNodes.GetInstanceShape getInstanceShape,
+                        @Cached CallNode callNode,
+                        @Cached HashingStorageNodes.HashingStorageLen lenNode,
+                        @Cached PyObjectHashNode hashNode,
+                        @Cached GetItemWithHashNode getItemWithHash,
+                        @Cached SetOrderedDictItemWithHashNode setOrderedItem,
+                        @Cached PyObjectGetItem pyGetItem,
+                        @Cached PyObjectSetItem pySetItem,
+                        @Cached InlinedConditionProfile exactProfile,
+                        @Cached PRaiseNode raiseNode) {
             Object type = getClassNode.execute(inliningTarget, self);
-            return callNode.execute(frame, type, self);
+            if (exactProfile.profile(inliningTarget, isSameTypeNode.execute(inliningTarget, PythonBuiltinClassType.POrderedDict, type))) {
+                POrderedDict copy = PFactory.createOrderedDict(language, type, getInstanceShape.execute(type));
+                long savedState = self.state;
+                int savedSize = lenNode.execute(inliningTarget, self.getDictStorage());
+                for (ODictNode node = self.first; node != null; node = node.next) {
+                    Object key = node.key;
+                    long hash = hashNode.execute(frame, inliningTarget, key);
+                    Object value = getItemWithHash.execute(frame, inliningTarget, self, key, hash);
+                    if (value == null) {
+                        throw raiseNode.raise(inliningTarget, KeyError, new Object[]{key});
+                    }
+                    checkUnchanged(inliningTarget, self, savedState, savedSize, lenNode, raiseNode);
+                    setOrderedItem.execute(frame, inliningTarget, copy, key, hash, value);
+                    checkUnchanged(inliningTarget, self, savedState, savedSize, lenNode, raiseNode);
+                }
+                return copy;
+            } else {
+                Object copy = callNode.execute(frame, type);
+                long savedState = self.state;
+                int savedSize = lenNode.execute(inliningTarget, self.getDictStorage());
+                for (ODictNode node = self.first; node != null; node = node.next) {
+                    Object key = node.key;
+                    Object value = pyGetItem.execute(frame, inliningTarget, self, key);
+                    checkUnchanged(inliningTarget, self, savedState, savedSize, lenNode, raiseNode);
+                    pySetItem.execute(frame, inliningTarget, copy, key, value);
+                    checkUnchanged(inliningTarget, self, savedState, savedSize, lenNode, raiseNode);
+                }
+                return copy;
+            }
+        }
+
+        private static void checkUnchanged(Node inliningTarget, POrderedDict self, long savedState, int savedSize,
+                        HashingStorageNodes.HashingStorageLen lenNode, PRaiseNode raiseNode) {
+            if (self.state != savedState) {
+                throw raiseNode.raise(inliningTarget, RuntimeError, POrderedDict.T_ODICT_MUTATED_DURING_ITERATION);
+            }
+            if (lenNode.execute(inliningTarget, self.getDictStorage()) != savedSize) {
+                throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, "OrderedDict");
+            }
         }
     }
 
@@ -562,8 +627,7 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                         @Cached HashingStorageNodes.HashingStorageClear clearNode) {
             HashingStorage storage = clearNode.execute(inliningTarget, self.getDictStorage());
             self.setDictStorage(storage);
-            self.nodes.setDictStorage(EmptyStorage.INSTANCE);
-            self.first = self.last = null;
+            self.clearNodes();
             return PNone.NONE;
         }
     }
@@ -644,8 +708,12 @@ public class OrderedDictBuiltins extends PythonBuiltins {
     abstract static class IterNode extends PythonUnaryBuiltinNode {
         @Specialization
         static Object iter(POrderedDict self,
-                        @Bind PythonLanguage language) {
-            return PFactory.createOrderedDictIterator(language, self, POrderedDictIterator.IteratorType.KEYS, false);
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached HashingStorageNodes.HashingStorageLen lenNode) {
+            POrderedDictIterator it = PFactory.createOrderedDictIterator(language, self, POrderedDictIterator.IteratorType.KEYS, false);
+            it.size = lenNode.execute(inliningTarget, self.getDictStorage());
+            return it;
         }
     }
 
@@ -654,8 +722,12 @@ public class OrderedDictBuiltins extends PythonBuiltins {
     abstract static class ReversedNode extends PythonUnaryBuiltinNode {
         @Specialization
         static Object iter(POrderedDict self,
-                        @Bind PythonLanguage language) {
-            return PFactory.createOrderedDictIterator(language, self, POrderedDictIterator.IteratorType.KEYS, true);
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached HashingStorageNodes.HashingStorageLen lenNode) {
+            POrderedDictIterator it = PFactory.createOrderedDictIterator(language, self, POrderedDictIterator.IteratorType.KEYS, true);
+            it.size = lenNode.execute(inliningTarget, self.getDictStorage());
+            return it;
         }
     }
 
@@ -667,11 +739,12 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached GetClassNode getClassNode,
                         @Cached TypeNodes.GetNameNode getNameNode,
+                        @Cached HashingStorageNodes.HashingStorageLen lenNode,
                         @Cached TruffleStringBuilder.AppendStringNode appendStringNode,
                         @Cached TruffleStringBuilder.ToStringNode toStringNode,
                         @Cached ReprOrderedDictItemsNode reprDictItems) {
             TruffleString typeName = getNameNode.execute(inliningTarget, getClassNode.execute(inliningTarget, self));
-            if (self.first == null) {
+            if (lenNode.execute(inliningTarget, self.getDictStorage()) == 0) {
                 TruffleStringBuilderUTF32 builder = TruffleStringBuilder.createUTF32();
                 appendStringNode.execute(builder, typeName);
                 appendStringNode.execute(builder, T_EMPTY_PARENS);
@@ -703,34 +776,39 @@ public class OrderedDictBuiltins extends PythonBuiltins {
 
         @Specialization
         static boolean cmp(VirtualFrame frame, Node inliningTarget, POrderedDict self, POrderedDict other,
-                        @Cached GetItemWithHashNode getItem,
-                        @Cached PyObjectRichCompareBool eqNode) {
+                        @Shared @Cached HashingStorageNodes.HashingStorageEq dictEqNode,
+                        @Cached PyObjectRichCompareBool eqNode,
+                        @Cached PRaiseNode raiseNode) {
+            if (!dictEqNode.execute(frame, inliningTarget, self, other)) {
+                return false;
+            }
+            long lstate = self.state;
+            long rstate = other.state;
             ODictNode lnode = self.first;
             ODictNode rnode = other.first;
-            do {
+            while (true) {
                 if (lnode == null && rnode == null) {
                     return true;
                 }
                 if (lnode == null || rnode == null) {
                     return false;
                 }
-                if (!eqNode.executeEq(frame, inliningTarget, lnode.key, rnode.key)) {
-                    return false;
+                boolean res = eqNode.executeEq(frame, inliningTarget, lnode.key, rnode.key);
+                if (self.state != lstate || other.state != rstate) {
+                    throw raiseNode.raise(inliningTarget, RuntimeError, POrderedDict.T_ODICT_MUTATED_DURING_ITERATION);
                 }
-                Object lvalue = getItem.execute(frame, inliningTarget, self, lnode.key, lnode.hash);
-                Object rvalue = getItem.execute(frame, inliningTarget, other, rnode.key, rnode.hash);
-                if (!eqNode.executeEq(frame, inliningTarget, lvalue, rvalue)) {
+                if (!res) {
                     return false;
                 }
                 lnode = lnode.next;
                 rnode = rnode.next;
-            } while (true);
+            }
         }
 
         @Fallback
         static boolean cmp(VirtualFrame frame, Node inliningTarget, POrderedDict self, PDict other,
-                        @Cached HashingStorageNodes.HashingStorageEq eqNode) {
-            return eqNode.execute(frame, inliningTarget, self, other);
+                        @Shared @Cached HashingStorageNodes.HashingStorageEq dictEqNode) {
+            return dictEqNode.execute(frame, inliningTarget, self, other);
         }
     }
 
