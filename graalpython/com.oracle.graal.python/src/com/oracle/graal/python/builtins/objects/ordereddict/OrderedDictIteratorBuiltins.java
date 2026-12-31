@@ -55,11 +55,13 @@ import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemWithHashNode;
+import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotIterNext.TpIterNextBuiltin;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
+import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.builtins.ListNodes;
@@ -100,12 +102,17 @@ public class OrderedDictIteratorBuiltins extends PythonBuiltins {
         @Specialization
         static Object next(VirtualFrame frame, POrderedDictIterator self,
                         @Bind Node inliningTarget,
-                        @Cached PRaiseNode raiseNode,
-                        @Cached GetItemWithHashNode getItem) {
+                        @Cached HashingStorageNodes.HashingStorageLen lenNode,
+                        @Cached PyObjectHashNode hashNode,
+                        @Cached GetItemWithHashNode getItem,
+                        @Cached PRaiseNode raiseNode) {
             if (self.current == null) {
                 throw iteratorExhausted();
             }
-            if (self.size != self.dict.getNodeCount()) {
+            if (self.state != self.dict.state) {
+                throw raiseNode.raise(inliningTarget, RuntimeError, POrderedDict.T_ODICT_MUTATED_DURING_ITERATION);
+            }
+            if (self.size != lenNode.execute(inliningTarget, self.dict.getDictStorage())) {
                 throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, "OrderedDict");
             }
             Object result;
@@ -113,7 +120,8 @@ public class OrderedDictIteratorBuiltins extends PythonBuiltins {
             if (self.type == POrderedDictIterator.IteratorType.KEYS) {
                 result = key;
             } else {
-                Object value = getItem.execute(frame, inliningTarget, self.dict, key, self.current.hash);
+                long hash = hashNode.execute(frame, inliningTarget, key);
+                Object value = getItem.execute(frame, inliningTarget, self.dict, key, hash);
                 if (value == null) {
                     throw raiseNode.raise(inliningTarget, KeyError, new Object[]{key});
                 }
@@ -144,6 +152,8 @@ public class OrderedDictIteratorBuiltins extends PythonBuiltins {
             PythonContext context = PythonContext.get(inliningTarget);
             Object iterBuiltin = getAttr.execute(frame, inliningTarget, context.getBuiltins(), T_ITER);
             POrderedDictIterator copy = PFactory.createOrderedDictIterator(language, self.dict, self.type, self.reversed);
+            copy.size = self.size;
+            copy.state = self.state;
             copy.current = self.current;
             /* iterate the temporary into a list */
             PList list = constructListNode.execute(frame, copy);

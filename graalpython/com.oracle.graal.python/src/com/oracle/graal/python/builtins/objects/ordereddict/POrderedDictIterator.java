@@ -53,7 +53,8 @@ public class POrderedDictIterator extends PythonBuiltinObject {
     final POrderedDict dict;
     final IteratorType type;
     final boolean reversed;
-    final int size; // For concurrent modification check
+    int size; // For concurrent modification check
+    long state; // For linked-list mutation check
     POrderedDict.ODictNode current;
 
     public POrderedDictIterator(Object cls, Shape instanceShape, POrderedDict dict, IteratorType type, boolean reversed) {
@@ -62,6 +63,7 @@ public class POrderedDictIterator extends PythonBuiltinObject {
         this.type = type;
         this.reversed = reversed;
         this.size = dict.getNodeCount();
+        this.state = dict.state;
         this.current = reversed ? dict.last : dict.first;
     }
 }

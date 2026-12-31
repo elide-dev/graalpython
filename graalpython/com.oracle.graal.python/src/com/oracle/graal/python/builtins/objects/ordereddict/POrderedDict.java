@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.ordereddict;
 
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
 import com.oracle.graal.python.builtins.objects.common.EmptyStorage;
@@ -47,8 +49,11 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.object.Shape;
+import com.oracle.truffle.api.strings.TruffleString;
 
 public final class POrderedDict extends PDict {
+    static final TruffleString T_ODICT_MUTATED_DURING_ITERATION = tsLiteral("OrderedDict mutated during iteration");
+
     static final class ODictNode {
         final Object key;
         final long hash;
@@ -64,6 +69,7 @@ public final class POrderedDict extends PDict {
     final PDict nodes;
     ODictNode first;
     ODictNode last;
+    long state;
 
     public POrderedDict(PythonLanguage language, Object cls, Shape instanceShape) {
         super(cls, instanceShape);
@@ -84,6 +90,7 @@ public final class POrderedDict extends PDict {
         node.next = null;
         node.prev = last;
         last = node;
+        state++;
     }
 
     void prepend(POrderedDict.ODictNode node) {
@@ -95,6 +102,7 @@ public final class POrderedDict extends PDict {
         node.next = first;
         node.prev = null;
         first = node;
+        state++;
     }
 
     void remove(POrderedDict.ODictNode node) {
@@ -109,6 +117,16 @@ public final class POrderedDict extends PDict {
         }
         if (node.next != null) {
             node.next.prev = node.prev;
+        }
+        state++;
+    }
+
+    void clearNodes() {
+        nodes.setDictStorage(EmptyStorage.INSTANCE);
+        if (first != null) {
+            first = null;
+            last = null;
+            state++;
         }
     }
 }
