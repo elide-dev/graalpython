@@ -150,6 +150,8 @@ public final class PythonUtils {
         return TruffleStringBuilder.createUTF32();
     }
 
+    public static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - Long.BYTES;
+
     public static final String[] EMPTY_STRING_ARRAY = new String[0];
     public static final TruffleString[] EMPTY_TRUFFLESTRING_ARRAY = new TruffleString[0];
     public static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];

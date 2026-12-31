@@ -1132,5 +1132,33 @@ def test_iter_before_length_hint():
         assert r.calls == ['iter', 'len'], f"{op.__name__}: {r.calls}"
 
 
+def test_repeat_maxsize_overflow():
+    import array
+    import sys
+
+    size = sys.maxsize
+    for seq in ([0], [False], [0.0], [None], bytearray(b'x'), array.array('b', [0])):
+        try:
+            _ = seq * size
+        except (MemoryError, OverflowError):
+            pass
+        else:
+            assert False, f"expected MemoryError/OverflowError for {type(seq)!r} * sys.maxsize"
+        try:
+            seq *= size
+        except (MemoryError, OverflowError):
+            pass
+        else:
+            assert False, f"expected MemoryError/OverflowError for {type(seq)!r} *= sys.maxsize"
+
+    for expr in (lambda: (0,) * size, lambda: b'x' * size, lambda: bytes(size)):
+        try:
+            expr()
+        except (MemoryError, OverflowError):
+            pass
+        else:
+            assert False, "expected MemoryError/OverflowError for sys.maxsize allocation"
+
+
 if __name__ == '__main__':
     unittest.main()
