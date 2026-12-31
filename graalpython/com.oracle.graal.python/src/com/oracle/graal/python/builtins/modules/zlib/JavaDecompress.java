@@ -49,6 +49,7 @@ import static com.oracle.graal.python.nodes.ErrorMessages.WHILE_SETTING_ZDICT;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ZLibError;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -282,9 +283,7 @@ public class JavaDecompress extends JavaZlibCompObject {
 
     @TruffleBoundary
     private boolean setInflaterInput(byte[] data, int length, Node node) {
-        canCopy = inputData == null;
-        inputData = data;
-        inputLen = length;
+        recordCopyInput(data, length);
         if (!isReady()) {
             return prepareWrappedStream(stream, data, length, false, node);
         } else {
@@ -365,16 +364,26 @@ public class JavaDecompress extends JavaZlibCompObject {
         }
 
         int maxLen = maxLength < 0 ? Integer.MAX_VALUE : maxLength;
-        byte[] result = new byte[Math.min(maxLen, bufSize)];
+        byte[] result = maxLen == 0 ? EMPTY_BYTE_ARRAY : getScratchBuffer(Math.min(maxLen, bufSize));
 
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ByteArrayOutputStream baos = null;
+        int singleChunkLen = 0;
+        boolean hasFirstChunk = false;
         boolean zdictIsSet = false;
         // Even with max_length=0, inflate can consume a header or finish an empty member.
         while (!stream.inflater.finished()) {
+            int totalSoFar = baos != null ? baos.size() : singleChunkLen;
+            int writeOffset = (hasFirstChunk && baos == null) ? singleChunkLen : 0;
             int bytesWritten;
             try {
-                int len = Math.min(maxLen - baos.size(), result.length);
-                bytesWritten = stream.inflater.inflate(result, 0, len);
+                int len = Math.min(maxLen - totalSoFar, result.length - writeOffset);
+                if (hasFirstChunk && baos == null && len == 0 && totalSoFar < maxLen) {
+                    baos = new ByteArrayOutputStream(Math.max(result.length * 2, 256));
+                    baos.write(result, 0, singleChunkLen);
+                    writeOffset = 0;
+                    len = Math.min(maxLen - totalSoFar, result.length);
+                }
+                bytesWritten = stream.inflater.inflate(result, writeOffset, len);
                 if (bytesWritten == 0 && !zdictIsSet && stream.inflater.needsDictionary()) {
                     if (getZdict().length > 0) {
                         try {
@@ -391,10 +400,20 @@ public class JavaDecompress extends JavaZlibCompObject {
             } catch (DataFormatException e) {
                 throw invalidData(nodeForRaise, e);
             }
-            updateGZIPCrc(stream, result, bytesWritten);
-            baos.write(result, 0, bytesWritten);
+            if (bytesWritten > 0) {
+                if (stream.gzip) {
+                    stream.gzipCrc.update(result, writeOffset, bytesWritten);
+                }
+                if (baos != null) {
+                    baos.write(result, 0, bytesWritten);
+                } else {
+                    singleChunkLen += bytesWritten;
+                    hasFirstChunk = true;
+                }
+            }
+            int newTotal = baos != null ? baos.size() : singleChunkLen;
             // Even with no input, inflate must run to report a previous stream error.
-            if (baos.size() == maxLen || (bytesWritten == 0 && stream.inflater.needsInput())) {
+            if (newTotal == maxLen || (bytesWritten == 0 && stream.inflater.needsInput())) {
                 break;
             }
         }
@@ -403,7 +422,10 @@ public class JavaDecompress extends JavaZlibCompObject {
             int remainingOffset = stream.inputOffset + (length - stream.inputOffset - remaining);
             consumeGZIPTrailer(stream, bytes, remainingOffset, remaining, nodeForRaise);
         }
-        return baos.toByteArray();
+        if (baos != null) {
+            return baos.toByteArray();
+        }
+        return singleChunkLen == 0 ? EMPTY_BYTE_ARRAY : Arrays.copyOf(result, singleChunkLen);
     }
 
     protected byte[] decompress(VirtualFrame frame, byte[] bytes, int length, int maxLength, int bufSize,
@@ -413,9 +435,16 @@ public class JavaDecompress extends JavaZlibCompObject {
             return result;
         }
         setEof(isFinished());
-        byte[] unusedDataBytes = toBytesNode.execute(frame, getUnusedData());
+        int unusedLen = getRemaining();
         int unconsumedTailLen = getUnconsumedTail().getSequenceStorage().length();
-        saveUnconsumedInput(bytes, length, unusedDataBytes, unconsumedTailLen, inliningTarget);
+        if (unusedLen == 0) {
+            if (unconsumedTailLen > 0) {
+                setUnconsumedTail(PFactory.createEmptyBytes(PythonLanguage.get(inliningTarget)));
+            }
+            return result;
+        }
+        byte[] unusedDataBytes = isEof() ? toBytesNode.execute(frame, getUnusedData()) : EMPTY_BYTE_ARRAY;
+        saveUnconsumedInput(bytes, length, unusedLen, unusedDataBytes, unconsumedTailLen, inliningTarget);
         return result;
     }
 
@@ -462,9 +491,8 @@ public class JavaDecompress extends JavaZlibCompObject {
         return baos.toByteArray();
     }
 
-    private void saveUnconsumedInput(byte[] data, int length,
+    private void saveUnconsumedInput(byte[] data, int length, int unusedLen,
                     byte[] unusedDataBytes, int unconsumedTailLen, Node inliningTarget) {
-        int unusedLen = getRemaining();
         byte[] tail = PythonUtils.arrayCopyOfRange(data, Math.max(0, length - unusedLen), length);
         PythonLanguage language = PythonLanguage.get(inliningTarget);
         if (isEof()) {

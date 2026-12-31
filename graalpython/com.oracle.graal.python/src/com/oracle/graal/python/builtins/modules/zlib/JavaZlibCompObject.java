@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -51,6 +51,7 @@ public abstract class JavaZlibCompObject extends ZLibCompObject {
     protected int inputLen;
 
     protected boolean canCopy; // to assist if copying is allowed
+    private byte[] scratchBuffer;
 
     public JavaZlibCompObject(Object cls, Shape instanceShape, int wbits, byte[] zdict) {
         super(cls, instanceShape);
@@ -58,6 +59,27 @@ public abstract class JavaZlibCompObject extends ZLibCompObject {
         this.wbits = wbits;
         this.inputData = null;
         this.canCopy = true;
+    }
+
+    protected final byte[] getScratchBuffer(int size) {
+        int targetSize = Math.min(Math.max(size, 1), ZLibModuleBuiltins.DEF_BUF_SIZE);
+        byte[] buf = scratchBuffer;
+        if (buf == null || buf.length < targetSize) {
+            buf = new byte[Math.max(targetSize, ZLibModuleBuiltins.DEF_BUF_SIZE)];
+            scratchBuffer = buf;
+        }
+        return buf;
+    }
+
+    protected final void recordCopyInput(byte[] data, int length) {
+        if (canCopy && inputData == null) {
+            inputData = data;
+            inputLen = length;
+        } else {
+            canCopy = false;
+            inputData = null;
+            inputLen = 0;
+        }
     }
 
     public void setUninitialized() {

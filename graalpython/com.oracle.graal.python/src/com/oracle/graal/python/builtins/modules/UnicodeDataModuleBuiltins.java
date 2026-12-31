@@ -45,15 +45,18 @@ import static com.oracle.graal.python.nodes.BuiltinNames.T_UNICODEDATA;
 import static com.oracle.graal.python.nodes.BuiltinNames.T___GRAALPYTHON__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___QUALNAME__;
+import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.KeyError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.List;
 
 import org.graalvm.shadowed.com.ibm.icu.lang.UCharacter;
 import org.graalvm.shadowed.com.ibm.icu.lang.UCharacter.DecompositionType;
+import org.graalvm.shadowed.com.ibm.icu.lang.UCharacterDirection;
 import org.graalvm.shadowed.com.ibm.icu.lang.UProperty;
 import org.graalvm.shadowed.com.ibm.icu.text.Normalizer2;
 import org.graalvm.shadowed.com.ibm.icu.util.VersionInfo;
@@ -109,6 +112,71 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
     private static final TruffleString T_UCD_3_2_0 = toTruffleStringUncached("ucd_3_2_0");
     private static final TruffleString T_UNIDATA_VERSION = toTruffleStringUncached("unidata_version");
 
+    // Pre-allocated general category short names (avoids allocating TruffleStrings across 1.1M codepoints)
+    private static final TruffleString T_CAT_CN = tsLiteral("Cn");
+    private static final TruffleString T_CAT_LU = tsLiteral("Lu");
+    private static final TruffleString T_CAT_LL = tsLiteral("Ll");
+    private static final TruffleString T_CAT_LT = tsLiteral("Lt");
+    private static final TruffleString T_CAT_LM = tsLiteral("Lm");
+    private static final TruffleString T_CAT_LO = tsLiteral("Lo");
+    private static final TruffleString T_CAT_MN = tsLiteral("Mn");
+    private static final TruffleString T_CAT_ME = tsLiteral("Me");
+    private static final TruffleString T_CAT_MC = tsLiteral("Mc");
+    private static final TruffleString T_CAT_ND = tsLiteral("Nd");
+    private static final TruffleString T_CAT_NL = tsLiteral("Nl");
+    private static final TruffleString T_CAT_NO = tsLiteral("No");
+    private static final TruffleString T_CAT_ZS = tsLiteral("Zs");
+    private static final TruffleString T_CAT_ZL = tsLiteral("Zl");
+    private static final TruffleString T_CAT_ZP = tsLiteral("Zp");
+    private static final TruffleString T_CAT_CC = tsLiteral("Cc");
+    private static final TruffleString T_CAT_CF = tsLiteral("Cf");
+    private static final TruffleString T_CAT_CO = tsLiteral("Co");
+    private static final TruffleString T_CAT_CS = tsLiteral("Cs");
+    private static final TruffleString T_CAT_PD = tsLiteral("Pd");
+    private static final TruffleString T_CAT_PS = tsLiteral("Ps");
+    private static final TruffleString T_CAT_PE = tsLiteral("Pe");
+    private static final TruffleString T_CAT_PC = tsLiteral("Pc");
+    private static final TruffleString T_CAT_PO = tsLiteral("Po");
+    private static final TruffleString T_CAT_SM = tsLiteral("Sm");
+    private static final TruffleString T_CAT_SC = tsLiteral("Sc");
+    private static final TruffleString T_CAT_SK = tsLiteral("Sk");
+    private static final TruffleString T_CAT_SO = tsLiteral("So");
+    private static final TruffleString T_CAT_PI = tsLiteral("Pi");
+    private static final TruffleString T_CAT_PF = tsLiteral("Pf");
+
+    // Pre-allocated bidirectional class short names
+    private static final TruffleString T_BIDI_L = tsLiteral("L");
+    private static final TruffleString T_BIDI_R = tsLiteral("R");
+    private static final TruffleString T_BIDI_EN = tsLiteral("EN");
+    private static final TruffleString T_BIDI_ES = tsLiteral("ES");
+    private static final TruffleString T_BIDI_ET = tsLiteral("ET");
+    private static final TruffleString T_BIDI_AN = tsLiteral("AN");
+    private static final TruffleString T_BIDI_CS = tsLiteral("CS");
+    private static final TruffleString T_BIDI_B = tsLiteral("B");
+    private static final TruffleString T_BIDI_S = tsLiteral("S");
+    private static final TruffleString T_BIDI_WS = tsLiteral("WS");
+    private static final TruffleString T_BIDI_ON = tsLiteral("ON");
+    private static final TruffleString T_BIDI_LRE = tsLiteral("LRE");
+    private static final TruffleString T_BIDI_LRO = tsLiteral("LRO");
+    private static final TruffleString T_BIDI_AL = tsLiteral("AL");
+    private static final TruffleString T_BIDI_RLE = tsLiteral("RLE");
+    private static final TruffleString T_BIDI_RLO = tsLiteral("RLO");
+    private static final TruffleString T_BIDI_PDF = tsLiteral("PDF");
+    private static final TruffleString T_BIDI_NSM = tsLiteral("NSM");
+    private static final TruffleString T_BIDI_BN = tsLiteral("BN");
+    private static final TruffleString T_BIDI_FSI = tsLiteral("FSI");
+    private static final TruffleString T_BIDI_LRI = tsLiteral("LRI");
+    private static final TruffleString T_BIDI_RLI = tsLiteral("RLI");
+    private static final TruffleString T_BIDI_PDI = tsLiteral("PDI");
+
+    // Pre-allocated East Asian Width short names
+    private static final TruffleString T_EA_A = tsLiteral("A");
+    private static final TruffleString T_EA_F = tsLiteral("F");
+    private static final TruffleString T_EA_H = tsLiteral("H");
+    private static final TruffleString T_EA_NA = tsLiteral("Na");
+    private static final TruffleString T_EA_N = tsLiteral("N");
+    private static final TruffleString T_EA_W = tsLiteral("W");
+
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
         return UnicodeDataModuleBuiltinsFactory.getFactories();
@@ -127,7 +195,7 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
      * skip all codepoint in the private use areas.
      */
     public static String getUnicodeName(int cp) {
-        if ((0xe000 <= cp && cp <= 0xf8ff) || (0xF0000 <= cp && cp <= 0xFFFFD) || (0x100000 <= cp && cp <= 0x10FFFD)) {
+        if (cp <= 0x1F || (0x7F <= cp && cp <= 0x9F) || (0xD800 <= cp && cp <= 0xF8FF) || (0xF0000 <= cp && cp <= 0x10FFFF)) {
             return null;
         }
         return getUnicodeNameTB(cp);
@@ -135,6 +203,10 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
 
     @TruffleBoundary
     private static String getUnicodeNameTB(int cp) {
+        int type = UCharacter.getType(cp);
+        if (type == UCharacter.UNASSIGNED || type == UCharacter.CONTROL || type == UCharacter.PRIVATE_USE || type == UCharacter.SURROGATE) {
+            return null;
+        }
         return UCharacter.getName(cp);
     }
 
@@ -194,9 +266,17 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
                         @SuppressWarnings("unused") @Cached("form") TruffleString cachedForm,
                         @Cached("getNormalizer(cachedForm)") Normalizer2 cachedNormalizer,
                         @SuppressWarnings("unused") @Cached TruffleString.EqualNode equalNode,
+                        @Cached TruffleString.GetCodeRangeNode getCodeRangeNode,
                         @Cached ToJavaStringNode toJavaStringNode,
                         @Exclusive @Cached FromJavaStringNode fromJavaStringNode) {
-            return fromJavaStringNode.execute(normalize(toJavaStringNode.execute(unistr), cachedNormalizer), TS_ENCODING);
+            if (getCodeRangeNode.execute(unistr, TS_ENCODING) == TruffleString.CodeRange.ASCII) {
+                return unistr;
+            }
+            String normalized = normalizeIfNeeded(toJavaStringNode.execute(unistr), cachedNormalizer);
+            if (normalized == null) {
+                return unistr;
+            }
+            return fromJavaStringNode.execute(normalized, TS_ENCODING);
         }
 
         @Specialization(guards = "getNormalizer(form) == null")
@@ -206,7 +286,10 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static String normalize(String str, Normalizer2 normalizer) {
+        private static String normalizeIfNeeded(String str, Normalizer2 normalizer) {
+            if (normalizer.isNormalized(str)) {
+                return null;
+            }
             return normalizer.normalize(str);
         }
 
@@ -224,12 +307,21 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
     @ImportStatic(UnicodeDataModuleBuiltins.class)
     abstract static class IsNormalizedNode extends PythonBinaryClinicBuiltinNode {
         @Specialization(guards = {"cachedNormalizer != null", "stringEquals(form, cachedForm, equalNode)"}, limit = "NORMALIZER_FORM_COUNT")
-        @TruffleBoundary
         static boolean isNormalized(@SuppressWarnings("unused") TruffleString form, TruffleString unistr,
                         @SuppressWarnings("unused") @Cached("form") TruffleString cachedForm,
                         @Cached("getNormalizer(cachedForm)") Normalizer2 cachedNormalizer,
-                        @SuppressWarnings("unused") @Cached TruffleString.EqualNode equalNode) {
-            return cachedNormalizer.isNormalized(unistr.toJavaStringUncached());
+                        @SuppressWarnings("unused") @Cached TruffleString.EqualNode equalNode,
+                        @Cached TruffleString.GetCodeRangeNode getCodeRangeNode,
+                        @Cached ToJavaStringNode toJavaStringNode) {
+            if (getCodeRangeNode.execute(unistr, TS_ENCODING) == TruffleString.CodeRange.ASCII) {
+                return true;
+            }
+            return isNormalizedBoundary(toJavaStringNode.execute(unistr), cachedNormalizer);
+        }
+
+        @TruffleBoundary
+        private static boolean isNormalizedBoundary(String str, Normalizer2 normalizer) {
+            return normalizer.isNormalized(str);
         }
 
         @Specialization(guards = "getNormalizer(form) == null")
@@ -256,15 +348,22 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         static Object lookup(VirtualFrame frame, TruffleString name,
                         @Bind PythonLanguage lang,
                         @Bind Node inliningTarget,
+                        @Cached ToJavaStringNode toJavaStringNode,
+                        @Cached TruffleString.FromCodePointNode fromCodePointNode,
                         @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
-            String nameString = ToJavaStringNode.getUncached().execute(name);
+            String nameString = toJavaStringNode.execute(name);
             if (nameString.length() > NAME_MAX_LENGTH) {
                 throw PRaiseNode.raiseStatic(inliningTarget, KeyError, ErrorMessages.NAME_TOO_LONG);
             }
 
+            int codepoint = lookupCodePointBoundary(nameString);
+            if (codepoint >= 0) {
+                return fromCodePointNode.execute(codepoint, TS_ENCODING, true);
+            }
+
             Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
             try {
-                Object result = lookupBoundary(lang, nameString, name);
+                Object result = lookupNamedSequenceBoundary(lang, name);
                 if (result != null) {
                     return result;
                 }
@@ -280,22 +379,12 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static String getCharacterByUnicodeName(String unicodeName) {
-            int codepoint = StringUtils.getCodePoint(unicodeName);
-
-            if (codepoint < 0) {
-                return null;
-            }
-
-            return UCharacter.toString(codepoint);
+        private static int lookupCodePointBoundary(String unicodeName) {
+            return StringUtils.getCodePoint(unicodeName);
         }
 
         @TruffleBoundary
-        private static Object lookupBoundary(PythonLanguage lang, String nameString, TruffleString name) {
-            String character = getCharacterByUnicodeName(nameString);
-            if (character != null) {
-                return FromJavaStringNode.getUncached().execute(character, TS_ENCODING);
-            }
+        private static Object lookupNamedSequenceBoundary(PythonLanguage lang, TruffleString name) {
             return lookupNamedSequenceFromFallback(lang, name);
         }
 
@@ -348,14 +437,39 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class BidirectionalNode extends PythonUnaryClinicBuiltinNode {
         @Specialization
-        static TruffleString bidirectional(int chr,
-                        @Cached FromJavaStringNode fromJavaStringNode) {
-            return fromJavaStringNode.execute(getBidiClassName(chr), TS_ENCODING);
+        static TruffleString bidirectional(int chr) {
+            return getBidiClassName(chr);
         }
 
         @TruffleBoundary
-        private static String getBidiClassName(int chr) {
-            return UCharacter.getPropertyValueName(UProperty.BIDI_CLASS, UCharacter.getDirection(chr), UProperty.NameChoice.SHORT);
+        private static TruffleString getBidiClassName(int chr) {
+            int dir = UCharacter.getDirection(chr);
+            return switch (dir) {
+                case UCharacterDirection.LEFT_TO_RIGHT -> T_BIDI_L;
+                case UCharacterDirection.RIGHT_TO_LEFT -> T_BIDI_R;
+                case UCharacterDirection.EUROPEAN_NUMBER -> T_BIDI_EN;
+                case UCharacterDirection.EUROPEAN_NUMBER_SEPARATOR -> T_BIDI_ES;
+                case UCharacterDirection.EUROPEAN_NUMBER_TERMINATOR -> T_BIDI_ET;
+                case UCharacterDirection.ARABIC_NUMBER -> T_BIDI_AN;
+                case UCharacterDirection.COMMON_NUMBER_SEPARATOR -> T_BIDI_CS;
+                case UCharacterDirection.BLOCK_SEPARATOR -> T_BIDI_B;
+                case UCharacterDirection.SEGMENT_SEPARATOR -> T_BIDI_S;
+                case UCharacterDirection.WHITE_SPACE_NEUTRAL -> T_BIDI_WS;
+                case UCharacterDirection.OTHER_NEUTRAL -> T_BIDI_ON;
+                case UCharacterDirection.LEFT_TO_RIGHT_EMBEDDING -> T_BIDI_LRE;
+                case UCharacterDirection.LEFT_TO_RIGHT_OVERRIDE -> T_BIDI_LRO;
+                case UCharacterDirection.RIGHT_TO_LEFT_ARABIC -> T_BIDI_AL;
+                case UCharacterDirection.RIGHT_TO_LEFT_EMBEDDING -> T_BIDI_RLE;
+                case UCharacterDirection.RIGHT_TO_LEFT_OVERRIDE -> T_BIDI_RLO;
+                case UCharacterDirection.POP_DIRECTIONAL_FORMAT -> T_BIDI_PDF;
+                case UCharacterDirection.DIR_NON_SPACING_MARK -> T_BIDI_NSM;
+                case UCharacterDirection.BOUNDARY_NEUTRAL -> T_BIDI_BN;
+                case UCharacterDirection.FIRST_STRONG_ISOLATE -> T_BIDI_FSI;
+                case UCharacterDirection.LEFT_TO_RIGHT_ISOLATE -> T_BIDI_LRI;
+                case UCharacterDirection.RIGHT_TO_LEFT_ISOLATE -> T_BIDI_RLI;
+                case UCharacterDirection.POP_DIRECTIONAL_ISOLATE -> T_BIDI_PDI;
+                default -> toTruffleStringUncached(UCharacter.getPropertyValueName(UProperty.BIDI_CLASS, dir, UProperty.NameChoice.SHORT));
+            };
         }
 
         @Override
@@ -370,14 +484,46 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class CategoryNode extends PythonUnaryClinicBuiltinNode {
         @Specialization
-        static TruffleString category(int chr,
-                        @Cached FromJavaStringNode fromJavaStringNode) {
-            return fromJavaStringNode.execute(getCategoryName(chr), TS_ENCODING);
+        static TruffleString category(int chr) {
+            return getCategoryName(chr);
         }
 
         @TruffleBoundary
-        private static String getCategoryName(int chr) {
-            return UCharacter.getPropertyValueName(UProperty.GENERAL_CATEGORY, UCharacter.getType(chr), UProperty.NameChoice.SHORT);
+        private static TruffleString getCategoryName(int chr) {
+            int type = UCharacter.getType(chr);
+            return switch (type) {
+                case UCharacter.UNASSIGNED -> T_CAT_CN;
+                case UCharacter.UPPERCASE_LETTER -> T_CAT_LU;
+                case UCharacter.LOWERCASE_LETTER -> T_CAT_LL;
+                case UCharacter.TITLECASE_LETTER -> T_CAT_LT;
+                case UCharacter.MODIFIER_LETTER -> T_CAT_LM;
+                case UCharacter.OTHER_LETTER -> T_CAT_LO;
+                case UCharacter.NON_SPACING_MARK -> T_CAT_MN;
+                case UCharacter.ENCLOSING_MARK -> T_CAT_ME;
+                case UCharacter.COMBINING_SPACING_MARK -> T_CAT_MC;
+                case UCharacter.DECIMAL_DIGIT_NUMBER -> T_CAT_ND;
+                case UCharacter.LETTER_NUMBER -> T_CAT_NL;
+                case UCharacter.OTHER_NUMBER -> T_CAT_NO;
+                case UCharacter.SPACE_SEPARATOR -> T_CAT_ZS;
+                case UCharacter.LINE_SEPARATOR -> T_CAT_ZL;
+                case UCharacter.PARAGRAPH_SEPARATOR -> T_CAT_ZP;
+                case UCharacter.CONTROL -> T_CAT_CC;
+                case UCharacter.FORMAT -> T_CAT_CF;
+                case UCharacter.PRIVATE_USE -> T_CAT_CO;
+                case UCharacter.SURROGATE -> T_CAT_CS;
+                case UCharacter.DASH_PUNCTUATION -> T_CAT_PD;
+                case UCharacter.START_PUNCTUATION -> T_CAT_PS;
+                case UCharacter.END_PUNCTUATION -> T_CAT_PE;
+                case UCharacter.CONNECTOR_PUNCTUATION -> T_CAT_PC;
+                case UCharacter.OTHER_PUNCTUATION -> T_CAT_PO;
+                case UCharacter.MATH_SYMBOL -> T_CAT_SM;
+                case UCharacter.CURRENCY_SYMBOL -> T_CAT_SC;
+                case UCharacter.MODIFIER_SYMBOL -> T_CAT_SK;
+                case UCharacter.OTHER_SYMBOL -> T_CAT_SO;
+                case UCharacter.INITIAL_QUOTE_PUNCTUATION -> T_CAT_PI;
+                case UCharacter.FINAL_QUOTE_PUNCTUATION -> T_CAT_PF;
+                default -> toTruffleStringUncached(UCharacter.getPropertyValueName(UProperty.GENERAL_CATEGORY, type, UProperty.NameChoice.SHORT));
+            };
         }
 
         @Override
@@ -413,13 +559,19 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         @TruffleBoundary
         static TruffleString decomposition(int codepoint) {
             int type = UCharacter.getIntPropertyValue(codepoint, UProperty.DECOMPOSITION_TYPE);
+            if (type == DecompositionType.NONE) {
+                return T_EMPTY_STRING;
+            }
             String prefix = getDecompositionPrefix(type);
             // Like CPython: the mapping of the UCD decomposition field, not applied recursively,
             // and the full L V T decomposition for Hangul syllables
             Normalizer2 nfkd = Normalizer2.getNFKDInstance();
             String decomposition = isHangulSyllable(codepoint) ? nfkd.getDecomposition(codepoint) : nfkd.getRawDecomposition(codepoint);
+            if (prefix == null && decomposition == null) {
+                return T_EMPTY_STRING;
+            }
 
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new StringBuilder(24);
             if (prefix != null) {
                 sb.append(prefix);
             }
@@ -430,11 +582,19 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
                         sb.append(' ');
                     }
                     cp = decomposition.codePointAt(i);
-                    sb.append(String.format("%04X", cp));
+                    appendHex4(sb, cp);
                 }
             }
 
             return FromJavaStringNode.getUncached().execute(sb.toString(), TS_ENCODING);
+        }
+
+        private static void appendHex4(StringBuilder sb, int cp) {
+            String hex = Integer.toHexString(cp).toUpperCase();
+            for (int pad = hex.length(); pad < 4; pad++) {
+                sb.append('0');
+            }
+            sb.append(hex);
         }
 
         private static boolean isHangulSyllable(int codepoint) {
@@ -477,26 +637,16 @@ public final class UnicodeDataModuleBuiltins extends PythonBuiltins {
         @Specialization
         @TruffleBoundary
         static TruffleString eastAsianWidth(int codepoint) {
-            String widthName = getWidthName(codepoint);
-            return FromJavaStringNode.getUncached().execute(widthName, TS_ENCODING);
-        }
-
-        @TruffleBoundary
-        private static String getWidthName(int codepoint) {
             int widthNameCode = UCharacter.getIntPropertyValue(codepoint, UProperty.EAST_ASIAN_WIDTH);
-            String widthName;
-
-            switch (widthNameCode) {
-                case UCharacter.EastAsianWidth.AMBIGUOUS -> widthName = "A";
-                case UCharacter.EastAsianWidth.FULLWIDTH -> widthName = "F";
-                case UCharacter.EastAsianWidth.HALFWIDTH -> widthName = "H";
-                case UCharacter.EastAsianWidth.NARROW -> widthName = "Na";
-                case UCharacter.EastAsianWidth.NEUTRAL -> widthName = "N";
-                case UCharacter.EastAsianWidth.WIDE -> widthName = "W";
-                default -> widthName = ""; // EastAsianWidth.COUNT
-            }
-
-            return widthName;
+            return switch (widthNameCode) {
+                case UCharacter.EastAsianWidth.AMBIGUOUS -> T_EA_A;
+                case UCharacter.EastAsianWidth.FULLWIDTH -> T_EA_F;
+                case UCharacter.EastAsianWidth.HALFWIDTH -> T_EA_H;
+                case UCharacter.EastAsianWidth.NARROW -> T_EA_NA;
+                case UCharacter.EastAsianWidth.NEUTRAL -> T_EA_N;
+                case UCharacter.EastAsianWidth.WIDE -> T_EA_W;
+                default -> T_EMPTY_STRING; // EastAsianWidth.COUNT
+            };
         }
 
         @Override
