@@ -164,6 +164,7 @@ import com.oracle.truffle.api.debug.DebuggerTags;
 import com.oracle.truffle.api.instrumentation.StandardTags.StatementTag;
 import com.oracle.truffle.api.instrumentation.StandardTags.ReadVariableTag;
 import com.oracle.truffle.api.instrumentation.StandardTags.WriteVariableTag;
+import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.strings.TruffleString;
 
 /**
@@ -212,6 +213,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
      */
     private final String privateName;
     private final RootNodeCompiler parent;
+    private final SourceColumnMapHolder sourceColumnMap;
     private String qualName;
 
     // Immutable after construction
@@ -298,6 +300,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
     /** Source ranges of the currently open source sections, innermost first. */
     private final Deque<SourceRange> openSourceRanges = new ArrayDeque<>();
     private SourceRange currentLocation;
+    private SourceRange lastVariableStatementRange;
+    private SourceRange lastConvertedStatementRange;
+    private SourceRange convertedRootSourceRange;
     BytecodeLocal yieldFromGenerator;
     private int lastTracedLine;
     boolean inExceptStar;
@@ -330,6 +335,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         this.scope = ctx.scopeEnvironment.lookupScope(scopeKey);
         this.scopeType = getScopeType(scope, scopeKey);
         this.parent = parent;
+        this.sourceColumnMap = parent != null ? parent.sourceColumnMap : new SourceColumnMapHolder(ctx.source);
         this.staticAttributes = scopeType == Class ? new HashSet<>() : null;
         if (privateName != null) {
             this.privateName = privateName;
@@ -819,6 +825,9 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         statementLocations.clear();
         openSourceRanges.clear();
         currentLocation = null;
+        lastVariableStatementRange = null;
+        lastConvertedStatementRange = null;
+        convertedRootSourceRange = null;
         currentSaveExceptionLocal = null;
         prevSaveExceptionLocal = null;
         lastTracedLine = -1;
@@ -2112,22 +2121,173 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         return null;
     }
 
-    private SourceRange variableSourceRange(SSTNode node) {
-        if (!ctx.source.hasCharacters()) {
-            return SourceRange.ARTIFICIAL_RANGE;
+    private static final SourceRange ZERO_SOURCE_RANGE = new SourceRange(1, 0, 1, 0);
+
+    private static final class SourceColumnMapHolder {
+        private final Source source;
+        private volatile SourceColumnMap map;
+
+        SourceColumnMapHolder(Source source) {
+            this.source = source;
         }
+
+        SourceColumnMap get() {
+            SourceColumnMap result = map;
+            if (result == null) {
+                result = SourceColumnMap.create(source.getCharacters());
+                map = result;
+            }
+            return result;
+        }
+    }
+
+    /**
+     * Lazily precomputes per-line code-point lengths and surrogate-pair column offsets in a single
+     * pass over {@link Source#getCharacters()} so parser code-point columns map to Truffle UTF-16
+     * columns in {@code O(1)} for BMP lines and {@code O(log S)} for lines with {@code S} surrogate
+     * pairs, matching {@link Character#offsetByCodePoints(CharSequence, int, int)}.
+     */
+    private static final class SourceColumnMap {
+        private final int[] lineCodePointLengths;
+        private final int maxLine;
+        private final int[][] lineSurrogateCpCols;
+
+        private SourceColumnMap(int[] lineCodePointLengths, int maxLine, int[][] lineSurrogateCpCols) {
+            this.lineCodePointLengths = lineCodePointLengths;
+            this.maxLine = maxLine;
+            this.lineSurrogateCpCols = lineSurrogateCpCols;
+        }
+
+        static SourceColumnMap create(CharSequence chars) {
+            int len = chars.length();
+            int capacity = Math.max(16, (len >> 5) + 2);
+            int[] lineCpLengths = new int[capacity];
+            int[][] lineSurrogates = null;
+            int[] curSurrogates = null;
+            int curSurrogateCount = 0;
+            int lineIndex = 0;
+            int cpCol = 0;
+
+            int i = 0;
+            while (i < len) {
+                char c = chars.charAt(i++);
+                if (c == '\n' || c == '\r') {
+                    if (c == '\r' && i < len && chars.charAt(i) == '\n') {
+                        i++;
+                    }
+                    if (lineIndex == lineCpLengths.length) {
+                        int newCap = lineCpLengths.length << 1;
+                        lineCpLengths = Arrays.copyOf(lineCpLengths, newCap);
+                        if (lineSurrogates != null) {
+                            lineSurrogates = Arrays.copyOf(lineSurrogates, newCap);
+                        }
+                    }
+                    lineCpLengths[lineIndex] = cpCol;
+                    if (curSurrogateCount > 0) {
+                        if (lineSurrogates == null) {
+                            lineSurrogates = new int[lineCpLengths.length][];
+                        }
+                        lineSurrogates[lineIndex] = Arrays.copyOf(curSurrogates, curSurrogateCount);
+                        curSurrogateCount = 0;
+                    }
+                    lineIndex++;
+                    cpCol = 0;
+                } else {
+                    if (Character.isHighSurrogate(c) && i < len && Character.isLowSurrogate(chars.charAt(i))) {
+                        i++;
+                        if (curSurrogates == null) {
+                            curSurrogates = new int[8];
+                        } else if (curSurrogateCount == curSurrogates.length) {
+                            curSurrogates = Arrays.copyOf(curSurrogates, curSurrogates.length << 1);
+                        }
+                        curSurrogates[curSurrogateCount++] = cpCol;
+                    }
+                    cpCol++;
+                }
+            }
+            if (lineIndex == lineCpLengths.length) {
+                int newCap = lineCpLengths.length + 1;
+                lineCpLengths = Arrays.copyOf(lineCpLengths, newCap);
+                if (lineSurrogates != null) {
+                    lineSurrogates = Arrays.copyOf(lineSurrogates, newCap);
+                }
+            }
+            lineCpLengths[lineIndex] = cpCol;
+            if (curSurrogateCount > 0) {
+                if (lineSurrogates == null) {
+                    lineSurrogates = new int[lineIndex + 1][];
+                }
+                lineSurrogates[lineIndex] = Arrays.copyOf(curSurrogates, curSurrogateCount);
+            }
+            return new SourceColumnMap(lineCpLengths, lineIndex + 1, lineSurrogates);
+        }
+
+        int toUtf16Column(int line, int codePointCol) {
+            if (line < 1 || line > maxLine || codePointCol < 0) {
+                return -1;
+            }
+            int lineIndex = line - 1;
+            if (codePointCol > lineCodePointLengths[lineIndex]) {
+                return -1;
+            }
+            if (lineSurrogateCpCols == null) {
+                return codePointCol;
+            }
+            int[] surrogates = lineSurrogateCpCols[lineIndex];
+            if (surrogates == null) {
+                return codePointCol;
+            }
+            int idx = Arrays.binarySearch(surrogates, codePointCol);
+            return codePointCol + (idx >= 0 ? idx : ~idx);
+        }
+
+        SourceRange toUtf16Range(SourceRange range) {
+            int start = toUtf16Column(range.startLine, range.startColumn);
+            if (start < 0) {
+                return SourceRange.ARTIFICIAL_RANGE;
+            }
+            int end = toUtf16Column(range.endLine, range.endColumn);
+            if (end < 0) {
+                return SourceRange.ARTIFICIAL_RANGE;
+            }
+            if (range == SourceRange.ARTIFICIAL_RANGE) {
+                return ZERO_SOURCE_RANGE;
+            }
+            if (start == range.startColumn && end == range.endColumn) {
+                return range;
+            }
+            return new SourceRange(range.startLine, start, range.endLine, end);
+        }
+    }
+
+    private SourceRange variableSourceRange(SSTNode node) {
         return variableSourceRange(node.getSourceRange());
     }
 
     private SourceRange variableSourceRange(SourceRange range) {
-        try {
-            // Parser columns count Unicode code points; Truffle source columns count UTF-16 units.
-            int start = Character.offsetByCodePoints(ctx.source.getCharacters(range.startLine), 0, range.startColumn);
-            int end = Character.offsetByCodePoints(ctx.source.getCharacters(range.endLine), 0, range.endColumn);
-            return new SourceRange(range.startLine, start, range.endLine, end);
-        } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+        if (range == null || ctx.source == null || !ctx.source.hasCharacters()) {
             return SourceRange.ARTIFICIAL_RANGE;
         }
+        return sourceColumnMap.get().toUtf16Range(range);
+    }
+
+    private SourceRange variableStatementSourceRange() {
+        SourceRange statement = statementLocations.peek();
+        if (statement == null) {
+            SourceRange convertedRoot = convertedRootSourceRange;
+            if (convertedRoot == null) {
+                convertedRoot = variableSourceRange(getRootSourceRange(startNode));
+                convertedRootSourceRange = convertedRoot;
+            }
+            return convertedRoot;
+        }
+        if (statement == lastVariableStatementRange) {
+            return lastConvertedStatementRange;
+        }
+        SourceRange converted = variableSourceRange(statement);
+        lastVariableStatementRange = statement;
+        lastConvertedStatementRange = converted;
+        return converted;
     }
 
     /**
@@ -2175,13 +2335,20 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
      * The tagged instructions keep their previous innermost location, so exception locations,
      * tracebacks and line tables are unaffected by these layers.
      */
-    private void beginVariableTag(boolean write, Builder b, SourceRange... accessRanges) {
+    private void beginVariableTag(boolean write, Builder b, SourceRange accessRange) {
+        SourceRange enclosing = openSourceRanges.isEmpty() ? SourceRange.ARTIFICIAL_RANGE : openSourceRanges.peek();
+        beginSourceSectionInner(b, accessRange);
+        beginSourceSectionInner(b, variableStatementSourceRange());
+        b.beginTag(write ? WriteVariableTag.class : ReadVariableTag.class);
+        beginSourceSectionInner(b, enclosing);
+    }
+
+    private void beginVariableTag(boolean write, Builder b, SourceRange[] accessRanges) {
         SourceRange enclosing = openSourceRanges.isEmpty() ? SourceRange.ARTIFICIAL_RANGE : openSourceRanges.peek();
         for (int i = accessRanges.length - 1; i >= 0; i--) {
             beginSourceSectionInner(b, accessRanges[i]);
         }
-        SourceRange statement = statementLocations.peek();
-        beginSourceSectionInner(b, variableSourceRange(statement != null ? statement : getRootSourceRange(startNode)));
+        beginSourceSectionInner(b, variableStatementSourceRange());
         b.beginTag(write ? WriteVariableTag.class : ReadVariableTag.class);
         beginSourceSectionInner(b, enclosing);
     }
@@ -4358,11 +4525,15 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 beginSourceSection(node, b);
                 emitTraceLineChecked(node, b);
 
-                boolean tagged = beginVariableAccess(node, true, b);
+                SourceRange accessRange = variableAccessRange(node);
+                boolean tagged = accessRange != null;
+                if (tagged) {
+                    beginVariableTag(true, b, accessRange);
+                }
                 beginStoreLocal(node.id, b);
                 beginAugAssign();
                 if (tagged) {
-                    beginVariableTag(false, b, variableAccessRange(node));
+                    beginVariableTag(false, b, accessRange);
                 }
                 emitReadLocal(node.id, b);
                 if (tagged) {
