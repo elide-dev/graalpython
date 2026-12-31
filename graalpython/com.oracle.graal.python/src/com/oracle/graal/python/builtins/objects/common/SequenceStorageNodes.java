@@ -3502,8 +3502,30 @@ public abstract class SequenceStorageNodes {
         public abstract void execute(Node inliningTarget, SequenceStorage s, int len);
 
         @Specialization
+        static void doObject(Node inliningTarget, ObjectSequenceStorage s, int len) {
+            int oldLen = s.length();
+            if (len < oldLen) {
+                Object[] arr = s.getInternalObjectArray();
+                int toIndex = Math.min(oldLen, arr.length);
+                if (toIndex - len == 1) {
+                    arr[len] = null;
+                } else if (len < toIndex) {
+                    for (int i = len; i < toIndex; i++) {
+                        arr[i] = null;
+                    }
+                    LoopNode.reportLoopCount(inliningTarget, toIndex - len);
+                }
+            }
+            s.setNewLength(len);
+        }
+
+        @Specialization(guards = "!isObjectStorage(s)")
         static void doBasic(ArrayBasedSequenceStorage s, int len) {
             s.setNewLength(len);
+        }
+
+        protected static boolean isObjectStorage(SequenceStorage s) {
+            return s instanceof ObjectSequenceStorage;
         }
 
         @Specialization
@@ -3648,7 +3670,24 @@ public abstract class SequenceStorageNodes {
             setLenNode.execute(inliningTarget, s, s.length() - 1);
         }
 
-        @Specialization(guards = {"!isNativeObjectStorage(s)", "!isForeignSequenceStorage(s)"})
+        @Specialization(guards = "!isLastItem(s, idx)")
+        static void doObjectStorage(ObjectSequenceStorage s, int idx) {
+            int newLen = s.length() - 1;
+            Object[] arr = s.getInternalObjectArray();
+            PythonUtils.arraycopy(arr, idx + 1, arr, idx, newLen - idx);
+            arr[newLen] = null;
+            s.setNewLength(newLen);
+        }
+
+        @Specialization(guards = {"!isLastItem(s, idx)", "!isObjectStorage(s)"})
+        static void doArrayBased(Node inliningTarget, ArrayBasedSequenceStorage s, int idx,
+                        @Cached MemMoveNode memMoveNode) {
+            int newLen = s.length() - 1;
+            memMoveNode.execute(inliningTarget, s, idx, idx + 1, newLen - idx);
+            s.setNewLength(newLen);
+        }
+
+        @Specialization(guards = {"!isLastItem(s, idx)", "!isArrayBasedSequenceStorage(s)", "!isNativeObjectStorage(s)", "!isForeignSequenceStorage(s)"})
         static void doGeneric(Node inliningTarget, SequenceStorage s, int idx,
                         @Cached GetItemScalarNode getItemNode,
                         @Cached SetItemScalarNode setItemNode,
@@ -3682,6 +3721,14 @@ public abstract class SequenceStorageNodes {
 
         protected static boolean isLastItem(SequenceStorage s, int idx) {
             return idx == s.length() - 1;
+        }
+
+        protected static boolean isObjectStorage(SequenceStorage s) {
+            return s instanceof ObjectSequenceStorage;
+        }
+
+        protected static boolean isArrayBasedSequenceStorage(SequenceStorage s) {
+            return s instanceof ArrayBasedSequenceStorage;
         }
     }
 
