@@ -153,7 +153,7 @@ public final class UnicodeDecodeErrorBuiltins extends PythonBuiltins {
             final long end = attrNode.getLong(self, IDX_END, UNICODE_ERROR_ATTR_FACTORY);
             final TruffleString encoding = encodingStrNode.execute(frame, inliningTarget, attrNode.get(self, IDX_ENCODING, UNICODE_ERROR_ATTR_FACTORY));
             final TruffleString reason = reasonStrNode.execute(frame, inliningTarget, attrNode.get(self, IDX_REASON, UNICODE_ERROR_ATTR_FACTORY));
-            if (start < object.getSequenceStorage().length() && end == start + 1) {
+            if (0 <= start && start < object.getSequenceStorage().length() && end == start + 1) {
                 final int b = getitemNode.executeKnownInt(object.getSequenceStorage(), (int) start);
                 String bStr = PythonUtils.formatJString("%02x", b);
                 return simpleTruffleStringFormatNode.format("'%s' codec can't decode byte 0x%s in position %d: %s", encoding, bStr, start, reason);

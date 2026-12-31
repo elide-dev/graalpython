@@ -151,7 +151,8 @@ public final class StaticmethodBuiltins extends PythonBuiltins {
         @Specialization
         static Object call(VirtualFrame frame, PDecoratedMethod self, Object[] args, PKeyword[] kwargs,
                         @Cached CallNode callNode) {
-            return callNode.execute(frame, self.getCallable(), args, kwargs);
+            Object callable = self.getCallable();
+            return callNode.execute(frame, callable != null ? callable : PNone.NONE, args, kwargs);
         }
     }
 
@@ -169,7 +170,8 @@ public final class StaticmethodBuiltins extends PythonBuiltins {
                         @Cached PyObjectReprAsTruffleStringNode repr,
                         @Cached TruffleStringBuilder.AppendStringNode append,
                         @Cached TruffleStringBuilder.ToStringNode toString) {
-            TruffleString callableRepr = repr.execute(frame, inliningTarget, self.getCallable());
+            Object callable = self.getCallable();
+            TruffleString callableRepr = repr.execute(frame, inliningTarget, callable != null ? callable : PNone.NONE);
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(PREFIX_LEN + callableRepr.byteLength(TS_ENCODING) + SUFFIX_LEN);
             append.execute(sb, PREFIX);
             append.execute(sb, callableRepr);

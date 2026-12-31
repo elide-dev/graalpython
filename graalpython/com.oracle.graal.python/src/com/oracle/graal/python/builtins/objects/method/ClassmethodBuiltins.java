@@ -168,7 +168,8 @@ public final class ClassmethodBuiltins extends PythonBuiltins {
                         @Cached PyObjectReprAsTruffleStringNode repr,
                         @Cached TruffleStringBuilder.AppendStringNode append,
                         @Cached TruffleStringBuilder.ToStringNode toString) {
-            TruffleString callableRepr = repr.execute(frame, inliningTarget, self.getCallable());
+            Object callable = self.getCallable();
+            TruffleString callableRepr = repr.execute(frame, inliningTarget, callable != null ? callable : PNone.NONE);
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(PREFIX_LEN + callableRepr.byteLength(TS_ENCODING) + SUFFIX_LEN);
             append.execute(sb, PREFIX);
             append.execute(sb, callableRepr);

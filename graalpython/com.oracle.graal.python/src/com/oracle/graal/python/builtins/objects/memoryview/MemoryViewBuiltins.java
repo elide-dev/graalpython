@@ -214,33 +214,56 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
         }
 
         @Specialization
-        static Object getitemSlice(PMemoryView self, PSlice slice,
+        static Object getitemSlice(VirtualFrame frame, PMemoryView self, PSlice slice,
                         @Bind Node inliningTarget,
                         @Bind PythonLanguage language,
                         @Exclusive @Cached InlinedConditionProfile zeroDimProfile,
                         @Cached SliceNodes.SliceUnpack sliceUnpack,
                         @Cached SliceNodes.AdjustIndices adjustIndices,
                         @Cached MemoryViewNodes.InitFlagsNode initFlagsNode,
+                        @Cached MemoryViewNodes.ReleaseBufferNode releaseBufferNode,
                         @Exclusive @Cached PRaiseNode raiseNode) {
             self.checkReleased(inliningTarget, raiseNode);
             if (zeroDimProfile.profile(inliningTarget, self.getDimensions() == 0)) {
                 throw raiseNode.raise(inliningTarget, TypeError, INVALID_INDEXING_OF_0_DIM_MEMORY);
             }
-            int[] shape = self.getBufferShape();
-            PSlice.SliceInfo sliceInfo = adjustIndices.execute(inliningTarget, shape[0], sliceUnpack.execute(inliningTarget, slice));
-            int[] strides = self.getBufferStrides();
-            int[] newStrides = new int[strides.length];
-            newStrides[0] = strides[0] * sliceInfo.step;
-            PythonUtils.arraycopy(strides, 1, newStrides, 1, strides.length - 1);
-            int[] newShape = new int[shape.length];
-            newShape[0] = sliceInfo.sliceLength;
-            PythonUtils.arraycopy(shape, 1, newShape, 1, shape.length - 1);
-            int[] suboffsets = self.getBufferSuboffsets();
-            int length = self.getLength() - (shape[0] - newShape[0]) * self.getItemSize();
-            int flags = initFlagsNode.execute(inliningTarget, self.getDimensions(), self.getItemSize(), newShape, newStrides, suboffsets);
-            return PFactory.createMemoryView(language, PythonContext.get(inliningTarget), self.getLifecycleManager(), self.getBuffer(), self.getOwner(), length, self.isReadOnly(),
-                            self.getItemSize(), self.getFormat(), self.getFormatString(), self.getDimensions(), self.getBufferPointer(),
-                            self.getOffset() + sliceInfo.start * strides[0], newShape, newStrides, suboffsets, flags);
+            BufferLifecycleManager lifecycleManager = self.getLifecycleManager();
+            Object buffer = self.getBuffer();
+            Object owner = self.getOwner();
+            if (lifecycleManager != null) {
+                lifecycleManager.incrementExports();
+            }
+            PSlice.SliceInfo sliceInfo;
+            try {
+                int[] shape = self.getBufferShape();
+                sliceInfo = adjustIndices.execute(inliningTarget, shape[0], sliceUnpack.execute(inliningTarget, slice));
+            } catch (Throwable t) {
+                if (lifecycleManager != null && lifecycleManager.decrementExports() == 0) {
+                    releaseBufferNode.execute(frame, inliningTarget, lifecycleManager);
+                }
+                throw t;
+            }
+            try {
+                int[] shape = self.getBufferShape();
+                int[] strides = self.getBufferStrides();
+                int[] newStrides = new int[strides.length];
+                newStrides[0] = strides[0] * sliceInfo.step;
+                PythonUtils.arraycopy(strides, 1, newStrides, 1, strides.length - 1);
+                int[] newShape = new int[shape.length];
+                newShape[0] = sliceInfo.sliceLength;
+                PythonUtils.arraycopy(shape, 1, newShape, 1, shape.length - 1);
+                int[] suboffsets = self.getBufferSuboffsets();
+                int length = self.getLength() - (shape[0] - newShape[0]) * self.getItemSize();
+                int flags = initFlagsNode.execute(inliningTarget, self.getDimensions(), self.getItemSize(), newShape, newStrides, suboffsets);
+                return PFactory.createMemoryView(language, PythonContext.get(inliningTarget), lifecycleManager, buffer, owner, length, self.isReadOnly(),
+                                self.getItemSize(), self.getFormat(), self.getFormatString(), self.getDimensions(), self.getBufferPointer(),
+                                self.getOffset() + sliceInfo.start * strides[0], newShape, newStrides, suboffsets, flags);
+            } finally {
+                if (lifecycleManager != null) {
+                    int remaining = lifecycleManager.decrementExports();
+                    assert remaining > 0;
+                }
+            }
         }
 
         @Specialization
@@ -291,6 +314,7 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
             try {
                 PMemoryView destView = (PMemoryView) getItemNode.execute(frame, self, slice);
                 try {
+                    self.checkReleased(inliningTarget, raiseNode);
                     if (srcView.getDimensions() != destView.getDimensions() || srcView.getBufferShape()[0] != destView.getBufferShape()[0] || srcView.getFormat() != destView.getFormat()) {
                         throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MEMORYVIEW_DIFFERENT_STRUCTURES);
                     }

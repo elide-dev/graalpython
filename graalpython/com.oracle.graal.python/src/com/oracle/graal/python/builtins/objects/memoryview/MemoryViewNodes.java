@@ -56,8 +56,11 @@ import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.memoryview.NativeBufferLifecycleManager.NativeBufferLifecycleManagerFromSlot;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
+import com.oracle.graal.python.lib.PyFloatAsDoubleNode;
 import com.oracle.graal.python.lib.PyIndexCheckNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
+import com.oracle.graal.python.lib.PyNumberIndexNode;
+import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
@@ -287,6 +290,43 @@ public class MemoryViewNodes {
         }
     }
 
+    @GenerateInline
+    @GenerateCached(false)
+    @ImportStatic(BufferFormat.class)
+    abstract static class CoerceValueForFormatNode extends Node {
+        public abstract Object execute(VirtualFrame frame, Node inliningTarget, BufferFormat format, Object value);
+
+        @Specialization(guards = "isIntegerFormat(format)")
+        static Object doInteger(VirtualFrame frame, Node inliningTarget, @SuppressWarnings("unused") BufferFormat format, Object value,
+                        @Cached PyNumberIndexNode indexNode) {
+            return indexNode.execute(frame, inliningTarget, value);
+        }
+
+        @Specialization(guards = "isFloatingPoint(format)")
+        static double doFloat(VirtualFrame frame, Node inliningTarget, @SuppressWarnings("unused") BufferFormat format, Object value,
+                        @Cached PyFloatAsDoubleNode asDoubleNode) {
+            return asDoubleNode.execute(frame, inliningTarget, value);
+        }
+
+        @Specialization(guards = "format == BOOLEAN")
+        static boolean doBoolean(VirtualFrame frame, @SuppressWarnings("unused") BufferFormat format, Object value,
+                        @Cached PyObjectIsTrueNode isTrueNode) {
+            return isTrueNode.execute(frame, value);
+        }
+
+        @Fallback
+        static Object doOther(@SuppressWarnings("unused") BufferFormat format, Object value) {
+            return value;
+        }
+
+        static boolean isIntegerFormat(BufferFormat format) {
+            return switch (format) {
+                case UINT_8, INT_8, UINT_16, INT_16, UINT_32, INT_32, UINT_64, INT_64 -> true;
+                default -> false;
+            };
+        }
+    }
+
     @GenerateInline(false)       // footprint reduction 48 -> 29
     @ImportStatic(NativeMemory.class)
     abstract static class WriteItemAtNode extends Node {
@@ -295,22 +335,30 @@ public class MemoryViewNodes {
         @Specialization(guards = "ptr != NULLPTR")
         static void doNative(VirtualFrame frame, PMemoryView self, long ptr, int offset, Object object,
                         @Bind Node inliningTarget,
+                        @Shared @Cached CoerceValueForFormatNode coerceNode,
+                        @Shared @Cached PRaiseNode raiseNode,
                         @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                         @Shared @Cached PackValueNode packValueNode) {
+            Object coerced = coerceNode.execute(frame, inliningTarget, self.getFormat(), object);
+            self.checkReleased(inliningTarget, raiseNode);
             int itemSize = self.getItemSize();
             checkBufferBounds(inliningTarget, self, bufferLib, offset, itemSize);
             NativeByteSequenceStorage buffer = NativeByteSequenceStorage.create(ptr, itemSize + offset, itemSize + offset, false);
-            packValueNode.execute(frame, inliningTarget, self.getFormat(), self.getFormatString(), object, buffer, offset);
+            packValueNode.execute(frame, inliningTarget, self.getFormat(), self.getFormatString(), coerced, buffer, offset);
         }
 
         @Specialization(guards = "ptr == NULLPTR")
         static void doManaged(VirtualFrame frame, PMemoryView self, @SuppressWarnings("unused") long ptr, int offset, Object object,
                         @Bind Node inliningTarget,
+                        @Shared @Cached CoerceValueForFormatNode coerceNode,
+                        @Shared @Cached PRaiseNode raiseNode,
                         @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                         @Shared @Cached PackValueNode packValueNode) {
+            Object coerced = coerceNode.execute(frame, inliningTarget, self.getFormat(), object);
+            self.checkReleased(inliningTarget, raiseNode);
             int itemSize = self.getItemSize();
             checkBufferBounds(inliningTarget, self, bufferLib, offset, itemSize);
-            packValueNode.execute(frame, inliningTarget, self.getFormat(), self.getFormatString(), object, self.getBuffer(), offset);
+            packValueNode.execute(frame, inliningTarget, self.getFormat(), self.getFormatString(), coerced, self.getBuffer(), offset);
         }
     }
 
@@ -391,7 +439,7 @@ public class MemoryViewNodes {
             MemoryPointer ptr = new MemoryPointer(self.getBufferPointer(), self.getOffset());
             for (int dim = 0; dim < cachedDimensions; dim++) {
                 Object indexObj = getItemNode.execute(inliningTarget, indicesStorage, dim);
-                int index = convertIndex(frame, inliningTarget, indexCheckNode, indexObj, raiseNode);
+                int index = convertIndex(frame, inliningTarget, self, indexCheckNode, indexObj, raiseNode);
                 lookupDimension(inliningTarget, self, ptr, dim, index, hasSuboffsetsProfile, raiseNode);
             }
             return ptr;
@@ -412,7 +460,7 @@ public class MemoryViewNodes {
             MemoryPointer ptr = new MemoryPointer(self.getBufferPointer(), self.getOffset());
             for (int dim = 0; dim < ndim; dim++) {
                 Object indexObj = getItemNode.execute(inliningTarget, indicesStorage, dim);
-                int index = convertIndex(frame, inliningTarget, indexCheckNode, indexObj, raiseNode);
+                int index = convertIndex(frame, inliningTarget, self, indexCheckNode, indexObj, raiseNode);
                 lookupDimension(inliningTarget, self, ptr, dim, index, hasSuboffsetsProfile, raiseNode);
             }
             return ptr;
@@ -426,7 +474,7 @@ public class MemoryViewNodes {
                         @Shared @Cached InlinedConditionProfile hasSuboffsetsProfile,
                         @Shared @Cached PyIndexCheckNode indexCheckNode,
                         @Shared @Cached PRaiseNode raiseNode) {
-            final int index = convertIndex(frame, inliningTarget, indexCheckNode, indexObj, raiseNode);
+            final int index = convertIndex(frame, inliningTarget, self, indexCheckNode, indexObj, raiseNode);
             return resolveInt(self, index, inliningTarget, hasOneDimensionProfile, hasSuboffsetsProfile, raiseNode);
         }
 
@@ -446,11 +494,13 @@ public class MemoryViewNodes {
             }
         }
 
-        private int convertIndex(VirtualFrame frame, Node inliningTarget, PyIndexCheckNode indexCheckNode, Object indexObj, PRaiseNode raiseNode) {
+        private int convertIndex(VirtualFrame frame, Node inliningTarget, PMemoryView self, PyIndexCheckNode indexCheckNode, Object indexObj, PRaiseNode raiseNode) {
             if (!indexCheckNode.execute(inliningTarget, indexObj)) {
                 throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.MEMORYVIEW_INVALID_SLICE_KEY);
             }
-            return getAsSizeNode().executeExact(frame, inliningTarget, indexObj, IndexError);
+            int index = getAsSizeNode().executeExact(frame, inliningTarget, indexObj, IndexError);
+            self.checkReleased(inliningTarget, raiseNode);
+            return index;
         }
 
         private PyNumberAsSizeNode getAsSizeNode() {

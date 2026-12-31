@@ -139,7 +139,7 @@ public final class UnicodeTranslateErrorBuiltins extends PythonBuiltins {
             final long start = attrNode.getLong(self, IDX_START, UNICODE_ERROR_ATTR_FACTORY);
             final long end = attrNode.getLong(self, IDX_END, UNICODE_ERROR_ATTR_FACTORY);
             final TruffleString reason = strNode.execute(frame, inliningTarget, attrNode.get(self, IDX_REASON, UNICODE_ERROR_ATTR_FACTORY));
-            if (start < codePointLengthNode.execute(object, TS_ENCODING) && end == start + 1) {
+            if (0 <= start && start < codePointLengthNode.execute(object, TS_ENCODING) && end == start + 1) {
                 final int badChar = codePointAtIndexNode.execute(object, (int) start);
                 String badCharStr;
                 if (badChar <= 0xFF) {
