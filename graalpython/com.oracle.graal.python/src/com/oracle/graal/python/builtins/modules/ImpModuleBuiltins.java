@@ -65,7 +65,11 @@ import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Set;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
@@ -793,6 +797,84 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
             byte[] out = new byte[Long.BYTES];
             ARRAY_ACCESSOR_LE.putLong(out, 0, hash);
             return out;
+        }
+
+        @TruffleBoundary
+        public static long hashSourceLong(long magicNumber, TruffleFile sourceFile, byte[] providedScratch) throws IOException {
+            byte[] buf = (providedScratch != null && providedScratch.length >= 8192) ? providedScratch : new byte[8192];
+            long k0 = magicNumber;
+            long k1 = 0L;
+            long v0 = k0 ^ 0x736f6d6570736575L;
+            long v1 = k1 ^ 0x646f72616e646f6dL;
+            long v2 = k0 ^ 0x6c7967656e657261L;
+            long v3 = k1 ^ 0x7465646279746573L;
+            long totalLength = 0L;
+            int pending = 0;
+            try (SeekableByteChannel channel = sourceFile.newByteChannel(Set.of(StandardOpenOption.READ))) {
+                while (true) {
+                    int n = channel.read(ByteBuffer.wrap(buf, pending, buf.length - pending));
+                    if (n < 0) {
+                        break;
+                    }
+                    if (n == 0) {
+                        continue;
+                    }
+                    totalLength += n;
+                    int filled = pending + n;
+                    int offset = 0;
+                    while (filled - offset >= Long.BYTES) {
+                        long mi = ARRAY_ACCESSOR_LE.getLong(buf, offset);
+                        offset += Long.BYTES;
+                        v3 ^= mi;
+                        v0 += v1;
+                        v2 += v3;
+                        v1 = Long.rotateLeft(v1, 13) ^ v0;
+                        v3 = Long.rotateLeft(v3, 16) ^ v2;
+                        v0 = Long.rotateLeft(v0, 32);
+                        v2 += v1;
+                        v0 += v3;
+                        v1 = Long.rotateLeft(v1, 17) ^ v2;
+                        v3 = Long.rotateLeft(v3, 21) ^ v0;
+                        v2 = Long.rotateLeft(v2, 32);
+                        v0 ^= mi;
+                    }
+                    pending = filled - offset;
+                    if (pending > 0 && offset > 0) {
+                        System.arraycopy(buf, offset, buf, 0, pending);
+                    }
+                }
+            }
+            long tail = 0L;
+            for (int i = 0; i < pending; i++) {
+                tail |= ((long) buf[i] & 0xffL) << (Byte.SIZE * i);
+            }
+            long b = ((totalLength & 0xffL) << 56) | tail;
+            v3 ^= b;
+            v0 += v1;
+            v2 += v3;
+            v1 = Long.rotateLeft(v1, 13) ^ v0;
+            v3 = Long.rotateLeft(v3, 16) ^ v2;
+            v0 = Long.rotateLeft(v0, 32);
+            v2 += v1;
+            v0 += v3;
+            v1 = Long.rotateLeft(v1, 17) ^ v2;
+            v3 = Long.rotateLeft(v3, 21) ^ v0;
+            v2 = Long.rotateLeft(v2, 32);
+            v0 ^= b;
+            v2 ^= 0xff;
+            for (int i = 0; i < 3; i++) {
+                v0 += v1;
+                v2 += v3;
+                v1 = Long.rotateLeft(v1, 13) ^ v0;
+                v3 = Long.rotateLeft(v3, 16) ^ v2;
+                v0 = Long.rotateLeft(v0, 32);
+                v2 += v1;
+                v0 += v3;
+                v1 = Long.rotateLeft(v1, 17) ^ v2;
+                v3 = Long.rotateLeft(v3, 21) ^ v0;
+                v2 = Long.rotateLeft(v2, 32);
+            }
+            return (v0 ^ v1) ^ (v2 ^ v3);
         }
 
         private static long sipHash13(long k0, long k1, byte[] src, int length) {

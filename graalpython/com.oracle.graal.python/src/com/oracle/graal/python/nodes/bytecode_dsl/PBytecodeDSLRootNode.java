@@ -2070,6 +2070,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     public Assumption getFunctionCodeFinalAssumption() {
         CompilerAsserts.neverPartOfCompilation();
+        if (co != null) {
+            return co.getFunctionCodeFinalAssumption();
+        }
         Assumption assumption = functionCodeFinalAssumption.get();
         if (assumption == null) {
             assumption = Truffle.getRuntime().createAssumption("code stable assumption");
@@ -2504,8 +2507,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
         @NeverDefault
         static Assumption getCodeStableAssumption(PCode code) {
-            PBytecodeDSLRootNode rootNode = code.getRootNode();
-            return rootNode.getFunctionCodeFinalAssumption();
+            return code.getCodeStableAssumption();
         }
 
         @NeverDefault

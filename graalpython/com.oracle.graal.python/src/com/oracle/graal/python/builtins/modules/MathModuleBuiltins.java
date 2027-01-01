@@ -98,6 +98,7 @@ import com.oracle.graal.python.util.XSum;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -938,21 +939,24 @@ public final class MathModuleBuiltins extends PythonBuiltins {
 
             var acc = new XSum.SmallAccumulator();
             int loopCount = 0;
-            while (true) {
-                try {
-                    Object next = nextNodeCallNext.execute(frame, inliningTarget, tpIternext, iterator);
-                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                        loopCount++;
+            try {
+                while (true) {
+                    try {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object next = nextNodeCallNext.execute(frame, inliningTarget, tpIternext, iterator);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        acc.add(asDoubleNode.execute(frame, inliningTarget, next));
+                    } catch (IteratorExhausted e) {
+                        break;
+                    } catch (PException e) {
+                        e.expectStopIteration(inliningTarget, nextNodeStopIterationProfile);
+                        break;
                     }
-                    acc.add(asDoubleNode.execute(frame, inliningTarget, next));
-                } catch (IteratorExhausted e) {
-                    break;
-                } catch (PException e) {
-                    e.expectStopIteration(inliningTarget, nextNodeStopIterationProfile);
-                    break;
-                } finally {
-                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             if (acc.isNaNResult()) {

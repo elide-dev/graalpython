@@ -45,14 +45,17 @@ import static com.oracle.graal.python.util.PythonUtils.isInterned;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.code.PCode;
 import com.oracle.graal.python.builtins.objects.function.Signature;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
@@ -94,6 +97,7 @@ public final class BytecodeDSLCodeUnit {
     public final int instrumentationDataIndex;
     public final int maxProfileCEventStackSize;
     private final BytecodeSupplier supplier;
+    private final AtomicReference<Assumption> functionCodeFinalAssumption = new AtomicReference<>();
 
     public BytecodeDSLCodeUnit(TruffleString name, TruffleString qualname, int argCount, int kwOnlyArgCount, int positionalOnlyArgCount, int flags, TruffleString[] names, TruffleString[] varnames,
                     TruffleString[] cellvars, TruffleString[] freevars, Object[] constants, int startLine, int startColumn, int endLine, int endColumn,
@@ -137,8 +141,27 @@ public final class BytecodeDSLCodeUnit {
          */
         public abstract SerializedBytecode createSerializedBytecode(PythonLanguage language);
 
+        public void clearTransientBuffer() {
+        }
+
         public record SerializedBytecode(byte[] builderBytecode, byte[] executionBytecode) {
         }
+    }
+
+    public void clearTransientBuffer() {
+        supplier.clearTransientBuffer();
+    }
+
+    public Assumption getFunctionCodeFinalAssumption() {
+        CompilerAsserts.neverPartOfCompilation();
+        Assumption assumption = functionCodeFinalAssumption.get();
+        if (assumption == null) {
+            assumption = Truffle.getRuntime().createAssumption("code stable assumption");
+            if (!functionCodeFinalAssumption.compareAndSet(null, assumption)) {
+                assumption = functionCodeFinalAssumption.get();
+            }
+        }
+        return assumption;
     }
 
     public BytecodeDSLCodeUnit withFlags(int flags) {

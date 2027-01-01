@@ -151,6 +151,10 @@ final class CompactBytecodeIO {
             raw = SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(bytes));
         }
 
+        Input(byte[] bytes, int offset, int length) {
+            raw = SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(bytes, offset, length));
+        }
+
         @Override
         public short readShort() throws IOException {
             int value = readInt();

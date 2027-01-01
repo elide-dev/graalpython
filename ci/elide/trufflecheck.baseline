@@ -229,7 +229,6 @@ TruffleGenericCatch	com/oracle/graal/python/builtins/objects/tokenize/TokenizerI
 TruffleGenericCatch	com/oracle/graal/python/builtins/objects/type/slots/TpSlotVarargs.java	} catch (Throwable exception) {
 TruffleGenericCatch	com/oracle/graal/python/nodes/object/GetDictIfExistsNode.java	} catch (Throwable t) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	do {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopConditionProfile.profile(inliningTarget, getIterNext.execute(inliningTarget, hashingStorage, it))) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
