@@ -63,6 +63,7 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -91,7 +92,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
             return executeInternal(frame, klass);
         } catch (MROChangedException e) {
             // This exception can occur only during specialization
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             return e.result;
         }
     }
@@ -134,6 +135,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
             return LookupAttributeInMRONodeGen.DynamicNodeGen.create();
         }
 
+        @TruffleBoundary
         public static LookupAttributeInMRONode.Dynamic getUncached() {
             return LookupAttributeInMRONodeGen.DynamicNodeGen.getUncached();
         }
@@ -157,7 +159,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
                 return executeInternal(frame, type, objectType, key);
             } catch (MROChangedException e) {
                 // This exception can occur only during specialization
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 return e.result;
             }
         }
@@ -291,18 +293,28 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
 
     @NeverDefault
     static Object findAttr(Python3Core core, PythonBuiltinClassType klass, TruffleString key) {
+        CompilerAsserts.neverPartOfCompilation();
         return findAttr(core, klass, key, ReadAttributeFromPythonObjectNode.getUncached());
     }
 
     public static Object findAttr(Python3Core core, PythonBuiltinClassType klass, TruffleString key, ReadAttributeFromPythonObjectNode readAttrNode) {
         PythonBuiltinClassType current = klass;
         Object value = PNone.NO_VALUE;
-        while (current != null) {
-            value = readAttrNode.execute(core.lookupType(current), key);
-            if (value != PNone.NO_VALUE) {
-                return value;
+        int loopCount = 0;
+        try {
+            while (current != null) {
+                TruffleSafepoint.poll(readAttrNode);
+                if (loopCount < Integer.MAX_VALUE) {
+                    loopCount++;
+                }
+                value = readAttrNode.execute(core.lookupType(current), key);
+                if (value != PNone.NO_VALUE) {
+                    return value;
+                }
+                current = current.getBase();
             }
-            current = current.getBase();
+        } finally {
+            LoopNode.reportLoopCount(readAttrNode, loopCount);
         }
         return value;
     }
@@ -416,6 +428,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
         public abstract Object execute(Frame frame, Object klass, TruffleString key, boolean skipNonStaticBases);
 
         static PythonBuiltinClassType findOwnerInMro(Python3Core core, PythonBuiltinClassType klass, TruffleString key) {
+            CompilerAsserts.neverPartOfCompilation();
             PythonBuiltinClassType current = klass;
             ReadAttributeFromPythonObjectNode readNode = ReadAttributeFromPythonObjectNode.getUncached();
             while (current != null) {
@@ -479,6 +492,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
                         @Cached("mro.getLookupStableAssumption()") Assumption lookupStable,
                         @Cached("mro.length()") int mroLength,
                         @Cached("create(mroLength)") ReadAttributeFromObjectNode[] readAttrNodes) {
+            CompilerAsserts.partialEvaluationConstant(mroLength);
             for (int i = 0; i < mroLength; i++) {
                 Object kls = mro.getPythonClassItemNormalized(i);
                 if (skipNonStaticBase(kls, skipNonStaticBases)) {
@@ -502,6 +516,7 @@ public abstract class LookupAttributeInMRONode extends PNodeWithContext {
                         @Bind("mro.length()") int mroLength,
                         @Cached("mro.length()") int cachedMroLength,
                         @Cached("create(cachedMroLength)") ReadAttributeFromObjectNode[] readAttrNodes) {
+            CompilerAsserts.partialEvaluationConstant(cachedMroLength);
             for (int i = 0; i < cachedMroLength; i++) {
                 Object kls = mro.getPythonClassItemNormalized(i);
                 if (skipNonStaticBase(kls, skipNonStaticBases)) {

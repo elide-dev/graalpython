@@ -46,6 +46,7 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -87,6 +88,7 @@ import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.pegparser.scope.ScopeEnvironment;
 import com.oracle.graal.python.pegparser.sst.ConstantValue;
 import com.oracle.graal.python.pegparser.tokenizer.CodePoints;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CallTarget;
@@ -382,7 +384,7 @@ public final class PythonUtils {
             Arrays.fill(array, from, to, value);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -395,7 +397,7 @@ public final class PythonUtils {
             Arrays.fill(array, from, to, value);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -408,7 +410,7 @@ public final class PythonUtils {
             System.arraycopy(src, srcPos, dest, destPos, length);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -422,7 +424,7 @@ public final class PythonUtils {
             return Arrays.copyOfRange(original, from, to);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -436,7 +438,7 @@ public final class PythonUtils {
             return Arrays.copyOfRange(original, from, to);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -449,7 +451,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -462,7 +464,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -475,7 +477,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -488,7 +490,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -501,7 +503,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -514,7 +516,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -527,7 +529,7 @@ public final class PythonUtils {
             return Arrays.copyOf(original, newLength);
         } catch (Throwable t) {
             // Break exception edges
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }
@@ -595,7 +597,7 @@ public final class PythonUtils {
     public static int toIntError(long x) {
         int r = (int) x;
         if (r != x) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.INTERNAL_INT_OVERFLOW);
         }
         return r;
@@ -669,14 +671,29 @@ public final class PythonUtils {
         System.gc();
     }
 
+    // Host stderr fallback only when invoked outside any entered PythonContext.
+    @SuppressWarnings("TruffleRestrictedApi")
+    private static PrintWriter getErrWriter() {
+        try {
+            PythonContext context = PythonContext.get(null);
+            if (context != null && context.getEnv() != null) {
+                return new PrintWriter(context.getEnv().err(), true);
+            }
+        } catch (IllegalStateException ignored) {
+            // Fall back to System.err when no context is entered on the current thread.
+        }
+        return new PrintWriter(System.err, true);
+    }
+
     @TruffleBoundary
     public static void dumpHeap(String path) {
         if (TruffleOptions.AOT) {
             try {
                 VMRuntime.dumpHeap(path, true);
             } catch (UnsupportedOperationException | IOException e) {
-                System.err.println("Heap dump creation failed." + e.getMessage());
-                e.printStackTrace();
+                PrintWriter err = getErrWriter();
+                err.println("Heap dump creation failed." + e.getMessage());
+                e.printStackTrace(err);
             }
         } else if (SERVER != null) {
             try {
@@ -686,8 +703,9 @@ public final class PythonUtils {
                                 mxBeanClass);
                 mxBeanClass.getMethod("dumpHeap", String.class, boolean.class).invoke(mxBean, path, true);
             } catch (Throwable e) {
-                System.err.println("Cannot dump heap: " + e.getMessage());
-                e.printStackTrace();
+                PrintWriter err = getErrWriter();
+                err.println("Cannot dump heap: " + e.getMessage());
+                e.printStackTrace(err);
             }
         }
     }

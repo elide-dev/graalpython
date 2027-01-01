@@ -63,6 +63,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -74,6 +75,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 
 @GenerateInline(false)
 @GenerateCached
@@ -97,6 +99,7 @@ public abstract class CastToListExpressionNode extends UnaryOpNode {
                         @Bind PythonLanguage language,
                         @Cached("getLength(v)") int cachedLength,
                         @Cached SequenceStorageNodes.GetItemNode getItemNode) {
+            CompilerAsserts.partialEvaluationConstant(cachedLength);
             SequenceStorage s = v.getSequenceStorage();
             Object[] array = new Object[cachedLength];
             for (int i = 0; i < cachedLength; i++) {
@@ -191,7 +194,7 @@ public abstract class CastToListExpressionNode extends UnaryOpNode {
 
     }
 
-    private static final class CastToListUncachedNode extends CastToListInteropNode {
+    private static final class CastToListUncachedNode extends CastToListInteropNode implements UnadoptableNode {
         private static final CastToListUncachedNode UNCACHED = new CastToListUncachedNode();
 
         @Override

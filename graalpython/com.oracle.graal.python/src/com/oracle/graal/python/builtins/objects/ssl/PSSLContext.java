@@ -249,7 +249,7 @@ public final class PSSLContext extends PythonBuiltinObject {
                 return (X509ExtendedTrustManager) tm;
             }
         }
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw new IllegalStateException("at least one X509ExtendedTrustManager should be provided.");
     }
 

@@ -146,7 +146,6 @@ public final class MemoTable {
     private void resize() {
         int newLength = keys.length << CAPACITY_INC_EXPONENT;
         if (newLength <= keys.length) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             // overflow
             throw PRaiseNode.raiseStatic(null, PicklingError, ErrorMessages.STRUCT_SIZE_TOO_LONG);
         }

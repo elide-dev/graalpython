@@ -687,7 +687,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
                 isPInt.enter(inliningTarget);
                 return doPI((PInt) index, prefix, radix, longToString, fromJavaStringNode);
             } else {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.NotImplementedError, toTruffleStringUncached("bin/oct/hex with native integer subclasses"));
             }
         }
@@ -1409,6 +1409,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
             throw PException.fromObject(instance, null, PythonOptions.isPExceptionWithJavaStacktrace(language));
         }
 
+        @TruffleBoundary
         private static RuntimeException raiseInvalidSyntax(PythonContext context, TruffleString filename, String format, Object... args) {
             // Create non-empty source to avoid overwriting the message with "unexpected EOF"
             Source source = Source.newBuilder(PythonLanguage.ID, " ", filename.toJavaStringUncached()).build();
@@ -1870,7 +1871,7 @@ public final class BuiltinFunctions extends PythonBuiltins {
             }
             Object stdout = readStdout.execute(frame, sys, T_STDOUT);
             if (stdout == NO_VALUE) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.LOST_SYSSTDOUT);
             }
             return stdout;
@@ -2097,20 +2098,33 @@ public final class BuiltinFunctions extends PythonBuiltins {
                             @Shared @Cached PyNumberAddNode addNode,
                             @Shared @Cached InlinedConditionProfile resultFitsInInt) {
                 long longResult = start;
-                while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
-                    long next = iterator.next();
-                    try {
-                        longResult = PythonUtils.addExact(longResult, next);
-                    } catch (OverflowException e) {
-                        overflowProfile.enter(inliningTarget);
-                        Object objectResult = addNode.execute(frame, longResult, next);
-                        while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
-                            objectResult = addNode.execute(frame, objectResult, iterator.next());
+                int loopCount = 0;
+                try {
+                    while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
                         }
-                        return objectResult;
+                        long next = iterator.next();
+                        try {
+                            longResult = PythonUtils.addExact(longResult, next);
+                        } catch (OverflowException e) {
+                            overflowProfile.enter(inliningTarget);
+                            Object objectResult = addNode.execute(frame, longResult, next);
+                            while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
+                                TruffleSafepoint.poll(inliningTarget);
+                                if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                                    loopCount++;
+                                }
+                                objectResult = addNode.execute(frame, objectResult, iterator.next());
+                            }
+                            return objectResult;
+                        }
                     }
+                    return maybeInt(inliningTarget, resultFitsInInt, longResult);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
-                return maybeInt(inliningTarget, resultFitsInInt, longResult);
             }
 
             @Specialization
@@ -2121,20 +2135,33 @@ public final class BuiltinFunctions extends PythonBuiltins {
                             @Shared @Cached PyNumberAddNode addNode,
                             @Shared @Cached InlinedConditionProfile resultFitsInInt) {
                 long longResult = start;
-                while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
-                    long next = iterator.next();
-                    try {
-                        longResult = PythonUtils.addExact(longResult, next);
-                    } catch (OverflowException e) {
-                        overflowProfile.enter(inliningTarget);
-                        Object objectResult = addNode.execute(frame, longResult, next);
-                        while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
-                            objectResult = addNode.execute(frame, objectResult, iterator.next());
+                int loopCount = 0;
+                try {
+                    while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
                         }
-                        return objectResult;
+                        long next = iterator.next();
+                        try {
+                            longResult = PythonUtils.addExact(longResult, next);
+                        } catch (OverflowException e) {
+                            overflowProfile.enter(inliningTarget);
+                            Object objectResult = addNode.execute(frame, longResult, next);
+                            while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
+                                TruffleSafepoint.poll(inliningTarget);
+                                if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                                    loopCount++;
+                                }
+                                objectResult = addNode.execute(frame, objectResult, iterator.next());
+                            }
+                            return objectResult;
+                        }
                     }
+                    return maybeInt(inliningTarget, resultFitsInInt, longResult);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
-                return maybeInt(inliningTarget, resultFitsInInt, longResult);
             }
 
             @Specialization(guards = "isDouble(start) || isInt(start)")
@@ -2181,71 +2208,88 @@ public final class BuiltinFunctions extends PythonBuiltins {
                  * through to the generic path. `next` and `acc` are always properly set so that the
                  * generic path can check if there are remaining items and resume if necessary.
                  */
-                if (acc instanceof Integer || acc instanceof Long) {
-                    seenInt.enter(inliningTarget);
-                    long longAcc = acc instanceof Integer ? (int) acc : (long) acc;
-                    boolean exitLoop = false, exhausted = false;
-                    while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
+                int loopCount = 0;
+                try {
+                    if (acc instanceof Integer || acc instanceof Long) {
+                        seenInt.enter(inliningTarget);
+                        long longAcc = acc instanceof Integer ? (int) acc : (long) acc;
+                        boolean exitLoop = false, exhausted = false;
+                        while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
+                            TruffleSafepoint.poll(inliningTarget);
+                            if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                                loopCount++;
+                            }
+                            try {
+                                next = nextNode.execute(frame, inliningTarget, iterator);
+                                if (next instanceof Integer nextInt) {
+                                    longAcc = PythonUtils.addExact(longAcc, nextInt);
+                                } else if (next instanceof Long nextLong) {
+                                    longAcc = PythonUtils.addExact(longAcc, nextLong);
+                                } else {
+                                    exitLoop = true;
+                                }
+                            } catch (OverflowException e) {
+                                exitLoop = true;
+                            } catch (IteratorExhausted e) {
+                                exitLoop = true;
+                                exhausted = true;
+                            }
+                        }
+                        if (exhausted) {
+                            return maybeInt(inliningTarget, resultFitsInInt, longAcc);
+                        }
+                        genericBranch.enter(inliningTarget);
+                        acc = longAcc;
+                    } else if (acc instanceof Double doubleAcc) {
+                        seenDouble.enter(inliningTarget);
+                        boolean exitLoop = false, exhausted = false;
+                        while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
+                            TruffleSafepoint.poll(inliningTarget);
+                            if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                                loopCount++;
+                            }
+                            try {
+                                next = nextNode.execute(frame, inliningTarget, iterator);
+                                if (next instanceof Double nextDouble) {
+                                    doubleAcc += nextDouble;
+                                } else {
+                                    exitLoop = true;
+                                }
+                            } catch (IteratorExhausted e) {
+                                exitLoop = true;
+                                exhausted = true;
+                            }
+                        }
+                        if (exhausted) {
+                            return doubleAcc;
+                        }
+                        genericBranch.enter(inliningTarget);
+                        acc = doubleAcc;
+                    } else {
+                        seenObject.enter(inliningTarget);
                         try {
                             next = nextNode.execute(frame, inliningTarget, iterator);
-                            if (next instanceof Integer nextInt) {
-                                longAcc = PythonUtils.addExact(longAcc, nextInt);
-                            } else if (next instanceof Long nextLong) {
-                                longAcc = PythonUtils.addExact(longAcc, nextLong);
-                            } else {
-                                exitLoop = true;
-                            }
-                        } catch (OverflowException e) {
-                            exitLoop = true;
                         } catch (IteratorExhausted e) {
-                            exitLoop = true;
-                            exhausted = true;
+                            return acc;
                         }
                     }
-                    if (exhausted) {
-                        return maybeInt(inliningTarget, resultFitsInInt, longAcc);
-                    }
-                    genericBranch.enter(inliningTarget);
-                    acc = longAcc;
-                } else if (acc instanceof Double doubleAcc) {
-                    seenDouble.enter(inliningTarget);
-                    boolean exitLoop = false, exhausted = false;
-                    while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
+                    boolean exhausted = false;
+                    do {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        acc = addNode.execute(frame, acc, next);
                         try {
                             next = nextNode.execute(frame, inliningTarget, iterator);
-                            if (next instanceof Double nextDouble) {
-                                doubleAcc += nextDouble;
-                            } else {
-                                exitLoop = true;
-                            }
                         } catch (IteratorExhausted e) {
-                            exitLoop = true;
                             exhausted = true;
                         }
-                    }
-                    if (exhausted) {
-                        return doubleAcc;
-                    }
-                    genericBranch.enter(inliningTarget);
-                    acc = doubleAcc;
-                } else {
-                    seenObject.enter(inliningTarget);
-                    try {
-                        next = nextNode.execute(frame, inliningTarget, iterator);
-                    } catch (IteratorExhausted e) {
-                        return acc;
-                    }
+                    } while (loopProfileGeneric.profile(inliningTarget, !exhausted));
+                    return acc;
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
-                boolean exhausted = false;
-                do {
-                    acc = addNode.execute(frame, acc, next);
-                    try {
-                        next = nextNode.execute(frame, inliningTarget, iterator);
-                    } catch (IteratorExhausted e) {
-                        exhausted = true;
-                    }
-                } while (loopProfileGeneric.profile(inliningTarget, !exhausted));
-                return acc;
             }
 
             private static long maybeInt(Node inliningTarget, InlinedConditionProfile resultFitsInInt, long result) {

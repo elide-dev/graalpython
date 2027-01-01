@@ -71,6 +71,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.runtime.NativeBz2Support;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -138,11 +139,9 @@ public final class BZ2DecompressorBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Cached SequenceStorageNodes.GetInternalByteArrayNode toBytes,
                         @Exclusive @Cached Bz2Nodes.Bz2NativeDecompress decompress) {
-            synchronized (self) {
-                byte[] bytes = toBytes.execute(inliningTarget, data.getSequenceStorage());
-                int len = data.getSequenceStorage().length();
-                return PFactory.createBytes(language, decompress.execute(inliningTarget, self, bytes, len, maxLength));
-            }
+            byte[] bytes = toBytes.execute(inliningTarget, data.getSequenceStorage());
+            int len = data.getSequenceStorage().length();
+            return PFactory.createBytes(language, decompressSynchronized(inliningTarget, self, bytes, len, maxLength, decompress));
         }
 
         @Specialization(guards = {"!self.isEOF()"})
@@ -151,10 +150,18 @@ public final class BZ2DecompressorBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Cached BytesNodes.ToBytesNode toBytes,
                         @Exclusive @Cached Bz2Nodes.Bz2NativeDecompress decompress) {
+            byte[] bytes = toBytes.execute(frame, data);
+            int len = bytes.length;
+            return PFactory.createBytes(language, decompressSynchronized(inliningTarget, self, bytes, len, maxLength, decompress));
+        }
+
+        @TruffleBoundary
+        private static byte[] decompressSynchronized(Node inliningTarget, BZ2Object.BZ2Decompressor self, byte[] bytes, int len, int maxLength, Bz2Nodes.Bz2NativeDecompress decompress) {
             synchronized (self) {
-                byte[] bytes = toBytes.execute(frame, data);
-                int len = bytes.length;
-                return PFactory.createBytes(language, decompress.execute(inliningTarget, self, bytes, len, maxLength));
+                if (self.isEOF()) {
+                    throw PRaiseNode.raiseStatic(inliningTarget, EOFError, END_OF_STREAM_ALREADY_REACHED);
+                }
+                return decompress.execute(inliningTarget, self, bytes, len, maxLength);
             }
         }
 

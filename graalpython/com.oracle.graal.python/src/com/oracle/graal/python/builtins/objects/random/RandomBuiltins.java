@@ -131,7 +131,7 @@ public final class RandomBuiltins extends PythonBuiltins {
             try {
                 setSeed.executeObject(frame, random, seed != PNone.NO_VALUE ? seed : PNone.NONE);
             } catch (SpecialMethodNotFound ignore) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.SystemError);
             }
             return random;

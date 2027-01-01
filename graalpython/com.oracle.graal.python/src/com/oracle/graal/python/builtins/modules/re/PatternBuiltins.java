@@ -118,6 +118,7 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -148,8 +149,8 @@ public final class PatternBuiltins extends PythonBuiltins {
 
     public static final TpSlots SLOTS = PatternBuiltinsSlotsGen.SLOTS;
 
+    @TruffleBoundary
     public static void bailoutUnsupportedRegex(TRegexCache cache) {
-        CompilerDirectives.transferToInterpreterAndInvalidate();
         throw CompilerDirectives.shouldNotReachHere("unsupported regular expression: /" + cache.getPattern() + "/" + cache.getFlags());
     }
 
@@ -787,34 +788,38 @@ public final class PatternBuiltins extends PythonBuiltins {
             int n = 0;
             boolean mustAdvance = false;
             ArrayBuilder<Object> result = new ArrayBuilder<>(16);
-            while ((maxsplit == 0 || n < maxsplit) && pos <= stringLength) {
-                final Object searchResult;
-                if (mustAdvance) {
-                    searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
-                } else {
-                    searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
-                }
-                if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
-                    break;
-                }
-                n++;
-                int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
-                int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
-                result.add(createSubstring(inliningTarget, input, binary, pos, start, substringByteIndexNode, copyToByteArrayNode));
-                if (hasCaptureGroups) {
-                    for (int i = 0; i < groupCount - 1; i++) {
-                        // using a separate pair of capture group read nodes here, because the first
-                        // capture group access may cause a lazy capture group evaluation call
-                        // inside TRegex, and we want to avoid that in the inner loop
-                        int substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, i + 1, inliningTarget, readStartNode2);
-                        int substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, i + 1, inliningTarget, readEndNode2);
-                        result.add(createSubstringSplit(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode));
+            try {
+                while ((maxsplit == 0 || n < maxsplit) && pos <= stringLength) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    final Object searchResult;
+                    if (mustAdvance) {
+                        searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
+                    } else {
+                        searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
                     }
+                    if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
+                        break;
+                    }
+                    n++;
+                    int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
+                    int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
+                    result.add(createSubstring(inliningTarget, input, binary, pos, start, substringByteIndexNode, copyToByteArrayNode));
+                    if (hasCaptureGroups) {
+                        for (int i = 0; i < groupCount - 1; i++) {
+                            // using a separate pair of capture group read nodes here, because the first
+                            // capture group access may cause a lazy capture group evaluation call
+                            // inside TRegex, and we want to avoid that in the inner loop
+                            int substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, i + 1, inliningTarget, readStartNode2);
+                            int substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, i + 1, inliningTarget, readEndNode2);
+                            result.add(createSubstringSplit(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode));
+                        }
+                    }
+                    pos = end;
+                    mustAdvance = start == end;
                 }
-                pos = end;
-                mustAdvance = start == end;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, (long) n * groupCount));
             }
-            LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, (long) n * groupCount));
             result.add(createSubstring(inliningTarget, input, binary, pos, stringLength, substringByteIndexNode, copyToByteArrayNode));
             return PFactory.createList(PythonLanguage.get(inliningTarget), result.toObjectArray());
         }
@@ -920,46 +925,50 @@ public final class PatternBuiltins extends PythonBuiltins {
             int pos = posArg < 0 ? 0 : Math.min(posArg, endpos);
             boolean mustAdvance = false;
             ArrayBuilder<Object> result = new ArrayBuilder<>(16);
-            while (pos <= endpos) {
-                final Object searchResult;
-                if (mustAdvance) {
-                    searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos, endpos);
-                } else {
-                    searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos, endpos);
-                }
-                if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
-                    break;
-                }
-                int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
-                int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
-                final Object resultEntry;
-                if (createTuples) {
-                    Object[] tuple = new Object[groupCount - 1];
-                    for (int i = 0; i < groupCount - 1; i++) {
-                        int substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, i + 1, inliningTarget, readStartNode2);
-                        int substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, i + 1, inliningTarget, readEndNode2);
-                        tuple[i] = createSubstringFindAll(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode);
-                    }
-                    resultEntry = PFactory.createTuple(PythonLanguage.get(inliningTarget), tuple);
-                } else {
-                    CompilerAsserts.partialEvaluationConstant(groupCount);
-                    final int substringStart;
-                    final int substringEnd;
-                    if (groupCount == 1) {
-                        substringStart = start;
-                        substringEnd = end;
+            try {
+                while (pos <= endpos) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    final Object searchResult;
+                    if (mustAdvance) {
+                        searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos, endpos);
                     } else {
-                        assert groupCount == 2;
-                        substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 1, inliningTarget, readStartNode2);
-                        substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 1, inliningTarget, readEndNode2);
+                        searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos, endpos);
                     }
-                    resultEntry = createSubstringFindAll(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode);
+                    if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
+                        break;
+                    }
+                    int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
+                    int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
+                    final Object resultEntry;
+                    if (createTuples) {
+                        Object[] tuple = new Object[groupCount - 1];
+                        for (int i = 0; i < groupCount - 1; i++) {
+                            int substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, i + 1, inliningTarget, readStartNode2);
+                            int substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, i + 1, inliningTarget, readEndNode2);
+                            tuple[i] = createSubstringFindAll(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode);
+                        }
+                        resultEntry = PFactory.createTuple(PythonLanguage.get(inliningTarget), tuple);
+                    } else {
+                        CompilerAsserts.partialEvaluationConstant(groupCount);
+                        final int substringStart;
+                        final int substringEnd;
+                        if (groupCount == 1) {
+                            substringStart = start;
+                            substringEnd = end;
+                        } else {
+                            assert groupCount == 2;
+                            substringStart = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 1, inliningTarget, readStartNode2);
+                            substringEnd = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 1, inliningTarget, readEndNode2);
+                        }
+                        resultEntry = createSubstringFindAll(inliningTarget, input, binary, substringStart, substringEnd, substringByteIndexNode, copyToByteArrayNode);
+                    }
+                    result.add(resultEntry);
+                    pos = end;
+                    mustAdvance = start == end;
                 }
-                result.add(resultEntry);
-                pos = end;
-                mustAdvance = start == end;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, createTuples ? (int) Math.min(Integer.MAX_VALUE, (long) result.size() * groupCount) : result.size());
             }
-            LoopNode.reportLoopCount(inliningTarget, createTuples ? (int) Math.min(Integer.MAX_VALUE, (long) result.size() * groupCount) : result.size());
             return PFactory.createList(PythonLanguage.get(inliningTarget), result.toObjectArray());
         }
 
@@ -1044,33 +1053,38 @@ public final class PatternBuiltins extends PythonBuiltins {
             int n = 0;
             int pos = 0;
             boolean mustAdvance = false;
-            while ((count == 0 || n < count) && pos <= stringLength) {
-                final Object searchResult;
-                if (mustAdvance) {
-                    searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
-                } else {
-                    searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
-                }
-                if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
-                    break;
-                }
-                n++;
-                int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
-                int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
-                appendSubstringNode.execute(result, input, toByteIndex(pos, binary), toByteIndex(start - pos, binary));
-
-                final Object match = newMatchNode.execute(frame, inliningTarget, (PPattern) pattern, searchResult, originalInput, pos, end);
-                Object callResult = callNode.execute(frame, replacement, match);
-
-                if (callResult != PNone.NONE) {
-                    if (binary) {
-                        appendStringNode.execute(result, bufferToTruffleStringNode.execute(frame, callResult));
+            try {
+                while ((count == 0 || n < count) && pos <= stringLength) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    final Object searchResult;
+                    if (mustAdvance) {
+                        searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
                     } else {
-                        appendStringNode.execute(result, cast.castKnownString(inliningTarget, callResult));
+                        searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
                     }
+                    if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
+                        break;
+                    }
+                    n++;
+                    int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
+                    int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
+                    appendSubstringNode.execute(result, input, toByteIndex(pos, binary), toByteIndex(start - pos, binary));
+
+                    final Object match = newMatchNode.execute(frame, inliningTarget, (PPattern) pattern, searchResult, originalInput, pos, end);
+                    Object callResult = callNode.execute(frame, replacement, match);
+
+                    if (callResult != PNone.NONE) {
+                        if (binary) {
+                            appendStringNode.execute(result, bufferToTruffleStringNode.execute(frame, callResult));
+                        } else {
+                            appendStringNode.execute(result, cast.castKnownString(inliningTarget, callResult));
+                        }
+                    }
+                    pos = end;
+                    mustAdvance = start == end;
                 }
-                pos = end;
-                mustAdvance = start == end;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, n);
             }
             final TruffleString resultString;
             if (n == 0) {
@@ -1199,27 +1213,32 @@ public final class PatternBuiltins extends PythonBuiltins {
             int n = 0;
             int pos = 0;
             boolean mustAdvance = false;
-            while ((count == 0 || n < count) && pos <= stringLength) {
-                final Object searchResult;
-                if (mustAdvance) {
-                    searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
-                } else {
-                    searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
+            try {
+                while ((count == 0 || n < count) && pos <= stringLength) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    final Object searchResult;
+                    if (mustAdvance) {
+                        searchResult = invokeExecMethodNodeMustAdvance.execute(inliningTarget, compiledRegexMustAdvance, input, pos);
+                    } else {
+                        searchResult = invokeExecMethodNode.execute(inliningTarget, compiledRegex, input, pos);
+                    }
+                    if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
+                        break;
+                    }
+                    n++;
+                    int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
+                    int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
+                    appendSubstringNode.execute(result, input, toByteIndex(pos, binary), toByteIndex(start - pos, binary));
+                    if (CompilerDirectives.isPartialEvaluationConstant(parsedReplacement) && parsedReplacement.size() <= UNROLL_MAX) {
+                        applyReplacementUnrolled(parsedReplacement, result, replacement, input, searchResult, binary, inliningTarget, readStartNode, readEndNode, appendCodePointNode, appendSubstringNode);
+                    } else {
+                        applyReplacement(parsedReplacement, result, replacement, input, searchResult, binary, inliningTarget, readStartNode, readEndNode, appendCodePointNode, appendSubstringNode);
+                    }
+                    pos = end;
+                    mustAdvance = start == end;
                 }
-                if (!TRegexUtil.TRegexResultAccessor.isMatch(searchResult, inliningTarget, readIsMatchNode)) {
-                    break;
-                }
-                n++;
-                int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(searchResult, 0, inliningTarget, readStartNode);
-                int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(searchResult, 0, inliningTarget, readEndNode);
-                appendSubstringNode.execute(result, input, toByteIndex(pos, binary), toByteIndex(start - pos, binary));
-                if (CompilerDirectives.isPartialEvaluationConstant(parsedReplacement) && parsedReplacement.size() <= UNROLL_MAX) {
-                    applyReplacementUnrolled(parsedReplacement, result, replacement, input, searchResult, binary, inliningTarget, readStartNode, readEndNode, appendCodePointNode, appendSubstringNode);
-                } else {
-                    applyReplacement(parsedReplacement, result, replacement, input, searchResult, binary, inliningTarget, readStartNode, readEndNode, appendCodePointNode, appendSubstringNode);
-                }
-                pos = end;
-                mustAdvance = start == end;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, n);
             }
             final TruffleString resultString;
             if (n == 0) {
@@ -1367,143 +1386,152 @@ public final class PatternBuiltins extends PythonBuiltins {
             int numberOfCaptureGroups = TRegexUtil.TRegexCompiledRegexAccessor.groupCount(tregexCompiledRegex, inliningTarget, readGroupCountNode);
             int lastPos = 0;
             int lastLiteralPos = 0;
-            while (lastPos < length) {
-                int backslashPos = indexOfNode.execute(replacement, '\\', lastPos, length, encoding);
-                builder.literal(lastLiteralPos, backslashPos < 0 ? length : backslashPos);
-                if (backslashPos < 0) {
-                    return builder.build();
-                }
-                int nextCPPos = backslashPos + codepointLengthAscii;
-                if (nextCPPos >= length) {
-                    throw raiseRegexErrorNode.execute(frame, BAD_ESCAPE_END_OF_STRING, replacement, toCodepointIndex(length, binary));
-                }
-                int firstCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary));
-                nextCPPos += codepointLengthAscii;
-                int secondCodepoint = nextCPPos < length ? codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary)) : -1;
-                if (firstCodepoint == 'g') {
-                    if (secondCodepoint != '<') {
-                        throw raiseRegexErrorNode.execute(frame, MISSING_LEFT_ANGLE_BRACKET, replacement, toCodepointIndex(nextCPPos, binary));
+            int loopCount = 0;
+            try {
+                while (lastPos < length) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    int nameStartPos = nextCPPos + codepointLengthAscii;
-                    int nameEndPos = 0;
-                    if (nameStartPos >= length || (nameEndPos = indexOfNode.execute(replacement, '>', nameStartPos, length, encoding)) < 0 || nameEndPos == nameStartPos) {
-                        errorProfile.enter(inliningTarget);
-                        throw raiseRegexErrorNode.execute(frame, nameStartPos >= length || nameEndPos == nameStartPos ? MISSING_GROUP_NAME : MISSING_RIGHT_ANGLE_BRACKET, replacement,
-                                        toCodepointIndex(nameStartPos, binary));
+                    int backslashPos = indexOfNode.execute(replacement, '\\', lastPos, length, encoding);
+                    builder.literal(lastLiteralPos, backslashPos < 0 ? length : backslashPos);
+                    if (backslashPos < 0) {
+                        return builder.build();
                     }
-                    int nameLength = nameEndPos - nameStartPos;
-                    assert nameLength > 0;
-                    TruffleString name = substringByteIndexNode.execute(replacement, nameStartPos, nameLength, encoding, true);
-                    int groupNumber = -1;
-                    boolean ascii = getCodeRangeNode.execute(name, encoding) == TruffleString.CodeRange.ASCII;
-                    if (ascii) {
-                        groupNumber = 0;
-                        for (int i = 0; i < nameLength; i += codepointLengthAscii) {
-                            int d = codePointAtNode.execute(name, toCodepointIndex(i, binary));
-                            if (isDecimalDigit(d)) {
-                                groupNumber = (groupNumber * 10) + digitValue(d);
-                            } else {
-                                groupNumber = -1;
-                                break;
-                            }
-                            if (groupNumber >= numberOfCaptureGroups) {
-                                errorProfile.enter(inliningTarget);
-                                throw raiseRegexErrorNode.executeFormatted(frame, INVALID_GROUP_REFERENCE, replacement, toCodepointIndex(nameStartPos, binary), name);
-                            }
+                    int nextCPPos = backslashPos + codepointLengthAscii;
+                    if (nextCPPos >= length) {
+                        throw raiseRegexErrorNode.execute(frame, BAD_ESCAPE_END_OF_STRING, replacement, toCodepointIndex(length, binary));
+                    }
+                    int firstCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary));
+                    nextCPPos += codepointLengthAscii;
+                    int secondCodepoint = nextCPPos < length ? codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary)) : -1;
+                    if (firstCodepoint == 'g') {
+                        if (secondCodepoint != '<') {
+                            throw raiseRegexErrorNode.execute(frame, MISSING_LEFT_ANGLE_BRACKET, replacement, toCodepointIndex(nextCPPos, binary));
                         }
-                    }
-                    if (groupNumber < 0) {
-                        if (!isIdentifierNode.execute(inliningTarget, name) || binary && !ascii) {
+                        int nameStartPos = nextCPPos + codepointLengthAscii;
+                        int nameEndPos = 0;
+                        if (nameStartPos >= length || (nameEndPos = indexOfNode.execute(replacement, '>', nameStartPos, length, encoding)) < 0 || nameEndPos == nameStartPos) {
                             errorProfile.enter(inliningTarget);
-                            throw raiseRegexErrorNode.executeFormatted(frame, BAD_CHAR_IN_GROUP_NAME, replacement, toCodepointIndex(nameStartPos, binary),
-                                            binary ? PyObjectAsciiAsTruffleStringNode.executeUncached(name) : PyObjectReprAsTruffleStringNode.executeUncached(name));
+                            throw raiseRegexErrorNode.execute(frame, nameStartPos >= length || nameEndPos == nameStartPos ? MISSING_GROUP_NAME : MISSING_RIGHT_ANGLE_BRACKET, replacement,
+                                            toCodepointIndex(nameStartPos, binary));
                         }
-                        Object namedCaptureGroups = TRegexUtil.TRegexCompiledRegexAccessor.namedCaptureGroups(tregexCompiledRegex, inliningTarget, readNamedGroupsNode);
-                        if (!TRegexUtil.TRegexNamedCaptureGroupsAccessor.hasGroup(namedCaptureGroups, name, genericInteropLib)) {
-                            throw raiseNode.raise(inliningTarget, PythonErrorType.IndexError, UNKNOWN_GROUP_NAME, name);
-                        }
-                        groupNumber = TRegexUtil.TRegexNamedCaptureGroupsAccessor.getGroupNumber(namedCaptureGroups, name, genericInteropLib);
-                    }
-                    builder.groupReference(groupNumber);
-                    nextCPPos = nameEndPos + codepointLengthAscii;
-                    lastPos = lastLiteralPos = nextCPPos;
-                } else if (firstCodepoint == '0') {
-                    int octalEscape;
-                    if (isOctalDigit(secondCodepoint)) {
-                        nextCPPos += codepointLengthAscii;
-                        octalEscape = digitValue(secondCodepoint);
-                        if (nextCPPos < length) {
-                            int thirdCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary));
-                            if (isOctalDigit(thirdCodepoint)) {
-                                nextCPPos += codepointLengthAscii;
-                                octalEscape = (octalEscape * 8) + digitValue(thirdCodepoint);
+                        int nameLength = nameEndPos - nameStartPos;
+                        assert nameLength > 0;
+                        TruffleString name = substringByteIndexNode.execute(replacement, nameStartPos, nameLength, encoding, true);
+                        int groupNumber = -1;
+                        boolean ascii = getCodeRangeNode.execute(name, encoding) == TruffleString.CodeRange.ASCII;
+                        if (ascii) {
+                            groupNumber = 0;
+                            for (int i = 0; i < nameLength; i += codepointLengthAscii) {
+                                int d = codePointAtNode.execute(name, toCodepointIndex(i, binary));
+                                if (isDecimalDigit(d)) {
+                                    groupNumber = (groupNumber * 10) + digitValue(d);
+                                } else {
+                                    groupNumber = -1;
+                                    break;
+                                }
+                                if (groupNumber >= numberOfCaptureGroups) {
+                                    errorProfile.enter(inliningTarget);
+                                    throw raiseRegexErrorNode.executeFormatted(frame, INVALID_GROUP_REFERENCE, replacement, toCodepointIndex(nameStartPos, binary), name);
+                                }
                             }
                         }
-                    } else {
-                        octalEscape = 0;
-                    }
-                    builder.codepoint(octalEscape);
-                    lastPos = lastLiteralPos = nextCPPos;
-                } else if (isDecimalDigit(firstCodepoint)) {
-                    int groupNumber = digitValue(firstCodepoint);
-                    if (isDecimalDigit(secondCodepoint)) {
-                        nextCPPos += codepointLengthAscii;
-                        int thirdCodepoint;
-                        if (Math.max(firstCodepoint, secondCodepoint) <= '7' && nextCPPos < length &&
-                                        isOctalDigit(thirdCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary)))) {
-                            nextCPPos += codepointLengthAscii;
-                            // Single and double-digit escapes are group references, but three-digit
-                            // escapes are octal character codes. Hopefully this will be deprecated
-                            // at some point
-                            int octalEscape = digitValue(firstCodepoint) * 64 + digitValue(secondCodepoint) * 8 + digitValue(thirdCodepoint);
-                            if (octalEscape > 0xff) {
+                        if (groupNumber < 0) {
+                            if (!isIdentifierNode.execute(inliningTarget, name) || binary && !ascii) {
                                 errorProfile.enter(inliningTarget);
-                                TruffleString octalEscapeString = replacement.substringByteIndexUncached(backslashPos, nextCPPos - backslashPos, encoding, true);
-                                throw raiseRegexErrorNode.executeFormatted(frame, OCTAL_ESCAPE_OUT_OF_RANGE, replacement, toCodepointIndex(backslashPos, binary), octalEscapeString);
+                                throw raiseRegexErrorNode.executeFormatted(frame, BAD_CHAR_IN_GROUP_NAME, replacement, toCodepointIndex(nameStartPos, binary),
+                                                binary ? PyObjectAsciiAsTruffleStringNode.executeUncached(name) : PyObjectReprAsTruffleStringNode.executeUncached(name));
                             }
-                            builder.codepoint(octalEscape);
-                            groupNumber = -1;
-                        } else {
-                            groupNumber = groupNumber * 10 + digitValue(secondCodepoint);
-                        }
-                    }
-                    if (groupNumber >= 0) {
-                        if (groupNumber >= numberOfCaptureGroups) {
-                            errorProfile.enter(inliningTarget);
-                            throw raiseRegexErrorNode.executeFormatted(frame, INVALID_GROUP_REFERENCE, replacement, toCodepointIndex(backslashPos + codepointLengthAscii, binary), groupNumber);
+                            Object namedCaptureGroups = TRegexUtil.TRegexCompiledRegexAccessor.namedCaptureGroups(tregexCompiledRegex, inliningTarget, readNamedGroupsNode);
+                            if (!TRegexUtil.TRegexNamedCaptureGroupsAccessor.hasGroup(namedCaptureGroups, name, genericInteropLib)) {
+                                throw raiseNode.raise(inliningTarget, PythonErrorType.IndexError, UNKNOWN_GROUP_NAME, name);
+                            }
+                            groupNumber = TRegexUtil.TRegexNamedCaptureGroupsAccessor.getGroupNumber(namedCaptureGroups, name, genericInteropLib);
                         }
                         builder.groupReference(groupNumber);
-                    }
-                    lastPos = lastLiteralPos = nextCPPos;
-                } else {
-                    int escape = switch (firstCodepoint) {
-                        case 'a' -> '\u0007';
-                        case 'b' -> '\b';
-                        case 'f' -> '\f';
-                        case 'n' -> '\n';
-                        case 'r' -> '\r';
-                        case 't' -> '\t';
-                        case 'v' -> '\u000b';
-                        case '\\' -> '\\';
-                        default -> {
-                            // check if character is in [A-Za-z]
-                            int lowercased = firstCodepoint | 0x20;
-                            if ('a' <= lowercased && lowercased <= 'z') {
-                                // nextCPPos points at a character next to firstCodepoint
-                                int startAt = toCodepointIndex(nextCPPos, binary) - 2;
-                                throw raiseRegexErrorNode.executeFormatted(frame, BAD_ESCAPE_S, replacement, startAt, toEscapeSequence(firstCodepoint));
+                        nextCPPos = nameEndPos + codepointLengthAscii;
+                        lastPos = lastLiteralPos = nextCPPos;
+                    } else if (firstCodepoint == '0') {
+                        int octalEscape;
+                        if (isOctalDigit(secondCodepoint)) {
+                            nextCPPos += codepointLengthAscii;
+                            octalEscape = digitValue(secondCodepoint);
+                            if (nextCPPos < length) {
+                                int thirdCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary));
+                                if (isOctalDigit(thirdCodepoint)) {
+                                    nextCPPos += codepointLengthAscii;
+                                    octalEscape = (octalEscape * 8) + digitValue(thirdCodepoint);
+                                }
+                            }
+                        } else {
+                            octalEscape = 0;
+                        }
+                        builder.codepoint(octalEscape);
+                        lastPos = lastLiteralPos = nextCPPos;
+                    } else if (isDecimalDigit(firstCodepoint)) {
+                        int groupNumber = digitValue(firstCodepoint);
+                        if (isDecimalDigit(secondCodepoint)) {
+                            nextCPPos += codepointLengthAscii;
+                            int thirdCodepoint;
+                            if (Math.max(firstCodepoint, secondCodepoint) <= '7' && nextCPPos < length &&
+                                            isOctalDigit(thirdCodepoint = codePointAtNode.execute(replacement, toCodepointIndex(nextCPPos, binary)))) {
+                                nextCPPos += codepointLengthAscii;
+                                // Single and double-digit escapes are group references, but three-digit
+                                // escapes are octal character codes. Hopefully this will be deprecated
+                                // at some point
+                                int octalEscape = digitValue(firstCodepoint) * 64 + digitValue(secondCodepoint) * 8 + digitValue(thirdCodepoint);
+                                if (octalEscape > 0xff) {
+                                    errorProfile.enter(inliningTarget);
+                                    TruffleString octalEscapeString = replacement.substringByteIndexUncached(backslashPos, nextCPPos - backslashPos, encoding, true);
+                                    throw raiseRegexErrorNode.executeFormatted(frame, OCTAL_ESCAPE_OUT_OF_RANGE, replacement, toCodepointIndex(backslashPos, binary), octalEscapeString);
+                                }
+                                builder.codepoint(octalEscape);
+                                groupNumber = -1;
                             } else {
-                                yield -1;
+                                groupNumber = groupNumber * 10 + digitValue(secondCodepoint);
                             }
                         }
-                    };
-                    if (escape >= 0) {
-                        // valid escape sequence
-                        builder.codepoint(escape);
-                        lastLiteralPos = nextCPPos;
+                        if (groupNumber >= 0) {
+                            if (groupNumber >= numberOfCaptureGroups) {
+                                errorProfile.enter(inliningTarget);
+                                throw raiseRegexErrorNode.executeFormatted(frame, INVALID_GROUP_REFERENCE, replacement, toCodepointIndex(backslashPos + codepointLengthAscii, binary), groupNumber);
+                            }
+                            builder.groupReference(groupNumber);
+                        }
+                        lastPos = lastLiteralPos = nextCPPos;
+                    } else {
+                        int escape = switch (firstCodepoint) {
+                            case 'a' -> '\u0007';
+                            case 'b' -> '\b';
+                            case 'f' -> '\f';
+                            case 'n' -> '\n';
+                            case 'r' -> '\r';
+                            case 't' -> '\t';
+                            case 'v' -> '\u000b';
+                            case '\\' -> '\\';
+                            default -> {
+                                // check if character is in [A-Za-z]
+                                int lowercased = firstCodepoint | 0x20;
+                                if ('a' <= lowercased && lowercased <= 'z') {
+                                    // nextCPPos points at a character next to firstCodepoint
+                                    int startAt = toCodepointIndex(nextCPPos, binary) - 2;
+                                    throw raiseRegexErrorNode.executeFormatted(frame, BAD_ESCAPE_S, replacement, startAt, toEscapeSequence(firstCodepoint));
+                                } else {
+                                    yield -1;
+                                }
+                            }
+                        };
+                        if (escape >= 0) {
+                            // valid escape sequence
+                            builder.codepoint(escape);
+                            lastLiteralPos = nextCPPos;
+                        }
+                        lastPos = nextCPPos;
                     }
-                    lastPos = nextCPPos;
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             builder.literal(lastLiteralPos, length);
@@ -1536,6 +1564,7 @@ public final class PatternBuiltins extends PythonBuiltins {
 
         public abstract PException executeWithPatternAndPosition(VirtualFrame frame, TruffleString message, Object pattern, Object position);
 
+        @TruffleBoundary
         public static PException executeWithPatternAndPositionUncached(TruffleString message, Object pattern, Object position, Node location) {
             return createAndRaise(null, message, pattern, position, location, PythonContext.get(location), ReadAttributeFromModuleNode.getUncached(), CallNode.getUncached());
         }

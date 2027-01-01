@@ -200,6 +200,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.interop.ArityException;
 import com.oracle.truffle.api.interop.InteropLibrary;
@@ -211,6 +212,7 @@ import com.oracle.truffle.api.interop.UnsupportedTypeException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.NodeUtil;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -391,6 +393,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             return PNone.NONE;
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private void reportHookFailure(PythonContext context, PException error) {
             Object exception = error.getEscapedException();
             PBaseException systemExit = exception instanceof PBaseException managedException &&
@@ -416,6 +419,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static void writeToStandardErr(PythonContext context, String message) {
             try {
                 OutputStream stderr = context.getStandardErr();
@@ -482,6 +486,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         }
 
         // Equivalent of CPython's pymain_run_file and pymain_run_stdin
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private void runFile(PythonContext context, TruffleString inputFilePath) {
             TruffleFile file = null;
             byte[] fileBytes = null;
@@ -531,6 +536,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static void reportFileOpenError(PythonContext context, TruffleString inputFilePath, IOException e) {
             ErrorAndMessagePair error = OSErrorEnum.fromException(e);
             String msg = String.format("%s: can't open file '%s': [Errno %d] %s\n", context.getOption(PythonOptions.Executable), inputFilePath, error.oserror.getNumber(), error.message);
@@ -549,6 +555,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
         }
 
         // Equivalent of CPython's pymain_get_importer, but returns a boolean
+        @TruffleBoundary
         private static boolean getImporter(PythonModule sysModule, TruffleString inputFilePath) {
             Object importer = null;
             Object pathHooks = sysModule.getAttribute(T_PATH_HOOKS);
@@ -820,6 +827,8 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                 TruffleFile file = context.getPublicTruffleFileRelaxed(filename, PythonLanguage.T_DEFAULT_PYTHON_EXTENSIONS);
                 byte[] bytes = file.readAllBytes();
                 return PFactory.createBytes(context.getLanguage(inliningTarget), bytes);
+            } catch (ControlFlowException | AbstractTruffleException ex) {
+                throw ex;
             } catch (Exception ex) {
                 ErrorAndMessagePair errAndMsg = OSErrorEnum.fromException(ex);
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, errAndMsg.oserror.getNumber(), errAndMsg.message);
@@ -1337,11 +1346,11 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                         @CachedLibrary(limit = "3") InteropLibrary lib,
                         @Cached PRaiseNode raiseNode) {
             if (getContext(inliningTarget).getEnv().isPreInitialization()) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new UnsupportedOperationException(ErrorMessages.CANT_EXTEND_JAVA_CLASS_NOT_JVM.toJavaStringUncached());
             }
             if (TruffleOptions.AOT) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw raiseNode.raise(inliningTarget, SystemError, ErrorMessages.CANT_EXTEND_JAVA_CLASS_NOT_JVM);
             }
 
@@ -1351,6 +1360,8 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
 
             try {
                 return PythonContext.get(inliningTarget).getEnv().createHostAdapter(new Object[]{value});
+            } catch (ControlFlowException | AbstractTruffleException ex) {
+                throw ex;
             } catch (Exception ex) {
                 throw raiseNode.raise(inliningTarget, TypeError, PythonUtils.getMessage(ex), ex);
             }
@@ -1416,6 +1427,7 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class WhichNode extends PythonUnaryBuiltinNode {
 
+        @TruffleBoundary
         private static String whichCallTarget(RootCallTarget callTarget) {
             RootNode rootNode = callTarget.getRootNode();
             String rootStr;

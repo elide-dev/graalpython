@@ -231,7 +231,7 @@ public final class ReferenceTypeBuiltins extends PythonBuiltins {
                 return (ReferenceQueue<Object>) queueObject;
             } else {
                 if (context.isCoreInitialized()) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw new IllegalStateException("the weak reference queue was modified!");
                 } else {
                     // returning a null reference queue is fine, it just means

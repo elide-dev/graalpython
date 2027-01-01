@@ -49,7 +49,9 @@ import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.runtime.CallerFlags;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeFrame;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.dsl.Bind;
@@ -90,6 +92,7 @@ public abstract class MaterializeFrameNode extends Node {
         return MaterializeFrameNodeGen.create();
     }
 
+    @TruffleBoundary
     public static MaterializeFrameNode getUncached() {
         return MaterializeFrameNodeGen.getUncached();
     }
@@ -133,7 +136,7 @@ public abstract class MaterializeFrameNode extends Node {
      */
     public final PFrame execute(Node location, boolean markAsEscaped, int callerFlags, Frame frameToMaterialize) {
         assert frameToMaterialize.getArguments().length != 2 : "caller forgot to unwrap continuation frame";
-        assert !(location instanceof PBytecodeDSLRootNode) : String.format("Materialized frame: location must not be PBytecodeDSLRootNode, was: %s",
+        assert !(location instanceof PBytecodeDSLRootNode) : PythonUtils.formatJString("Materialized frame: location must not be PBytecodeDSLRootNode, was: %s",
                         location);
         BytecodeNode bytecodeNode = BytecodeNode.get(location);
         // A root-level safepoint can run after the bytecode interpreter has returned. Expect the

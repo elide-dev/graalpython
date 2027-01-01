@@ -43,8 +43,10 @@ package com.oracle.graal.python.runtime.sequence.storage;
 import java.util.HashMap;
 import java.util.Map;
 
+import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.type.PythonAbstractClass;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.util.LazyCyclicAssumption;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.Assumption;
@@ -58,8 +60,6 @@ import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.utilities.TruffleWeakReference;
 
 public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
-
-    private static final int LOOKUP_STABLE_INVALIDATIONS_MAX = Integer.getInteger("org.graalvm.python.internal.lookupStableInvalidationsMax", 3);
 
     private final TruffleString className;
     /**
@@ -180,7 +180,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
     @SuppressWarnings("unused")
     @Override
     public void setInternalArrayObject(Object arrayObject) {
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw new IllegalStateException("should not be reached");
     }
 
@@ -227,7 +227,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
                 assumptionPair.invalidate();
             }
         }
-        lookupStableAssumption.invalidate(LOOKUP_STABLE_INVALIDATIONS_MAX);
+        lookupStableAssumption.invalidate(PythonLanguage.get(null).getEngineOption(PythonOptions.LookupStableInvalidationsMax));
     }
 
     public NativeSequenceStorage getNativeMirror() {

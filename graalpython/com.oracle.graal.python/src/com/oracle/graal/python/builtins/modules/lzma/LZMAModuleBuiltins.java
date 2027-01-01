@@ -115,13 +115,13 @@ public final class LZMAModuleBuiltins extends PythonBuiltins {
     // defined in '_lzmamodule.c'
     public static final int INITIAL_BUFFER_SIZE = 8192;
 
-    @CompilationFinal public static int CHECK_NONE = XZ.CHECK_NONE;
-    @CompilationFinal public static int CHECK_CRC32 = XZ.CHECK_CRC32;
-    @CompilationFinal public static int CHECK_CRC64 = XZ.CHECK_CRC64;
-    @CompilationFinal public static int CHECK_SHA256 = XZ.CHECK_SHA256;
+    public static final int CHECK_NONE = XZ.CHECK_NONE;
+    public static final int CHECK_CRC32 = XZ.CHECK_CRC32;
+    public static final int CHECK_CRC64 = XZ.CHECK_CRC64;
+    public static final int CHECK_SHA256 = XZ.CHECK_SHA256;
     // that's only defined in the native 'lzma/check.h' header
-    @CompilationFinal public static int CHECK_ID_MAX = 15;
-    @CompilationFinal public static int CHECK_UNKNOWN = CHECK_ID_MAX + 1;
+    public static final int CHECK_ID_MAX = 15;
+    public static final int CHECK_UNKNOWN = CHECK_ID_MAX + 1;
 
     /**
      * that's defined in the native 'lzma/check.h' header and in the condition of
@@ -135,11 +135,11 @@ public final class LZMAModuleBuiltins extends PythonBuiltins {
     public static final int LZMA_TELL_ANY_CHECK = 0x04;
     public static final int LZMA_IGNORE_CHECK = 0x10;
 
-    @CompilationFinal public static long PRESET_DEFAULT = LZMA2Options.PRESET_DEFAULT;
-    @CompilationFinal public static long PRESET_EXTREME = LZMA2Options.PRESET_MAX;
+    public static final long PRESET_DEFAULT = LZMA2Options.PRESET_DEFAULT;
+    public static final long PRESET_EXTREME = LZMA2Options.PRESET_MAX;
 
-    @CompilationFinal public static int MODE_FAST = LZMA2Options.MODE_FAST;
-    @CompilationFinal public static int MODE_NORMAL = LZMA2Options.MODE_NORMAL;
+    public static final int MODE_FAST = LZMA2Options.MODE_FAST;
+    public static final int MODE_NORMAL = LZMA2Options.MODE_NORMAL;
 
     /*
      * filter options; not exposed by the Java lib, so define manually; they are abstracted anyway
@@ -156,17 +156,17 @@ public final class LZMAModuleBuiltins extends PythonBuiltins {
                     0x09, // FILTER_SPARC
     };
 
-    @CompilationFinal public static int MF_HC3 = LZMA2Options.MF_HC4 - 1;
-    @CompilationFinal public static int MF_HC4 = LZMA2Options.MF_HC4;
-    @CompilationFinal public static int MF_BT2 = LZMA2Options.MF_BT4 - 2;
-    @CompilationFinal public static int MF_BT3 = LZMA2Options.MF_BT4 - 1;
-    @CompilationFinal public static int MF_BT4 = LZMA2Options.MF_BT4;
+    public static final int MF_HC3 = LZMA2Options.MF_HC4 - 1;
+    public static final int MF_HC4 = LZMA2Options.MF_HC4;
+    public static final int MF_BT2 = LZMA2Options.MF_BT4 - 2;
+    public static final int MF_BT3 = LZMA2Options.MF_BT4 - 1;
+    public static final int MF_BT4 = LZMA2Options.MF_BT4;
 
     // defined in '_lzmamodule.c'
-    @CompilationFinal public static int FORMAT_AUTO = 0;
-    @CompilationFinal public static int FORMAT_XZ = 1;
-    @CompilationFinal public static int FORMAT_ALONE = 2;
-    @CompilationFinal public static int FORMAT_RAW = 3;
+    public static final int FORMAT_AUTO = 0;
+    public static final int FORMAT_XZ = 1;
+    public static final int FORMAT_ALONE = 2;
+    public static final int FORMAT_RAW = 3;
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -183,46 +183,65 @@ public final class LZMAModuleBuiltins extends PythonBuiltins {
         super.postInitialize(c);
         NativeLZMASupport lzmaSupport = c.getContext().getNativeLZMASupport();
         PythonModule lzmaModule = c.lookupBuiltinModule(T__LZMA);
-        int[] formats = new int[4];
-        int[] checks = new int[6];
-        int[] mfs = new int[5];
-        int[] modes = new int[2];
-        long[] preset = new long[2];
+        int formatAuto = FORMAT_AUTO;
+        int formatXz = FORMAT_XZ;
+        int formatAlone = FORMAT_ALONE;
+        int formatRaw = FORMAT_RAW;
+        int checkNone = CHECK_NONE;
+        int checkCrc32 = CHECK_CRC32;
+        int checkCrc64 = CHECK_CRC64;
+        int checkSha256 = CHECK_SHA256;
+        int checkIdMax = CHECK_ID_MAX;
+        int checkUnknown = CHECK_UNKNOWN;
+        int mfHc3 = MF_HC3;
+        int mfHc4 = MF_HC4;
+        int mfBt2 = MF_BT2;
+        int mfBt3 = MF_BT3;
+        int mfBt4 = MF_BT4;
+        int modeFast = MODE_FAST;
+        int modeNormal = MODE_NORMAL;
+        long presetDefault = PRESET_DEFAULT;
+        long presetExtreme = PRESET_EXTREME;
         if (lzmaSupport.isAvailable()) {
+            int[] formats = new int[4];
+            int[] checks = new int[6];
+            int[] mfs = new int[5];
+            int[] modes = new int[2];
+            long[] preset = new long[2];
             try {
                 lzmaSupport.getMacros(formats,
                                 checks, FILTERS,
                                 mfs, modes, preset);
-                FORMAT_AUTO = formats[FORMAT_AUTO_INDEX];
-                FORMAT_XZ = formats[FORMAT_XZ_INDEX];
-                FORMAT_ALONE = formats[FORMAT_ALONE_INDEX];
-                FORMAT_RAW = formats[FORMAT_RAW_INDEX];
-                CHECK_NONE = checks[CHECK_NONE_INDEX];
-                CHECK_CRC32 = checks[CHECK_CRC32_INDEX];
-                CHECK_CRC64 = checks[CHECK_CRC64_INDEX];
-                CHECK_SHA256 = checks[CHECK_SHA256_INDEX];
-                CHECK_ID_MAX = checks[CHECK_ID_MAX_INDEX];
-                CHECK_UNKNOWN = checks[CHECK_UNKNOWN_INDEX];
-                MF_HC3 = mfs[MF_HC3_INDEX];
-                MF_HC4 = mfs[MF_HC4_INDEX];
-                MF_BT2 = mfs[MF_BT2_INDEX];
-                MF_BT3 = mfs[MF_BT3_INDEX];
-                MF_BT4 = mfs[MF_BT4_INDEX];
-                MODE_FAST = modes[MODE_FAST_INDEX];
-                MODE_NORMAL = modes[MODE_NORMAL_INDEX];
-                PRESET_DEFAULT = preset[PRESET_DEFAULT_INDEX];
-                PRESET_EXTREME = preset[PRESET_EXTREME_INDEX];
+                formatAuto = formats[FORMAT_AUTO_INDEX];
+                formatXz = formats[FORMAT_XZ_INDEX];
+                formatAlone = formats[FORMAT_ALONE_INDEX];
+                formatRaw = formats[FORMAT_RAW_INDEX];
+                checkNone = checks[CHECK_NONE_INDEX];
+                checkCrc32 = checks[CHECK_CRC32_INDEX];
+                checkCrc64 = checks[CHECK_CRC64_INDEX];
+                checkSha256 = checks[CHECK_SHA256_INDEX];
+                checkIdMax = checks[CHECK_ID_MAX_INDEX];
+                checkUnknown = checks[CHECK_UNKNOWN_INDEX];
+                mfHc3 = mfs[MF_HC3_INDEX];
+                mfHc4 = mfs[MF_HC4_INDEX];
+                mfBt2 = mfs[MF_BT2_INDEX];
+                mfBt3 = mfs[MF_BT3_INDEX];
+                mfBt4 = mfs[MF_BT4_INDEX];
+                modeFast = modes[MODE_FAST_INDEX];
+                modeNormal = modes[MODE_NORMAL_INDEX];
+                presetDefault = preset[PRESET_DEFAULT_INDEX];
+                presetExtreme = preset[PRESET_EXTREME_INDEX];
             } catch (UnsupportedOperationException e) {
                 lzmaSupport.setNotAvailable();
                 // ignore and proceed without native lzma support and use the java port.
             }
         }
-        lzmaModule.setAttribute(tsLiteral("CHECK_NONE"), CHECK_NONE);
-        lzmaModule.setAttribute(tsLiteral("CHECK_CRC32"), CHECK_CRC32);
-        lzmaModule.setAttribute(tsLiteral("CHECK_CRC64"), CHECK_CRC64);
-        lzmaModule.setAttribute(tsLiteral("CHECK_SHA256"), CHECK_SHA256);
-        lzmaModule.setAttribute(tsLiteral("CHECK_ID_MAX"), CHECK_ID_MAX);
-        lzmaModule.setAttribute(tsLiteral("CHECK_UNKNOWN"), CHECK_UNKNOWN);
+        lzmaModule.setAttribute(tsLiteral("CHECK_NONE"), checkNone);
+        lzmaModule.setAttribute(tsLiteral("CHECK_CRC32"), checkCrc32);
+        lzmaModule.setAttribute(tsLiteral("CHECK_CRC64"), checkCrc64);
+        lzmaModule.setAttribute(tsLiteral("CHECK_SHA256"), checkSha256);
+        lzmaModule.setAttribute(tsLiteral("CHECK_ID_MAX"), checkIdMax);
+        lzmaModule.setAttribute(tsLiteral("CHECK_UNKNOWN"), checkUnknown);
         lzmaModule.setAttribute(tsLiteral("FILTER_LZMA1"), FILTERS[FILTER_LZMA1_INDEX]);
         lzmaModule.setAttribute(tsLiteral("FILTER_LZMA2"), FILTERS[FILTER_LZMA2_INDEX]);
         lzmaModule.setAttribute(tsLiteral("FILTER_DELTA"), FILTERS[FILTER_DELTA_INDEX]);
@@ -232,19 +251,19 @@ public final class LZMAModuleBuiltins extends PythonBuiltins {
         lzmaModule.setAttribute(tsLiteral("FILTER_ARM"), FILTERS[FILTER_ARM_INDEX]);
         lzmaModule.setAttribute(tsLiteral("FILTER_ARMTHUMB"), FILTERS[FILTER_ARMTHUMB_INDEX]);
         lzmaModule.setAttribute(tsLiteral("FILTER_SPARC"), FILTERS[FILTER_SPARC_INDEX]);
-        lzmaModule.setAttribute(tsLiteral("FORMAT_AUTO"), FORMAT_AUTO);
-        lzmaModule.setAttribute(tsLiteral("FORMAT_XZ"), FORMAT_XZ);
-        lzmaModule.setAttribute(tsLiteral("FORMAT_ALONE"), FORMAT_ALONE);
-        lzmaModule.setAttribute(tsLiteral("FORMAT_RAW"), FORMAT_RAW);
-        lzmaModule.setAttribute(tsLiteral("PRESET_DEFAULT"), PRESET_DEFAULT);
-        lzmaModule.setAttribute(tsLiteral("PRESET_EXTREME"), PRESET_EXTREME);
-        lzmaModule.setAttribute(tsLiteral("MODE_FAST"), MODE_FAST);
-        lzmaModule.setAttribute(tsLiteral("MODE_NORMAL"), MODE_NORMAL);
-        lzmaModule.setAttribute(tsLiteral("MF_BT2"), MF_BT2);
-        lzmaModule.setAttribute(tsLiteral("MF_BT3"), MF_BT3);
-        lzmaModule.setAttribute(tsLiteral("MF_BT4"), MF_BT4);
-        lzmaModule.setAttribute(tsLiteral("MF_HC3"), MF_HC3);
-        lzmaModule.setAttribute(tsLiteral("MF_HC4"), MF_HC4);
+        lzmaModule.setAttribute(tsLiteral("FORMAT_AUTO"), formatAuto);
+        lzmaModule.setAttribute(tsLiteral("FORMAT_XZ"), formatXz);
+        lzmaModule.setAttribute(tsLiteral("FORMAT_ALONE"), formatAlone);
+        lzmaModule.setAttribute(tsLiteral("FORMAT_RAW"), formatRaw);
+        lzmaModule.setAttribute(tsLiteral("PRESET_DEFAULT"), presetDefault);
+        lzmaModule.setAttribute(tsLiteral("PRESET_EXTREME"), presetExtreme);
+        lzmaModule.setAttribute(tsLiteral("MODE_FAST"), modeFast);
+        lzmaModule.setAttribute(tsLiteral("MODE_NORMAL"), modeNormal);
+        lzmaModule.setAttribute(tsLiteral("MF_BT2"), mfBt2);
+        lzmaModule.setAttribute(tsLiteral("MF_BT3"), mfBt3);
+        lzmaModule.setAttribute(tsLiteral("MF_BT4"), mfBt4);
+        lzmaModule.setAttribute(tsLiteral("MF_HC3"), mfHc3);
+        lzmaModule.setAttribute(tsLiteral("MF_HC4"), mfHc4);
     }
 
     @Builtin(name = "is_check_supported", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 1)

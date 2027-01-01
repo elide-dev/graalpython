@@ -48,6 +48,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.profiles.ConditionProfile;
 
 /**
@@ -102,7 +103,7 @@ public abstract class GilNode extends Node {
         }
     }
 
-    private abstract static class Uncached extends GilNode implements AutoCloseable {
+    private abstract static class Uncached extends GilNode implements AutoCloseable, UnadoptableNode {
         @Override
         public boolean isAdoptable() {
             return false;
@@ -178,7 +179,7 @@ public abstract class GilNode extends Node {
      *
      * There is an API to disable GIL release/acquire around interop, and this class honors that.
      */
-    public static final class Interop extends GilNode {
+    public static final class Interop extends GilNode implements UnadoptableNode {
         private static final Interop INSTANCE = new Interop();
 
         private Interop() {

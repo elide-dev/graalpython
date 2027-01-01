@@ -74,7 +74,7 @@ public final class WrapperDescrCall extends SlotWrapper {
         Object self = PArguments.getArgument(frame, 0);
         Object selfClass = getClassNode.executeCached(self);
         if (selfClass != type && !isSubtypeNode.execute(selfClass, type)) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.TypeError, ErrorMessages.DESCRIPTOR_S_REQUIRES_S_OBJ_RECEIVED_P, name, type, self);
         }
         return super.execute(frame);

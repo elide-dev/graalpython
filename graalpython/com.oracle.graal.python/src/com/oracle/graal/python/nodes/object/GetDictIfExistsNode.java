@@ -75,6 +75,7 @@ import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.nativeaccess.NativeFunctionPointer;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -84,6 +85,8 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
@@ -191,10 +194,12 @@ public abstract class GetDictIfExistsNode extends PNodeWithContext {
                 } else if (dictObject instanceof PDict dict) {
                     return dict;
                 } else {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw PRaiseNode.raiseStatic(inliningTarget, SystemError, ErrorMessages.DICT_MUST_BE_SET_TO_DICT, dictObject);
                 }
             }
+        } catch (ControlFlowException | AbstractTruffleException e) {
+            throw e;
         } catch (Throwable t) {
             throw CompilerDirectives.shouldNotReachHere(t);
         } finally {
@@ -212,6 +217,7 @@ public abstract class GetDictIfExistsNode extends PNodeWithContext {
         return null;
     }
 
+    @TruffleBoundary
     public static GetDictIfExistsNode getUncached() {
         return GetDictIfExistsNodeGen.getUncached();
     }

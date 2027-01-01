@@ -141,8 +141,9 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.ThreadLocalAction;
+import com.oracle.truffle.api.TruffleOptions;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -2054,6 +2055,7 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         PythonLanguage language, PosixSupport posixSupport, OpaquePathToBytesNode opaquePathToBytesNode,
                         PosixSupportNodes.GetPathAsStringNode getPathAsStringNode) {
             List<Object> list = new ArrayList<>();
+            int count = 0;
             try {
                 while (true) {
                     Object dirEntry = posixSupport.readdir(dirStream);
@@ -2066,10 +2068,13 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                     } else {
                         addToList(list, getPathAsStringNode.execute(inliningTarget, posixSupport, name));
                     }
+                    count++;
+                    TruffleSafepoint.poll(inliningTarget);
                 }
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             } finally {
+                LoopNode.reportLoopCount(inliningTarget, count);
                 if (needsRewind) {
                     posixSupport.rewinddir(dirStream);
                 }
@@ -2690,7 +2695,9 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
     @ArgumentClinic(name = "status", conversion = ClinicConversion.Int)
     @GenerateNodeFactory
     public abstract static class ExitNode extends PythonUnaryClinicBuiltinNode {
-        @TruffleBoundary
+        // Standalone launcher os._exit must halt immediately without running Java shutdown hooks.
+        @SuppressWarnings("TruffleRestrictedApi")
+        @TruffleBoundary(transferToInterpreterOnException = false)
         @Specialization
         public static Object exit(int status,
                         @Bind Node node) {

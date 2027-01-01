@@ -63,9 +63,11 @@ import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.SlowPathException;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.profiles.InlinedIntValueProfile;
 import com.oracle.truffle.api.source.SourceSection;
 
@@ -187,20 +189,43 @@ abstract class SequenceFromArrayNode extends Node {
 
     public abstract static class ListFromArrayNode extends SequenceFromArrayNode implements ListOrigin {
         private static final TruffleLogger LOGGER = PythonLanguage.getLogger(ListFromArrayNode.class);
-        private static final ListFromArrayNode UNCACHED = new ListFromArrayNode() {
+        private static final UncachedListFromArrayNode UNCACHED = new UncachedListFromArrayNode();
+
+        private static final class UncachedListFromArrayNode extends ListFromArrayNode implements UnadoptableNode {
             @Override
             public PList execute(PythonLanguage language, Object[] elements) {
                 return PFactory.createList(language, SequenceStorageFactory.createStorage(this, elements));
             }
-        };
+
+            @Override
+            public boolean isAdoptable() {
+                return false;
+            }
+
+            @Override
+            protected int getCapacityEstimate(int length) {
+                return length;
+            }
+        }
+
+        @NeverDefault
+        public static ListFromArrayNode create() {
+            return SequenceFromArrayNodeFactory.CachedListFromArrayNodeGen.create();
+        }
 
         public static ListFromArrayNode getUncached() {
             return UNCACHED;
         }
 
-        @CompilationFinal private SizeEstimate initialCapacity;
-
         public abstract PList execute(PythonLanguage language, Object[] elements);
+
+        @Override
+        public void reportUpdatedCapacity(ArrayBasedSequenceStorage newStore) {
+        }
+    }
+
+    abstract static class CachedListFromArrayNode extends ListFromArrayNode {
+        @CompilationFinal private SizeEstimate initialCapacity;
 
         @Specialization
         PList doIt(PythonLanguage language, Object[] elements,
@@ -228,7 +253,7 @@ abstract class SequenceFromArrayNode extends Node {
                 if (PythonContext.get(this).getOption(PythonOptions.OverallocateLiteralLists)) {
                     if (newStore.getCapacity() > initialCapacity.estimate()) {
                         initialCapacity.updateFrom(newStore.getCapacity());
-                        LOGGER.finest(() -> {
+                        ListFromArrayNode.LOGGER.finest(() -> {
                             SourceSection encapsulatingSourceSection = getEncapsulatingSourceSection();
                             String sourceSection = encapsulatingSourceSection == null ? "<unavailable source>" : encapsulatingSourceSection.toString();
                             return String.format("Updating list size estimate at %s. Observed capacity: %d, new estimate: %d", sourceSection, newStore.getCapacity(),
@@ -237,7 +262,7 @@ abstract class SequenceFromArrayNode extends Node {
                     }
                     if (newStore.getElementType().generalizesFrom(type)) {
                         type = newStore.getElementType();
-                        LOGGER.finest(() -> {
+                        ListFromArrayNode.LOGGER.finest(() -> {
                             SourceSection encapsulatingSourceSection = getEncapsulatingSourceSection();
                             String sourceSection = encapsulatingSourceSection == null ? "<unavailable source>" : encapsulatingSourceSection.toString();
                             return String.format("Updating list type estimate at %s. New type: %s", sourceSection, type.name());
@@ -252,12 +277,24 @@ abstract class SequenceFromArrayNode extends Node {
     }
 
     public abstract static class TupleFromArrayNode extends SequenceFromArrayNode {
-        private static final TupleFromArrayNode UNCACHED = new TupleFromArrayNode() {
+        private static final UncachedTupleFromArrayNode UNCACHED = new UncachedTupleFromArrayNode();
+
+        private static final class UncachedTupleFromArrayNode extends TupleFromArrayNode implements UnadoptableNode {
             @Override
             public PTuple execute(PythonLanguage language, Object[] elements) {
                 return PFactory.createTuple(language, SequenceStorageFactory.createStorage(this, elements));
             }
-        };
+
+            @Override
+            public boolean isAdoptable() {
+                return false;
+            }
+        }
+
+        @NeverDefault
+        public static TupleFromArrayNode create() {
+            return SequenceFromArrayNodeFactory.CachedTupleFromArrayNodeGen.create();
+        }
 
         public static TupleFromArrayNode getUncached() {
             return UNCACHED;
@@ -265,16 +302,18 @@ abstract class SequenceFromArrayNode extends Node {
 
         public abstract PTuple execute(PythonLanguage language, Object[] elements);
 
+        @Override
+        protected int getCapacityEstimate(int length) {
+            return length;
+        }
+    }
+
+    abstract static class CachedTupleFromArrayNode extends TupleFromArrayNode {
         @Specialization
         PTuple doIt(PythonLanguage language, Object[] elements,
                         @Bind Node inliningTarget,
                         @Cached InlinedIntValueProfile lengthProfile) {
             return PFactory.createTuple(language, createSequenceStorage(elements, lengthProfile.profile(inliningTarget, elements.length)));
-        }
-
-        @Override
-        protected int getCapacityEstimate(int length) {
-            return length;
         }
     }
 }

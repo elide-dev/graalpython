@@ -51,7 +51,6 @@ import com.oracle.graal.python.runtime.sequence.storage.NativeIntSequenceStorage
 import com.oracle.graal.python.runtime.sequence.storage.NativePrimitiveSequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.PythonSystemThreadTask;
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.TruffleLogger;
@@ -99,7 +98,6 @@ public class NativeBufferContext {
     private ReferenceQueue<NativePrimitiveSequenceStorage> getReferenceQueue() {
         assert PythonContext.get(null).ownsGil();
         if (referenceQueue == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             initReferenceQueue();
         }
 

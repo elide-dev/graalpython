@@ -48,26 +48,28 @@ import java.nio.ByteOrder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.charset.CharsetICU;
 
+import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.charset.PythonRawUnicodeEscapeCharset;
 import com.oracle.graal.python.charset.PythonUTF16CharsetWrapper;
 import com.oracle.graal.python.charset.PythonUTF32CharsetWrapper;
 import com.oracle.graal.python.charset.PythonUnicodeEscapeCharset;
 import com.oracle.graal.python.util.CharsetMappingFactory.NormalizeEncodingNameNodeGen;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleStringBuilder;
@@ -106,7 +108,7 @@ public class CharsetMapping {
     public static final CharsetWrapper UTF_32BE_BOM = new CharsetWrapper(new PythonUTF32CharsetWrapper(Charset.forName("UTF-32BE-BOM"), ByteOrder.BIG_ENDIAN, true), TruffleString.Encoding.UTF_32BE,
                     BOM.UTF_32BE, 4);
 
-    private static final ConcurrentMap<String, CharsetWrapper> JAVA_CHARSETS = new ConcurrentHashMap<>();
+    private static final Map<String, CharsetWrapper> STANDARD_JAVA_CHARSETS = createStandardJavaCharsets();
     private static final CharsetMapping NAMES = new CharsetMapping();
     private final Map<TruffleString, String> javaNames = new HashMap<>();
     private final Map<TruffleString, TruffleString> canonicalNames = new HashMap<>();
@@ -154,7 +156,7 @@ public class CharsetMapping {
         public abstract TruffleString execute(Node inliningTarget, TruffleString encoding);
 
         @Specialization
-        static TruffleString normalize(TruffleString encoding,
+        static TruffleString normalize(Node inliningTarget, TruffleString encoding,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode,
                         @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
@@ -162,6 +164,7 @@ public class CharsetMapping {
             TruffleStringBuilderUTF32 str = TruffleStringBuilder.createUTF32(encoding.byteLength(TS_ENCODING));
             boolean lastCharInvalid = false;
             TruffleStringIterator it = createCodePointIteratorNode.execute(encoding, TS_ENCODING);
+            int loopCount = 0;
             while (it.hasNext()) {
                 int c = nextNode.execute(it, TS_ENCODING);
                 if ((c >= 'A' && c <= 'Z')) {
@@ -176,6 +179,13 @@ public class CharsetMapping {
                         lastCharInvalid = true;
                     }
                 }
+                loopCount++;
+                if (inliningTarget != null) {
+                    TruffleSafepoint.poll(inliningTarget);
+                }
+            }
+            if (inliningTarget != null) {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PythonUtils.internString(toStringNode.execute(str));
         }
@@ -186,24 +196,51 @@ public class CharsetMapping {
         return NormalizeEncodingNameNodeGen.getUncached().execute(null, encoding);
     }
 
+    @TruffleBoundary
     public static CharsetWrapper getJavaCharset(String name) {
-        return JAVA_CHARSETS.computeIfAbsent(name, key -> {
-            // Important: When adding additional ICU4J charset, the implementation class needs to be
-            // added to reflect-config.json
-            if (name.equals("UTF-7") || name.equals("HZ")) {
-                try {
-                    return new CharsetWrapper(CharsetICU.forNameICU(name), null, null, 1);
-                } catch (UnsupportedCharsetException e) {
-                    return null;
-                }
-            } else {
-                try {
-                    return new CharsetWrapper(Charset.forName(name), null, null, 1);
-                } catch (UnsupportedCharsetException e) {
-                    return null;
-                }
+        CharsetWrapper standard = STANDARD_JAVA_CHARSETS.get(name);
+        if (standard != null) {
+            return standard;
+        }
+        try {
+            return PythonLanguage.get(null).getJavaCharsets().computeIfAbsent(name, CharsetMapping::loadJavaCharset);
+        } catch (IllegalStateException ignored) {
+            return loadJavaCharset(name);
+        }
+    }
+
+    private static CharsetWrapper loadJavaCharset(String name) {
+        // Important: When adding additional ICU4J charset, the implementation class needs to be
+        // added to reflect-config.json
+        if (name.equals("UTF-7") || name.equals("HZ")) {
+            try {
+                return new CharsetWrapper(CharsetICU.forNameICU(name), null, null, 1);
+            } catch (UnsupportedCharsetException e) {
+                return null;
             }
-        });
+        } else {
+            try {
+                return new CharsetWrapper(Charset.forName(name), null, null, 1);
+            } catch (UnsupportedCharsetException e) {
+                return null;
+            }
+        }
+    }
+
+    private static Map<String, CharsetWrapper> createStandardJavaCharsets() {
+        Map<String, CharsetWrapper> map = new HashMap<>();
+        map.put("US-ASCII", new CharsetWrapper(StandardCharsets.US_ASCII, TruffleString.Encoding.US_ASCII, null, 1));
+        map.put("ISO-8859-1", new CharsetWrapper(StandardCharsets.ISO_8859_1, TruffleString.Encoding.ISO_8859_1, null, 1));
+        map.put("UTF-8", new CharsetWrapper(StandardCharsets.UTF_8, TruffleString.Encoding.UTF_8, null, 1));
+        map.put("UTF-16BE", UTF_16BE);
+        map.put("UTF-16LE", UTF_16LE);
+        map.put("UTF-16", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_16LE_BOM : UTF_16BE_BOM);
+        map.put("UTF-32BE", UTF_32BE);
+        map.put("UTF-32LE", UTF_32LE);
+        map.put("UTF-32", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_32LE_BOM : UTF_32BE_BOM);
+        map.put("x-python-raw-unicode-escape", new CharsetWrapper(new PythonRawUnicodeEscapeCharset(), null, null, 1));
+        map.put("x-python-unicode-escape", new CharsetWrapper(new PythonUnicodeEscapeCharset(), null, null, 1));
+        return Collections.unmodifiableMap(map);
     }
 
     private static String toCanonicalCodecName(String pythonName) {
@@ -235,24 +272,13 @@ public class CharsetMapping {
     }
 
     private CharsetMapping() {
-        // Pre-initialize standard charset entries
-        JAVA_CHARSETS.put("US-ASCII", new CharsetWrapper(StandardCharsets.US_ASCII, TruffleString.Encoding.US_ASCII, null, 1));
-        JAVA_CHARSETS.put("ISO-8859-1", new CharsetWrapper(StandardCharsets.ISO_8859_1, TruffleString.Encoding.ISO_8859_1, null, 1));
-        JAVA_CHARSETS.put("UTF-8", new CharsetWrapper(StandardCharsets.UTF_8, TruffleString.Encoding.UTF_8, null, 1));
-        JAVA_CHARSETS.put("UTF-16BE", UTF_16BE);
-        JAVA_CHARSETS.put("UTF-16LE", UTF_16LE);
-        JAVA_CHARSETS.put("UTF-16", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_16LE_BOM : UTF_16BE_BOM);
-        JAVA_CHARSETS.put("UTF-32BE", UTF_32BE);
-        JAVA_CHARSETS.put("UTF-32LE", UTF_32LE);
-        JAVA_CHARSETS.put("UTF-32", ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? UTF_32LE_BOM : UTF_32BE_BOM);
-
         // Retain the JDK tables used by the CJK codec modules, including the backing
         // charsets of HZ and ISO-2022-JP-2. Reduced JDKs may lack some providers.
         if (ImageInfo.inImageBuildtimeCode()) {
             for (String name : List.of("GB2312", "GBK", "GB18030", "Big5", "Big5-HKSCS", "x-IBM950",
                             "EUC-KR", "ISO-2022-KR", "x-windows-949", "x-Johab",
                             "ISO-2022-JP", "EUC-JP", "Shift_JIS", "x-SJIS_0213", "windows-31j", "ISO-8859-7")) {
-                CharsetWrapper wrapper = getJavaCharset(name);
+                CharsetWrapper wrapper = loadJavaCharset(name);
                 if (wrapper != null) {
                     wrapper.charset().newDecoder();
                     wrapper.charset().newEncoder();
@@ -264,8 +290,6 @@ public class CharsetMapping {
         addMapping("raw_unicode_escape", "x-python-raw-unicode-escape");
         addMapping("unicode-escape", "x-python-unicode-escape");
         addMapping("unicodeescape", "x-python-unicode-escape");
-        JAVA_CHARSETS.put("x-python-raw-unicode-escape", new CharsetWrapper(new PythonRawUnicodeEscapeCharset(), null, null, 1));
-        JAVA_CHARSETS.put("x-python-unicode-escape", new CharsetWrapper(new PythonUnicodeEscapeCharset(), null, null, 1));
 
         addMapping("ascii", "US-ASCII");
         addMapping("big5hkscs", "Big5-HKSCS");

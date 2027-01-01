@@ -186,10 +186,12 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.dsl.ReportPolymorphism;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.EncapsulatingNodeReference;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
@@ -222,28 +224,30 @@ public final class PythonCextBuiltins {
             throw ExceptionUtils.wrapJavaException(oome, null, newException);
         }
         // everything else: log and convert to PException (SystemError)
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
+        throw handleUnexpectedThrowableBeforeNative(t, where1, where2);
+    }
+
+    @TruffleBoundary
+    private static PException handleUnexpectedThrowableBeforeNative(Throwable t, String where1, Object where2) {
         PNodeWithContext.printStack();
         PythonContext context = PythonContext.get(null);
-        PrintStream out;
         if (context != null) {
-            out = new PrintStream(context.getEnv().err());
+            PrintStream out = new PrintStream(context.getEnv().err());
+            out.println("should not throw exceptions apart from PException");
+            out.println("while executing " + where1 + " " + where2);
+            ExceptionUtils.printPythonLikeStackTrace(new PrintWriter(out), t);
+            t.printStackTrace(out);
+            out.flush();
         } else {
-            out = System.err;
+            LOGGER.log(Level.SEVERE, "ERROR: Native API called without Truffle context while executing " + where1 + " " + where2 +
+                            ". This can happen when called from C-level atexit, C++ global destructor or an unregistered native thread", t);
         }
-        out.println("should not throw exceptions apart from PException");
-        out.println("while executing " + where1 + " " + where2);
-        ExceptionUtils.printPythonLikeStackTrace(new PrintWriter(out), t);
-        t.printStackTrace(out);
-        if (context == null) {
-            out.println("ERROR: Native API called without Truffle context. This can happen when called from C-level atexit, C++ global destructor or an unregistered native thread");
-        }
-        out.flush();
         throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.INTERNAL_EXCEPTION_OCCURED);
     }
 
+    @TruffleBoundary
     static PException badInternalCall(String where, String argName) {
-        CompilerDirectives.transferToInterpreterAndInvalidate();
         throw PRaiseNode.raiseStatic(null, SystemError, ErrorMessages.S_S_BAD_ARG_TO_INTERNAL_FUNC, where, argName);
     }
 
@@ -275,8 +279,8 @@ public final class PythonCextBuiltins {
             return getContext().getCApiContext();
         }
 
+        @TruffleBoundary
         protected final PException badInternalCall(String argName) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw PythonCextBuiltins.badInternalCall(getName(), argName);
         }
 
@@ -327,7 +331,7 @@ public final class PythonCextBuiltins {
             if (elementSize == (int) elementSize) {
                 return (int) elementSize;
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(this, SystemError, INDEX_OUT_OF_RANGE);
         }
 
@@ -651,6 +655,8 @@ public final class PythonCextBuiltins {
             try {
                 Object[] args = frame.getArguments();
                 return executeBuiltinNode.execute(args);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
@@ -666,6 +672,7 @@ public final class PythonCextBuiltins {
         @Child private CApiBuiltinNode builtinNode;
         @Child private TransformPExceptionToNativeCachedNode transformExceptionToNativeNode;
 
+        @TruffleBoundary
         public static ExecuteCApiBuiltinNode create(CApiBuiltinExecutable self) {
             try {
                 return new ExecuteCApiBuiltinNode(self);
@@ -703,6 +710,8 @@ public final class PythonCextBuiltins {
                     }
                     CApiTransitions.maybeGCALot(this);
                     return result;
+                } catch (ControlFlowException | PException e) {
+                    throw e;
                 } catch (Throwable t) {
                     throw checkThrowableBeforeNative(t, "CApiBuiltin", self.name);
                 }

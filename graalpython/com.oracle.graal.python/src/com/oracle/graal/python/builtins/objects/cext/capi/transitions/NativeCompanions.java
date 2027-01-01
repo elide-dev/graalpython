@@ -157,7 +157,6 @@ public abstract class NativeCompanions {
         assertCompanionPointer(pointer);
         Object object = load(context, pointer, false);
         if (object == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw CompilerDirectives.shouldNotReachHere("reference was collected: " + Long.toHexString(pointer));
         }
         return object;
@@ -171,7 +170,6 @@ public abstract class NativeCompanions {
             if (readIntField(context.getCApiContext().getGCState(), CFields.GCState__collecting) == 1) {
                 return PNone.NO_VALUE;
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw CompilerDirectives.shouldNotReachHere("reference was collected: " + Long.toHexString(pointer));
         }
         return object;

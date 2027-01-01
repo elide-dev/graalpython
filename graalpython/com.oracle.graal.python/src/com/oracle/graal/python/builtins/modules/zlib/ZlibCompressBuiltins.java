@@ -75,6 +75,7 @@ import com.oracle.graal.python.runtime.NativeZlibSupport;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -125,6 +126,7 @@ public final class ZlibCompressBuiltins extends PythonBuiltins {
             abstract byte[] execute(Node inliningTarget, Object self, byte[] bytes, int length);
 
             @Specialization
+            @TruffleBoundary
             static byte[] doNative(Node inliningTarget, NativeZlibCompObject self, byte[] bytes, int length,
                             @Cached ZlibNodes.ZlibNativeCompressObj compressObj) {
                 synchronized (self) {
@@ -152,6 +154,7 @@ public final class ZlibCompressBuiltins extends PythonBuiltins {
         public abstract Object execute(Node inliningTarget, ZLibCompObject self);
 
         @Specialization(guards = "self.isInitialized()")
+        @TruffleBoundary
         static Object doNative(Node inliningTarget, NativeZlibCompObject self,
                         @Bind PythonContext context,
                         @Cached ZlibNodes.ZlibNativeErrorHandling errorHandling) {
@@ -234,6 +237,7 @@ public final class ZlibCompressBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"mode != Z_NO_FLUSH", "self.isInitialized()"})
+        @TruffleBoundary
         static PBytes doit(NativeZlibCompObject self, int mode,
                         @Bind Node inliningTarget,
                         @Cached ZlibNodes.GetNativeBufferNode getBuffer,

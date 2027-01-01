@@ -247,11 +247,16 @@ public final class TracebackBuiltins extends PythonBuiltins {
             // it can be because of missing BoundaryCallContext.enter/exit around
             // @TruffleBoundary calls that may call back into Python code.
             assert !(unwrapContinuationRoot(rootNode) instanceof PBytecodeDSLRootNode) ||
-                            location != null : String.format("root: %s, frame count: %d, start frame index: %d, stack trace:\n\n%s",
-                                            rootNode, pException.getTracebackFrameCount(), pException.getTracebackStartIndex(), Arrays.toString(stackTrace.toArray()));
+                            location != null : formatMissingLocationAssertion(rootNode, pException, stackTrace);
             // create the PFrame and refresh frame values
             Frame frame = PGenerator.unwrapDSLGeneratorFrame(element);
             return materializeFrameNode.execute(location, true, CallerFlags.NEEDS_MATERIALIZED_LOCALS, frame);
+        }
+
+        @TruffleBoundary
+        private static String formatMissingLocationAssertion(RootNode rootNode, PException pException, List<TruffleStackTraceElement> stackTrace) {
+            return String.format("root: %s, frame count: %d, start frame index: %d, stack trace:\n\n%s",
+                            rootNode, pException.getTracebackFrameCount(), pException.getTracebackStartIndex(), Arrays.toString(stackTrace.toArray()));
         }
     }
 

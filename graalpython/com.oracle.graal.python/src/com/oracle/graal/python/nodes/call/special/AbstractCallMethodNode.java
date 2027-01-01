@@ -133,10 +133,12 @@ public abstract class AbstractCallMethodNode extends Node {
     }
 
     public static boolean takesSelfArg(Object func) {
-        if (func instanceof PBuiltinFunction) {
-            return ((PBuiltinFunction) func).declaresExplicitSelf();
-        } else if (func instanceof PBuiltinMethod) {
-            return takesSelfArg(((PBuiltinMethod) func).getFunction());
+        Object current = func;
+        while (current instanceof PBuiltinMethod method) {
+            current = method.getFunction();
+        }
+        if (current instanceof PBuiltinFunction builtinFunction) {
+            return builtinFunction.declaresExplicitSelf();
         }
         return true;
     }

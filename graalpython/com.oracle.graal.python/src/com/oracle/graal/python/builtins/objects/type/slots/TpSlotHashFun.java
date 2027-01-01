@@ -203,6 +203,7 @@ public abstract class TpSlotHashFun {
             return (long) invoke.executeBuiltin(frame, inliningTarget, rootNode, arguments);
         }
 
+        @TruffleBoundary
         public static CallSlotHashFunNode getUncached() {
             return CallSlotHashFunNodeGen.getUncached();
         }
@@ -225,7 +226,7 @@ public abstract class TpSlotHashFun {
             // See CPython: slot_sq_length
             Object callable = slot.getCallable();
             if (callable == null) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.UNHASHABLE_TYPE_P, self);
             }
             Object result = dispatcherNode.execute(frame, inliningTarget, callable, slot.getType(), self);

@@ -111,6 +111,8 @@ import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuilti
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.AsyncHandler;
+import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
+import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -120,8 +122,8 @@ import com.oracle.graal.python.util.BufferFormat;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
-import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.ThreadLocalAction.Access;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -400,7 +402,8 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
         private static boolean eq(VirtualFrame frame, Node inliningTarget, PMemoryView self, PMemoryView other,
                         PyObjectRichCompareBool eqNode,
                         MemoryViewNodes.ReadItemAtNode readSelf,
-                        MemoryViewNodes.ReadItemAtNode readOther) {
+                        MemoryViewNodes.ReadItemAtNode readOther,
+                        BoundaryCallData boundaryCallData) {
             if (self.isReleased() || other.isReleased()) {
                 return self == other;
             }
@@ -428,8 +431,56 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                 return eqNode.executeEq(frame, inliningTarget, selfItem, otherItem);
             }
 
-            return recursive(frame, inliningTarget, eqNode, self, other, readSelf, readOther, 0, ndim,
-                            self.getBufferPointer(), self.getOffset(), other.getBufferPointer(), other.getOffset());
+            if (ndim == 1) {
+                return eq1D(frame, inliningTarget, eqNode, self, other, readSelf, readOther);
+            }
+
+            Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                return recursive(inliningTarget, eqNode, self, other, readSelf, readOther, 0, ndim,
+                                self.getBufferPointer(), self.getOffset(), other.getBufferPointer(), other.getOffset());
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, saved);
+            }
+        }
+
+        private static boolean eq1D(VirtualFrame frame, Node inliningTarget, PyObjectRichCompareBool eqNode,
+                        PMemoryView self, PMemoryView other,
+                        ReadItemAtNode readSelf, ReadItemAtNode readOther) {
+            long selfPtr = self.getBufferPointer();
+            int selfOffset = self.getOffset();
+            long otherPtr = other.getBufferPointer();
+            int otherOffset = other.getOffset();
+            int len = self.getBufferShape()[0];
+            int loopCount = 0;
+            try {
+                for (int i = 0; i < len; i++) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    long selfXPtr = selfPtr;
+                    int selfXOffset = selfOffset;
+                    long otherXPtr = otherPtr;
+                    int otherXOffset = otherOffset;
+                    if (self.getBufferSuboffsets() != null && self.getBufferSuboffsets()[0] >= 0) {
+                        selfXPtr = MemoryViewNodes.addSuboffset(selfPtr, selfOffset, self.getBufferSuboffsets()[0]);
+                        selfXOffset = 0;
+                    }
+                    if (other.getBufferSuboffsets() != null && other.getBufferSuboffsets()[0] >= 0) {
+                        otherXPtr = MemoryViewNodes.addSuboffset(otherPtr, otherOffset, other.getBufferSuboffsets()[0]);
+                        otherXOffset = 0;
+                    }
+                    Object selfItem = readSelf.execute(frame, self, selfXPtr, selfXOffset);
+                    Object otherItem = readOther.execute(frame, other, otherXPtr, otherXOffset);
+                    if (!eqNode.executeEq(frame, inliningTarget, selfItem, otherItem)) {
+                        return false;
+                    }
+                    selfOffset += self.getBufferStrides()[0];
+                    otherOffset += other.getBufferStrides()[0];
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
+            return true;
         }
 
         @Specialization
@@ -439,7 +490,8 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Cached MemoryViewNodes.ReleaseNode releaseNode,
                         @Cached PyObjectRichCompareBool eqNode,
                         @Cached MemoryViewNodes.ReadItemAtNode readSelf,
-                        @Cached MemoryViewNodes.ReadItemAtNode readOther) {
+                        @Cached MemoryViewNodes.ReadItemAtNode readOther,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             PMemoryView memoryView;
             boolean otherIsMemoryView = otherIsMemoryViewProfile.profile(inliningTarget, other instanceof PMemoryView);
             if (otherIsMemoryView) {
@@ -452,7 +504,7 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                 }
             }
             try {
-                return eq(frame, inliningTarget, self, memoryView, eqNode, readSelf, readOther);
+                return eq(frame, inliningTarget, self, memoryView, eqNode, readSelf, readOther, boundaryCallData);
             } finally {
                 if (!otherIsMemoryView) {
                     releaseNode.execute(frame, memoryView);
@@ -466,9 +518,8 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
             return PNotImplemented.NOT_IMPLEMENTED;
         }
 
-        // TODO: recursion in PE
-        @InliningCutoff
-        private static boolean recursive(VirtualFrame frame, Node inliningTarget, PyObjectRichCompareBool eqNode,
+        @TruffleBoundary
+        private static boolean recursive(Node inliningTarget, PyObjectRichCompareBool eqNode,
                         PMemoryView self, PMemoryView other,
                         ReadItemAtNode readSelf, ReadItemAtNode readOther,
                         int dim, int ndim, long selfPtr, int initialSelfOffset, long otherPtr, int initialOtherOffset) {
@@ -488,13 +539,13 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                     otherXOffset = 0;
                 }
                 if (dim == ndim - 1) {
-                    Object selfItem = readSelf.execute(frame, self, selfXPtr, selfXOffset);
-                    Object otherItem = readOther.execute(frame, other, otherXPtr, otherXOffset);
-                    if (!eqNode.executeEq(frame, inliningTarget, selfItem, otherItem)) {
+                    Object selfItem = readSelf.execute(null, self, selfXPtr, selfXOffset);
+                    Object otherItem = readOther.execute(null, other, otherXPtr, otherXOffset);
+                    if (!eqNode.executeEq(null, inliningTarget, selfItem, otherItem)) {
                         return false;
                     }
                 } else {
-                    if (!recursive(frame, inliningTarget, eqNode, self, other, readSelf, readOther, dim + 1, ndim, selfXPtr, selfXOffset, otherXPtr, otherXOffset)) {
+                    if (!recursive(inliningTarget, eqNode, self, other, readSelf, readOther, dim + 1, ndim, selfXPtr, selfXOffset, otherXPtr, otherXOffset)) {
                         return false;
                     }
                 }
@@ -514,13 +565,21 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Cached("self.getDimensions()") int cachedDimensions,
                         @Shared @Cached MemoryViewNodes.ReadItemAtNode readItemAtNode,
-                        @Shared @Cached PRaiseNode raiseNode) {
+                        @Shared @Cached PRaiseNode raiseNode,
+                        @Shared @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             self.checkReleased(inliningTarget, raiseNode);
             if (cachedDimensions == 0) {
                 // That's not a list but CPython does it this way
                 return readItemAtNode.execute(frame, self, self.getBufferPointer(), self.getOffset());
+            } else if (cachedDimensions == 1) {
+                return tolist1D(frame, inliningTarget, self, readItemAtNode, language);
             } else {
-                return recursive(frame, self, readItemAtNode, 0, cachedDimensions, self.getBufferPointer(), self.getOffset(), language);
+                Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    return recursive(self, readItemAtNode, 0, cachedDimensions, self.getBufferPointer(), self.getOffset(), language);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, saved);
+                }
             }
         }
 
@@ -529,20 +588,50 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Bind PythonLanguage language,
                         @Shared @Cached MemoryViewNodes.ReadItemAtNode readItemAtNode,
-                        @Shared @Cached PRaiseNode raiseNode) {
+                        @Shared @Cached PRaiseNode raiseNode,
+                        @Shared @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             self.checkReleased(inliningTarget, raiseNode);
             if (self.getDimensions() == 0) {
                 return readItemAtNode.execute(frame, self, self.getBufferPointer(), self.getOffset());
+            } else if (self.getDimensions() == 1) {
+                return tolist1D(frame, inliningTarget, self, readItemAtNode, language);
             } else {
-                return recursiveBoundary(frame, self, readItemAtNode, 0, self.getDimensions(), self.getBufferPointer(), self.getOffset(), language);
+                Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+                try {
+                    return recursive(self, readItemAtNode, 0, self.getDimensions(), self.getBufferPointer(), self.getOffset(), language);
+                } finally {
+                    BoundaryCallContext.exit(frame, boundaryCallData, saved);
+                }
             }
         }
 
-        private PList recursiveBoundary(VirtualFrame frame, PMemoryView self, MemoryViewNodes.ReadItemAtNode readItemAtNode, int dim, int ndim, long ptr, int offset, PythonLanguage language) {
-            return recursive(frame, self, readItemAtNode, dim, ndim, ptr, offset, language);
+        private static PList tolist1D(VirtualFrame frame, Node inliningTarget, PMemoryView self, MemoryViewNodes.ReadItemAtNode readItemAtNode, PythonLanguage language) {
+            long ptr = self.getBufferPointer();
+            int offset = self.getOffset();
+            int len = self.getBufferShape()[0];
+            Object[] objects = new Object[len];
+            int loopCount = 0;
+            try {
+                for (int i = 0; i < len; i++) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    long xptr = ptr;
+                    int xoffset = offset;
+                    if (self.getBufferSuboffsets() != null && self.getBufferSuboffsets()[0] >= 0) {
+                        xptr = MemoryViewNodes.addSuboffset(ptr, offset, self.getBufferSuboffsets()[0]);
+                        xoffset = 0;
+                    }
+                    objects[i] = readItemAtNode.execute(frame, self, xptr, xoffset);
+                    offset += self.getBufferStrides()[0];
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
+            return PFactory.createList(language, objects);
         }
 
-        private PList recursive(VirtualFrame frame, PMemoryView self, MemoryViewNodes.ReadItemAtNode readItemAtNode, int dim, int ndim, long ptr, int initialOffset, PythonLanguage language) {
+        @TruffleBoundary
+        private static PList recursive(PMemoryView self, MemoryViewNodes.ReadItemAtNode readItemAtNode, int dim, int ndim, long ptr, int initialOffset, PythonLanguage language) {
             int offset = initialOffset;
             Object[] objects = new Object[self.getBufferShape()[dim]];
             for (int i = 0; i < self.getBufferShape()[dim]; i++) {
@@ -553,9 +642,9 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                     xoffset = 0;
                 }
                 if (dim == ndim - 1) {
-                    objects[i] = readItemAtNode.execute(frame, self, xptr, xoffset);
+                    objects[i] = readItemAtNode.execute(null, self, xptr, xoffset);
                 } else {
-                    objects[i] = recursive(frame, self, readItemAtNode, dim + 1, ndim, xptr, xoffset, language);
+                    objects[i] = recursive(self, readItemAtNode, dim + 1, ndim, xptr, xoffset, language);
                 }
                 offset += self.getBufferStrides()[dim];
             }

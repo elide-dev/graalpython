@@ -339,7 +339,7 @@ public enum OSErrorEnum {
         } else if (e instanceof RuntimeException) {
             throw (RuntimeException) e;
         } else {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw toRuntimeException(e);
         }
     }

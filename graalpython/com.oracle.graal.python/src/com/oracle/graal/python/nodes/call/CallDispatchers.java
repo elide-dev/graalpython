@@ -62,8 +62,10 @@ import com.oracle.graal.python.runtime.ExecutionContext.IndirectCalleeContext;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
@@ -175,10 +177,12 @@ public class CallDispatchers {
             }
         }
 
+        @TruffleBoundary
         public static Object executeUncachedBuiltin(BuiltinFunctionRootNode rootNode, Object[] arguments) {
             return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executeBuiltin(null, null, rootNode, arguments);
         }
 
+        @TruffleBoundary
         public static Object executeUncachedPFunction(PBytecodeDSLRootNode rootNode, Object[] arguments) {
             return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executePFunction(null, null, rootNode, arguments);
         }
@@ -224,6 +228,7 @@ public class CallDispatchers {
 
         public abstract Object execute(Frame frame, RootCallTarget callTarget, Object[] arguments);
 
+        @TruffleBoundary
         public static Object executeUncached(RootCallTarget callTarget, Object[] arguments) {
             return CallDispatchersFactory.SimpleGenericIndirectInvokeNodeGen.getUncached().execute(null, callTarget, arguments);
         }
@@ -442,10 +447,15 @@ public class CallDispatchers {
         @Specialization
         static Object doDirect(VirtualFrame frame, Node inliningTarget, DirectCallNode callNode, PFunction callee, Object[] arguments,
                         @Cached SimpleDirectInvokeNode invoke) {
-            assert callee.getCallTarget() == callNode.getCallTarget() : String.format("%s != %s", callee.getCallTarget(), callNode.getCallTarget());
+            assert callee.getCallTarget() == callNode.getCallTarget() : formatCallTargetMismatch(callee.getCallTarget(), callNode.getCallTarget());
             PArguments.setGlobals(arguments, callee.getGlobals());
             PArguments.setFunctionObject(arguments, callee);
             return invoke.executePFunction(frame, inliningTarget, callNode, arguments);
+        }
+
+        @TruffleBoundary
+        private static String formatCallTargetMismatch(CallTarget actual, CallTarget expected) {
+            return String.format("%s != %s", actual, expected);
         }
     }
 
@@ -457,6 +467,7 @@ public class CallDispatchers {
     @GenerateUncached
     public abstract static class FunctionIndirectInvokeNode extends Node {
 
+        @TruffleBoundary
         public static FunctionIndirectInvokeNode getUncached() {
             return FunctionIndirectInvokeNodeGen.getUncached();
         }

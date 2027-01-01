@@ -48,6 +48,11 @@ import org.graalvm.nativeimage.ImageInfo;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
+/**
+ * Process-global C API call timing profiler, folded away when {@code -Dpython.CAPITiming} is unset
+ * and reported from a background daemon thread and JVM shutdown hook without an entered context.
+ */
+@SuppressWarnings({"TruffleSystemPropertyOption", "TruffleStaticContextState", "TruffleBuildTimeMutableStatic", "TruffleRestrictedApi"})
 public final class CApiTiming {
 
     /**

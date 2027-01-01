@@ -199,7 +199,7 @@ public final class PythonCextModuleBuiltins {
              */
             Object nameAttr = read.execute(null, module, T___NAME__);
             if (!pyUnicodeCheckNode.execute(inliningTarget, nameAttr)) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(inliningTarget, SystemError, ErrorMessages.NAMELESS_MODULE);
             }
             Object promotedName = ensureNode.execute(context, nameAttr, false);

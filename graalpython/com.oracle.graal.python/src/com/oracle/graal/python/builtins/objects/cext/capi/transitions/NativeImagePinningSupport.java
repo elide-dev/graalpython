@@ -60,6 +60,7 @@ public final class NativeImagePinningSupport {
     private NativeImagePinningSupport() {
     }
 
+    @SuppressWarnings("TruffleRestrictedApi") // runs at image build time before any Truffle context exists
     static boolean supportsPinnedAllocation() {
         try {
             return ImageSingletons.lookup(PinnedObjectSupport.class).supportsPinnedAllocation();

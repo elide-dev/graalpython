@@ -76,6 +76,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.util.BufferFormat;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -211,8 +212,7 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
             // Native object with buffer slot
             Object result = callNode.execute(frame, getBufferAttr, object, flags);
             if (!(result instanceof CExtPyBuffer)) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw CompilerDirectives.shouldNotReachHere("The internal " + HiddenAttr.GETBUFFER + " is expected to return a CExtPyBuffer object.");
+                throw unexpectedGetBufferResult();
             }
             CExtPyBuffer cBuffer = (CExtPyBuffer) result;
 
@@ -268,11 +268,17 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
         }
     }
 
+    @TruffleBoundary
+    private static RuntimeException unexpectedGetBufferResult() {
+        throw CompilerDirectives.shouldNotReachHere("The internal " + HiddenAttr.GETBUFFER + " is expected to return a CExtPyBuffer object.");
+    }
+
     @NeverDefault
     public static PyMemoryViewFromObject create() {
         return PyMemoryViewFromObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyMemoryViewFromObject getUncached() {
         return PyMemoryViewFromObjectNodeGen.getUncached();
     }

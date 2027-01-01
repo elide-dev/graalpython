@@ -241,6 +241,7 @@ public class ProfilerBuiltins extends PythonBuiltins {
             return PFactory.createList(PythonLanguage.get(null), entries.toArray());
         }
 
+        @TruffleBoundary
         private static void countNode(List<PTuple> entries, ProfilerNode<CPUSampler.Payload> node, double avgSampleTime) {
             PythonLanguage language = PythonLanguage.get(null);
             Collection<ProfilerNode<CPUSampler.Payload>> children = node.getChildren();
@@ -257,6 +258,7 @@ public class ProfilerBuiltins extends PythonBuiltins {
             entries.add(PFactory.createStructSeq(language, LsprofModuleBuiltins.PROFILER_ENTRY_DESC, profilerEntry));
         }
 
+        @TruffleBoundary
         private static Object[] getProfilerEntry(ProfilerNode<CPUSampler.Payload> node, double avgSampleTime) {
             SourceSection sec = node.getSourceSection();
             String rootName;

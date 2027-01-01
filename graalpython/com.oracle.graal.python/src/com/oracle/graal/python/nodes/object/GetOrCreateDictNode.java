@@ -52,6 +52,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -75,6 +76,7 @@ public abstract class GetOrCreateDictNode extends PNodeWithContext {
         return execute(this, object);
     }
 
+    @TruffleBoundary
     public static PDict executeUncached(Object object) {
         return GetOrCreateDictNodeGen.getUncached().execute(null, object);
     }
@@ -108,7 +110,7 @@ public abstract class GetOrCreateDictNode extends PNodeWithContext {
                     @Shared("getDict") @Cached(inline = false) GetDictIfExistsNode getDict) {
         PDict dict = getDict.execute(object);
         if (dict == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(inliningTarget, SystemError, ErrorMessages.UNABLE_SET_DICT_OF_OBJ, object);
         }
         return dict;

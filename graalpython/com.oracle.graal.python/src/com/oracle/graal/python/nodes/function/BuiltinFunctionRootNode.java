@@ -61,6 +61,7 @@ import com.oracle.graal.python.runtime.ExecutionContext.CalleeContext;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.frame.VirtualFrame;
@@ -120,6 +121,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
     /**
      * Should return a signature compatible with {@link #createArgumentsList(Builtin, boolean)}
      */
+    @TruffleBoundary
     public static Signature createSignature(NodeFactory<? extends PythonBuiltinBaseNode> factory, Builtin builtin, boolean declaresExplicitSelf, boolean constructsClass) {
         TruffleString[] parameterNames = toInternedTruffleStringArrayUncached(builtin.parameterNames());
         int maxNumPosArgs = Math.max(builtin.minNumOfPositionalArgs(), parameterNames.length);
@@ -186,6 +188,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
                         parameterNames, toInternedTruffleStringArrayUncached(builtin.keywordOnlyNames()), false, toInternedTruffleStringUncached(builtin.raiseErrorName()));
     }
 
+    @TruffleBoundary
     private static boolean validateBuiltin(NodeFactory<? extends PythonBuiltinBaseNode> factory, Builtin builtin) {
         Class<? extends PythonBuiltinBaseNode> nodeClass = factory.getNodeClass();
         if (PythonUnaryBuiltinNode.class.isAssignableFrom(nodeClass)) {
@@ -206,6 +209,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
         return true;
     }
 
+    @TruffleBoundary
     private static void validateBuiltinForArity(Builtin builtin, Class<? extends PythonBuiltinBaseNode> nodeClass, int arity) {
         int minNumPosArgs = builtin.minNumOfPositionalArgs();
         int maxNumPosArgs = builtin.maxNumOfPositionalArgs();
@@ -236,6 +240,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
      * Must return argument reads compatible with
      * {@link #createSignature(NodeFactory, Builtin, boolean, boolean)}
      */
+    @TruffleBoundary
     private static ReadArgumentNode[] createArgumentsList(Builtin builtin, boolean needsExplicitSelf) {
         ArrayList<ReadArgumentNode> args = new ArrayList<>();
 
@@ -307,6 +312,7 @@ public final class BuiltinFunctionRootNode extends PRootNode {
         }
     }
 
+    @TruffleBoundary
     @InliningCutoff
     private BuiltinCallNode initializeBody() {
         BuiltinCallNode newBody;

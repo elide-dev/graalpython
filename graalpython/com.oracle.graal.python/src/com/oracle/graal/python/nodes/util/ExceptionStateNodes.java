@@ -66,6 +66,7 @@ import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.profiles.ConditionProfile;
 
 public abstract class ExceptionStateNodes {
@@ -75,7 +76,7 @@ public abstract class ExceptionStateNodes {
      * do a full stack walk and request the exception state for the next time from the callers. The
      * returned object may escape to the value space.
      */
-    public static final class GetCaughtExceptionNode extends Node {
+    public static class GetCaughtExceptionNode extends Node {
         @Child private GetThreadStateNode getThreadStateNode;
 
         private final ConditionProfile nullFrameProfile;
@@ -200,11 +201,16 @@ public abstract class ExceptionStateNodes {
             return new GetCaughtExceptionNode(ConditionProfile.create(), ConditionProfile.create(), ConditionProfile.create(), null);
         }
 
-        private static final GetCaughtExceptionNode UNCACHED = new GetCaughtExceptionNode(ConditionProfile.getUncached(), ConditionProfile.getUncached(), ConditionProfile.getUncached(),
-                        GetThreadStateNode.getUncached());
+        private static final class Uncached extends GetCaughtExceptionNode implements UnadoptableNode {
+            static final Uncached INSTANCE = new Uncached();
+
+            private Uncached() {
+                super(ConditionProfile.getUncached(), ConditionProfile.getUncached(), ConditionProfile.getUncached(), GetThreadStateNode.getUncached());
+            }
+        }
 
         public static GetCaughtExceptionNode getUncached() {
-            return UNCACHED;
+            return Uncached.INSTANCE;
         }
     }
 }

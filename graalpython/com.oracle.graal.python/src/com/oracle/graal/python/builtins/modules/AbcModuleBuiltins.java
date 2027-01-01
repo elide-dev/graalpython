@@ -154,6 +154,7 @@ public final class AbcModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static void setCollectionFlagRecursive(Object child, long flag) {
             assert flag == TypeFlags.SEQUENCE || flag == TypeFlags.MAPPING : flag;
             long origTpFlags = TypeNodes.GetTypeFlagsNode.executeUncached(child);

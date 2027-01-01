@@ -43,7 +43,6 @@ package com.oracle.graal.python.builtins.objects.type;
 import static com.oracle.graal.python.builtins.objects.object.PythonObject.HAS_NO_VALUE_PROPERTIES;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___SLOTNAMES__;
 import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
-import static com.oracle.truffle.api.CompilerDirectives.transferToInterpreterAndInvalidate;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -57,6 +56,7 @@ import com.oracle.graal.python.nodes.object.GetDictIfExistsNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.sequence.storage.MroSequenceStorage;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.DynamicObject;
 import com.oracle.truffle.api.object.DynamicObject.GetNode;
@@ -159,15 +159,24 @@ public final class MroShape {
                 PythonAbstractClass item = mro.getPythonClassItemNormalized(mroIndex);
                 if (!(item instanceof PythonObject)) {
                     // MroShape should only contain PythonManagedClass
-                    transferToInterpreterAndInvalidate();
-                    throw shouldNotReachHere("Unexpected object in getFromMro: " + item.getClass());
+                    throw unexpectedObjectInMro(item);
                 }
                 Object result = readNode.execute((PythonObject) item, key);
                 // We must not get NO_VALUE because that would mean the MROShape contains a class
                 // with NO_VALUE properties and cannot be used to lookup properties only by shapes
-                assert result != PNone.NO_VALUE : mro.getClassName() + "." + key;
+                assert result != PNone.NO_VALUE : unexpectedNoValueMessage(mro, key);
                 return result;
             }
+        }
+
+        @TruffleBoundary
+        private static RuntimeException unexpectedObjectInMro(PythonAbstractClass item) {
+            throw shouldNotReachHere("Unexpected object in getFromMro: " + item.getClass());
+        }
+
+        @TruffleBoundary
+        private static String unexpectedNoValueMessage(MroSequenceStorage mro, TruffleString key) {
+            return mro.getClassName() + "." + key;
         }
     }
 

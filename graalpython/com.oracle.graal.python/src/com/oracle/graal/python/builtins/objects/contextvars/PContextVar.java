@@ -40,16 +40,17 @@
  */
 package com.oracle.graal.python.builtins.objects.contextvars;
 
+import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PContextVar extends PythonBuiltinObject {
-    private static int nextId = 0;
-    private final int hashForHamt = nextId++;
+    private final int hashForHamt;
     private final TruffleString name;
     private final Object def;
 
@@ -57,8 +58,14 @@ public final class PContextVar extends PythonBuiltinObject {
 
     public PContextVar(Object cls, Shape instanceShape, TruffleString name, Object def) {
         super(cls, instanceShape);
+        this.hashForHamt = allocateId();
         this.name = name;
         this.def = def;
+    }
+
+    @TruffleBoundary
+    private static int allocateId() {
+        return PythonLanguage.get(null).nextContextVarId();
     }
 
     public int getHash() {

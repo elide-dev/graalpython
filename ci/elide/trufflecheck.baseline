@@ -1,245 +1,5 @@
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/bz2/BZ2DecompressorBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/bz2/BZ2DecompressorBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibCompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibCompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibCompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressorBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressorBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibDecompressorBuiltins.java	synchronized (self) {
-TruffleBlockingInNode	com/oracle/graal/python/builtins/objects/object/ObjectNodes.java	synchronized (self) {
-TruffleBoundaryExceptionPolicy	com/oracle/graal/python/builtins/modules/PosixModuleBuiltins.java	public static Object exit(int status,
-TruffleBoundaryExceptionPolicy	com/oracle/graal/python/runtime/EmulatedPosixSupport.java	private void execvInternal(String[] cmd) throws IOException {
-TruffleBoundaryExceptionPolicy	com/oracle/graal/python/runtime/PythonContext.java	public void finalizeContext() {
-TruffleBoundaryExceptionPolicy	com/oracle/graal/python/runtime/exception/ExceptionUtils.java	public static void handleSystemExit(Node location, PythonContext context, PBaseException exception) {
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/PythonLanguage.java	private static PlatformInfo PLATFORM_INFO;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/SSLModuleBuiltins.java	private static List<SSLProtocol> supportedProtocols;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/SSLModuleBuiltins.java	private static SSLProtocol maximumVersion;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/SSLModuleBuiltins.java	private static SSLProtocol minimumVersion;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/json/JSONWriter.java	private static final AtomicReference<byte[]> SHARED_BUFFER = new AtomicReference<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_CRC32 = XZ.CHECK_CRC32;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_CRC64 = XZ.CHECK_CRC64;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_ID_MAX = 15;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_NONE = XZ.CHECK_NONE;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_SHA256 = XZ.CHECK_SHA256;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int CHECK_UNKNOWN = CHECK_ID_MAX + 1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int FORMAT_ALONE = 2;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int FORMAT_AUTO = 0;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int FORMAT_RAW = 3;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int FORMAT_XZ = 1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MF_BT2 = LZMA2Options.MF_BT4 - 2;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MF_BT3 = LZMA2Options.MF_BT4 - 1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MF_BT4 = LZMA2Options.MF_BT4;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MF_HC3 = LZMA2Options.MF_HC4 - 1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MF_HC4 = LZMA2Options.MF_HC4;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MODE_FAST = LZMA2Options.MODE_FAST;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static int MODE_NORMAL = LZMA2Options.MODE_NORMAL;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static long PRESET_DEFAULT = LZMA2Options.PRESET_DEFAULT;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/modules/lzma/LZMAModuleBuiltins.java	@CompilationFinal public static long PRESET_EXTREME = LZMA2Options.PRESET_MAX;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/CApiContext.java	@CompilationFinal(dimensions = 1) private static NativeFunctionPointer[] nativeCAPISymbolsSingleContext;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/CApiContext.java	private static boolean nativeCAPISymbolsSingleContextUsed;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/CApiContext.java	private static final AtomicInteger nativeCAPILoaded = new AtomicInteger();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	private static final ArrayList<CApiTiming> TIMINGS = new ArrayList<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	private static volatile boolean reporterStarted;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static int GCALotCounter = 0;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static long GCALotTotalCounter = 0;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static long graalpyDeallocatingCapacityOffset = -1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static long graalpyDeallocatingItemsOffset = -1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static long graalpyDeallocatingLenOffset = -1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static long tstateGraalpyDeallocatingOffset = -1;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/cext/copying/NativeLibraryLocator.java	private static final AtomicInteger CEXT_COPY_INDICES = new AtomicInteger(MAX_CEXT_COPIES);
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/contextvars/PContextVar.java	private static int nextId = 0;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/decimal/DecimalPowerMath.java	private static String logTenDigits = "23025850929940456840179914546843642076011014886";
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/ssl/ASN1Helper.java	private static final Map<String, TruffleString> javaToName = new HashMap<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/ssl/SSLCipherStringMapping.java	private static final Map<String, List<SSLCipher>> mapping = new HashMap<>();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/type/TpSlots.java	private static final LinkedHashMap<TpSlotMeta, TpSlotDef[]> SLOTDEFS;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/type/slots/TpSlot.java	private static boolean countRead = false;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/builtins/objects/type/slots/TpSlot.java	private static final AtomicInteger globalIndex = new AtomicInteger();
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static NativeLibraryLookup windowsLookup;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static Object windowsLookupArena;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long dlclosePtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long dlerrorPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long dlopenPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long dlsymPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long formatMessagePtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long freeLibraryPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long getProcAddressPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long loadLibraryExPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/runtime/nativeaccess/NativeContext.java	private static long setLastErrorPtr;
-TruffleBuildTimeMutableStatic	com/oracle/graal/python/util/CharsetMapping.java	private static final ConcurrentMap<String, CharsetWrapper> JAVA_CHARSETS = new ConcurrentHashMap<>();
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/PythonAbstractObject.java	for (int i = 0; i < cachedLen; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	for (Object currentKey : keyList) {
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	for (Object key : keys) {
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/KeywordsStorage.java	for (int i = 0; i < len; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	for (int i = 0; i < cachedLen; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewNodes.java	for (int dim = 0; dim < cachedDimensions; dim++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	for (int i = 0; i < cachedKwOnlyArgCount; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	for (int i = 0; i < cachedLen; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	for (int i = 0; i < take; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	for (int i = cachedInputArgcount; i < cachedArgcount; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	for (int j = 0; j < cachedLength; j++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	for (int i = 0; i < cachedMroLength; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	for (int i = 0; i < mroLength; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/bytecode/MatchClassNode.java	for (int i = 0; i < seen.length; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/bytecode/MatchKeysNode.java	for (int i = 0; i < seen.length; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/bytecode/MatchKeysNode.java	for (int i = 0; i < values.length; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/bytecode_dsl/PBytecodeDSLRootNode.java	for (int i = 0; i < count; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/classes/AbstractObjectIsSubclassNode.java	for (int i = 0; i < bases.length; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/classes/IsSubtypeNode.java	for (int i = 0; i < sz; i++) {
-TruffleChildrenLoop	com/oracle/graal/python/nodes/expression/CastToListExpressionNode.java	for (int i = 0; i < cachedLength; i++) {
-TruffleDeoptLoop	com/oracle/graal/python/PythonLanguage.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/PythonLanguage.java	if (cachedICUTitleCaser == null) {
-TruffleDeoptLoop	com/oracle/graal/python/PythonLanguage.java	if (cachedTRegexLineBreakRegex == null) {
-TruffleDeoptLoop	com/oracle/graal/python/PythonLanguage.java	if (windowsVersion == null) {
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/CmathModuleBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextModuleBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextSlotBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextSlotBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/cext/PythonCextUnicodeBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/pickle/MemoTable.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/bytes/BytesNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cell/PCell.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cext/capi/transitions/HandleTableNativeCompanions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cext/capi/transitions/HandleTableNativeCompanions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cext/capi/transitions/NativeCompanions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/cext/capi/transitions/NativeCompanions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/ObjectHashMap.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	if (expectedElementType != actualElementType) {
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/dict/DictNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/exception/OSErrorEnum.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/foreign/ForeignNumberBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/foreign/ForeignNumberBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/foreign/ForeignNumberBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/random/RandomBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/referencetype/ReferenceTypeBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/slice/PSlice.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/slice/PSlice.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/ssl/PSSLContext.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/MroShape.java	transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/slots/TpSlot.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/slots/TpSlotHashFun.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/builtins/objects/type/slots/TpSlotSqContains.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/lib/PyLongAsDoubleNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/lib/PyMemoryViewFromObject.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/lib/PyTraceBackPrint.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/bytecode/ImportStarNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/bytecode/PrintExprNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/function/builtins/WrapTpNew.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/function/builtins/WrapperDescrCall.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/object/GetDictIfExistsNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/object/GetOrCreateDictNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/nodes/util/CastToJavaLongNode.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativeBufferContext.java	if (referenceQueue == null) {
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/NativePosixSupport.java	if (constantValues == null) {
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	if (initializationEntropySource == null) {
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	if (nativeContext == null) {
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonContext.java	if (secureRandom == null) {
-TruffleDeoptLoop	com/oracle/graal/python/runtime/PythonOptions.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/runtime/sequence/storage/MroSequenceStorage.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/ArrayBuilder.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/ArrayBuilder.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/ByteArrayBuilder.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/IntArrayBuilder.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeoptLoop	com/oracle/graal/python/util/PythonUtils.java	CompilerDirectives.transferToInterpreterAndInvalidate();
-TruffleDeprecatedApi	com/oracle/graal/python/builtins/modules/CompactBytecodeIO.java	return raw.readLine();
-TruffleExecuteNamedHelper	com/oracle/graal/python/nodes/call/special/LookupAndCallUnaryNode.java	public Object execute(VirtualFrame frame, Object receiver) {
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/modules/AbcModuleBuiltins.java	setCollectionFlagRecursive(c, flag);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/modules/lsprof/ProfilerBuiltins.java	countNode(entries, childNode, avgSampleTime);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/code/CodeBuiltins.java	traverseSourceInformationTree(child, triples);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewBuiltins.java	if (!recursive(frame, inliningTarget, eqNode, self, other, readSelf, readOther, dim + 1, ndim, selfXPtr, selfXOffset, otherXPtr, otherXOffset)) {
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewBuiltins.java	objects[i] = recursive(frame, self, readItemAtNode, dim + 1, ndim, xptr, xoffset, language);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewNodes.java	destOffset = recursive(inliningTarget, dest, destOffset, self, dim + 1, ndim, xptr, xoffset, readBytesAtNode);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewNodes.java	recursive(inliningTarget, dest, destOffset, destStride * self.getBufferShape()[dim], self, dim + 1, ndim, xptr, xoffset, readBytesAtNode);
-TruffleFastPathRecursion	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	base = solidBase(base, inliningTarget, getBaseClassNode, context, readAttr, typeIsNotBase, hasBase,
-TruffleFastPathRecursion	com/oracle/graal/python/nodes/call/special/AbstractCallMethodNode.java	return takesSelfArg(((PBuiltinMethod) func).getFunction());
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	} catch (Exception ex) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	} catch (Exception ex) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/JavaModuleBuiltins.java	} catch (RuntimeException e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/SSLModuleBuiltins.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	} catch (Throwable e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	} catch (Throwable t) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/modules/io/TextIOWrapperNodes.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	} catch (Throwable e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	} catch (Throwable e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	} catch (Throwable e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/floats/FloatBuiltins.java	} catch (Error ignored) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/object/ObjectNodes.java	} catch (Throwable t) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/ssl/SSLContextBuiltins.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/ssl/SSLContextBuiltins.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/ssl/SSLContextBuiltins.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/ssl/SSLContextBuiltins.java	} catch (Exception ex) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/tokenize/TokenizerIterBuiltins.java	} catch (Exception e) {
-TruffleGenericCatch	com/oracle/graal/python/builtins/objects/type/slots/TpSlotVarargs.java	} catch (Throwable exception) {
-TruffleGenericCatch	com/oracle/graal/python/nodes/object/GetDictIfExistsNode.java	} catch (Throwable t) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	do {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfileGeneric.profile(inliningTarget, iterator.hasNext())) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, !exitLoop)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	while (loopProfilePrimitive.profile(inliningTarget, iterator.hasNext())) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/GcModuleBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/GcModuleBuiltins.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	while (loopProfile.profile(inliningTarget, !exhausted)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/PosixModuleBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/SelectModuleBuiltins.java	for (int i = 0; i < sizeNode.execute(frame, inliningTarget, sequence); i++) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/SocketModuleBuiltins.java	do {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/SocketModuleBuiltins.java	do {
@@ -279,33 +39,18 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/RawIOBaseBuiltins.j
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/TextIOWrapperBuiltins.java	while (input.length > 0) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/TextIOWrapperBuiltins.java	while (remaining > 0) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/TextIOWrapperBuiltins.java	while (skipBytes > 0) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/TextIOWrapperNodes.java	while (!self.hasDecodedCharsAvailable()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/TextIOWrapperNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/json/JSONEncoderBuiltins.java	while (request != JSONWriter.DONE) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/json/JSONScannerBuiltins.java	while (request != JSONReader.DONE) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PPickler.java	do {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PPickler.java	while (next.executeCached(storage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PPickler.java	while (nextNode.executeCached(storage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PPickler.java	while (nextNode.executeCached(storage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PUnpickler.java	while (nextNode.executeCached(storage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PUnpickler.java	while (nextNode.executeCached(storage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PicklerBuiltins.java	while (iterNext.execute(inliningTarget, dictStorage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/PicklerNodes.java	while (start < length) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/pickle/UnpicklerBuiltins.java	while (storageIterNext.execute(inliningTarget, dictStorage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	while ((count == 0 || n < count) && pos <= stringLength) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	while ((count == 0 || n < count) && pos <= stringLength) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	while ((maxsplit == 0 || n < maxsplit) && pos <= stringLength) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	while (lastPos < length) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	while (pos <= endpos) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/array/ArrayBuiltins.java	while (it.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/array/ArrayBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/array/ArrayBuiltins.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/bytes/BytesNodes.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/bytes/BytesNodes.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	do {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/cext/common/CExtCommonNodes.java	while (end < length) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	while (hasNext(keys)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	while (itNext.execute(inliningTarget, map, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	while (true) {
@@ -314,7 +59,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingStorageN
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingStorageNodes.java	while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, storage, aIter))) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingStorageNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingStorageNodes.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/decimal/DecimalNodes.java	while (coefficientLoopProfile.profile(inliningTarget, pos < length)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/decimal/DecimalNodes.java	while (exponentLoopProfile.profile(inliningTarget, pos < length)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while (true) {
@@ -354,23 +98,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/set/SetBuiltins.java	w
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/set/SetBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/set/SetNodes.java	while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, source, it))) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/set/SetNodes.java	while (true) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	do {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (fromIt.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (iterHasNext.execute(inliningTarget, srcStorage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits < limit && lastEnd < selfLen) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits < maxsplit && end > 0) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (splits > 0 && lastEnd < selfLen) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (start < length) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (start < length) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	while (zIt.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringNodes.java	do {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringNodes.java	while (it.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringNodes.java	while (it.hasNext()) {
@@ -378,189 +105,14 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringNodes.java	w
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringUtils.java	while (i < len) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/str/StringUtils.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	do {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	while (!worklist.isEmpty()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	while (hashingStorageItNext.execute(inliningTarget, namespaceStorage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	while (it.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	while (itNext.execute(inliningTarget, storage, it)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	while (newParent != null && compatibleWithBase(frame, newBase, newParent)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	while (oldParent != null && compatibleWithBase(frame, oldBase, oldParent)) {
 TruffleGuestLoop	com/oracle/graal/python/lib/PyDictKeys.java	while (iterNext.execute(inliningTarget, storage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/lib/PyDictMerge.java	while (iterNext.execute(inliningTarget, mappingStorage, iterator)) {
 TruffleGuestLoop	com/oracle/graal/python/lib/PyDictMerge.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/lib/PyObjectAsciiAsObjectNode.java	while (it.hasNext()) {
 TruffleGuestLoop	com/oracle/graal/python/nodes/argument/keywords/ConcatDictToStorageNode.java	while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, otherStorage, it))) {
-TruffleGuestLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	while (current != null) {
-TruffleGuestLoop	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	while (current != null) {
-TruffleGuestLoop	com/oracle/graal/python/nodes/bytecode/ImportStarNode.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/nodes/frame/GetFrameLocalsNode.java	while (next.execute(inliningTarget, storage, iterator)) {
 TruffleGuestLoop	com/oracle/graal/python/nodes/frame/ReadFrameNode.java	while (curFrameInfo != null) {
-TruffleGuestLoop	com/oracle/graal/python/nodes/function/builtins/WrapTpNew.java	while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
-TruffleGuestLoop	com/oracle/graal/python/util/CharsetMapping.java	while (it.hasNext()) {
-TruffleHostValueInImageHeap	com/oracle/graal/python/PythonLanguage.java	PLATFORM_INFO = getPlatformInfo();
-TruffleHostValueInImageHeap	com/oracle/graal/python/runtime/PosixConstants.java	Registry reg = Registry.create();
-TruffleLegacyProfile	com/oracle/graal/python/builtins/modules/pickle/PPickler.java	private final BranchProfile storageChangedProfile = BranchProfile.create();
-TruffleLegacyProfile	com/oracle/graal/python/builtins/objects/common/SortNodes.java	private final ValueProfile keyClassProfile = ValueProfile.createIdentityProfile();
-TruffleLegacyProfile	com/oracle/graal/python/builtins/objects/floats/FloatBuiltins.java	private final BranchProfile errorProfile = BranchProfile.create();
-TruffleLegacyProfile	com/oracle/graal/python/builtins/objects/superobject/SuperBuiltins.java	private final BranchProfile errorProfile = BranchProfile.create();
-TruffleLegacyProfile	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	private final BranchProfile errorProfile = BranchProfile.create();
-TruffleLegacyProfile	com/oracle/graal/python/nodes/argument/ReadIndexedArgumentNode.java	private final ValueProfile profile = ValueProfile.createClassProfile();
-TruffleLegacyProfile	com/oracle/graal/python/nodes/util/CastToByteNode.java	private final BranchProfile errorProfile;
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/BuiltinFunctions.java	TruffleString message = toTruffleStringUncached(String.format(format, args));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	String msg = String.format("%s: can't open file '%s': [Errno %d] %s\n", context.getOption(PythonOptions.Executable), inputFilePath, error.oserror.getNumber(), error.message);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	context.getStandardErr().write(msg.getBytes(StandardCharsets.UTF_8));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	rootStr = String.format("nodeClass=%s", builtinFunctionRootNode.getFactory().getNodeClass().getName());
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	rootStr = String.format("root=%s", rootNode.getClass().getName());
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	stderr.write(message.getBytes(StandardCharsets.UTF_8));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	writeToStandardErr(context, error.getMessage() + "\n");
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/JArrayModuleBuiltins.java	Object array = Array.newInstance((Class<?>) clazz, length);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	BigInteger j = k.shiftRight(1);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	double d = val.doubleValue();
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	double d = val.doubleValue();
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	double mantissa = Math.scalb(top.doubleValue(), -55);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	if (k.equals(BigInteger.ONE)) {
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	if (result.equals(flipB)) {
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	if (val.getLowestSetBit() < shift) {
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	int exponent = val.bitLength();
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	result = number.divide(guess, MathContext.DECIMAL128).add(guess).divide(BigDecimalTWO, MathContext.DECIMAL128);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	result = number.divide(guess, MathContext.DECIMAL128).add(guess).divide(BigDecimalTWO, MathContext.DECIMAL128);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	result = number.divide(guess, MathContext.DECIMAL128).add(guess).divide(BigDecimalTWO, MathContext.DECIMAL128);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	return permProduct(n, j).multiply(permProduct(n.subtract(j), k.subtract(j)));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = top.add(BigInteger.valueOf(HALF_EVEN_CORRECTION[top.intValue() & 7]));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = top.add(BigInteger.valueOf(HALF_EVEN_CORRECTION[top.intValue() & 7]));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = top.add(BigInteger.valueOf(HALF_EVEN_CORRECTION[top.intValue() & 7]));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = top.setBit(0); // sticky bit
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = val.shiftLeft(-shift);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	top = val.shiftRight(shift);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/MathModuleBuiltins.java	while (result.compareTo(guess) != 0) {
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	String[] lines = n.split(J_NEWLINE);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	fileWriteString(out, String.format("+---------------- %d ----------------", counter));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	fileWriteString(out, String.format("... (max_group_depth is %d)", ctx.depthMax));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	fileWriteString(out, String.format("and %d more exception%s", exceptionsRemaining, exceptionsRemaining > 1 ? "s" : ""));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/TimeModuleBuiltins.java	return PythonUtils.formatJString("%02d/%02d/", date[TM_MON], date[TM_MDAY]) + truncYear(date[TM_YEAR]);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	LOGGER.logp(Level.SEVERE, "ExecuteCApiBuiltinNode", "create", "while creating CApiBuiltin " + self.name, t);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/lsprof/ProfilerBuiltins.java	rootName = sec.getSource().getName() + ":" + sec.getStartLine() + "(" + node.getRootName() + ")";
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount + refCntDelta) > 0 : String.format("refcnt reached zero during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount - refCntDelta) >= 0 : String.format("refcnt below zero during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert refCount == IMMORTAL_REFCNT || (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value for %016x (%d %016x)\n", pointer, refCount, refCount);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/code/CodeBuiltins.java	assert tripleIndex == triples.size() - 1 : String.format("every bytecode range should have been converted to " +
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	Object[] elements = new Object[Array.getLength(array) * 2];
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	assert s.getElementType() == StorageType.Generic : s + ": " + s.getElementType();
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	elements[i] = Array.get(array, i);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return factoryMethod.apply(getGetItemSliceNode().execute(storage, info.start, info.stop, info.step, sliceLen.len(inliningTarget, info)), PythonLanguage.get(inliningTarget));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	return BigInteger.valueOf((Integer) value);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	return BigInteger.valueOf((long) value);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	return x.bitLength() < 53;
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/reversed/ReversedBuiltins.java	BigInteger reversedStart = reversedStop.add(length.multiply(step));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/reversed/ReversedBuiltins.java	BigInteger reversedStart = reversedStop.add(length.multiply(step));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/reversed/ReversedBuiltins.java	BigInteger reversedStop = start.subtract(step);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/reversed/ReversedBuiltins.java	PFactory.createInt(language, step.negate()), PFactory.createInt(language, length));
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/str/StringBuiltins.java	assert end > lastEnd : String.format("end: %d, lastEnd: %d", end, lastEnd);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/struct/StructBuiltins.java	numBytes.add(size);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/traceback/TracebackBuiltins.java	location != null : String.format("root: %s, frame count: %d, start frame index: %d, stack trace:\n\n%s",
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/type/MroShape.java	assert result != PNone.NO_VALUE : mro.getClassName() + "." + key;
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	Iterator<PythonAbstractClass> it = notMerged.iterator();
-TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	if (!notMerged.contains(candidate)) {
-TruffleMissingBoundary	com/oracle/graal/python/nodes/bytecode_dsl/PBytecodeDSLRootNode.java	assert exception == PArguments.getException(frame) : String.format("%s != %s", exception, PArguments.getException(frame));
-TruffleMissingBoundary	com/oracle/graal/python/nodes/call/CallDispatchers.java	assert callee.getCallTarget() == callNode.getCallTarget() : String.format("%s != %s", callee.getCallTarget(), callNode.getCallTarget());
-TruffleMissingBoundary	com/oracle/graal/python/nodes/frame/MaterializeFrameNode.java	assert !(location instanceof PBytecodeDSLRootNode) : String.format("Materialized frame: location must not be PBytecodeDSLRootNode, was: %s",
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	" vs " + builtin.maxNumOfPositionalArgs() + " - " + factory.toString();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	" vs " + builtin.maxNumOfPositionalArgs() + " - " + factory.toString();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert !builtin.takesVarArgs() && !builtin.takesVarKeywordArgs() : "Invalid varargs declaration for a n-ary builtin " + nodeClass.getName();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert !name.isEmpty() : "empty parameter name not allowed on " + factory;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert argumentsList.length == 1 : "mismatch in number of arguments for " + node.getClass().getName() + ", expected 1, got " + argumentsList.length;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert argumentsList.length == 2 : "mismatch in number of arguments for " + node.getClass().getName() + ", expected 2, got " + argumentsList.length;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert argumentsList.length == 3 : "mismatch in number of arguments for " + node.getClass().getName() + ", expected 3, got " + argumentsList.length;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert argumentsList.length == 3 : "mismatch in number of arguments for " + node.getClass().getName() + ", expected 3, got " + argumentsList.length;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert argumentsList.length == 4 : "mismatch in number of arguments for " + node.getClass().getName() + ", expected 4, got " + argumentsList.length;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert builtin.takesVarArgs() : "PythonVararagsBuiltin subclass must take varargs, builtin " + nodeClass.getName();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert builtin.takesVarKeywordArgs() : "PythonVararagsBuiltin subclass must take varkwargs, builtin " + nodeClass.getName();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert canUseSpecialBuiltinNode(builtin) || !usesSpecialBuiltinNode(factory.getNodeClass()) : factory.getNodeClass().getName() +
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert maxNumPosArgs + builtin.keywordOnlyNames().length == arity : "Invalid number of max arguments for a n-ary builtin " + nodeClass.getName();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert minNumPosArgs <= arity && minNumPosArgs <= maxNumPosArgs : "Invalid number of min arguments for a n-ary builtin " + nodeClass.getName();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert parameterNames.length + 1 == maxNumPosArgs : "not enough parameter ids on " + factory;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert parameterNames.length == 0 : "either give all parameter names explicitly, or define the max number: " + builtin.name();
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	assert parameterNames.length == maxNumPosArgs : "not enough parameter ids on " + factory;
-TruffleMissingBoundary	com/oracle/graal/python/nodes/function/BuiltinFunctionRootNode.java	builtin.keywordOnlyNames().length > 0 : "PythonVararagsBuiltin subclass must not define any parameters on the @Builtin annotation, it must do all parameter parsing and validation themselves, builtin" +
-TruffleMissingBoundary	com/oracle/graal/python/nodes/util/CastToByteNode.java	return rangeErrorHandler.apply(this, val);
-TruffleMissingBoundary	com/oracle/graal/python/nodes/util/CastToByteNode.java	return typeErrorHandler.apply(this, val);
-TruffleRestrictedApi	com/oracle/graal/python/builtins/modules/PosixModuleBuiltins.java	Runtime.getRuntime().halt(status);
-TruffleRestrictedApi	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	if (pycachePrefix.isEmpty() && System.getenv("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX") != null) {
-TruffleRestrictedApi	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	pycachePrefix = PythonUtils.toTruffleStringUncached(System.getenv("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX"));
-TruffleRestrictedApi	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	out = System.err;
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/CApiContext.java	nativeFinalizerShutdownHook = new Thread(nativeFinalizerRunnable);
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	Runtime.getRuntime().addShutdownHook(new Thread(CApiTiming::dumpCallStatistics, "C API timing shutdown"));
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.printf("%70s  %8s %10s\n", "Name:", "Count:", "Time:");
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.printf("%70s  %8s %8sms %s\n", "Others:", (totalCount - visibleCount), (totalTime - visibleTime) / 1000000, stars(percent, totalTime - visibleTime));
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.printf("%70s  %8s %8sms %s\n", sorted.get(i).name, counts[i], times[i] / 1000000, stars(percent, times[i]));
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.printf("%70s  %8s %8sms)\n", "(cutoff:", cutoffCount, cutoffTime / 1000000);
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.printf("%70s  %8s %8sms\n", "Total:", totalCount, totalTime / 1000000);
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.println("----------------------------------------------------------------------");
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.println("======================================================================");
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	System.out.println();
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	Thread thread = new Thread(() -> {
-TruffleRestrictedApi	com/oracle/graal/python/builtins/objects/cext/capi/transitions/NativeImagePinningSupport.java	System.err.println("GraalPy: native image pinning API is unavailable; falling back to handle-table native companions: " + e);
-TruffleRestrictedApi	com/oracle/graal/python/runtime/EmulatedPosixSupport.java	stderr = new PipePump(cmd + " [stderr]", proc.getErrorStream(), env.err());
-TruffleRestrictedApi	com/oracle/graal/python/runtime/EmulatedPosixSupport.java	stdout = new PipePump(cmd + " [stdout]", proc.getInputStream(), env.out());
-TruffleRestrictedApi	com/oracle/graal/python/runtime/EmulatedPosixSupport.java	thread = new Thread(() -> {
-TruffleRestrictedApi	com/oracle/graal/python/runtime/ProcessWrapper.java	errThread = new ChannelPump("stderr", Channels.newChannel(process.getErrorStream()), errPipe.sink());
-TruffleRestrictedApi	com/oracle/graal/python/runtime/ProcessWrapper.java	inThread = new ChannelPump("stdin", inPipe.source(), Channels.newChannel(process.getOutputStream()));
-TruffleRestrictedApi	com/oracle/graal/python/runtime/ProcessWrapper.java	outThread = new ChannelPump("stdout", Channels.newChannel(process.getInputStream()), outPipe.sink());
-TruffleRestrictedApi	com/oracle/graal/python/runtime/PythonContext.java	inputStream = java.nio.file.Files.newInputStream(Path.of(path));
-TruffleRestrictedApi	com/oracle/graal/python/runtime/PythonContext.java	inputStream = java.nio.file.Files.newInputStream(Path.of(path));
-TruffleRestrictedApi	com/oracle/graal/python/runtime/exception/ExceptionUtils.java	PrintWriter printWriter = new PrintWriter(System.err, true);
-TruffleRestrictedApi	com/oracle/graal/python/runtime/exception/ExceptionUtils.java	printPythonLikeStackTrace(new PrintWriter(System.err, true), e);
-TruffleRestrictedApi	com/oracle/graal/python/runtime/exception/ExceptionUtils.java	printStack(new PrintWriter(System.err, true), getStackTraceElements());
-TruffleRestrictedApi	com/oracle/graal/python/util/PythonUtils.java	System.err.println("Cannot dump heap: " + e.getMessage());
-TruffleRestrictedApi	com/oracle/graal/python/util/PythonUtils.java	System.err.println("Heap dump creation failed." + e.getMessage());
-TruffleSlowPathInline	com/oracle/graal/python/builtins/modules/cext/PythonCextSlotBuiltins.java	throw CompilerDirectives.shouldNotReachHere("requesting PyMethodDef for an incompatible function/method type: " + object.getClass().getSimpleName());
-TruffleSlowPathInline	com/oracle/graal/python/builtins/modules/cext/PythonCextSlotBuiltins.java	throw CompilerDirectives.shouldNotReachHere("writing PyMethodDef for an incompatible function/method type: " + object.getClass().getSimpleName());
-TruffleSlowPathInline	com/oracle/graal/python/builtins/objects/dict/DictNodes.java	throw CompilerDirectives.shouldNotReachHere("foreign dict storage should never need to be replaced: " + dict);
-TruffleSlowPathInline	com/oracle/graal/python/builtins/objects/type/MroShape.java	throw shouldNotReachHere("Unexpected object in getFromMro: " + item.getClass());
-TruffleSlowPathInline	com/oracle/graal/python/lib/PyMemoryViewFromObject.java	throw CompilerDirectives.shouldNotReachHere("The internal " + HiddenAttr.GETBUFFER + " is expected to return a CExtPyBuffer object.");
-TruffleSlowPathInline	com/oracle/graal/python/nodes/function/builtins/WrapTpNew.java	throw new IllegalStateException(owner.getName() + ".__new__ called without arguments");
-TruffleStaticContextState	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	private static final WarnNode UNCACHED = new WarnNodeUncached();
-TruffleStaticContextState	com/oracle/graal/python/builtins/objects/cext/capi/CApiMemberAccessNodes.java	static final NoConversionRequiredNode INSTANCE = new NoConversionRequiredNode();
-TruffleStaticContextState	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	private static final ThreadLocal<TimingStack> STACK = ThreadLocal.withInitial(TimingStack::new);
-TruffleStaticContextState	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	public static final CreateStorageFromIteratorUncachedNode INSTANCE = new CreateStorageFromIteratorUncachedNode();
-TruffleStaticContextState	com/oracle/graal/python/nodes/bytecode_dsl/SequenceFromArrayNode.java	private static final ListFromArrayNode UNCACHED = new ListFromArrayNode() {
-TruffleStaticContextState	com/oracle/graal/python/nodes/bytecode_dsl/SequenceFromArrayNode.java	private static final TupleFromArrayNode UNCACHED = new TupleFromArrayNode() {
-TruffleStaticContextState	com/oracle/graal/python/nodes/expression/CastToListExpressionNode.java	private static final CastToListUncachedNode UNCACHED = new CastToListUncachedNode();
-TruffleStaticContextState	com/oracle/graal/python/nodes/util/ExceptionStateNodes.java	private static final GetCaughtExceptionNode UNCACHED = new GetCaughtExceptionNode(ConditionProfile.getUncached(), ConditionProfile.getUncached(), ConditionProfile.getUncached(),
-TruffleStaticContextState	com/oracle/graal/python/runtime/GilNode.java	private static final Interop INSTANCE = new Interop();
-TruffleStaticContextState	com/oracle/graal/python/runtime/GilNode.java	private static final UncachedAcquire INSTANCE_WITHOUT_RELEASE = new UncachedAcquire();
-TruffleStaticContextState	com/oracle/graal/python/runtime/GilNode.java	private static final UncachedAcquire INSTANCE_WITH_RELEASE = new UncachedAcquire();
-TruffleStaticContextState	com/oracle/graal/python/runtime/GilNode.java	private static final UncachedRelease INSTANCE = new UncachedRelease();
-TruffleStaticContextState	com/oracle/graal/python/runtime/IndirectCallData.java	private static final BoundaryCallData UNCACHED = new BoundaryCallData(CallerFlagsAssumptionSet.UNCACHED);
-TruffleStaticContextState	com/oracle/graal/python/runtime/IndirectCallData.java	private static final InteropCallData UNCACHED = new InteropCallData(CallerFlagsAssumptionSet.UNCACHED);
-TruffleStaticContextState	com/oracle/graal/python/runtime/NativeThreadAffinity.java	private static final ThreadLocal<NativeThreadAffinity> CURRENT = new ThreadLocal<>();
-TruffleStaticContextState	com/oracle/graal/python/runtime/PythonContext.java	private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
-TruffleStaticContextState	com/oracle/graal/python/runtime/PythonContext.java	private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
-TruffleSystemPropertyOption	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTiming.java	private static final int PROFILE_CALL_INTERVAL = Integer.getInteger("python.CAPITiming", 0);
-TruffleSystemPropertyOption	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static final int GCALot = Integer.getInteger("python.GCALot", 0);
-TruffleSystemPropertyOption	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	private static final int GCALotWait = Integer.getInteger("python.GCALotWait", 0);
-TruffleSystemPropertyOption	com/oracle/graal/python/builtins/objects/cext/copying/NativeLibraryLocator.java	private static final int MAX_CEXT_COPIES = Integer.getInteger(J_MAX_CAPI_COPIES, 64);
-TruffleSystemPropertyOption	com/oracle/graal/python/builtins/objects/type/PythonClass.java	private static final int TYPE_STABLE_INVALIDATIONS_MAX = Integer.getInteger("org.graalvm.python.internal.typeStableInvalidationsMax", 10);
-TruffleSystemPropertyOption	com/oracle/graal/python/compiler/bytecode_dsl/RootNodeCompiler.java	private static final boolean TRACK_TEMP_LOCALS = Boolean.getBoolean("org.graalvm.python.trackTempLocals");
-TruffleSystemPropertyOption	com/oracle/graal/python/runtime/PythonContext.java	public static final boolean DEBUG_CAPI = Boolean.getBoolean("python.DebugCAPI");
-TruffleSystemPropertyOption	com/oracle/graal/python/runtime/sequence/storage/MroSequenceStorage.java	private static final int LOOKUP_STABLE_INVALIDATIONS_MAX = Integer.getInteger("org.graalvm.python.internal.lookupStableInvalidationsMax", 3);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/FaulthandlerModuleBuiltins.java	GilNode gil = GilNode.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	IsSubtypeNode.getUncached().execute(GetClassNode.executeUncached(exception), PythonBuiltinClassType.SystemExit) ? managedException : null;
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	callTarget.call(arguments);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/GraalPythonModuleBuiltins.java	if (!IsSubtypeNode.getUncached().execute(GetClassNode.executeUncached(e.getUnreifiedException()), ImportError)) {
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	SysModuleBuiltinsFactory.AuditNodeGen.getUncached().executeInternal(null, null, event, arguments);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	hold = PyLongAsIntNodeGen.getUncached().execute(null, null, v);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	hold = PyLongAsIntNodeGen.getUncached().execute(null, null, v);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	PyObjectSetItem.getUncached(), PyObjectIsTrueNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	PyObjectSetItem.getUncached(), PyObjectIsTrueNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	e.expect(null, PythonBuiltinClassType.ImportError, IsBuiltinObjectProfile.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	return alreadyWarned(null, _warnings, registry, key, true, CachedPyObjectRichCompareBool.getUncached(), PyObjectCallMethodObjArgs.getUncached(), CachedGetItemNode.getUncached(),
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	return alreadyWarned(null, _warnings, registry, key, true, CachedPyObjectRichCompareBool.getUncached(), PyObjectCallMethodObjArgs.getUncached(), CachedGetItemNode.getUncached(),
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/WarningsModuleBuiltins.java	return alreadyWarned(null, _warnings, registry, key, true, CachedPyObjectRichCompareBool.getUncached(), PyObjectCallMethodObjArgs.getUncached(), CachedGetItemNode.getUncached(),
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/cext/PythonCextCapsuleBuiltins.java	return PythonCextCapsuleBuiltinsFactory.PyCapsuleGetPointerNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/csv/CSVDialectBuiltins.java	if (TruffleString.IndexOfCodePointNode.getUncached().execute(lineTerminator, codePoint, 0, length, TS_ENCODING) >= 0) {
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/csv/CSVDialectBuiltins.java	int length = TruffleString.CodePointLengthNode.getUncached().execute(lineTerminator, TS_ENCODING);
@@ -588,22 +140,13 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/Time
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/TzInfoBuiltins.java	context.ensureNativeContext(), BoundaryCallData.getUncached(),
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/io/FileIOBuiltins.java	WriteAttributeToObjectNode.getUncached().execute(self, T_NAME, name);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/io/WindowsConsoleIOBuiltins.java	WriteAttributeToObjectNode.getUncached().execute(self, T_NAME, name);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	return createAndRaise(null, message, pattern, position, location, PythonContext.get(location), ReadAttributeFromModuleNode.getUncached(), CallNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/re/PatternBuiltins.java	return createAndRaise(null, message, pattern, position, location, PythonContext.get(location), ReadAttributeFromModuleNode.getUncached(), CallNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/PythonAbstractObject.java	return PythonAbstractObjectFactory.PExecuteNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/asyncio/GetAwaitableNode.java	return GetAwaitableNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/buffer/PythonBufferAccessLibrary.java	assert PythonBufferAccessLibrary.getUncached().isBuffer(receiver);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/buffer/PythonBufferAccessLibrary.java	return FACTORY.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/bytes/BytesBuiltins.java	context.ensureNativeContext(), BoundaryCallData.getUncached(),
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/bytes/BytesNodes.java	return BytesNodesFactory.GetBytesStorageNodeGen.getUncached().execute(null, bytes);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/bytes/BytesNodes.java	return BytesNodesFactory.HashBufferNodeGen.getUncached().execute(null, buffer);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CApiGCSupport.java	GCListRemoveNodeGen.getUncached().executeOp(null, op);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CApiGCSupport.java	PyObjectGCDelNodeGen.getUncached().execute(null, op);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CApiGCSupport.java	return GCListRemoveNodeGen.getUncached().execute(null, opUntagged);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	CExtNodesFactory.XDecRefPointerNodeGen.getUncached().execute(null, pointer);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	ExternalFunctionInvoker.invokePY_DEALLOC(null, C_API_TIMING, context.ensureNativeContext(), BoundaryCallData.getUncached(),
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	return AsCharPointerNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/CExtNodes.java	return EnsurePythonObjectNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
@@ -613,18 +156,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/Ext
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	return ToPythonStringNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/ExternalFunctionNodes.java	return returnNativeObjectToPython(invokeExternalFunction(frame, boundFunction, self, arg1, PyLongAsIntNodeGen.getUncached().execute(frame, this, arg2)));
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/PySequenceArrayWrapper.java	return ToNativeStorageNodeGen.getUncached().execute(null, object, isBytesLike);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	: HandleTableNativeCompanionsFactory.UpdateHandleTableNativeCompanionOwnershipNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return CApiTransitionsFactory.CharPtrToPythonNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return CApiTransitionsFactory.CharPtrToPythonStrictNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return CApiTransitionsFactory.UpdateNativeOwnershipNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return FirstToNativeNodeGen.getUncached().execute(null, object, initialRefCount);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return NativeToPythonClassNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return NativeToPythonNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return NativeToPythonReturnNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return NativeToPythonTransferNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return PythonToNativeNewRefNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return PythonToNativeNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	return USE_PINNED_NATIVE_COMPANIONS ? PinnedNativeCompanionsFactory.UpdatePinnedNativeCompanionOwnershipNodeGen.getUncached()
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CreateNativeCompanionNode.java	: HandleTableNativeCompanionsFactory.CreateHandleTableNativeCompanionNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CreateNativeCompanionNode.java	return USE_PINNED_NATIVE_COMPANIONS ? PinnedNativeCompanionsFactory.CreatePinnedNativeCompanionNodeGen.getUncached()
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/capi/transitions/PinnedNativeCompanions.java	return PinnedNativeCompanionsFactory.UpdatePinnedNativeCompanionOwnershipNodeGen.getUncached();
@@ -633,7 +164,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/common/C
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/common/CExtCommonNodes.java	return ReadUnicodeArrayNodeGen.getUncached().execute(null, array, length, elementSize);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/structs/CStructAccess.java	return ReadCharPtrNodeGen.getUncached().execute(pointer, field);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/cext/structs/CStructAccess.java	return ReadObjectNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/DynamicObjectStorage.java	return DynamicObject.GetNode.getUncached().execute(storage.store, key, defaultValue);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	getUncached().execute(null, null, collection, key, value);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	return CachedGetItemNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/HashingCollectionNodes.java	return DelItemNodeGen.getUncached().execute(null, null, collection, key);
@@ -658,34 +188,16 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/Hashin
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/IndexNodes.java	return NormalizeIndexWithBoundsCheckNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/IndexNodes.java	return NormalizeIndexWithBoundsCheckNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/IndexNodes.java	return NormalizeIndexWithoutBoundsCheckNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/ObjectHashMap.java	return PutNodeGen.getUncached().executeAssumingStableStorage(null, null, map, key, keyHash, value);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceNodes.java	SetSequenceStorageNodeGen.getUncached().execute(null, s, storage);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceNodes.java	return GetObjectArrayNodeGen.getUncached().execute(null, seq);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceNodes.java	return GetObjectArrayNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceNodes.java	return SequenceNodesFactory.GetSequenceStorageNodeGen.getUncached().execute(null, seq);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceNodes.java	return SequenceNodesFactory.GetSequenceStorageNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	MemMoveNodeGen.getUncached().execute(null, s, distPos, srcPos, length);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	assert isValidIndex(null, index, PyIndexCheckNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return AppendNodeGen.getUncached().execute(null, s, val, genNodeSupplier);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return AppendNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return GetItemDynamicNodeGen.getUncached().execute(null, s, key);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return GetItemScalarNodeGen.getUncached().execute(null, s, idx);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return GetItemSliceNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return InsertItemNodeGen.getUncached().execute(null, storage, index, value);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return SequenceStorageNodesFactory.CopyInternalArrayNodeGen.getUncached().execute(null, s);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return SequenceStorageNodesFactory.CopyNodeGen.getUncached().execute(null, s);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return SequenceStorageNodesFactory.GetInternalObjectArrayNodeGen.getUncached().execute(null, s);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return SetItemDynamicNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return StorageToNativeNodeGen.getUncached().execute(null, obj, length);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return ToArrayNodeGen.getUncached().execute(null, s);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return ToByteArrayNodeGen.getUncached().execute(null, s);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	return supplier.getUncached().executeCached(storage, value);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/complex/ComplexBuiltins.java	context.ensureNativeContext(), BoundaryCallData.getUncached(), context.getThreadState(PythonLanguage.get(inliningTarget)), callable,
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/complex/ComplexBuiltins.java	return ComplexBuiltinsFactory.ComplexNewNodeFactory.CreateComplexNodeGen.getUncached().execute(null, cls, real, imaginary);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/complex/ComplexBuiltins.java	return ComplexBuiltinsFactory.ToComplexValueNodeGen.getUncached().execute(null, v);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/complex/ComplexBuiltins.java	return ComplexBuiltinsFactory.TryComplexSpecialMethodNodeGen.getUncached().execute(null, null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/contextvars/ContextVarNodes.java	return ContextVarNodesFactory.GetValueNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/dict/DictNodes.java	DictNodesFactory.UpdateNodeGen.getUncached().execute(frame, self, other);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/BaseExceptionBuiltins.java	BoundaryCallData.getUncached(), context.getThreadState(PythonLanguage.get(inliningTarget)), callable, clsPointer, argsTuplePointer);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/ExceptionNodes.java	ExceptionNodesFactory.SetArgsNodeGen.getUncached().execute(null, e, argsTuple);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/ExceptionNodes.java	ExceptionNodesFactory.SetCauseNodeGen.getUncached().execute(null, e, value);
@@ -699,17 +211,12 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/Exc
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/ExceptionNodes.java	return ExceptionNodesFactory.GetTracebackNodeGen.getUncached().execute(null, e);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/GetEscapedExceptionNode.java	return GetEscapedExceptionNodeGen.getUncached().execute(null, e);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/exception/GetUnreifiedExceptionNode.java	return GetUnreifiedExceptionNodeGen.getUncached().execute(null, e);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/ints/IntBuiltins.java	assert !PythonOptions.detailedAssertionsEnabled() || IsSubtypeNode.getUncached().execute(cls, PythonBuiltinClassType.PInt);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/ints/IntNodes.java	return IntNodesFactory.PyLongFromByteArrayNodeGen.getUncached().execute(null, data, littleEndian, signed);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/iterator/IteratorNodes.java	return GetInternalIteratorSequenceStorageNodeGen.getUncached().execute(null, iterator);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/itertools/CycleBuiltins.java	CallUnaryMethodNode.getUncached().executeObject(setStateCallable, self.getIndex());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/memoryview/MemoryViewNodes.java	MemoryViewNodesFactory.ReleaseBufferNodeGen.getUncached().execute(null, null, buffer);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/module/ModuleBuiltins.java	assert GetDictIfExistsNode.getUncached().execute(self) != null : "PythonModule always have a dict";
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/module/ModuleGetNameNode.java	return ModuleGetNameNodeGen.getUncached().execute(null, module);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/object/ObjectBuiltins.java	context.ensureNativeContext(), BoundaryCallData.getUncached(),
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/object/ObjectNodes.java	return GetFullyQualifiedNameNodeGen.getUncached().execute(cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/object/ObjectNodes.java	return ObjectNodesFactory.GenericSetAttrNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/object/ObjectNodes.java	return ObjectNodesFactory.GenericSetAttrNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/range/RangeBuiltins.java	return RangeBuiltinsFactory.GetItemNodeFactory.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/range/RangeBuiltins.java	return RangeBuiltinsFactory.LenNodeFactory.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/range/RangeNodes.java	return RangeNodesFactory.CreateWideRangeIteratorNodeGen.getUncached().execute(null, language, start, stop, step, length);
@@ -725,44 +232,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/str/StringNod
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/str/StringNodes.java	return StringNodesFactory.StringReprNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/str/StringUtils.java	return StringUtilsFactory.SimpleTruffleStringFormatNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/traceback/MaterializeLazyTracebackNode.java	return MaterializeLazyTracebackNodeGen.getUncached().execute(null, tb);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TpSlots.java	return GetObjectSlotsNodeGen.getUncached().execute(null, pythonObject);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TpSlots.java	return GetTpSlotsNodeGen.getUncached().execute(null, pythonClass);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	GetNode getNode = GetNode.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	null, IsSameTypeNode.getUncached(), GetClassNode.getUncached(), PRaiseNode.getUncached(), TypeBuiltinsFactory.CreateInstanceNodeGen.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	null, IsSameTypeNode.getUncached(), GetClassNode.getUncached(), PRaiseNode.getUncached(), TypeBuiltinsFactory.CreateInstanceNodeGen.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	null, IsSameTypeNode.getUncached(), GetClassNode.getUncached(), PRaiseNode.getUncached(), TypeBuiltinsFactory.CreateInstanceNodeGen.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeBuiltins.java	null, IsSameTypeNode.getUncached(), GetClassNode.getUncached(), PRaiseNode.getUncached(), TypeBuiltinsFactory.CreateInstanceNodeGen.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	SetTypeFlagsNodeGen.getUncached().execute(null, clazz, flags);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	TypeNodesFactory.SetBasicSizeNodeGen.getUncached().execute(null, cls, value);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	TypeNodesFactory.SetDictOffsetNodeGen.getUncached().execute(null, cls, value);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	TypeNodesFactory.SetItemSizeNodeGen.getUncached().execute(null, cls, value);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	TypeNodesFactory.SetWeakListOffsetNodeGen.getUncached().execute(null, cls, value);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	if (!IsSubtypeNode.getUncached().execute(solid, GetSolidBaseNode.executeUncached(object))) {
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetBaseClassNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetBaseClassNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetBaseClassesNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetBasicSizeNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetIndexedSlotsCountNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetMroStorageNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetMroStorageNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetNameNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetQualNameNodeGen.getUncached().execute(null, type);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetSolidBaseNodeGen.getUncached().execute(null, type);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetTpNameNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return GetTypeFlagsNodeGen.getUncached().execute(null, clazz);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return InstancesOfTypeHaveDictNodeGen.getUncached().execute(type);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return InstancesOfTypeHaveWeakrefsNodeGen.getUncached().execute(null, null, type);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return IsSameTypeNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return IsTypeNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetDictOffsetNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached().execute(clazz);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetItemSizeNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetMroNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.GetWeakListOffsetNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return TypeNodesFactory.NeedsNativeAllocationNodeGen.getUncached().execute(null, cls);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/TypeNodes.java	return getUncached().execute(null, left, right);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/objects/type/slots/TpSlotHashFun.java	return CallSlotHashFunNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/CanBeDoubleNode.java	return CanBeDoubleNodeGen.getUncached().execute(null, receiver);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyBoolCheckNode.java	return PyBoolCheckNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyBufferRelease.java	return PyBufferReleaseNodeGen.getUncached();
@@ -795,7 +264,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyIterNextNode.java	return
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyIterNextNode.java	return PyIterNextNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyListCheckExactNode.java	return PyListCheckExactNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyListCheckNode.java	return PyListCheckNodeGen.getUncached().execute(null, object);
-TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongAsDoubleNode.java	return PyLongAsDoubleNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongAsIntNode.java	return PyLongAsIntNodeGen.getUncached().execute(null, null, o);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongAsLongAndOverflowNode.java	return PyLongAsLongAndOverflowNodeGen.getUncached().execute(null, null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongAsLongNode.java	return PyLongAsLongNodeGen.getUncached().execute(null, null, object);
@@ -806,7 +274,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongCheckNode.java	retur
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongFromDoubleNode.java	return PyLongFromDoubleNodeGen.getUncached().execute(null, value);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyLongFromUnicodeObject.java	return PyLongFromUnicodeObjectNodeGen.getUncached().execute(null, string, base);
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyMappingCheckNode.java	return PyMappingCheckNodeGen.getUncached().execute(null, obj);
-TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyMemoryViewFromObject.java	return PyMemoryViewFromObjectNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyNumberAddNode.java	return PyNumberAddNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyNumberAndNode.java	return PyNumberAndNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/lib/PyNumberAsSizeNode.java	return PyNumberAsSizeNodeGen.getUncached();
@@ -919,16 +386,8 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/PConstructAndRaiseNode.j
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/PConstructAndRaiseNode.java	return getUncached().raiseSSLError(null, message, formatArgs);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/PRaiseNode.java	return PRaiseNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/WriteUnraisableNode.java	return WriteUnraisableNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	return ApplyPositionalArgumentsNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	return HandleTooManyArgumentsNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	return TruffleString.EqualNode.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	return doUncached(kwdefaults, kwname, TruffleString.EqualNode.getUncached()) == result;
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/CreateArgumentsNode.java	return uncached(parameters, name, TruffleString.EqualNode.getUncached()) == index;
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/keywords/ExpandKeywordStarargsNode.java	return ExpandKeywordStarargsNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/argument/positional/ExecutePositionalStarargsNode.java	return ExecutePositionalStarargsNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	ReadAttributeFromPythonObjectNode readNode = ReadAttributeFromPythonObjectNode.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	return LookupAttributeInMRONodeGen.DynamicNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/LookupAttributeInMRONode.java	return findAttr(core, klass, key, ReadAttributeFromPythonObjectNode.getUncached());
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/ReadAttributeFromModuleNode.java	return ReadAttributeFromModuleNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/ReadAttributeFromObjectNode.java	return ReadAttributeFromObjectNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/attributes/ReadAttributeFromPythonObjectNode.java	return ReadAttributeFromPythonObjectNodeGen.getUncached();
@@ -952,30 +411,18 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/GetTPFlagsNode.
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/GetYieldFromIterNode.java	return GetYieldFromIterNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/ImportFromNode.java	return ImportFromNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/ImportNode.java	return ImportNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/ImportStarNode.java	return ImportStarNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/PrintExprNode.java	return PrintExprNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode/SetupAnnotationsNode.java	return SetupAnnotationsNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode_dsl/PBytecodeDSLRootNode.java	TruffleString.EqualNode.getUncached().execute(co.varnames[0], T_COMPREHENSION_ARGUMENT, PythonUtils.TS_ENCODING);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode_dsl/PBytecodeDSLRootNode.java	return FunctionIndirectInvokeNode.getUncached().execute(frame, null, callable, args);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/bytecode_dsl/PBytecodeDSLRootNode.java	return PyObjectGetAttr.getUncached().execute(frame, null, obj, key);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return CallDispatchersFactory.SimpleGenericIndirectInvokeNodeGen.getUncached().execute(null, callTarget, arguments);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executeBuiltin(null, null, rootNode, arguments);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executePFunction(null, null, rootNode, arguments);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return FunctionIndirectInvokeNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallNode.java	return CallNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallBinaryMethodNode.java	return CallBinaryMethodNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallQuaternaryMethodNode.java	return CallQuaternaryMethodNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallTernaryMethodNode.java	return CallTernaryMethodNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallUnaryMethodNode.java	return CallUnaryMethodNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/LookupAndCallUnaryNode.java	return LookupAndCallUnaryNodeGen.LookupAndCallUnaryDynamicNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/LookupSpecialMethodNode.java	return LookupSpecialMethodNodeGen.DynamicNodeGen.getUncached().execute(null, null, type, name, receiver);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/MaybeBindDescriptorNode.java	return MaybeBindDescriptorNodeGen.getUncached().execute(frame, null, descriptor, receiver, receiverType);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/classes/AbstractObjectGetBasesNode.java	return AbstractObjectGetBasesNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/classes/IsSubtypeNode.java	return IsSubtypeNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/exception/ExceptMatchNode.java	return ExceptMatchNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/exception/TopLevelExceptionHandler.java	Object result = innerCallTarget.call(arguments);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/frame/GetFrameLocalsNode.java	return GetFrameLocalsNodeGen.getUncached().execute(null, null, pyFrame, freshFrame);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/frame/MaterializeFrameNode.java	return MaterializeFrameNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/frame/ReadBuiltinNode.java	return ReadBuiltinNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/frame/ReadFrameNode.java	return ReadFrameNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/frame/ReadFromLocalsNode.java	return ReadFromLocalsNodeGen.getUncached();
@@ -998,9 +445,7 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/DeleteDictNode.ja
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetClassNode.java	return GetClassNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetClassNode.java	return GetClassNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetClassNode.java	return GetClassNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetDictIfExistsNode.java	return GetDictIfExistsNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetForeignObjectClassNode.java	return GetForeignObjectClassNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/GetOrCreateDictNode.java	return GetOrCreateDictNodeGen.getUncached().execute(null, object);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/IsNode.java	return IsNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/SetDictNode.java	BoundaryCallData.getUncached(),
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/object/SetDictNode.java	SetDictNodeGen.getUncached().execute(null, object, dict);
@@ -1023,7 +468,5 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/util/CastToTruffleString
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/util/NarrowBigIntegerNode.java	return NarrowBigIntegerNodeGen.getUncached().execute(null, x);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/util/ToNativePrimitiveStorageNode.java	return ToNativePrimitiveStorageNodeGen.getUncached().execute(null, storage);
 TruffleUncachedOnFastPath	com/oracle/graal/python/runtime/ExecutionContext.java	return passCallerFrame(frame, callerFlags, MaterializeFrameNode.getUncached());
-TruffleUncachedOnFastPath	com/oracle/graal/python/runtime/IndirectCallData.java	return MaterializeFrameNode.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/runtime/PythonContext.java	return GetThreadStateNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/runtime/nativeaccess/NativeMemory.java	return ZeroTerminatedUtf8ToTruffleStringNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/runtime/object/SlowPathGetInstanceShapeNode.java	return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached().execute(clazz);

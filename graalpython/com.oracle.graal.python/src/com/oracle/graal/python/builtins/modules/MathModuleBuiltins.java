@@ -205,6 +205,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class SqrtNode extends PythonUnaryBuiltinNode {
 
+        @TruffleBoundary
         protected static BigDecimal sqrtBigNumber(BigInteger value) {
             BigDecimal number = new BigDecimal(value);
             BigDecimal result = BigDecimal.ZERO;
@@ -572,6 +573,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
         }
 
         // P(n, k) = P(n, j) * P(n - j, k - j) keeps the operands balanced.
+        @TruffleBoundary
         private static BigInteger permProduct(BigInteger n, BigInteger k) {
             if (k.equals(BigInteger.ONE)) {
                 return n;
@@ -1113,7 +1115,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
 
         @Specialization
         Object gcdNative(@SuppressWarnings("unused") PythonAbstractNativeObject a, @SuppressWarnings("unused") Object b) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(this, SystemError, ErrorMessages.GCD_FOR_NATIVE_NOT_SUPPORTED);
         }
 
@@ -1662,6 +1664,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
         private static final double LOG2 = Math.log(2.0);
         private static final int[] HALF_EVEN_CORRECTION = {0, -1, -2, 1, 0, -1, 2, 1};
 
+        @TruffleBoundary
         protected static double logBigInteger(BigInteger val) {
             double d = val.doubleValue();
             if (Double.isFinite(d)) {
@@ -1672,6 +1675,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             return Math.log(frexp[0]) + frexp[1] * LOG2;
         }
 
+        @TruffleBoundary
         protected static double log10BigInteger(BigInteger val) {
             double d = val.doubleValue();
             if (Double.isFinite(d)) {
@@ -1683,6 +1687,7 @@ public final class MathModuleBuiltins extends PythonBuiltins {
         }
 
         /* Equivalent to CPython's _PyLong_Frexp for positive integers. */
+        @TruffleBoundary
         private static double[] frexpBigInteger(BigInteger val) {
             int exponent = val.bitLength();
             int shift = exponent - 55; // DBL_MANT_DIG + 2
@@ -2129,63 +2134,72 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             Object p_it = pyObjectGetIter.execute(frame, inliningTarget, p);
             Object q_it = pyObjectGetIter.execute(frame, inliningTarget, q);
             Object total = 0L;
-            while (true) {
-                Object p_i = null, q_i = null;
-                try {
-                    p_i = nextNode.execute(frame, inliningTarget, p_it);
-                } catch (IteratorExhausted e) {
-                    p_stopped = true;
-                }
-
-                try {
-                    q_i = nextNode.execute(frame, inliningTarget, q_it);
-                } catch (IteratorExhausted e) {
-                    q_stopped = true;
-                }
-
-                if (p_stopped != q_stopped) {
-                    raiseNode.raise(inliningTarget, ValueError, ErrorMessages.INPUTS_ARE_NOT_THE_SAME_LENGTH);
-                }
-                boolean finished = p_stopped && q_stopped;
-
-                if (int_path_enabled) {
-                    if (!finished && int_path(frame, inliningTarget, p_i, q_i, int_total,
-                                    pyLongCheckExactNode, pyLongAsLongAndOverflowNode)) {
-                        int_total_in_use = true;
-                        continue;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    // We're finished, overflowed, or have a non-int
-                    int_path_enabled = false;
-                    if (int_total_in_use) {
-                        total = pyNumberAddNode.execute(frame, total, int_total[0]);
-                        int_total[0] = 0;   // An ounce of prevention, ...
-                        int_total_in_use = false;
+                    Object p_i = null, q_i = null;
+                    try {
+                        p_i = nextNode.execute(frame, inliningTarget, p_it);
+                    } catch (IteratorExhausted e) {
+                        p_stopped = true;
                     }
-                }
 
-                if (flt_path_enabled) {
-
-                    if (!finished && flt_path(frame, inliningTarget, p_i, q_i, flt_total,
-                                    errorProfile, pyFloatCheckExactNode, pyLongCheckExactNode, pyBoolCheckNode, pyLongAsDoubleNode, pyFloatAsDoubleNode)) {
-                        flt_total_in_use = true;
-                        continue;
+                    try {
+                        q_i = nextNode.execute(frame, inliningTarget, q_it);
+                    } catch (IteratorExhausted e) {
+                        q_stopped = true;
                     }
-                    // We're finished, overflowed, have a non-float, or got a non-finite value
-                    flt_path_enabled = false;
-                    if (flt_total_in_use) {
-                        total = pyNumberAddNode.execute(frame, total, tl_to_d(flt_total[0]));
-                        flt_total[0] = TL_ZERO;
-                        flt_total_in_use = false;
+
+                    if (p_stopped != q_stopped) {
+                        raiseNode.raise(inliningTarget, ValueError, ErrorMessages.INPUTS_ARE_NOT_THE_SAME_LENGTH);
                     }
-                }
+                    boolean finished = p_stopped && q_stopped;
 
-                assert (!int_total_in_use);
-                assert (!flt_total_in_use);
+                    if (int_path_enabled) {
+                        if (!finished && int_path(frame, inliningTarget, p_i, q_i, int_total,
+                                        pyLongCheckExactNode, pyLongAsLongAndOverflowNode)) {
+                            int_total_in_use = true;
+                            continue;
+                        }
+                        // We're finished, overflowed, or have a non-int
+                        int_path_enabled = false;
+                        if (int_total_in_use) {
+                            total = pyNumberAddNode.execute(frame, total, int_total[0]);
+                            int_total[0] = 0;   // An ounce of prevention, ...
+                            int_total_in_use = false;
+                        }
+                    }
 
-                if (finished) {
-                    break; // goto normal_exit
+                    if (flt_path_enabled) {
+
+                        if (!finished && flt_path(frame, inliningTarget, p_i, q_i, flt_total,
+                                        errorProfile, pyFloatCheckExactNode, pyLongCheckExactNode, pyBoolCheckNode, pyLongAsDoubleNode, pyFloatAsDoubleNode)) {
+                            flt_total_in_use = true;
+                            continue;
+                        }
+                        // We're finished, overflowed, have a non-float, or got a non-finite value
+                        flt_path_enabled = false;
+                        if (flt_total_in_use) {
+                            total = pyNumberAddNode.execute(frame, total, tl_to_d(flt_total[0]));
+                            flt_total[0] = TL_ZERO;
+                            flt_total_in_use = false;
+                        }
+                    }
+
+                    assert (!int_total_in_use);
+                    assert (!flt_total_in_use);
+
+                    if (finished) {
+                        break; // goto normal_exit
+                    }
+                    total = pyNumberAddNode.execute(frame, total, pyNumberMultiplyNode.execute(frame, p_i, q_i));
                 }
-                total = pyNumberAddNode.execute(frame, total, pyNumberMultiplyNode.execute(frame, p_i, q_i));
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             // normal_exit
@@ -2846,13 +2860,22 @@ public final class MathModuleBuiltins extends PythonBuiltins {
             Object iterator = getIter.execute(frame, inliningTarget, iterable);
             Object acc = start;
             boolean exhausted = false;
-            while (loopProfile.profile(inliningTarget, !exhausted)) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    acc = multiplyNode.execute(frame, acc, next);
-                } catch (IteratorExhausted e) {
-                    exhausted = true;
+            int loopCount = 0;
+            try {
+                while (loopProfile.profile(inliningTarget, !exhausted)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    try {
+                        Object next = nextNode.execute(frame, inliningTarget, iterator);
+                        acc = multiplyNode.execute(frame, acc, next);
+                    } catch (IteratorExhausted e) {
+                        exhausted = true;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return acc;
         }

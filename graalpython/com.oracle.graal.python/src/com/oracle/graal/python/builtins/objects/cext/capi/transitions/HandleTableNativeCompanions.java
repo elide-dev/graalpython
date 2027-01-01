@@ -712,7 +712,6 @@ final class HandleTableNativeCompanions extends NativeCompanions {
             return reference;
         }
         if (!allowMissing) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw CompilerDirectives.shouldNotReachHere("reference was freed: " + Long.toHexString(pointer));
         }
         return null;
@@ -845,7 +844,7 @@ final class HandleTableNativeCompanions extends NativeCompanions {
                  * that we cannot resize the handle table anymore. This essentially indicates a
                  * Python-level MemoryError.
                  */
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
             } finally {
                 gil.release(acquired);

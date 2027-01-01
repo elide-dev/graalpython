@@ -56,7 +56,9 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -117,9 +119,13 @@ public abstract class DictNodes {
         @Fallback
         static void doForeign(Object dict, HashingStorage oldStorage, HashingStorage newStorage) {
             if (oldStorage != newStorage) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw CompilerDirectives.shouldNotReachHere("foreign dict storage should never need to be replaced: " + dict);
+                throw unexpectedForeignDictStorageReplacement(dict);
             }
+        }
+
+        @TruffleBoundary
+        private static RuntimeException unexpectedForeignDictStorageReplacement(Object dict) {
+            throw CompilerDirectives.shouldNotReachHere("foreign dict storage should never need to be replaced: " + dict);
         }
 
     }
@@ -130,6 +136,7 @@ public abstract class DictNodes {
         public abstract void execute(Frame frame, Object self, Object other);
 
         public static void executeUncached(Frame frame, Object self, Object other) {
+            CompilerAsserts.neverPartOfCompilation();
             DictNodesFactory.UpdateNodeGen.getUncached().execute(frame, self, other);
         }
 

@@ -93,8 +93,7 @@ public final class CmathModuleBuiltins extends PythonBuiltins {
         if (!Double.isFinite(real) || !Double.isFinite(imag)) {
             ComplexValue c = table[SpecialType.ofDouble(real).ordinal()][SpecialType.ofDouble(imag).ordinal()];
             if (c == null) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw new IllegalStateException("should not be reached");
+                throw CompilerDirectives.shouldNotReachHere("should not be reached");
             }
             return c;
         }

@@ -240,9 +240,8 @@ final class CompactBytecodeIO {
         }
 
         @Override
-        @SuppressWarnings("deprecation")
-        public String readLine() throws IOException {
-            return raw.readLine();
+        public String readLine() {
+            throw new UnsupportedOperationException("readLine");
         }
 
         @Override

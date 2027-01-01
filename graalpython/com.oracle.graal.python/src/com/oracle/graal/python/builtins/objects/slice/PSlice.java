@@ -110,7 +110,7 @@ public abstract class PSlice extends PythonBuiltinObject {
 
     protected static void checkNegative(int length) {
         if (length < 0) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(null, ValueError, ErrorMessages.LENGTH_SHOULD_NOT_BE_NEG);
         }
     }
@@ -142,7 +142,7 @@ public abstract class PSlice extends PythonBuiltinObject {
             step = (int) stepIn;
             stepIsNegative = pySign(step) < 0;
             if (pySign(step) == 0) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(nodeForRaise, ValueError, ErrorMessages.SLICE_STEP_CANNOT_BE_ZERO);
             }
         }

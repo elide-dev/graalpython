@@ -72,13 +72,16 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class NativeLibraryLocator {
     static final TruffleLogger LOGGER = PythonLanguage.getLogger("NativeLibraryLocator");
 
-    private static final int MAX_CEXT_COPIES = Integer.getInteger(J_MAX_CAPI_COPIES, 64);
-
     /**
-     * Bitset for which copied C extension to use when {@link PythonOptions#IsolateNativeModules} is
-     * enabled.
+     * Slot counter for which copied C extension to use when
+     * {@link PythonOptions#IsolateNativeModules} is enabled.
      */
-    private static final AtomicInteger CEXT_COPY_INDICES = new AtomicInteger(MAX_CEXT_COPIES);
+    @SuppressWarnings("TruffleBuildTimeMutableStatic") // process-global OS dlopen copy slot counter, only used at runtime
+    private static final AtomicInteger NEXT_CEXT_COPY_SLOT = new AtomicInteger();
+
+    private static int getMaxCextCopies() {
+        return Integer.getInteger(J_MAX_CAPI_COPIES, 64);
+    }
 
     /**
      * The suffix to add to C extensions when loading. This allows us to support native module
@@ -108,11 +111,13 @@ public final class NativeLibraryLocator {
     public NativeLibraryLocator(PythonContext context, TruffleFile capiLibrary, boolean isolateNative) throws ApiInitException {
         this.capiOriginal = capiLibrary.getName();
         if (isolateNative) {
-            this.capiSlot = MAX_CEXT_COPIES - CEXT_COPY_INDICES.getAndDecrement();
-            if (this.capiSlot < 0) {
-                CEXT_COPY_INDICES.set(0);
-                throw new ApiInitException(ErrorMessages.CAPI_ISOLATION_CAPPED_AT_D, MAX_CEXT_COPIES);
+            int maxCextCopies = getMaxCextCopies();
+            int slot = NEXT_CEXT_COPY_SLOT.getAndIncrement();
+            if (slot >= maxCextCopies) {
+                NEXT_CEXT_COPY_SLOT.set(maxCextCopies);
+                throw new ApiInitException(ErrorMessages.CAPI_ISOLATION_CAPPED_AT_D, maxCextCopies);
             }
+            this.capiSlot = slot;
             this.capiCopy = resolve(context, capiLibrary, capiSlot, null);
         } else {
             this.capiSlot = -1;
@@ -144,10 +149,11 @@ public final class NativeLibraryLocator {
      * count}.
      */
     public static void replicate(TruffleFile venvDirectory, PythonContext context, int count) throws NativeLibraryToolException {
-        if (count > MAX_CEXT_COPIES) {
+        int maxCextCopies = getMaxCextCopies();
+        if (count > maxCextCopies) {
             LOGGER.warning(() -> String.format("The current limit for concurrent Python contexts accessing the Python C API is %d, " +
                             "but we are preparing %d copies. The extra copies will only be used if a different value " +
-                            "of the system property %s is set.", MAX_CEXT_COPIES, count, J_MAX_CAPI_COPIES));
+                            "of the system property %s is set.", maxCextCopies, count, J_MAX_CAPI_COPIES));
         }
         String suffix = context.getExtensionSuffix().toJavaStringUncached();
         TruffleFile capiLibrary = context.getPublicTruffleFileRelaxed(context.getCAPIHome()).resolve(PythonContext.getSupportLibName("python-" + J_NATIVE));

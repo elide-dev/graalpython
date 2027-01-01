@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.sequence.storage.MroSequenceStorage;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -111,6 +112,7 @@ public abstract class IsSubtypeNode extends PNodeWithContext {
      */
     @ExplodeLoop(kind = LoopExplosionKind.FULL_UNROLL_UNTIL_RETURN)
     protected static boolean isInMro(Node inliningTarget, Object cls, MroSequenceStorage mro, int sz, IsSameTypeNode isSameTypeNode) {
+        CompilerAsserts.partialEvaluationConstant(sz);
         PythonAbstractClass[] mroAry = mro.getInternalClassArray();
         for (int i = 0; i < sz; i++) {
             if (isSameType(inliningTarget, isSameTypeNode, mroAry[i], cls)) {
@@ -325,6 +327,7 @@ public abstract class IsSubtypeNode extends PNodeWithContext {
         return IsSubtypeNodeGen.create();
     }
 
+    @TruffleBoundary
     public static IsSubtypeNode getUncached() {
         return IsSubtypeNodeGen.getUncached();
     }

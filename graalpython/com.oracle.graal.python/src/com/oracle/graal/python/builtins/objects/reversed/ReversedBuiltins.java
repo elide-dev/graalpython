@@ -142,6 +142,7 @@ public final class ReversedBuiltins extends PythonBuiltins {
             return reverseBigRange(PythonLanguage.get(null), range.getBigIntegerStart(), range.getBigIntegerStep(), range.getBigIntegerLength());
         }
 
+        @TruffleBoundary
         private static PBuiltinIterator reverseBigRange(PythonLanguage language, BigInteger start, BigInteger step, BigInteger length) {
             BigInteger reversedStop = start.subtract(step);
             BigInteger reversedStart = reversedStop.add(length.multiply(step));

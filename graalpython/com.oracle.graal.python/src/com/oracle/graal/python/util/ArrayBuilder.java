@@ -70,7 +70,7 @@ public final class ArrayBuilder<T> {
             try {
                 data = PythonUtils.arrayCopyOf(data, PythonUtils.multiplyExact(size, 2));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new OutOfMemoryError();
             }
         }
@@ -150,7 +150,7 @@ public final class ArrayBuilder<T> {
             return Arrays.copyOf(original, newLength, newType);
         } catch (Throwable t) {
             // this is really unexpected and we want to break exception edges in compiled code
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw t;
         }
     }

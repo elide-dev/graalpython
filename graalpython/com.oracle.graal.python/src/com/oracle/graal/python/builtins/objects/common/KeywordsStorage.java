@@ -51,6 +51,7 @@ import com.oracle.graal.python.lib.PyObjectRichCompareBool;
 import com.oracle.graal.python.lib.PyUnicodeCheckExactNode;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -84,6 +85,7 @@ public class KeywordsStorage extends HashingStorage {
 
     @ExplodeLoop(kind = LoopExplosionKind.FULL_UNROLL_UNTIL_RETURN)
     protected int findCachedStringKey(TruffleString key, int len, TruffleString.EqualNode equalNode) {
+        CompilerAsserts.partialEvaluationConstant(len);
         for (int i = 0; i < len; i++) {
             if (equalNode.execute(keywords[i].getName(), key, TS_ENCODING)) {
                 return i;

@@ -103,6 +103,7 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleString.Encoding;
 import com.oracle.truffle.api.strings.TruffleString.FromNativePointerNode;
@@ -167,7 +168,7 @@ public class CApiMemberAccessNodes {
         }
     }
 
-    static final class NoConversionRequiredNode extends CExtToJavaNode {
+    static final class NoConversionRequiredNode extends CExtToJavaNode implements UnadoptableNode {
 
         static final NoConversionRequiredNode INSTANCE = new NoConversionRequiredNode();
 

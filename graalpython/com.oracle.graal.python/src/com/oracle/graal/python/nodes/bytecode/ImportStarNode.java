@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -120,7 +121,7 @@ public abstract class ImportStarNode extends AbstractImportNode {
                 }
                 LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, len)));
             } catch (UnknownIdentifierException | UnsupportedMessageException | InvalidArrayIndexException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException(e);
             }
         } else {
@@ -145,15 +146,24 @@ public abstract class ImportStarNode extends AbstractImportNode {
                 // Like PyMapping_Keys, consume the keys before reading any exported attributes.
                 keys = materializeKeysNode.execute(frame, inliningTarget, keys);
                 Object keysIterator = getIterNode.execute(frame, inliningTarget, keys);
-                while (true) {
-                    Object key;
-                    try {
-                        key = nextNode.execute(frame, inliningTarget, keysIterator);
-                    } catch (IteratorExhausted e) {
-                        break;
+                int loopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object key;
+                        try {
+                            key = nextNode.execute(frame, inliningTarget, keysIterator);
+                        } catch (IteratorExhausted e) {
+                            break;
+                        }
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        writeAttributeToLocals(frame, inliningTarget, moduleName, importedModule, locals, key, false, castToTruffleStringNode, codePointLengthNode,
+                                        codePointAtIndexNode, getAttrNode, setItemNode);
                     }
-                    writeAttributeToLocals(frame, inliningTarget, moduleName, importedModule, locals, key, false, castToTruffleStringNode, codePointLengthNode,
-                                    codePointAtIndexNode, getAttrNode, setItemNode);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
         }
@@ -186,6 +196,7 @@ public abstract class ImportStarNode extends AbstractImportNode {
         return ImportStarNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ImportStarNode getUncached() {
         return ImportStarNodeGen.getUncached();
     }

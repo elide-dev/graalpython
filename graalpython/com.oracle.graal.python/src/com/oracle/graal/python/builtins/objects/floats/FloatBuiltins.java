@@ -120,7 +120,7 @@ import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.UnexpectedResultException;
 import com.oracle.truffle.api.object.Shape;
-import com.oracle.truffle.api.profiles.BranchProfile;
+import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleString.FromJavaStringNode;
@@ -171,25 +171,35 @@ public final class FloatBuiltins extends PythonBuiltins {
     @GenerateCached(false)
     abstract static class AbstractNumericBinaryBuiltin extends BinaryOpBuiltinNode {
 
-        private final BranchProfile errorProfile = BranchProfile.create();
+        @SuppressWarnings("unused")
+        protected Object op(double a, double b) {
+            throw CompilerDirectives.shouldNotReachHere();
+        }
 
-        protected abstract Object op(double a, double b);
-
-        @Specialization
-        Object doDD(double a, double b) {
+        protected Object op(double a, double b, @SuppressWarnings("unused") Node inliningTarget, @SuppressWarnings("unused") InlinedBranchProfile errorProfile) {
             return op(a, b);
         }
 
         @Specialization
-        Object doDI(double a, int b) {
-            return op(a, b);
+        Object doDD(double a, double b,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached InlinedBranchProfile errorProfile) {
+            return op(a, b, inliningTarget, errorProfile);
+        }
+
+        @Specialization
+        Object doDI(double a, int b,
+                        @Bind Node inliningTarget,
+                        @Shared @Cached InlinedBranchProfile errorProfile) {
+            return op(a, b, inliningTarget, errorProfile);
         }
 
         @Specialization(replaces = {"doDD", "doDI"})
         @SuppressWarnings("truffle-static-method")
         Object doOther(Object a, Object b,
                         @Bind Node inliningTarget,
-                        @Cached CastToJavaDoubleNode cast) {
+                        @Cached CastToJavaDoubleNode cast,
+                        @Shared @Cached InlinedBranchProfile errorProfile) {
             double aDouble, bDouble;
             try {
                 // Note the cast accepts integers too, which is what we want
@@ -198,13 +208,13 @@ public final class FloatBuiltins extends PythonBuiltins {
             } catch (CannotCastException e) {
                 return PNotImplemented.NOT_IMPLEMENTED;
             }
-            return op(aDouble, bDouble);
+            return op(aDouble, bDouble, inliningTarget, errorProfile);
         }
 
-        void raiseDivisionByZero(boolean cond) {
+        static void raiseDivisionByZero(boolean cond, Node inliningTarget, InlinedBranchProfile errorProfile) {
             if (cond) {
-                errorProfile.enter();
-                throw PRaiseNode.raiseStatic(this, PythonErrorType.ZeroDivisionError, ErrorMessages.DIVISION_BY_ZERO);
+                errorProfile.enter(inliningTarget);
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonErrorType.ZeroDivisionError, ErrorMessages.DIVISION_BY_ZERO);
             }
         }
     }
@@ -576,8 +586,8 @@ public final class FloatBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class FloorDivNode extends AbstractNumericBinaryBuiltin {
         @Override
-        protected Object op(double left, double right) {
-            raiseDivisionByZero(right == 0);
+        protected Object op(double left, double right, Node inliningTarget, InlinedBranchProfile errorProfile) {
+            raiseDivisionByZero(right == 0, inliningTarget, errorProfile);
             return floorDiv(left, right);
         }
 
@@ -606,9 +616,9 @@ public final class FloatBuiltins extends PythonBuiltins {
     abstract static class DivModNode extends AbstractNumericBinaryBuiltin {
 
         @Override
-        protected PTuple op(double left, double right) {
-            raiseDivisionByZero(right == 0);
-            PythonLanguage language = PythonLanguage.get(this);
+        protected PTuple op(double left, double right, Node inliningTarget, InlinedBranchProfile errorProfile) {
+            raiseDivisionByZero(right == 0, inliningTarget, errorProfile);
+            PythonLanguage language = PythonLanguage.get(inliningTarget);
             return PFactory.createTuple(language, new Object[]{FloorDivNode.floorDiv(left, right), ModNode.mod(left, right)});
         }
     }
@@ -760,8 +770,8 @@ public final class FloatBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class ModNode extends AbstractNumericBinaryBuiltin {
         @Override
-        protected Object op(double left, double right) {
-            raiseDivisionByZero(right == 0);
+        protected Object op(double left, double right, Node inliningTarget, InlinedBranchProfile errorProfile) {
+            raiseDivisionByZero(right == 0, inliningTarget, errorProfile);
             return mod(left, right);
         }
 
@@ -782,8 +792,8 @@ public final class FloatBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class DivNode extends AbstractNumericBinaryBuiltin {
         @Override
-        protected Object op(double left, double right) {
-            raiseDivisionByZero(right == 0.0);
+        protected Object op(double left, double right, Node inliningTarget, InlinedBranchProfile errorProfile) {
+            raiseDivisionByZero(right == 0.0, inliningTarget, errorProfile);
             return left / right;
         }
     }
@@ -1126,6 +1136,7 @@ public final class FloatBuiltins extends PythonBuiltins {
         private static final TruffleString T_IEEE_LITTLE = tsLiteral("IEEE, little-endian");
         private static final TruffleString T_IEEE_BIG = tsLiteral("IEEE, big-endian");
 
+        @TruffleBoundary
         private static TruffleString getDetectedEndianess() {
             try {
                 ByteOrder byteOrder = ByteOrder.nativeOrder();

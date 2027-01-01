@@ -218,7 +218,7 @@ public final class IntBuiltins extends PythonBuiltins {
             if (isPrimitiveIntProfile.profileClass(inliningTarget, cls, PythonBuiltinClassType.PInt)) {
                 return result;
             } else {
-                assert !PythonOptions.detailedAssertionsEnabled() || IsSubtypeNode.getUncached().execute(cls, PythonBuiltinClassType.PInt);
+                assert !PythonOptions.detailedAssertionsEnabled() || isIntSubtype(cls);
                 PInt managedInt = createIntSubclassNode.execute(inliningTarget, cls, result, getInstanceShape.execute(cls));
                 if (needsNativeAllocationNode.execute(inliningTarget, cls)) {
                     // needsNativeAllocationNode acts as branch profile
@@ -227,6 +227,11 @@ public final class IntBuiltins extends PythonBuiltins {
                     return managedInt;
                 }
             }
+        }
+
+        @TruffleBoundary
+        private static boolean isIntSubtype(Object cls) {
+            return IsSubtypeNode.getUncached().execute(cls, PythonBuiltinClassType.PInt);
         }
 
         @GenerateInline
@@ -751,6 +756,7 @@ public final class IntBuiltins extends PythonBuiltins {
             return x < (1L << 52) && x > -(1L << 52);
         }
 
+        @TruffleBoundary
         private static boolean fitsIntoDouble(BigInteger x) {
             return x.bitLength() < 53;
         }
@@ -1421,7 +1427,7 @@ public final class IntBuiltins extends PythonBuiltins {
                 return PInt.longValueExact(op(left, right, mod));
             } catch (OverflowException e) {
                 // cannot happen since we took modulo long AND 'mod > 0'
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException();
             }
         }
@@ -1442,7 +1448,7 @@ public final class IntBuiltins extends PythonBuiltins {
                 return PInt.longValueExact(op(left, right, mod));
             } catch (OverflowException e) {
                 // cannot happen since we took modulo long AND 'mod != 0'
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException();
             }
         }
@@ -1505,6 +1511,7 @@ public final class IntBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary
         private static BigInteger integerToBigInteger(Object value) {
             if (value instanceof Boolean) {
                 return ((boolean) value) ? BigInteger.ONE : BigInteger.ZERO;

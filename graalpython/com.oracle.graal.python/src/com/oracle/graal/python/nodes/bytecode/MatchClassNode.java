@@ -190,6 +190,7 @@ public abstract class MatchClassNode extends PNodeWithContext {
 
     @ExplodeLoop
     private static boolean contains(Node inliningTarget, Object[] seen, Object name, CastToTruffleStringNode castStringNode, TruffleString.EqualNode equalNode) {
+        CompilerAsserts.partialEvaluationConstant(seen.length);
         TruffleString nameString = castStringNode.castKnownString(inliningTarget, name);
         for (int i = 0; i < seen.length; i++) {
             if (seen[i] != null && equalNode.execute(castStringNode.castKnownString(inliningTarget, seen[i]), nameString, TS_ENCODING)) {

@@ -128,7 +128,6 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.formatting.ErrorMessageFormatter;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
-import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -143,6 +142,7 @@ import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.profiles.BranchProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -241,8 +241,8 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
             return new WarningsModuleNode();
         }
 
-        private static Object tryImport(VirtualFrame frame, BoundaryCallData boundaryCallData) {
-            return AbstractImportNode.importModule(frame, boundaryCallData, T_WARNINGS);
+        private static Object tryImport() {
+            return AbstractImportNode.importModule(T_WARNINGS);
         }
 
         private PythonContext getContext() {
@@ -498,36 +498,44 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
         /**
          * On fast path. Never tries to import the warnings module.
          */
-        private Object getWarningsAttr(VirtualFrame frame, BoundaryCallData boundaryCallData, TruffleString attr) {
-            return getWarningsAttr(frame, boundaryCallData, attr, false, getLookupAttrNode(), getCallMethodNode(), getContext());
+        private Object getWarningsAttr(VirtualFrame frame, TruffleString attr) {
+            Object sys = getContext().getSysModule();
+            Object modules = getLookupAttrNode().executeCached(frame, sys, T_MODULES);
+            Object warningsModule;
+            try {
+                warningsModule = getCallMethodNode().executeCached(frame, modules, T_GET, T_WARNINGS, PNone.NONE);
+            } catch (PException e) {
+                return null;
+            }
+            if (warningsModule == PNone.NONE) {
+                return null;
+            }
+            Object result = getLookupAttrNode().executeCached(frame, warningsModule, attr);
+            if (result == PNone.NO_VALUE) {
+                return null;
+            } else {
+                return result;
+            }
         }
 
         /**
          * Slow path. Sometimes may try to import the warnings module.
          */
+        @TruffleBoundary
         private static Object getWarningsAttr(PythonContext context, TruffleString attr, boolean tryImport) {
-            CompilerAsserts.neverPartOfCompilation();
-            return getWarningsAttr(null, BoundaryCallData.getUncached(), attr, tryImport, PyObjectLookupAttr.getUncached(), PyObjectCallMethodObjArgs.getUncached(), context);
-        }
-
-        /**
-         * Used on both fast and slow path.
-         */
-        private static Object getWarningsAttr(VirtualFrame frame, BoundaryCallData boundaryCallData, TruffleString attr, boolean tryImport,
-                        PyObjectLookupAttr lookup, PyObjectCallMethodObjArgs callMethod, PythonContext context) {
             Object warningsModule;
             if (tryImport) {
                 try {
-                    warningsModule = tryImport(frame, boundaryCallData);
+                    warningsModule = tryImport();
                 } catch (PException e) {
                     e.expect(null, PythonBuiltinClassType.ImportError, IsBuiltinObjectProfile.getUncached());
                     return null;
                 }
             } else {
                 Object sys = context.getSysModule();
-                Object modules = lookup.executeCached(frame, sys, T_MODULES);
+                Object modules = PyObjectLookupAttr.executeUncached(sys, T_MODULES);
                 try {
-                    warningsModule = callMethod.executeCached(frame, modules, T_GET, T_WARNINGS, PNone.NONE);
+                    warningsModule = PyObjectCallMethodObjArgs.executeUncached(modules, T_GET, T_WARNINGS, PNone.NONE);
                 } catch (PException e) {
                     return null;
                 }
@@ -535,7 +543,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
                     return null;
                 }
             }
-            Object result = lookup.executeCached(frame, warningsModule, attr);
+            Object result = PyObjectLookupAttr.executeUncached(warningsModule, attr);
             if (result == PNone.NO_VALUE) {
                 return null;
             } else {
@@ -560,8 +568,8 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
         /**
          * On fast path.
          */
-        private TruffleString getDefaultAction(VirtualFrame frame, BoundaryCallData boundaryCallData, PythonModule module) {
-            Object defaultAction = getWarningsAttr(frame, boundaryCallData, T_DEFAULTACTION);
+        private TruffleString getDefaultAction(VirtualFrame frame, PythonModule module) {
+            Object defaultAction = getWarningsAttr(frame, T_DEFAULTACTION);
             if (defaultAction == null) {
                 defaultAction = getStateDefaultAction(module);
             }
@@ -575,8 +583,8 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
         /**
          * On fast path.
          */
-        private TruffleString getFilter(VirtualFrame frame, BoundaryCallData boundaryCallData, PythonModule _warnings, Object category, Object text, int lineno, Object module, Object[] item) {
-            Object filters = getWarningsAttr(frame, boundaryCallData, T_FILTERS);
+        private TruffleString getFilter(VirtualFrame frame, PythonModule _warnings, Object category, Object text, int lineno, Object module, Object[] item) {
+            Object filters = getWarningsAttr(frame, T_FILTERS);
             if (filters != null) {
                 _warnings.getModuleState(ModuleState.class).filters = filters;
             } else {
@@ -625,7 +633,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
                 }
             }
 
-            TruffleString action = getDefaultAction(frame, boundaryCallData, _warnings);
+            TruffleString action = getDefaultAction(frame, _warnings);
             item[0] = PNone.NONE;
             return action;
         }
@@ -641,6 +649,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
          * The variant of alreadyWarned that should set and that's on the slow path where the
          * warnings will be printed.
          */
+        @TruffleBoundary
         private static boolean alreadyWarnedShouldSet(PythonModule _warnings, PDict registry, Object key) {
             return alreadyWarned(null, _warnings, registry, key, true, CachedPyObjectRichCompareBool.getUncached(), PyObjectCallMethodObjArgs.getUncached(), CachedGetItemNode.getUncached(),
                             PyObjectSetItem.getUncached(), PyObjectIsTrueNode.getUncached());
@@ -811,7 +820,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
             // TODO: branch profile?
 
             Object[] item = new Object[1];
-            TruffleString action = getFilter(frame, boundaryCallData, warnings, category, text, lineno, module, item);
+            TruffleString action = getFilter(frame, warnings, category, text, lineno, module, item);
 
             // CPython first checks for the "error" case, but since we want to optimize for ignored
             // warnings, we swap those checks
@@ -1123,7 +1132,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
      * Our replacement for PyErr_WarnFormat, warn_unicode and related functions.
      */
     public abstract static class WarnNode extends Node {
-        private static final WarnNode UNCACHED = new WarnNodeUncached();
+        private static final WarnNodeUncached UNCACHED = new WarnNodeUncached();
 
         @NeverDefault
         public static WarnNode create() {
@@ -1205,7 +1214,7 @@ public final class WarningsModuleBuiltins extends PythonBuiltins {
 
         }
 
-        private static final class WarnNodeUncached extends WarnNode {
+        private static final class WarnNodeUncached extends WarnNode implements UnadoptableNode {
             @Override
             public boolean isAdoptable() {
                 return false;

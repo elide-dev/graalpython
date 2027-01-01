@@ -240,13 +240,6 @@ public final class CApiContext {
     private PyCapsule pyDateTimeCAPICapsule;
 
     /**
-     * Same as {@link #nativeCAPISymbols} if there is only one context per JVM (i.e. just one engine
-     * in single-context mode). Will be {@code null} in case of multiple contexts.
-     */
-    @CompilationFinal(dimensions = 1) private static NativeFunctionPointer[] nativeCAPISymbolsSingleContext;
-    private static boolean nativeCAPISymbolsSingleContextUsed;
-
-    /**
      * A private (i.e. per-context) table of native C API symbols.
      */
     @CompilationFinal(dimensions = 1) private final NativeFunctionPointer[] nativeCAPISymbols;
@@ -621,20 +614,13 @@ public final class CApiContext {
     }
 
     /**
-     * Retrieves the C API symbol table in the fastest possible way. If there is just one instance of
-     * {@link CApiContext}, it will load the table stored from the static field
-     * {@link CApiContext#nativeCAPISymbolsSingleContext}. Otherwise, it will load the table from the
-     * instance field {@link CApiContext#nativeCAPISymbols}.
+     * Retrieves the C API symbol table for the context associated with {@code caller}.
      *
      * @param caller The requesting node (may be {@code null}). Used for the fast-path lookup of the
      *            {@link CApiContext} instance (if necessary).
      * @return The C API symbol table.
      */
     private static NativeFunctionPointer[] getNativeCAPISymbols(Node caller) {
-        NativeFunctionPointer[] symbols = nativeCAPISymbolsSingleContext;
-        if (symbols != null) {
-            return symbols;
-        }
         return PythonContext.get(caller).getCApiContext().nativeCAPISymbols;
     }
 
@@ -658,34 +644,6 @@ public final class CApiContext {
             long nativeSymbolPtr = NativeMemory.readPtrArrayElement(nativeCAPISymbolTablePtr, symbol.ordinal());
             assert nativeSymbolPtr != NULLPTR : symbol;
             nativeCAPISymbols[symbol.ordinal()] = symbol.bind(nativeContext, nativeSymbolPtr);
-        }
-        /*
-         * Publish the native C API symbol table to the static field if following is given: (1) The
-         * static field hasn't been used by another instance yet (i.e. '!used'), and (2) we are in
-         * single-context mode. This initialization ensures that if
-         * 'CApiContext.nativeCAPISymbolsSingleContext != null', the context is safe to use it and
-         * just needs to do a null check.
-         */
-        synchronized (CApiContext.class) {
-            if (!CApiContext.nativeCAPISymbolsSingleContextUsed && getContext().getLanguage().isSingleContext()) {
-                assert CApiContext.nativeCAPISymbolsSingleContext == null;
-
-                assert !getContext().getEnv().isPreInitialization();
-
-                // this is the first context accessing the static C API symbol table
-                CApiContext.nativeCAPISymbolsSingleContext = nativeCAPISymbols;
-            } else if (CApiContext.nativeCAPISymbolsSingleContext != null) {
-                assert CApiContext.nativeCAPISymbolsSingleContextUsed;
-                /*
-                 * In this case, this context instance is at least the second one attempting to use
-                 * the static symbol table. We now clear the static field to indicate that every
-                 * context instance should use its private table. If a former context already used
-                 * the table and there is already compiled code, it is not necessary to invalidate
-                 * the code because the table is still valid.
-                 */
-                CApiContext.nativeCAPISymbolsSingleContext = null;
-            }
-            CApiContext.nativeCAPISymbolsSingleContextUsed = true;
         }
     }
 
@@ -944,6 +902,7 @@ public final class CApiContext {
      * extensions - this can only be loaded globally once per process or in isolation multiple
      * times.
      */
+    @SuppressWarnings("TruffleBuildTimeMutableStatic") // process-global OS dlopen state, only mutated at runtime
     private static final AtomicInteger nativeCAPILoaded = new AtomicInteger();
     private static final byte NO_NATIVE_CONTEXT = 0;
     private static final byte ISOLATED_NATIVE_CONTEXT = 1;
@@ -1377,6 +1336,7 @@ public final class CApiContext {
      * dlclose that dropped the refcount of the python-native library to 0. We leak 1
      * byte of memory and this shutdown hook for each context that ever initialized the C API.
      */
+    @SuppressWarnings("TruffleRestrictedApi") // JVM shutdown hooks require an unstarted host Thread
     private void addNativeFinalizer(PythonContext context, long finalizingPointer) {
         final Unsafe unsafe = context.getUnsafe();
         if (finalizingPointer != 0L) {
@@ -1491,17 +1451,6 @@ public final class CApiContext {
         }
         pyCFunctionWrappers.clear();
         freeGCState();
-        /*
-         * If the static symbol table is not null, then it is guaranteed that this context instance
-         * was the exclusive user of it. We can now reset the state such that other contexts created
-         * after this can use it.
-         */
-        synchronized (CApiContext.class) {
-            if (nativeCAPISymbolsSingleContext != null) {
-                nativeCAPISymbolsSingleContext = null;
-                nativeCAPISymbolsSingleContextUsed = false;
-            }
-        }
 
         if (nativeLibraryLocator != null) {
             nativeLibraryLocator.close();

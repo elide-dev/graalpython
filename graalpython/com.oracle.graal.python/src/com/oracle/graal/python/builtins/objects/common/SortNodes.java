@@ -86,8 +86,8 @@ import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedCountingConditionProfile;
+import com.oracle.truffle.api.profiles.InlinedExactClassProfile;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
-import com.oracle.truffle.api.profiles.ValueProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
 public abstract class SortNodes {
@@ -173,8 +173,6 @@ public abstract class SortNodes {
     public abstract static class SortSequenceStorageNode extends PNodeWithContext {
 
         @CompilationFinal private RootCallTarget comparatorCallTarget;
-
-        private final ValueProfile keyClassProfile = ValueProfile.createIdentityProfile();
 
         public abstract void execute(VirtualFrame frame, SequenceStorage storage, Object keyfunc, boolean reverse);
 
@@ -286,8 +284,9 @@ public abstract class SortNodes {
         void sort(VirtualFrame frame, ObjectSequenceStorage storage, Object keyfunc, boolean reverse,
                         @Bind Node inliningTarget,
                         @Exclusive @Cached CallNode callNode,
-                        @Exclusive @Cached CallContext callContext) {
-            sortWithKey(frame, inliningTarget, storage.getInternalObjectArray(), storage.length(), keyfunc, reverse, callNode, callContext);
+                        @Exclusive @Cached CallContext callContext,
+                        @Exclusive @Cached InlinedExactClassProfile keyClassProfile) {
+            sortWithKey(frame, inliningTarget, storage.getInternalObjectArray(), storage.length(), keyfunc, reverse, callNode, callContext, keyClassProfile);
         }
 
         @Fallback
@@ -297,7 +296,8 @@ public abstract class SortNodes {
                         @Exclusive @Cached CallContext callContext,
                         @Exclusive @Cached CallNode callNode,
                         @Exclusive @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarNode,
-                        @Exclusive @Cached SequenceStorageNodes.SetItemScalarNode setItemScalarNode) {
+                        @Exclusive @Cached SequenceStorageNodes.SetItemScalarNode setItemScalarNode,
+                        @Exclusive @Cached InlinedExactClassProfile keyClassProfile) {
             int len = storage.length();
             Object[] array = new Object[len];
             for (int i = 0; i < len; i++) {
@@ -307,7 +307,7 @@ public abstract class SortNodes {
             if (keyfunc instanceof PNone) {
                 sortWithoutKey(frame, inliningTarget, array, len, reverse, callContext);
             } else {
-                sortWithKey(frame, inliningTarget, array, len, keyfunc, reverse, callNode, callContext);
+                sortWithKey(frame, inliningTarget, array, len, keyfunc, reverse, callNode, callContext, keyClassProfile);
             }
             for (int i = 0; i < len; i++) {
                 setItemScalarNode.execute(inliningTarget, storage, i, array[i]);
@@ -389,7 +389,8 @@ public abstract class SortNodes {
             }
         }
 
-        private void sortWithKey(VirtualFrame frame, Node inliningTarget, Object[] array, int len, Object keyfunc, boolean reverse, CallNode callNode, CallContext callContext) {
+        private void sortWithKey(VirtualFrame frame, Node inliningTarget, Object[] array, int len, Object keyfunc, boolean reverse, CallNode callNode, CallContext callContext,
+                        InlinedExactClassProfile keyClassProfile) {
             if (len == 0) {
                 return;
             }
@@ -411,7 +412,7 @@ public abstract class SortNodes {
              * keys turn all to be the same primitive type
              */
             pairArray[reverse ? len - 1 : 0] = new SortingPair(key, array[0]);
-            Class<?> keyClass = keyClassProfile.profile(key.getClass());
+            Class<?> keyClass = keyClassProfile.profile(inliningTarget, key).getClass();
             KeySortComparator keySortComparator = KeySortComparator.forClass(keyClass);
 
             for (int i = 1; i < len; i++) {

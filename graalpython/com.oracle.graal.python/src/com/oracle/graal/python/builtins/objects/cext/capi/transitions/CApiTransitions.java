@@ -154,13 +154,6 @@ import sun.misc.Unsafe;
 
 public abstract class CApiTransitions {
 
-    // if != 0: GC every X C API calls
-    private static final int GCALot = Integer.getInteger("python.GCALot", 0);
-    // wait X calls before first GC
-    private static final int GCALotWait = Integer.getInteger("python.GCALotWait", 0);
-    private static long GCALotTotalCounter = 0;
-    private static int GCALotCounter = 0;
-
     private static final TruffleLogger LOGGER = CApiContext.getLogger(CApiTransitions.class);
 
     enum PollingState {
@@ -187,6 +180,13 @@ public abstract class CApiTransitions {
 
     /** Shared native state; each backend adds its fields directly to a final context subclass. */
     public abstract static class HandleContext {
+        // if != 0: GC every X C API calls
+        private final int gcALot = Integer.getInteger("python.GCALot", 0);
+        // wait X calls before first GC
+        private final int gcALotWait = Integer.getInteger("python.GCALotWait", 0);
+        private long gcALotTotalCounter;
+        private int gcALotCounter;
+
         HandleContext() {
         }
 
@@ -357,8 +357,7 @@ public abstract class CApiTransitions {
             if (ownership == Ownership.NATIVE_OWNED && !isStrongReference()) {
                 PythonObject object = get();
                 if (object == null) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
-                    throw CompilerDirectives.shouldNotReachHere("reference was collected: 0x" + Long.toHexString(pointer));
+                    throw referenceWasCollected(pointer);
                 }
                 if (LOGGER.isLoggable(Level.FINER)) {
                     LOGGER.finer(PythonUtils.formatJString("Change %s from weak to strong", this));
@@ -376,6 +375,11 @@ public abstract class CApiTransitions {
                 }
                 strongReference = null;
             }
+        }
+
+        @TruffleBoundary
+        private static RuntimeException referenceWasCollected(long pointer) {
+            throw CompilerDirectives.shouldNotReachHere("reference was collected: 0x" + Long.toHexString(pointer));
         }
 
         @Override
@@ -1058,19 +1062,21 @@ public abstract class CApiTransitions {
     }
 
     public static void maybeGCALot(Node inliningTarget) {
-        if (GCALot != 0) {
-            maybeGC(PythonContext.get(inliningTarget));
+        PythonContext context = PythonContext.get(inliningTarget);
+        if (context.handleContext.gcALot != 0) {
+            maybeGC(context);
         }
     }
 
     @TruffleBoundary
     private static void maybeGC(PythonContext context) {
-        GCALotTotalCounter++;
-        if (GCALotTotalCounter < GCALotWait) {
+        HandleContext handleContext = context.handleContext;
+        handleContext.gcALotTotalCounter++;
+        if (handleContext.gcALotTotalCounter < handleContext.gcALotWait) {
             // skip
-        } else if (++GCALotCounter >= GCALot) {
-            LOGGER.info("GC A Lot - calling System.gc (opportunities=" + GCALotTotalCounter + ")");
-            GCALotCounter = 0;
+        } else if (++handleContext.gcALotCounter >= handleContext.gcALot) {
+            LOGGER.info("GC A Lot - calling System.gc (opportunities=" + handleContext.gcALotTotalCounter + ")");
+            handleContext.gcALotCounter = 0;
             PythonUtils.forceFullGC();
             pollReferenceQueueIfPending(context);
         }
@@ -1246,6 +1252,7 @@ public abstract class CApiTransitions {
     @ImportStatic({CApiContext.class, PGuards.class})
     public abstract static class FirstToNativeNode extends Node {
 
+        @TruffleBoundary
         public static long executeUncached(Object object, long initialRefCount) {
             return FirstToNativeNodeGen.getUncached().execute(null, object, initialRefCount);
         }
@@ -1469,6 +1476,7 @@ public abstract class CApiTransitions {
             return CApiTransitionsFactory.CharPtrToPythonNodeGen.create();
         }
 
+        @TruffleBoundary
         public static CharPtrToPythonNode getUncached() {
             return CApiTransitionsFactory.CharPtrToPythonNodeGen.getUncached();
         }
@@ -1517,6 +1525,7 @@ public abstract class CApiTransitions {
             return CApiTransitionsFactory.CharPtrToPythonStrictNodeGen.create();
         }
 
+        @TruffleBoundary
         public static CharPtrToPythonStrictNode getUncached() {
             return CApiTransitionsFactory.CharPtrToPythonStrictNodeGen.getUncached();
         }
@@ -1805,6 +1814,7 @@ public abstract class CApiTransitions {
             return PythonToNativeNodeGen.create();
         }
 
+        @TruffleBoundary
         public static PythonToNativeNode getUncached() {
             return PythonToNativeNodeGen.getUncached();
         }
@@ -1859,6 +1869,7 @@ public abstract class CApiTransitions {
             return PythonToNativeNewRefNodeGen.create();
         }
 
+        @TruffleBoundary
         public static PythonToNativeNewRefNode getUncached() {
             return PythonToNativeNewRefNodeGen.getUncached();
         }
@@ -2003,6 +2014,7 @@ public abstract class CApiTransitions {
             return NativeToPythonNodeGen.create();
         }
 
+        @TruffleBoundary
         public static NativeToPythonNode getUncached() {
             return NativeToPythonNodeGen.getUncached();
         }
@@ -2024,6 +2036,7 @@ public abstract class CApiTransitions {
             return NativeToPythonTransferNodeGen.create();
         }
 
+        @TruffleBoundary
         public static NativeToPythonTransferNode getUncached() {
             return NativeToPythonTransferNodeGen.getUncached();
         }
@@ -2050,6 +2063,7 @@ public abstract class CApiTransitions {
             return NativeToPythonReturnNodeGen.create();
         }
 
+        @TruffleBoundary
         public static NativeToPythonReturnNode getUncached() {
             return NativeToPythonReturnNodeGen.getUncached();
         }
@@ -2248,6 +2262,7 @@ public abstract class CApiTransitions {
             return NativeToPythonClassNodeGen.create();
         }
 
+        @TruffleBoundary
         public static NativeToPythonClassNode getUncached() {
             return NativeToPythonClassNodeGen.getUncached();
         }
@@ -2255,18 +2270,9 @@ public abstract class CApiTransitions {
 
     private static final Unsafe UNSAFE = PythonUtils.initUnsafe();
     private static final int TP_REFCNT_OFFSET = 0;
-    private static long tstateGraalpyDeallocatingOffset = -1;
-    private static long graalpyDeallocatingItemsOffset = -1;
-    private static long graalpyDeallocatingLenOffset = -1;
-    private static long graalpyDeallocatingCapacityOffset = -1;
 
     public static void initializeThreadStateDeallocatingOffsets() {
-        if (tstateGraalpyDeallocatingOffset == -1) {
-            tstateGraalpyDeallocatingOffset = CFields.PyThreadState__graalpy_deallocating.offset();
-            graalpyDeallocatingItemsOffset = CFields.GraalPyDeallocState__items.offset();
-            graalpyDeallocatingLenOffset = CFields.GraalPyDeallocState__len.offset();
-            graalpyDeallocatingCapacityOffset = CFields.GraalPyDeallocState__capacity.offset();
-        }
+        CFields.PyThreadState__graalpy_deallocating.offset();
     }
 
     @TruffleBoundary
@@ -2281,16 +2287,15 @@ public abstract class CApiTransitions {
     }
 
     private static boolean isDeallocating(long pointer, long threadStatePointer) {
-        assert tstateGraalpyDeallocatingOffset != -1 : "thread-state deallocating offsets not initialized";
         assert threadStatePointer != 0;
-        long deallocatingState = threadStatePointer + tstateGraalpyDeallocatingOffset;
-        int length = UNSAFE.getInt(deallocatingState + graalpyDeallocatingLenOffset);
+        long deallocatingState = threadStatePointer + CFields.PyThreadState__graalpy_deallocating.offset();
+        int length = UNSAFE.getInt(deallocatingState + CFields.GraalPyDeallocState__len.offset());
         if (length <= 0) {
             return false;
         }
-        int capacity = UNSAFE.getInt(deallocatingState + graalpyDeallocatingCapacityOffset);
+        int capacity = UNSAFE.getInt(deallocatingState + CFields.GraalPyDeallocState__capacity.offset());
         assert length <= capacity : PythonUtils.formatJString("invalid deallocating stack size for tstate 0x%x (%d/%d)", threadStatePointer, length, capacity);
-        long deallocatingArray = UNSAFE.getAddress(deallocatingState + graalpyDeallocatingItemsOffset);
+        long deallocatingArray = UNSAFE.getAddress(deallocatingState + CFields.GraalPyDeallocState__items.offset());
         assert deallocatingArray != 0;
         for (int i = 0; i < length; i++) {
             if (UNSAFE.getAddress(deallocatingArray + i * NativeMemory.POINTER_SIZE) == pointer) {
@@ -2314,8 +2319,9 @@ public abstract class CApiTransitions {
         if (refCount == IMMORTAL_REFCNT) {
             return IMMORTAL_REFCNT;
         }
-        assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
-        assert (refCount + refCntDelta) > 0 : String.format("refcnt reached zero during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
+        assert (refCount & 0xFFFFFFFF00000000L) == 0 : PythonUtils.formatJString("suspicious refcnt value during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount,
+                        refCntDelta);
+        assert (refCount + refCntDelta) > 0 : PythonUtils.formatJString("refcnt reached zero during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
 
         if (isLoggableFinest) {
             LOGGER.finest(PythonUtils.formatJString("addNativeRefCount %x %x %d + %d", pointer, refCount, refCount, refCntDelta));
@@ -2334,8 +2340,9 @@ public abstract class CApiTransitions {
         if (refCount == IMMORTAL_REFCNT) {
             return IMMORTAL_REFCNT;
         }
-        assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
-        assert (refCount - refCntDelta) >= 0 : String.format("refcnt below zero during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
+        assert (refCount & 0xFFFFFFFF00000000L) == 0 : PythonUtils.formatJString("suspicious refcnt value during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount,
+                        refCntDelta);
+        assert (refCount - refCntDelta) >= 0 : PythonUtils.formatJString("refcnt below zero during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
 
         if (LOGGER.isLoggable(Level.FINEST)) {
             LOGGER.finest(PythonUtils.formatJString("subNativeRefCount %x %x %d + %d", pointer, refCount, refCount, refCntDelta));
@@ -2349,7 +2356,7 @@ public abstract class CApiTransitions {
         assert PythonContext.get(null).isNativeAccessAllowed();
         assert PythonContext.get(null).ownsGil();
         long refCount = UNSAFE.getLong(pointer + TP_REFCNT_OFFSET);
-        assert refCount == IMMORTAL_REFCNT || (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value for %016x (%d %016x)\n", pointer, refCount, refCount);
+        assert refCount == IMMORTAL_REFCNT || (refCount & 0xFFFFFFFF00000000L) == 0 : PythonUtils.formatJString("suspicious refcnt value for %016x (%d %016x)\n", pointer, refCount, refCount);
         if (LOGGER.isLoggable(Level.FINEST)) {
             LOGGER.finest(PythonUtils.formatJString("readNativeRefCount(%x) = %d (%x)", pointer, refCount, refCount));
         }
@@ -2459,6 +2466,7 @@ public abstract class CApiTransitions {
             updateNode.execute(inliningTarget, pythonObject, ownership, transition);
         }
 
+        @TruffleBoundary
         public static UpdateNativeOwnershipNode getUncached() {
             return CApiTransitionsFactory.UpdateNativeOwnershipNodeGen.getUncached();
         }
@@ -2513,6 +2521,7 @@ public abstract class CApiTransitions {
                             : HandleTableNativeCompanionsFactory.UpdateHandleTableNativeCompanionOwnershipNodeGen.create();
         }
 
+        @TruffleBoundary
         public static UpdateNativeCompanionOwnershipNode getUncached() {
             return USE_PINNED_NATIVE_COMPANIONS ? PinnedNativeCompanionsFactory.UpdatePinnedNativeCompanionOwnershipNodeGen.getUncached()
                             : HandleTableNativeCompanionsFactory.UpdateHandleTableNativeCompanionOwnershipNodeGen.getUncached();
