@@ -48,6 +48,7 @@ import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotSetAttr.CallSlotSetAttrONode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -68,6 +69,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class PyObjectSetAttrO extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static void executeUncached(Object receiver, Object name, Object value) {
         PyObjectSetAttrONodeGen.getUncached().execute(null, null, receiver, name, value);
     }

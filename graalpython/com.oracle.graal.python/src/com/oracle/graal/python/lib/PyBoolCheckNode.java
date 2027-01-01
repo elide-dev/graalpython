@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.lib;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -57,6 +58,7 @@ public abstract class PyBoolCheckNode extends Node {
 
     public abstract boolean execute(Node inliningTarget, Object object);
 
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyBoolCheckNodeGen.getUncached().execute(null, object);
     }

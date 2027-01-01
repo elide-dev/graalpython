@@ -50,6 +50,7 @@ import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.library.GenerateLibrary;
 import com.oracle.truffle.api.library.GenerateLibrary.Abstract;
 import com.oracle.truffle.api.library.Library;
@@ -97,7 +98,12 @@ public abstract class PythonBufferAccessLibrary extends Library {
      * Asserts that given object implements this buffer API.
      */
     public static void assertIsBuffer(Object receiver) {
-        assert PythonBufferAccessLibrary.getUncached().isBuffer(receiver);
+        assert isBufferUncached(receiver);
+    }
+
+    @TruffleBoundary
+    private static boolean isBufferUncached(Object receiver) {
+        return PythonBufferAccessLibrary.getUncached().isBuffer(receiver);
     }
 
     /**
@@ -621,6 +627,7 @@ public abstract class PythonBufferAccessLibrary extends Library {
         return FACTORY;
     }
 
+    @TruffleBoundary
     public static PythonBufferAccessLibrary getUncached() {
         return FACTORY.getUncached();
     }

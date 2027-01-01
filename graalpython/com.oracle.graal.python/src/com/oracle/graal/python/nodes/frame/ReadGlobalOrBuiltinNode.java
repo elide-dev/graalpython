@@ -45,6 +45,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
@@ -90,6 +91,7 @@ public abstract class ReadGlobalOrBuiltinNode extends Node {
         return ReadGlobalOrBuiltinNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ReadGlobalOrBuiltinNode getUncached() {
         return ReadGlobalOrBuiltinNodeGen.getUncached();
     }

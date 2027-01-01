@@ -101,6 +101,7 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.TruffleLogger;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -109,6 +110,7 @@ import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -177,7 +179,7 @@ public abstract class CExtCommonNodes {
                     if (!isValidNode.execute(str, TS_ENCODING)) {
                         // any invalid string will trigger an exception when strict mode is used, so
                         // we don't even need to try
-                        throw raiseSurrogatesEncodeError(constructAndRaiseNode, str, byteIndexOfCodePointSetNode, codePointLengthNode, codePointAtIndexNode);
+                        throw raiseSurrogatesEncodeError(inliningTarget, constructAndRaiseNode, str, byteIndexOfCodePointSetNode, codePointLengthNode, codePointAtIndexNode);
                     }
                     if (encoding == TruffleString.Encoding.ISO_8859_1 || encoding == TruffleString.Encoding.US_ASCII) {
                         // if the target encoding is ASCII or LATIN-1, transcoding will still fail
@@ -195,12 +197,12 @@ public abstract class CExtCommonNodes {
             }
         }
 
-        private static PException raiseSurrogatesEncodeError(PConstructAndRaiseNode constructAndRaiseNode, TruffleString str,
+        private static PException raiseSurrogatesEncodeError(Node inliningTarget, PConstructAndRaiseNode constructAndRaiseNode, TruffleString str,
                         TruffleString.ByteIndexOfCodePointSetNode byteIndexOfCodePointSetNode,
                         TruffleString.CodePointLengthNode codePointLengthNode,
                         TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
             int start = findFirstSurrogateIndex(str, byteIndexOfCodePointSetNode);
-            int end = findSurrogateRangeEnd(str, start, codePointLengthNode, codePointAtIndexNode);
+            int end = findSurrogateRangeEnd(inliningTarget, str, start, codePointLengthNode, codePointAtIndexNode);
             return constructAndRaiseNode.raiseUnicodeEncodeError(null, "utf-8", str, start, end,
                             "surrogates not allowed");
         }
@@ -210,15 +212,22 @@ public abstract class CExtCommonNodes {
             return byteIndex < 0 ? 0 : byteIndexToCodepointIndex(byteIndex);
         }
 
-        private static int findSurrogateRangeEnd(TruffleString str, int start, TruffleString.CodePointLengthNode codePointLengthNode,
+        private static int findSurrogateRangeEnd(Node inliningTarget, TruffleString str, int start, TruffleString.CodePointLengthNode codePointLengthNode,
                         TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
             int length = codePointLengthNode.execute(str, TS_ENCODING);
             int end = start + 1;
-            while (end < length) {
-                if (!isSurrogate(codePointAtIndexNode.execute(str, end))) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (end < length) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    if (!isSurrogate(codePointAtIndexNode.execute(str, end))) {
+                        break;
+                    }
+                    end++;
                 }
-                end++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return end;
         }
@@ -235,6 +244,7 @@ public abstract class CExtCommonNodes {
 
         public abstract int[] execute(Node inliningTarget, long array, int length, int elementSize);
 
+        @TruffleBoundary
         public static int[] executeUncached(long array, int length, int elementSize) {
             return ReadUnicodeArrayNodeGen.getUncached().execute(null, array, length, elementSize);
         }
@@ -375,6 +385,7 @@ public abstract class CExtCommonNodes {
     public abstract static class ReadAndClearNativeException extends Node {
         public abstract Object execute(Node inliningTarget, PythonThreadState threadState);
 
+        @TruffleBoundary
         public static Object executeUncached(PythonThreadState threadState) {
             return CExtCommonNodesFactory.ReadAndClearNativeExceptionNodeGen.getUncached().execute(null, threadState);
         }
@@ -480,6 +491,7 @@ public abstract class CExtCommonNodes {
             throw PRaiseNode.raiseExceptionObjectStatic(node, sysExc, PythonOptions.isPExceptionWithJavaStacktrace(language));
         }
 
+        @TruffleBoundary
         public static TransformExceptionFromNativeNode getUncached() {
             return CExtCommonNodesFactory.TransformExceptionFromNativeNodeGen.getUncached();
         }

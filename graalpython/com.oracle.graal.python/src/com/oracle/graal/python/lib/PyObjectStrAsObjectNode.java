@@ -56,6 +56,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -90,6 +91,7 @@ public abstract class PyObjectStrAsObjectNode extends PNodeWithContext {
         return execute(null, inliningTarget, object);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object object) {
         return getUncached().execute(null, null, object);
     }
@@ -146,6 +148,7 @@ public abstract class PyObjectStrAsObjectNode extends PNodeWithContext {
         return PyObjectStrAsObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectStrAsObjectNode getUncached() {
         return PyObjectStrAsObjectNodeGen.getUncached();
     }

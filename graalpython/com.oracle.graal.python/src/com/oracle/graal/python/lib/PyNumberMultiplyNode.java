@@ -49,6 +49,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.Revers
 import com.oracle.graal.python.lib.fastpath.PyNumberMultiplyFastPathsBase;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -107,6 +108,7 @@ public abstract class PyNumberMultiplyNode extends PyNumberMultiplyFastPathsBase
         return PyNumberMultiplyNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberMultiplyNode getUncached() {
         return PyNumberMultiplyNodeGen.getUncached();
     }

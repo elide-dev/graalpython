@@ -45,6 +45,7 @@ import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -60,6 +61,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyExceptionInstanceCheckNode extends Node {
     public abstract boolean execute(Node inliningTarget, Object object);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static boolean executeUncached(Object object) {
         return PyExceptionInstanceCheckNodeGen.getUncached().execute(null, object);
     }

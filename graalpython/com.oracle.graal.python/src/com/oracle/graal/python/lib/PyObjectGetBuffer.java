@@ -67,6 +67,7 @@ import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.nodes.util.LazyInteropLibrary;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -257,6 +258,7 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
         return PyObjectGetBufferNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectGetBuffer getUncached() {
         return PyObjectGetBufferNodeGen.getUncached();
     }

@@ -84,6 +84,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.sequence.storage.ObjectSequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -299,6 +300,7 @@ public final class DictReprBuiltin extends PythonBuiltins {
             try {
                 Object iter = getIter.execute(frame, inliningTarget, oditems);
                 while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
                     Object next;
                     try {
                         next = nextNode.execute(frame, inliningTarget, iter);

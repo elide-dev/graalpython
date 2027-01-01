@@ -61,6 +61,7 @@ import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinClassExactProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.util.CastToJavaDoubleNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -84,6 +85,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached(false)
 public abstract class PyFloatAsDoubleNode extends PNodeWithContext {
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static double executeUncached(Object object) {
         return PyFloatAsDoubleNodeGen.getUncached().execute(null, null, object);
     }

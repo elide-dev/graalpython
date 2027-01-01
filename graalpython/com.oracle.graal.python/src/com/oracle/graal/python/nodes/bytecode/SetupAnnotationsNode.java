@@ -59,6 +59,7 @@ import com.oracle.graal.python.nodes.attributes.WriteAttributeToObjectNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -143,6 +144,7 @@ public abstract class SetupAnnotationsNode extends PNodeWithContext {
         return SetupAnnotationsNodeGen.create();
     }
 
+    @TruffleBoundary
     public static SetupAnnotationsNode getUncached() {
         return SetupAnnotationsNodeGen.getUncached();
     }

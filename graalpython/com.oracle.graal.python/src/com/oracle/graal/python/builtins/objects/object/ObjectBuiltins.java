@@ -155,6 +155,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -168,6 +169,7 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.DynamicObject;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
@@ -366,14 +368,15 @@ public final class ObjectBuiltins extends PythonBuiltins {
             @Specialization
             static Object call(Node inliningTarget, Object cls,
                             @Cached CApiTransitions.PythonToNativeInternalNode toNativeNode,
-                            @Cached CApiTransitions.NativeToPythonInternalNode toPythonNode) {
+                            @Cached CApiTransitions.NativeToPythonInternalNode toPythonNode,
+                            @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
                 assert EnsurePythonObjectNode.doesNotNeedPromotion(cls);
                 long clsPointer = toNativeNode.execute(inliningTarget, cls);
                 try {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_OBJECT_NEW);
                     long nativeResult = ExternalFunctionInvoker.invokePY_OBJECT_NEW(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(),
+                                    context.ensureNativeContext(), boundaryCallData,
                                     context.getThreadState(context.getLanguage(inliningTarget)), callable, clsPointer);
                     return toPythonNode.executeTransfer(inliningTarget, nativeResult);
                 } finally {
@@ -710,15 +713,24 @@ public final class ObjectBuiltins extends PythonBuiltins {
         private static Object getDescrFromBuiltinBase(VirtualFrame frame, Node inliningTarget, Object type, GetBaseClassNode getBaseNode, LookupAttributeInMRONode getDescrNode) {
             Object t = type;
             Object base = getBaseNode.execute(inliningTarget, t);
-            while (base != null) {
-                if (t instanceof PythonBuiltinClass) {
-                    Object func = getDescrNode.execute(frame, t);
-                    if (func != PNone.NO_VALUE) {
-                        return func;
+            int loopCount = 0;
+            try {
+                while (base != null) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
+                    if (t instanceof PythonBuiltinClass) {
+                        Object func = getDescrNode.execute(frame, t);
+                        if (func != PNone.NO_VALUE) {
+                            return func;
+                        }
+                    }
+                    t = base;
+                    base = getBaseNode.execute(inliningTarget, t);
                 }
-                t = base;
-                base = getBaseNode.execute(inliningTarget, t);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return null;
         }

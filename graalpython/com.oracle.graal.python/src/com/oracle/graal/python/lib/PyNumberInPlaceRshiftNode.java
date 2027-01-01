@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.InplaceSlot;
 import com.oracle.graal.python.lib.fastpath.PyNumberRshiftFastPathsBase;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -72,6 +73,7 @@ public abstract class PyNumberInPlaceRshiftNode extends PyNumberRshiftFastPathsB
         return PyNumberInPlaceRshiftNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberInPlaceRshiftNode getUncached() {
         return PyNumberInPlaceRshiftNodeGen.getUncached();
     }

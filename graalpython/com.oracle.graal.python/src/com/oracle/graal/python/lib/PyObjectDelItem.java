@@ -54,6 +54,7 @@ import com.oracle.graal.python.lib.PySequenceGetItemNode.IndexForSqSlot;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -150,6 +151,7 @@ public abstract class PyObjectDelItem extends Node {
         return PyObjectDelItemNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectDelItem getUncached() {
         return PyObjectDelItemNodeGen.getUncached();
     }

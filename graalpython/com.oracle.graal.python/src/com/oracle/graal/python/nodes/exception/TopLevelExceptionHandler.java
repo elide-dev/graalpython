@@ -82,6 +82,7 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.interop.ExceptionType;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
+import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.source.SourceSection;
@@ -99,11 +100,13 @@ public final class TopLevelExceptionHandler extends RootNode {
     private final boolean registerSource;
 
     @Child private GilNode gilNode = GilNode.create();
+    @Child private DirectCallNode innerCallNode;
 
     public TopLevelExceptionHandler(PythonLanguage language, RootNode child, Source source) {
         super(language);
         this.sourceSection = child.getSourceSection();
         this.innerCallTarget = PythonUtils.getOrCreateCallTarget(child);
+        this.innerCallNode = DirectCallNode.create(this.innerCallTarget);
         this.exception = null;
         this.source = source;
         this.newGlobals = source.getOptions(language).get(PythonSourceOptions.NewGlobals);
@@ -114,6 +117,7 @@ public final class TopLevelExceptionHandler extends RootNode {
         super(language);
         this.sourceSection = exception.getLocation().getEncapsulatingSourceSection();
         this.innerCallTarget = null;
+        this.innerCallNode = null;
         this.exception = exception;
         this.source = source;
         this.newGlobals = false;
@@ -294,7 +298,7 @@ public final class TopLevelExceptionHandler extends RootNode {
             if (registerSource) {
                 registerSource(code, originalFilename);
             }
-            Object result = innerCallTarget.call(arguments);
+            Object result = innerCallNode.call(arguments);
             if (mainModule != null && result == PNone.NONE && !source.isInteractive()) {
                 return mainModule;
             } else {

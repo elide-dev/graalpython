@@ -55,6 +55,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -79,6 +80,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyNumberIndexNode extends PNodeWithContext {
     public abstract Object execute(Frame frame, Node inliningTarget, Object object);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object object) {
         return PyNumberIndexNodeGen.getUncached().execute(null, null, object);
     }

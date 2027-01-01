@@ -45,6 +45,7 @@ import com.oracle.graal.python.builtins.objects.bytes.PByteArray;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -65,6 +66,7 @@ public abstract class PyByteArrayCheckNode extends Node {
 
     public abstract boolean execute(Node inliningTarget, Object object);
 
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyByteArrayCheckNodeGen.getUncached().execute(null, object);
     }

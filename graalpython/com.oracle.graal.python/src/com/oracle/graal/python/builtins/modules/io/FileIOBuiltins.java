@@ -151,7 +151,10 @@ import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.ThreadLocalAction.Access;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -163,6 +166,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -320,6 +324,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
             return flags;
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void internalInit(PFileIO self, TruffleString name, int fd, IOMode mode) {
             self.setCloseFD(false);
             self.setFD(fd, null);
@@ -628,38 +633,47 @@ public final class FileIOBuiltins extends PythonBuiltins {
                 ByteArrayOutputStream result = createOutputStream();
                 append(result, buffer, bytesRead);
 
-                while (true) {
-                    if (bytesRead >= bufsize) {
-                        // see CPython's function 'fileio.c: new_buffersize'
-                        bufsize = bytesRead + Math.max(SMALLCHUNK, bytesRead + 256);
-                        if (bufsize <= 0) {
-                            throw raiseNode.raise(inliningTarget, OverflowError, UNBOUNDED_READ_RETURNED_MORE_BYTES);
+                int loopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
                         }
-                    }
+                        if (bytesRead >= bufsize) {
+                            // see CPython's function 'fileio.c: new_buffersize'
+                            bufsize = bytesRead + Math.max(SMALLCHUNK, bytesRead + 256);
+                            if (bufsize <= 0) {
+                                throw raiseNode.raise(inliningTarget, OverflowError, UNBOUNDED_READ_RETURNED_MORE_BYTES);
+                            }
+                        }
 
-                    int n;
-                    try {
-                        b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize - bytesRead, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
-                        /*
-                         * PosixModuleBuiltins#ReadNode creates PBytes with exact size;
-                         */
-                        buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
-                        n = b.getSequenceStorage().length();
-                        if (n == 0) {
-                            break;
-                        }
-                    } catch (PosixException e) {
-                        if (e.hasErrno(EAGAIN)) {
-                            if (bytesRead > 0) {
+                        int n;
+                        try {
+                            b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize - bytesRead, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
+                            /*
+                             * PosixModuleBuiltins#ReadNode creates PBytes with exact size;
+                             */
+                            buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
+                            n = b.getSequenceStorage().length();
+                            if (n == 0) {
                                 break;
                             }
-                            return PNone.NONE;
+                        } catch (PosixException e) {
+                            if (e.hasErrno(EAGAIN)) {
+                                if (bytesRead > 0) {
+                                    break;
+                                }
+                                return PNone.NONE;
+                            }
+                            throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
                         }
-                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
-                    }
 
-                    append(result, buffer, n);
-                    bytesRead += n;
+                        append(result, buffer, n);
+                        bytesRead += n;
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
 
                 return PFactory.createBytes(PythonLanguage.get(inliningTarget), toByteArray(result));

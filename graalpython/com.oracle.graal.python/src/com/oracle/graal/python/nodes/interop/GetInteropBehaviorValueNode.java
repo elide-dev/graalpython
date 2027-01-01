@@ -216,6 +216,7 @@ public abstract class GetInteropBehaviorValueNode extends PNodeWithContext {
         return GetInteropBehaviorValueNodeGen.create();
     }
 
+    @TruffleBoundary
     public static GetInteropBehaviorValueNode getUncached() {
         return GetInteropBehaviorValueNodeGen.getUncached();
     }

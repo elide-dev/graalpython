@@ -72,12 +72,15 @@ import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 
@@ -131,17 +134,26 @@ public final class FilterBuiltins extends PythonBuiltins {
 
             TpSlot iternext = getSlots.execute(inliningTarget, iterator).tp_iternext();
 
-            while (true) {
-                Object item = callTpIternext.execute(frame, inliningTarget, iternext, iterator);
-                Object result;
-                if (hasFunctionProfile.profile(inliningTarget, function != PNone.NONE)) {
-                    result = callNode.execute(frame, function, item);
-                } else {
-                    result = item;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object item = callTpIternext.execute(frame, inliningTarget, iternext, iterator);
+                    Object result;
+                    if (hasFunctionProfile.profile(inliningTarget, function != PNone.NONE)) {
+                        result = callNode.execute(frame, function, item);
+                    } else {
+                        result = item;
+                    }
+                    if (isTrueNode.execute(frame, result)) {
+                        return item;
+                    }
                 }
-                if (isTrueNode.execute(frame, result)) {
-                    return item;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }

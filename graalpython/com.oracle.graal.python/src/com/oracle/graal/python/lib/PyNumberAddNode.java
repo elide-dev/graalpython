@@ -57,6 +57,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -136,6 +137,7 @@ public abstract class PyNumberAddNode extends PyNumberAddFastPathsBase {
         return PyNumberAddNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberAddNode getUncached() {
         return PyNumberAddNodeGen.getUncached();
     }

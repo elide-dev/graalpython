@@ -124,6 +124,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -503,14 +504,23 @@ public final class BytesIOBuiltins extends PythonBuiltins {
                         @Cached PRaiseNode raiseNode) {
             self.checkExports(inliningTarget, raiseNode);
             Object iter = getIter.execute(frame, inliningTarget, lines);
-            while (true) {
-                Object line;
-                try {
-                    line = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object line;
+                    try {
+                        line = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    writeNode.execute(frame, self, line);
                 }
-                writeNode.execute(frame, self, line);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PNone.NONE;
         }

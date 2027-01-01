@@ -263,6 +263,7 @@ public final class TemporalValueNodes {
     public abstract static class GetTimeDeltaValue extends Node {
         public abstract TimeDeltaValue execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static TimeDeltaValue executeUncached(Node inliningTarget, Object obj) {
             return TemporalValueNodesFactory.GetTimeDeltaValueNodeGen.getUncached().execute(inliningTarget, obj);
         }
@@ -292,6 +293,7 @@ public final class TemporalValueNodes {
     public abstract static class GetDateValue extends Node {
         public abstract DateValue execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static DateValue executeUncached(Node inliningTarget, Object obj) {
             return TemporalValueNodesFactory.GetDateValueNodeGen.getUncached().execute(inliningTarget, obj);
         }
@@ -332,6 +334,7 @@ public final class TemporalValueNodes {
     public abstract static class GetTimeValue extends Node {
         public abstract TimeValue execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static TimeValue executeUncached(Node inliningTarget, Object obj) {
             return TemporalValueNodesFactory.GetTimeValueNodeGen.getUncached().execute(inliningTarget, obj);
         }
@@ -376,6 +379,7 @@ public final class TemporalValueNodes {
     public abstract static class GetDateTimeValue extends Node {
         public abstract DateTimeValue execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static DateTimeValue executeUncached(Node inliningTarget, Object obj) {
             return TemporalValueNodesFactory.GetDateTimeValueNodeGen.getUncached().execute(inliningTarget, obj);
         }

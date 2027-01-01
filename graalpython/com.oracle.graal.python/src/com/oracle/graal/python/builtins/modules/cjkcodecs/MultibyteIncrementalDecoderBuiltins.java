@@ -89,12 +89,14 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -232,13 +234,22 @@ public final class MultibyteIncrementalDecoderBuiltins extends PythonBuiltins {
                         MultibyteDecodeBuffer buf,
                         MultibyteCodecUtil.DecodeErrorNode decodeErrorNode,
                         Node raisingNode) {
-            while (!buf.isFull()) {
-                int r = ctx.codec.decode(ctx.state, buf, raisingNode);
-                if (r == 0 || r == MBERR_TOOFEW) {
-                    break;
-                } else {
-                    decodeErrorNode.execute(frame, ctx.codec, buf, ctx.errors, r);
+            int loopCount = 0;
+            try {
+                while (!buf.isFull()) {
+                    TruffleSafepoint.poll(raisingNode);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int r = ctx.codec.decode(ctx.state, buf, raisingNode);
+                    if (r == 0 || r == MBERR_TOOFEW) {
+                        break;
+                    } else {
+                        decodeErrorNode.execute(frame, ctx.codec, buf, ctx.errors, r);
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(raisingNode, loopCount);
             }
             return 0;
         }

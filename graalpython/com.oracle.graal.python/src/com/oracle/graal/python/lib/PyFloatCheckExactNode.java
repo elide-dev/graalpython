@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectExactProfile;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -56,6 +57,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyFloatCheckExactNode extends Node {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyFloatCheckExactNodeGen.getUncached().execute(null, object);
     }
@@ -73,6 +75,7 @@ public abstract class PyFloatCheckExactNode extends Node {
         return isBuiltin.profileObject(inliningTarget, object, PythonBuiltinClassType.PFloat);
     }
 
+    @TruffleBoundary
     public static PyFloatCheckExactNode getUncached() {
         return PyFloatCheckExactNodeGen.getUncached();
     }

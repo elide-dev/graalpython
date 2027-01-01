@@ -45,6 +45,7 @@ import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.type.PythonManagedClass;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -68,10 +69,12 @@ public abstract class ReadAttributeFromPythonObjectNode extends PNodeWithContext
         return ReadAttributeFromPythonObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ReadAttributeFromPythonObjectNode getUncached() {
         return ReadAttributeFromPythonObjectNodeGen.getUncached();
     }
 
+    @TruffleBoundary
     public static Object executeUncached(PythonObject object, TruffleString key, Object defaultValue) {
         return getUncached().execute(getUncached(), object, key, defaultValue);
     }

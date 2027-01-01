@@ -219,6 +219,7 @@ public class CStructAccess {
             return toPython.execute(NativeMemory.readPtr(pointer + offset), false);
         }
 
+        @TruffleBoundary
         public static ReadObjectNode getUncached() {
             return ReadObjectNodeGen.getUncached();
         }
@@ -230,6 +231,7 @@ public class CStructAccess {
     public abstract static class ReadCharPtrNode extends Node {
         abstract TruffleString execute(long pointer, CFields field);
 
+        @TruffleBoundary
         public static TruffleString executeUncached(long pointer, CFields field) {
             return ReadCharPtrNodeGen.getUncached().execute(pointer, field);
         }

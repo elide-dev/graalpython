@@ -60,6 +60,7 @@ import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -120,6 +121,7 @@ public abstract class SliceNodes {
             return SliceNodesFactory.CreateSliceNodeGen.create();
         }
 
+        @TruffleBoundary
         public static CreateSliceNode getUncached() {
             return SliceNodesFactory.CreateSliceNodeGen.getUncached();
         }

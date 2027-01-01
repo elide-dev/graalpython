@@ -99,6 +99,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -727,6 +728,7 @@ public final class ErrorHandlers {
                 byte[] src = accessLib.getInternalOrCopiedByteArray(srcBuf);
                 int consumed = 0;
                 while (consumed < 4 && consumed < end - start) {
+                    TruffleSafepoint.poll(inliningTarget);
                     int v = src[start + consumed] & 0xFF;
                     if (v < 128) {
                         break;
@@ -734,6 +736,7 @@ public final class ErrorHandlers {
                     appendCodePointNode.execute(tsb, 0xdc00 + v, 1, true);
                     consumed++;
                 }
+                LoopNode.reportLoopCount(inliningTarget, consumed);
                 if (consumed == 0) {
                     throw raiseNode.raiseExceptionObject(inliningTarget, exception);
                 }

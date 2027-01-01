@@ -42,6 +42,7 @@ package com.oracle.graal.python.nodes.call.special;
 
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.attributes.LookupAttributeInMRONode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -90,6 +91,7 @@ public abstract class LookupSpecialMethodNode extends PNodeWithContext {
 
         public abstract Object execute(Frame frame, Node inliningTarget, Object type, TruffleString name, Object receiver);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object type, TruffleString name, Object receiver) {
             return LookupSpecialMethodNodeGen.DynamicNodeGen.getUncached().execute(null, null, type, name, receiver);
         }

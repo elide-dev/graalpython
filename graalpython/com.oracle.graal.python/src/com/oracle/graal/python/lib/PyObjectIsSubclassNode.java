@@ -49,6 +49,7 @@ import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.LookupSpecialMethodNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinClassExactProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -74,6 +75,7 @@ public abstract class PyObjectIsSubclassNode extends PyObjectRecursiveBinaryChec
     }
 
     @Override
+    @TruffleBoundary
     PyObjectRecursiveBinaryCheckNode getUncachedRecursive() {
         return getUncached();
     }
@@ -83,6 +85,7 @@ public abstract class PyObjectIsSubclassNode extends PyObjectRecursiveBinaryChec
         return PyObjectIsSubclassNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectIsSubclassNode getUncached() {
         return PyObjectIsSubclassNodeGen.getUncached();
     }

@@ -250,6 +250,7 @@ public abstract class ExecutionContext {
 
                 @Override
                 protected Reference execute(VirtualFrame frame, Node inliningTarget, int callerFlags) {
+                    CompilerAsserts.neverPartOfCompilation();
                     // Always pass the reference when uncached
                     return passCallerFrame(frame, callerFlags, MaterializeFrameNode.getUncached());
                 }

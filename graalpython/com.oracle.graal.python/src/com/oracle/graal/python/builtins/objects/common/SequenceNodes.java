@@ -126,6 +126,7 @@ public abstract class SequenceNodes {
 
         public abstract SequenceStorage execute(Node inliningTarget, Object seq);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static SequenceStorage executeUncached(Object seq) {
             return SequenceNodesFactory.GetSequenceStorageNodeGen.getUncached().execute(null, seq);
         }
@@ -175,6 +176,7 @@ public abstract class SequenceNodes {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static GetSequenceStorageNode getUncached() {
             return SequenceNodesFactory.GetSequenceStorageNodeGen.getUncached();
         }
@@ -185,12 +187,14 @@ public abstract class SequenceNodes {
     @GenerateCached(false)
     public abstract static class GetObjectArrayNode extends Node {
 
+        @TruffleBoundary
         public static GetObjectArrayNode getUncached() {
             return GetObjectArrayNodeGen.getUncached();
         }
 
         public abstract Object[] execute(Node inliningTarget, Object seq);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object[] executeUncached(Object seq) {
             return GetObjectArrayNodeGen.getUncached().execute(null, seq);
         }
@@ -226,6 +230,7 @@ public abstract class SequenceNodes {
 
         public abstract void execute(Node inliningTarget, PSequence s, SequenceStorage storage);
 
+        @TruffleBoundary
         public static void executeUncached(PSequence s, SequenceStorage storage) {
             SetSequenceStorageNodeGen.getUncached().execute(null, s, storage);
         }

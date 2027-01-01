@@ -219,6 +219,7 @@ public class DateTimeNodes {
 
         public abstract Object execute(Node inliningTarget, Object cls, int year, int month, int day, int hour, int minute, int second, int microsecond, Object tzInfoObject, int fold);
 
+        @TruffleBoundary
         public static NewUnsafeNode getUncached() {
             return DateTimeNodesFactory.NewUnsafeNodeGen.getUncached();
         }
@@ -229,6 +230,7 @@ public class DateTimeNodes {
                         @Cached PyTZInfoCheckNode tzInfoCheckNode,
                         @Cached TypeNodes.GetInstanceShape getInstanceShape,
                         @Cached TypeNodes.NeedsNativeAllocationNode needsNativeAllocationNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
                         @Cached ExternalFunctionNodes.PyObjectCheckFunctionResultNode checkFunctionResultNode,
                         @Cached CApiTransitions.PythonToNativeInternalNode toNativeNode,
                         @Cached CApiTransitions.NativeToPythonInternalNode fromNativeNode) {
@@ -257,7 +259,7 @@ public class DateTimeNodes {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, NativeCAPISymbol.FUN_DATETIME_SUBTYPE_NEW);
                     long nativeResult = ExternalFunctionInvoker.invokeDATETIME_SUBTYPE_NEW(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable, clsPointer,
+                                    context.ensureNativeContext(), boundaryCallData, context.getThreadState(context.getLanguage(inliningTarget)), callable, clsPointer,
                                     year, month, day, hour, minute, second, microsecond, tzInfoPointer, fold);
                     return checkFunctionResultNode.execute(context, NativeCAPISymbol.FUN_DATETIME_SUBTYPE_NEW.getTsName(), fromNativeNode.executeTransfer(inliningTarget, nativeResult));
                 } finally {
@@ -279,6 +281,7 @@ public class DateTimeNodes {
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object cls, Object yearObject, Object monthObject, Object dayObject, Object hour, Object minute, Object second,
                         Object microsecond, Object tzInfo, Object fold);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object cls, Object yearObject, Object monthObject, Object dayObject, Object hour, Object minute, Object second,
                         Object microsecond, Object tzInfo, Object fold) {
             return DateTimeNodesFactory.SubclassNewNodeGen.getUncached().execute(null, null, cls, yearObject, monthObject, dayObject, hour, minute, second, microsecond, tzInfo, fold);
@@ -382,6 +385,7 @@ public class DateTimeNodes {
     abstract static class TzInfoNode extends Node {
         public abstract Object execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Node inliningTarget, Object obj) {
             return DateTimeNodesFactory.TzInfoNodeGen.getUncached().execute(inliningTarget, obj);
         }

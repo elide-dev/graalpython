@@ -71,6 +71,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -140,23 +141,27 @@ public abstract class PyDictMerge extends PNodeWithContext {
                 updateStorageNode.execute(inliningTarget, target, targetStorage, reserved);
             }
             HashingStorageIterator iterator = getMappingIter.execute(inliningTarget, mappingStorage);
-            while (iterNext.execute(inliningTarget, mappingStorage, iterator)) {
-                if (target instanceof PHashingCollection collection) {
-                    transferToCollection.execute(frame, inliningTarget, mappingStorage, iterator, collection);
-                } else {
-                    transferItem.execute(frame, inliningTarget, mappingStorage, iterator, targetStorage);
+            try {
+                while (iterNext.execute(inliningTarget, mappingStorage, iterator)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (target instanceof PHashingCollection collection) {
+                        transferToCollection.execute(frame, inliningTarget, mappingStorage, iterator, collection);
+                    } else {
+                        transferItem.execute(frame, inliningTarget, mappingStorage, iterator, targetStorage);
+                    }
+                    HashingStorage current = mapping.getDictStorage();
+                    if (initialSize != mappingLenNode.execute(inliningTarget, current)) {
+                        throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
+                    }
+                    if (current != mappingStorage) {
+                        storageChangedProfile.enter(inliningTarget);
+                        iterator.checkStorageTransition(mappingStorage, current);
+                        mappingStorage = current;
+                    }
                 }
-                HashingStorage current = mapping.getDictStorage();
-                if (initialSize != mappingLenNode.execute(inliningTarget, current)) {
-                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
-                }
-                if (current != mappingStorage) {
-                    storageChangedProfile.enter(inliningTarget);
-                    iterator.checkStorageTransition(mappingStorage, current);
-                    mappingStorage = current;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, initialSize);
             }
-            LoopNode.reportLoopCount(inliningTarget, initialSize);
         }
     }
 
@@ -201,14 +206,19 @@ public abstract class PyDictMerge extends PNodeWithContext {
                         @Cached SetItemFromSequenceNode setItemFromSequence) {
             Object iterator = getIter.execute(frame, inliningTarget, iterable);
             int index = 0;
-            while (true) {
-                Object element;
-                try {
-                    element = next.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object element;
+                    try {
+                        element = next.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    setItemFromSequence.execute(frame, inliningTarget, target, element, index++);
                 }
-                setItemFromSequence.execute(frame, inliningTarget, target, element, index++);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, index);
             }
         }
     }

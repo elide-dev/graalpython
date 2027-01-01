@@ -43,6 +43,7 @@ package com.oracle.graal.python.lib;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -61,10 +62,12 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyIndexCheckNode extends PNodeWithContext {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyIndexCheckNodeGen.getUncached().execute(null, object);
     }
 
+    @TruffleBoundary
     public static PyIndexCheckNode getUncached() {
         return PyIndexCheckNodeGen.getUncached();
     }

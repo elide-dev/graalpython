@@ -68,6 +68,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -96,6 +97,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class PyObjectLookupAttr extends Node {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object receiver, TruffleString name) {
         return PyObjectLookupAttrNodeGen.getUncached().execute(null, null, receiver, name);
     }
@@ -305,6 +307,7 @@ public abstract class PyObjectLookupAttr extends Node {
         return PyObjectLookupAttrNodeGen.create();
     }
 
+    @TruffleBoundary
     @NeverDefault
     public static PyObjectLookupAttr getUncached() {
         return PyObjectLookupAttrNodeGen.getUncached();
@@ -330,6 +333,7 @@ public abstract class PyObjectLookupAttr extends Node {
     static Object readAttributeQuickly(Frame frame, Object type, TpSlots slots, Object receiver, TruffleString stringName,
                     TruffleString.CodePointLengthNode codePointLengthNode,
                     TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
+        CompilerAsserts.neverPartOfCompilation();
         if (slots.tp_getattro() == ObjectBuiltins.SLOTS.tp_getattro() && type instanceof PythonManagedClass) {
             PythonAbstractClass[] bases = ((PythonManagedClass) type).getBaseClasses();
             if (bases.length == 1) {

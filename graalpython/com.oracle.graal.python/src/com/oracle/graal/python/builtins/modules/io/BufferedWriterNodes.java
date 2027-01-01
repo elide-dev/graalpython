@@ -75,6 +75,8 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -82,6 +84,7 @@ import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 
@@ -185,24 +188,33 @@ public class BufferedWriterNodes {
             /* Then write buf itself. At this point the buffer has been emptied. */
             int remaining = bufLen;
             int written = 0;
-            while (remaining > self.getBufferSize()) {
-                // TODO use memoryview
-                byte[] buf = new byte[bufLen];
-                bufferLib.readIntoByteArray(buffer, written, buf, 0, bufLen - written);
-                int n = rawWriteNode.execute(frame, inliningTarget, self, buf, bufLen - written);
-                if (n == -2) {
-                    if (remaining > self.getBufferSize()) {
-                        bufferLib.readIntoByteArray(buffer, written, self.getBuffer(), 0, self.getBufferSize());
-                        self.setRawPos(0);
-                        adjustPosition(self, self.getBufferSize());
-                        self.setWriteEnd(self.getBufferSize());
-                        written += self.getBufferSize();
-                        throw raiseBlockingIOError.get(inliningTarget).raiseEWOULDBLOCK(WRITE_COULD_NOT_COMPLETE_WITHOUT_BLOCKING, written);
+            int loopCount = 0;
+            try {
+                while (remaining > self.getBufferSize()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    break;
+                    // TODO use memoryview
+                    byte[] buf = new byte[bufLen];
+                    bufferLib.readIntoByteArray(buffer, written, buf, 0, bufLen - written);
+                    int n = rawWriteNode.execute(frame, inliningTarget, self, buf, bufLen - written);
+                    if (n == -2) {
+                        if (remaining > self.getBufferSize()) {
+                            bufferLib.readIntoByteArray(buffer, written, self.getBuffer(), 0, self.getBufferSize());
+                            self.setRawPos(0);
+                            adjustPosition(self, self.getBufferSize());
+                            self.setWriteEnd(self.getBufferSize());
+                            written += self.getBufferSize();
+                            throw raiseBlockingIOError.get(inliningTarget).raiseEWOULDBLOCK(WRITE_COULD_NOT_COMPLETE_WITHOUT_BLOCKING, written);
+                        }
+                        break;
+                    }
+                    written += n;
+                    remaining -= n;
                 }
-                written += n;
-                remaining -= n;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             if (self.isReadable()) {
                 self.resetRead(); // _bufferedreader_reset_buf
@@ -313,32 +325,41 @@ public class BufferedWriterNodes {
                 rawSeekNode.execute(frame, self, -rewind, SEEK_CUR);
                 self.incRawPos(-rewind);
             }
-            while (self.getWritePos() < self.getWriteEnd()) {
-                byte[] buf;
-                int len;
-                if (self.hasFileIORaw() && self.getWritePos() == 0) {
-                    buf = self.getBuffer();
-                    len = self.getWriteEnd();
-                } else {
-                    buf = PythonUtils.arrayCopyOfRange(self.getBuffer(), self.getWritePos(), self.getWriteEnd());
-                    len = buf.length;
+            int loopCount = 0;
+            try {
+                while (self.getWritePos() < self.getWriteEnd()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    byte[] buf;
+                    int len;
+                    if (self.hasFileIORaw() && self.getWritePos() == 0) {
+                        buf = self.getBuffer();
+                        len = self.getWriteEnd();
+                    } else {
+                        buf = PythonUtils.arrayCopyOfRange(self.getBuffer(), self.getWritePos(), self.getWriteEnd());
+                        len = buf.length;
+                    }
+                    int n = rawWriteNode.execute(frame, inliningTarget, self, buf, len);
+                    if (n == -2) {
+                        throw raiseBlockingIOError.get(inliningTarget).raiseEAGAIN(WRITE_COULD_NOT_COMPLETE_WITHOUT_BLOCKING, 0);
+                    }
+                    self.incWritePos(n);
+                    self.setRawPos(self.getWritePos());
+                    /*- Partial writes can return successfully when interrupted by a
+                       signal (see write(2)).  We must run signal handlers before
+                       blocking another time, possibly indefinitely. */
+                    /*-
+                    (mq) Singles will be thrown elsewhere,
+                     so we might not need to check it.
+                     Though, mutil-threading might require it.
+                    if (PyErr_CheckSignals() < 0)
+                        return null;
+                    */
                 }
-                int n = rawWriteNode.execute(frame, inliningTarget, self, buf, len);
-                if (n == -2) {
-                    throw raiseBlockingIOError.get(inliningTarget).raiseEAGAIN(WRITE_COULD_NOT_COMPLETE_WITHOUT_BLOCKING, 0);
-                }
-                self.incWritePos(n);
-                self.setRawPos(self.getWritePos());
-                /*- Partial writes can return successfully when interrupted by a
-                   signal (see write(2)).  We must run signal handlers before
-                   blocking another time, possibly indefinitely. */
-                /*-
-                (mq) Singles will be thrown elsewhere,
-                 so we might not need to check it.
-                 Though, mutil-threading might require it.
-                if (PyErr_CheckSignals() < 0)
-                    return null;
-                */
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             /*-

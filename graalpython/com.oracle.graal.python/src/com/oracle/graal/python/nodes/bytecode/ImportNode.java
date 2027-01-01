@@ -41,6 +41,7 @@
 package com.oracle.graal.python.nodes.bytecode;
 
 import com.oracle.graal.python.nodes.statement.AbstractImportNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -68,6 +69,7 @@ public abstract class ImportNode extends AbstractImportNode {
         return ImportNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ImportNode getUncached() {
         return ImportNodeGen.getUncached();
     }

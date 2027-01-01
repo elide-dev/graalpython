@@ -91,6 +91,7 @@ public abstract class ExpandKeywordStarargsNode extends PNodeWithContext {
         }
     }
 
+    @TruffleBoundary
     public static ExpandKeywordStarargsNode getUncached() {
         return ExpandKeywordStarargsNodeGen.getUncached();
     }

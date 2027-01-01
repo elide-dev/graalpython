@@ -96,6 +96,7 @@ public abstract class CallNode extends PNodeWithContext {
         return CallNodeGen.create();
     }
 
+    @TruffleBoundary
     public static CallNode getUncached() {
         return CallNodeGen.getUncached();
     }

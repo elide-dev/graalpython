@@ -69,6 +69,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -76,6 +77,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleStringBuilder;
@@ -123,48 +125,57 @@ public final class CSVWriterBuiltins extends PythonBuiltins {
             CSVDialect dialect = self.dialect;
             boolean first = true;
             boolean nullField = false;
-            while (true) {
-                Object field;
-                try {
-                    field = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
-                }
-                /* If this is not the first field we need a field separator */
-                if (!first) {
-                    appendStringNode.execute(sb, dialect.delimiter);
-                } else {
-                    first = false;
-                }
-                boolean quoted;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object field;
+                    try {
+                        field = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    /* If this is not the first field we need a field separator */
+                    if (!first) {
+                        appendStringNode.execute(sb, dialect.delimiter);
+                    } else {
+                        first = false;
+                    }
+                    boolean quoted;
 
-                switch (dialect.quoting) {
-                    case QUOTE_NONNUMERIC:
-                        quoted = !pyNumberCheckNode.execute(inliningTarget, field);
-                        break;
-                    case QUOTE_ALL:
-                        quoted = true;
-                        break;
-                    case QUOTE_STRINGS:
-                        quoted = unicodeCheckNode.execute(inliningTarget, field);
-                        break;
-                    case QUOTE_NOTNULL:
-                        quoted = field != PNone.NONE;
-                        break;
-                    default:
-                        quoted = false;
-                        break;
-                }
+                    switch (dialect.quoting) {
+                        case QUOTE_NONNUMERIC:
+                            quoted = !pyNumberCheckNode.execute(inliningTarget, field);
+                            break;
+                        case QUOTE_ALL:
+                            quoted = true;
+                            break;
+                        case QUOTE_STRINGS:
+                            quoted = unicodeCheckNode.execute(inliningTarget, field);
+                            break;
+                        case QUOTE_NOTNULL:
+                            quoted = field != PNone.NONE;
+                            break;
+                        default:
+                            quoted = false;
+                            break;
+                    }
 
-                nullField = field == PNone.NONE;
-                if (nullField) {
-                    joinAppend(inliningTarget, sb, self, null, quoted,
-                                    raiseNode, appendStringNode, codePointLengthNode, joinAppendData);
-                } else {
-                    TruffleString str = objectStrAsTruffleStringNode.execute(null, inliningTarget, field);
-                    joinAppend(inliningTarget, sb, self, str, quoted,
-                                    raiseNode, appendStringNode, codePointLengthNode, joinAppendData);
+                    nullField = field == PNone.NONE;
+                    if (nullField) {
+                        joinAppend(inliningTarget, sb, self, null, quoted,
+                                        raiseNode, appendStringNode, codePointLengthNode, joinAppendData);
+                    } else {
+                        TruffleString str = objectStrAsTruffleStringNode.execute(null, inliningTarget, field);
+                        joinAppend(inliningTarget, sb, self, str, quoted,
+                                        raiseNode, appendStringNode, codePointLengthNode, joinAppendData);
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             if (!first && sb.isEmpty()) {
                 if (dialect.quoting == QUOTE_NONE ||
@@ -236,40 +247,47 @@ public final class CSVWriterBuiltins extends PythonBuiltins {
             /* If field is null just pass over */
             if (field != null) {
                 TruffleStringIterator tsi = createCodePointIteratorNode.execute(field, TS_ENCODING);
-                while (tsi.hasNext()) {
+                int loopCount = 0;
+                try {
+                    while (tsi.hasNext()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        loopCount++;
 
-                    boolean wantEscape = false;
+                        boolean wantEscape = false;
 
-                    final int c = nextNode.execute(tsi, TS_ENCODING);
+                        final int c = nextNode.execute(tsi, TS_ENCODING);
 
-                    if (needsEscape(dialect, c, byteIndexOfCodePointNode)) {
-                        if (dialect.quoting == QUOTE_NONE) {
-                            wantEscape = true;
-                        } else {
-                            if (c == dialect.quoteCharCodePoint) {
-                                if (dialect.doubleQuote) {
-                                    addChar(sb, dialect.quoteChar, isCopyPhase, appendStringNode);
-                                } else {
+                        if (needsEscape(dialect, c, byteIndexOfCodePointNode)) {
+                            if (dialect.quoting == QUOTE_NONE) {
+                                wantEscape = true;
+                            } else {
+                                if (c == dialect.quoteCharCodePoint) {
+                                    if (dialect.doubleQuote) {
+                                        addChar(sb, dialect.quoteChar, isCopyPhase, appendStringNode);
+                                    } else {
+                                        wantEscape = true;
+                                    }
+                                } else if (c == dialect.escapeCharCodePoint) {
                                     wantEscape = true;
                                 }
-                            } else if (c == dialect.escapeCharCodePoint) {
-                                wantEscape = true;
+                                if (!wantEscape) {
+                                    quoted = true;
+                                }
                             }
-                            if (!wantEscape) {
-                                quoted = true;
+                            if (wantEscape) {
+                                if (dialect.escapeCharCodePoint == NOT_SET_CODEPOINT) {
+                                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.ESCAPE_WITHOUT_ESCAPECHAR);
+                                }
+                                addChar(sb, dialect.escapeChar, isCopyPhase, appendStringNode);
                             }
                         }
-                        if (wantEscape) {
-                            if (dialect.escapeCharCodePoint == NOT_SET_CODEPOINT) {
-                                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.ESCAPE_WITHOUT_ESCAPECHAR);
-                            }
-                            addChar(sb, dialect.escapeChar, isCopyPhase, appendStringNode);
-                        }
+                        /*
+                         * Copy field character into record buffer.
+                         */
+                        addChar(sb, c, isCopyPhase, appendCodePointNode);
                     }
-                    /*
-                     * Copy field character into record buffer.
-                     */
-                    addChar(sb, c, isCopyPhase, appendCodePointNode);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
             if (quoted) {
@@ -313,14 +331,23 @@ public final class CSVWriterBuiltins extends PythonBuiltins {
                         @Cached PyIterNextNode nextNode,
                         @Cached WriteRowNode writeRow) {
             Object iter = getIter.execute(frame, inliningTarget, seq);
-            while (true) {
-                Object row;
-                try {
-                    row = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object row;
+                    try {
+                        row = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    writeRow.execute(frame, self, row);
                 }
-                writeRow.execute(frame, self, row);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PNone.NONE;
         }

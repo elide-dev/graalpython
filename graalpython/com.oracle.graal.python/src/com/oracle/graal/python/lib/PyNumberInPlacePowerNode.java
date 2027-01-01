@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.expression.BinaryOpNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
@@ -96,6 +97,7 @@ public abstract class PyNumberInPlacePowerNode extends BinaryOpNode {
         return PyNumberInPlacePowerNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberInPlacePowerNode getUncached() {
         return PyNumberInPlacePowerNodeGen.getUncached();
     }

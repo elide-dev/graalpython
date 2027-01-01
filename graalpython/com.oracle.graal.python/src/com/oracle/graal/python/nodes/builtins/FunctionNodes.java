@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.builtins.FunctionNodesFactory.GetSignatureNodeGen;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -151,6 +152,7 @@ public abstract class FunctionNodes {
     @GenerateCached(false)
     public abstract static class GetSignatureNode extends PNodeWithContext {
 
+        @TruffleBoundary
         public static Signature executeUncached(Object function) {
             return GetSignatureNodeGen.getUncached().execute(null, function);
         }
@@ -210,6 +212,7 @@ public abstract class FunctionNodes {
             return builtinMethod.getBuiltinFunction().getSignature();
         }
 
+        @TruffleBoundary
         public static GetSignatureNode getUncached() {
             return GetSignatureNodeGen.getUncached();
         }

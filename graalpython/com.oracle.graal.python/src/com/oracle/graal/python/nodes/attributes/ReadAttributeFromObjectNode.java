@@ -50,6 +50,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.object.GetDictIfExistsNode;
 import com.oracle.graal.python.nodes.object.GetDictIfMaterializedNode;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -80,6 +81,7 @@ public abstract class ReadAttributeFromObjectNode extends PNodeWithContext {
         return ReadAttributeFromObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ReadAttributeFromObjectNode getUncached() {
         return ReadAttributeFromObjectNodeGen.getUncached();
     }

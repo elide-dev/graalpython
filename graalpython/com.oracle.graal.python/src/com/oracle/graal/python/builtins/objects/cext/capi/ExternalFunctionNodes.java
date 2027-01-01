@@ -143,7 +143,7 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsTypeNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotNative;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotPythonSingle;
-import com.oracle.graal.python.lib.PyLongAsIntNodeGen;
+import com.oracle.graal.python.lib.PyLongAsLongNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.ErrorMessages;
@@ -174,6 +174,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLogger;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -278,6 +279,7 @@ public abstract class ExternalFunctionNodes {
             return ToPythonStringNodeGen.create();
         }
 
+        @TruffleBoundary
         public static ToPythonStringNode getUncached() {
             return ToPythonStringNodeGen.getUncached();
         }
@@ -875,9 +877,18 @@ public abstract class ExternalFunctionNodes {
             if (staticBaseNew instanceof TpSlotPythonSingle) {
                 staticBase = getBase1.execute(inliningTarget, staticBase);
                 staticBaseNew = getSlotsBase1.execute(inliningTarget, staticBase).tp_new();
-                while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
-                    staticBase = getBase2.execute(inliningTarget, staticBase);
-                    staticBaseNew = getSlotsBase2.execute(inliningTarget, staticBase).tp_new();
+                int loopCount = 0;
+                try {
+                    while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        staticBase = getBase2.execute(inliningTarget, staticBase);
+                        staticBaseNew = getSlotsBase2.execute(inliningTarget, staticBase).tp_new();
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
             TpSlot ownerNew = getSlotsOwner.execute(inliningTarget, owner).tp_new();
@@ -1587,11 +1598,13 @@ public abstract class ExternalFunctionNodes {
         static final Signature SIGNATURE = createSignature(false, -1, tsArray("self", "other", "op"), true, false);
         @Child private ReadIndexedArgumentNode readOtherNode;
         @Child private ReadIndexedArgumentNode readOpNode;
+        @Child private PyLongAsLongNode asLongNode;
 
         RichCmpFuncNode(TruffleString name, PExternalFunctionWrapper provider) {
             super(name, provider);
             this.readOtherNode = ReadIndexedArgumentNode.create(1);
             this.readOpNode = ReadIndexedArgumentNode.create(2);
+            this.asLongNode = PyLongAsLongNode.create();
         }
 
         @InvokeExternalFunction(value = ExternalFunctionSignature.RICHCMPFUNC, argConversions = {PythonToNativeNode.class, PythonToNativeNode.class, int.class})
@@ -1603,7 +1616,13 @@ public abstract class ExternalFunctionNodes {
             assert EnsurePythonObjectNode.doesNotNeedPromotion(self);
             Object arg1 = ensurePythonObject(readOtherNode.execute(frame));
             Object arg2 = ensurePythonObject(readOpNode.execute(frame));
-            return returnNativeObjectToPython(invokeExternalFunction(frame, boundFunction, self, arg1, PyLongAsIntNodeGen.getUncached().execute(frame, this, arg2)));
+            long longOp = asLongNode.executeCached(frame, arg2);
+            int op = (int) longOp;
+            if (op != longOp) {
+                CompilerDirectives.transferToInterpreter();
+                throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.OverflowError, ErrorMessages.PYTHON_INT_TOO_LARGE_TO_CONV_TO, "Java int");
+            }
+            return returnNativeObjectToPython(invokeExternalFunction(frame, boundFunction, self, arg1, op));
         }
 
         @Override
@@ -1719,6 +1738,8 @@ public abstract class ExternalFunctionNodes {
         static final Signature SIGNATURE = createSignature(false, -1, tsArray("self", "obj", "type"), true, false);
         @Child private ReadIndexedArgumentNode readObj;
         @Child private ReadIndexedArgumentNode readType;
+        private final ConditionProfile objIsNoneProfile = ConditionProfile.create();
+        private final ConditionProfile typeIsNoneProfile = ConditionProfile.create();
 
         public DescrGetNode(TruffleString name, PExternalFunctionWrapper provider) {
             super(name, provider);
@@ -1732,8 +1753,8 @@ public abstract class ExternalFunctionNodes {
         @Override
         protected Object readArgumentsAndInvokeExternalFunction(VirtualFrame frame, NativeFunctionPointer boundFunction) {
             Object self = readSelf(frame);
-            Object obj = PythonUtils.normalizeNone(ConditionProfile.getUncached(), ensurePythonObject(readObj.execute(frame)));
-            Object type = PythonUtils.normalizeNone(ConditionProfile.getUncached(), ensurePythonObject(readType.execute(frame)));
+            Object obj = PythonUtils.normalizeNone(objIsNoneProfile, ensurePythonObject(readObj.execute(frame)));
+            Object type = PythonUtils.normalizeNone(typeIsNoneProfile, ensurePythonObject(readType.execute(frame)));
             if (obj == PNone.NO_VALUE && type == PNone.NO_VALUE) {
                 throw PRaiseNode.raiseStatic(this, PythonBuiltinClassType.TypeError, ErrorMessages.GET_NONE_NONE_IS_INVALID);
             }
@@ -2313,7 +2334,8 @@ public abstract class ExternalFunctionNodes {
         static long doGeneric(PythonContext context, Object[] args,
                         @Bind Node inliningTarget,
                         @Cached EnsurePythonObjectNode materializePrimitiveNode,
-                        @Cached PythonToNativeInternalNode pythonToNativeNode) {
+                        @Cached PythonToNativeInternalNode pythonToNativeNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (!context.isNativeAccessAllowed()) {
                 throw CompilerDirectives.shouldNotReachHere();
             }
@@ -2325,7 +2347,7 @@ public abstract class ExternalFunctionNodes {
             PythonBuiltinClass argsTupleClass = context.lookupType(PythonBuiltinClassType.PTuple);
             NativeFunctionPointer callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_TYPE_GENERIC_ALLOC);
             long op = ExternalFunctionInvoker.invokeTYPE_GENERIC_ALLOC(null, TIMING_invokeTypeGenericAlloc, context.ensureNativeContext(),
-                            BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
+                            boundaryCallData, context.getThreadState(context.getLanguage(inliningTarget)), callable,
                             pythonToNativeNode.execute(inliningTarget, argsTupleClass), n);
 
             long obItem = CStructAccess.getFieldPtr(op, CFields.PyTupleObject__ob_item);
@@ -2360,7 +2382,8 @@ public abstract class ExternalFunctionNodes {
         @Specialization
         static long doGeneric(PythonContext context, Object[] args,
                         @Bind Node inliningTarget,
-                        @Cached PythonToNativeInternalNode pythonToNativeNode) {
+                        @Cached PythonToNativeInternalNode pythonToNativeNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (!context.isNativeAccessAllowed()) {
                 throw CompilerDirectives.shouldNotReachHere();
             }
@@ -2372,7 +2395,7 @@ public abstract class ExternalFunctionNodes {
             PythonBuiltinClass argsTupleClass = context.lookupType(PythonBuiltinClassType.PTuple);
             NativeFunctionPointer callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_TYPE_GENERIC_ALLOC);
             long op = ExternalFunctionInvoker.invokeTYPE_GENERIC_ALLOC(null, CreateNativeArgsTupleNode.TIMING_invokeTypeGenericAlloc, context.ensureNativeContext(),
-                            BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
+                            boundaryCallData, context.getThreadState(context.getLanguage(inliningTarget)), callable,
                             pythonToNativeNode.execute(inliningTarget, argsTupleClass), n);
 
             long obItem = CStructAccess.getFieldPtr(op, CFields.PyTupleObject__ob_item);
@@ -2410,10 +2433,10 @@ public abstract class ExternalFunctionNodes {
 
         @Specialization
         static void doGeneric(long argsTuplePtr, Object[] managedArgs,
-                        @Bind Node inliningTarget) {
+                        @Bind Node inliningTarget,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             assert !HandlePointerConverter.pointsToPyHandleSpace(argsTuplePtr);
-            assert !PythonOptions.detailedAssertionsEnabled() || IsSameTypeNode.executeUncached(GetNativeClassNodeGen.getUncached().execute(null, new PythonAbstractNativeObject(argsTuplePtr)),
-                            PythonBuiltinClassType.PTuple);
+            assert !PythonOptions.detailedAssertionsEnabled() || isNativeTuple(argsTuplePtr);
             long refCount = CApiTransitions.readNativeRefCount(argsTuplePtr);
             assert refCount >= 1;
             if (refCount > 1) {
@@ -2433,8 +2456,13 @@ public abstract class ExternalFunctionNodes {
             PythonContext context = PythonContext.get(inliningTarget);
             NativeFunctionPointer callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_DEALLOC);
             ExternalFunctionInvoker.invokePY_DEALLOC(null, TIMING_invokePyDealloc, context.ensureNativeContext(),
-                            BoundaryCallData.getUncached(), context.getThreadState(context.getLanguage(inliningTarget)), callable,
+                            boundaryCallData, context.getThreadState(context.getLanguage(inliningTarget)), callable,
                             argsTuplePtr);
+        }
+
+        @TruffleBoundary
+        private static boolean isNativeTuple(long argsTuplePtr) {
+            return IsSameTypeNode.executeUncached(GetNativeClassNodeGen.getUncached().execute(null, new PythonAbstractNativeObject(argsTuplePtr)), PythonBuiltinClassType.PTuple);
         }
 
         private static boolean verifyElements(long op, Object[] managedArgs) {

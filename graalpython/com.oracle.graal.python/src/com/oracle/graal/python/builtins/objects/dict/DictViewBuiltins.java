@@ -110,6 +110,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -336,6 +337,7 @@ public final class DictViewBuiltins extends PythonBuiltins {
             int loopCount = 0;
             try {
                 while (loopConditionProfile.profile(inliningTarget, checkAll && ok || !checkAll && !ok)) {
+                    TruffleSafepoint.poll(inliningTarget);
                     Object item;
                     try {
                         item = nextNode.execute(frame, inliningTarget, iterator);
@@ -543,30 +545,34 @@ public final class DictViewBuiltins extends PythonBuiltins {
             PSet result = PFactory.createSet(language);
             Object iterator = getIter.execute(frame, inliningTarget, toIterate);
             int count = 0;
-            while (true) {
-                Object key;
-                try {
-                    key = next.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted done) {
-                    break;
-                }
-                if (searchSetProfile.profile(inliningTarget, searchSet)) {
-                    // set.intersection(view) hashes once per key and stops when the set is covered.
-                    long hash = hashNode.execute(frame, inliningTarget, key);
-                    if (lookup.execute(frame, inliningTarget, exactSet, key, hash) != null) {
-                        addWithHash.execute(frame, inliningTarget, result, key, hash, PNone.NONE);
-                        if (lenNode.execute(inliningTarget, result.getDictStorage()) >= lenNode.execute(inliningTarget, exactSet.getDictStorage())) {
-                            break;
-                        }
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key;
+                    try {
+                        key = next.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted done) {
+                        break;
                     }
-                } else if (contains.execute(frame, inliningTarget, toSearch, key)) {
-                    add.execute(frame, inliningTarget, result, key, PNone.NONE);
+                    if (searchSetProfile.profile(inliningTarget, searchSet)) {
+                        // set.intersection(view) hashes once per key and stops when the set is covered.
+                        long hash = hashNode.execute(frame, inliningTarget, key);
+                        if (lookup.execute(frame, inliningTarget, exactSet, key, hash) != null) {
+                            addWithHash.execute(frame, inliningTarget, result, key, hash, PNone.NONE);
+                            if (lenNode.execute(inliningTarget, result.getDictStorage()) >= lenNode.execute(inliningTarget, exactSet.getDictStorage())) {
+                                break;
+                            }
+                        }
+                    } else if (contains.execute(frame, inliningTarget, toSearch, key)) {
+                        add.execute(frame, inliningTarget, result, key, PNone.NONE);
+                    }
+                    if (CompilerDirectives.hasNextTier() && count < Integer.MAX_VALUE) {
+                        count++;
+                    }
                 }
-                if (CompilerDirectives.hasNextTier() && count < Integer.MAX_VALUE) {
-                    count++;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, count);
             }
-            LoopNode.reportLoopCount(inliningTarget, count);
             return result;
         }
     }

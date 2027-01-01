@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.ReversibleSlot;
 import com.oracle.graal.python.nodes.expression.BinaryOpNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -75,6 +76,7 @@ public abstract class PyNumberDivmodNode extends BinaryOpNode {
         return PyNumberDivmodNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberDivmodNode getUncached() {
         return PyNumberDivmodNodeGen.getUncached();
     }

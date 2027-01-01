@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfilesFactory.IsBuilti
 import com.oracle.graal.python.nodes.object.BuiltinClassProfilesFactory.IsBuiltinClassExactProfileNodeGen;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfilesFactory.IsBuiltinObjectExactProfileNodeGen;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -127,6 +128,7 @@ public abstract class BuiltinClassProfiles {
             return execute(inliningTarget, type, pythonClass);
         }
 
+        @TruffleBoundary
         public static boolean profileClassSlowPath(Object type, PythonBuiltinClassType pythonClass) {
             return getUncached().execute(null, type, pythonClass);
         }
@@ -151,6 +153,7 @@ public abstract class BuiltinClassProfiles {
             return false;
         }
 
+        @TruffleBoundary
         public static IsBuiltinClassExactProfile getUncached() {
             return IsBuiltinClassExactProfileNodeGen.getUncached();
         }
@@ -160,10 +163,12 @@ public abstract class BuiltinClassProfiles {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class IsBuiltinClassProfile extends Node {
+        @TruffleBoundary
         public static IsBuiltinClassProfile getUncached() {
             return BuiltinClassProfilesFactory.IsBuiltinClassProfileNodeGen.getUncached();
         }
 
+        @TruffleBoundary
         public static boolean profileClassSlowPath(Object clazz, PythonBuiltinClassType type) {
             return getUncached().profileClass(null, clazz, type);
         }
@@ -236,14 +241,17 @@ public abstract class BuiltinClassProfiles {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class IsBuiltinObjectExactProfile extends Node {
+        @TruffleBoundary
         public static boolean profileObjectUncached(Object obj, PythonBuiltinClassType type) {
             return getUncached().profileObject(null, obj, type);
         }
 
+        @TruffleBoundary
         public static boolean profileExceptionUncached(PException obj, PythonBuiltinClassType type) {
             return IsBuiltinObjectProfileNodeGen.getUncached().profileException(null, obj, type);
         }
 
+        @TruffleBoundary
         public static IsBuiltinObjectExactProfile getUncached() {
             return IsBuiltinObjectExactProfileNodeGen.getUncached();
         }
@@ -290,10 +298,12 @@ public abstract class BuiltinClassProfiles {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class IsBuiltinObjectProfile extends Node {
+        @TruffleBoundary
         public static boolean profileObjectUncached(Object obj, PythonBuiltinClassType type) {
             return getUncached().profileObject(null, obj, type);
         }
 
+        @TruffleBoundary
         public static IsBuiltinObjectProfile getUncached() {
             return BuiltinClassProfilesFactory.IsBuiltinObjectProfileNodeGen.getUncached();
         }

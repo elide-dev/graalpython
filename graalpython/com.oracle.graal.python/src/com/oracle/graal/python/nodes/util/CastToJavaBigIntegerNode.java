@@ -73,6 +73,7 @@ public abstract class CastToJavaBigIntegerNode extends Node {
 
     public abstract BigInteger execute(Node inliningTarget, Object x);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static BigInteger executeUncached(Object x) {
         return CastToJavaBigIntegerNodeGen.getUncached().execute(null, x);
     }

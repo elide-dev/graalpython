@@ -95,6 +95,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -102,6 +103,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -362,14 +364,23 @@ public class PicklerBuiltins extends PythonBuiltins {
                 newMemo = new MemoTable();
                 final HashingStorage dictStorage = dict.getDictStorage();
                 HashingStorageIterator it = getIter.execute(inliningTarget, dictStorage);
-                while (iterNext.execute(inliningTarget, dictStorage, it)) {
-                    Object value = iterValue.execute(inliningTarget, dictStorage, it);
-                    if (!tupleCheckNode.execute(inliningTarget, value) || sizeNode.execute(inliningTarget, value) != 2) {
-                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.VALUES_MUST_BE_2TUPLES, "memo");
+                int loopCount = 0;
+                try {
+                    while (iterNext.execute(inliningTarget, dictStorage, it)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object value = iterValue.execute(inliningTarget, dictStorage, it);
+                        if (!tupleCheckNode.execute(inliningTarget, value) || sizeNode.execute(inliningTarget, value) != 2) {
+                            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.VALUES_MUST_BE_2TUPLES, "memo");
+                        }
+                        int memoId = asSizeNode.executeExact(frame, inliningTarget, getItemNode.execute(inliningTarget, value, 0));
+                        Object memoObj = getItemNode.execute(inliningTarget, value, 1);
+                        newMemo.set(memoObj, memoId);
                     }
-                    int memoId = asSizeNode.executeExact(frame, inliningTarget, getItemNode.execute(inliningTarget, value, 0));
-                    Object memoObj = getItemNode.execute(inliningTarget, value, 1);
-                    newMemo.set(memoObj, memoId);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             } else {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ATTR_MUST_BE_A_OR_B_NOT_C, "memo", "PicklerMemoProxy", "dict", obj);

@@ -97,6 +97,7 @@ public class DateNodes {
             return execute(null, inliningTarget, cls, yearObject, monthObject, dayObject);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object cls, Object yearObject, Object monthObject, Object dayObject) {
             return NewNodeGen.getUncached().execute(NewNodeGen.getUncached(), cls, yearObject, monthObject, dayObject);
         }
@@ -148,6 +149,7 @@ public class DateNodes {
 
         public abstract Object execute(Node inliningTarget, Object cls, int year, int month, int day);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object cls, int year, int month, int day) {
             return DateNodesFactory.NewUnsafeNodeGen.getUncached().execute(null, cls, year, month, day);
         }
@@ -158,7 +160,8 @@ public class DateNodes {
                         @Cached TypeNodes.NeedsNativeAllocationNode needsNativeAllocationNode,
                         @Cached ExternalFunctionNodes.PyObjectCheckFunctionResultNode checkFunctionResultNode,
                         @Cached CApiTransitions.PythonToNativeInternalNode toNativeNode,
-                        @Cached CApiTransitions.NativeToPythonInternalNode fromNativeNode) {
+                        @Cached CApiTransitions.NativeToPythonInternalNode fromNativeNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (!needsNativeAllocationNode.execute(inliningTarget, cls)) {
                 Shape shape = getInstanceShape.execute(cls);
                 return new PDate(cls, shape, year, month, day);
@@ -168,7 +171,7 @@ public class DateNodes {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, NativeCAPISymbol.FUN_DATE_SUBTYPE_NEW);
                     long nativeResult = ExternalFunctionInvoker.invokeDATE_SUBTYPE_NEW(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(), context.getThreadState(PythonLanguage.get(inliningTarget)), callable, clsPointer,
+                                    context.ensureNativeContext(), boundaryCallData, context.getThreadState(PythonLanguage.get(inliningTarget)), callable, clsPointer,
                                     year, month, day);
                     return checkFunctionResultNode.execute(context, NativeCAPISymbol.FUN_DATE_SUBTYPE_NEW.getTsName(), fromNativeNode.executeTransfer(inliningTarget, nativeResult));
                 } finally {
@@ -185,6 +188,7 @@ public class DateNodes {
 
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object cls, Object yearObject, Object monthObject, Object dayObject);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object cls, Object yearObject, Object monthObject, Object dayObject) {
             return DateNodesFactory.SubclassNewNodeGen.getUncached().execute(null, null, cls, yearObject, monthObject, dayObject);
         }

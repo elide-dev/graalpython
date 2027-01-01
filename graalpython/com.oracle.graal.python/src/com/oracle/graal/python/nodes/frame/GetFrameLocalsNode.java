@@ -63,6 +63,8 @@ import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLFrameInfo;
 import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.runtime.CallerFlags;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.bytecode.BytecodeFrame;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -98,6 +100,7 @@ public abstract class GetFrameLocalsNode extends Node {
         return execute(frame, this, pyFrame, freshFrame);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(PFrame pyFrame, boolean freshFrame) {
         return GetFrameLocalsNodeGen.getUncached().execute(null, null, pyFrame, freshFrame);
     }
@@ -150,22 +153,28 @@ public abstract class GetFrameLocalsNode extends Node {
             long[] hashes = new long[size];
             HashingStorageIterator iterator = getIter.execute(inliningTarget, storage);
             int count = 0;
-            while (next.execute(inliningTarget, storage, iterator)) {
-                keys[count] = getKey.execute(inliningTarget, storage, iterator);
-                hashes[count] = getHash.execute(frame, inliningTarget, storage, iterator);
-                count++;
-            }
-            for (int i = 0; i < count; i++) {
-                Object key = keys[i];
-                long hash = hashes[i];
-                Object value = getItem.execute(frame, inliningTarget, extraLocals, key, hash);
-                if (value == null) {
-                    missing.enter(inliningTarget);
-                    throw raise.raise(inliningTarget, PythonBuiltinClassType.KeyError, ErrorMessages.LOCAL_VARIABLE_NOT_DEFINED, repr.execute(frame, inliningTarget, key));
+            int applied = 0;
+            try {
+                while (next.execute(inliningTarget, storage, iterator)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    keys[count] = getKey.execute(inliningTarget, storage, iterator);
+                    hashes[count] = getHash.execute(frame, inliningTarget, storage, iterator);
+                    count++;
                 }
-                setItem.execute(frame, inliningTarget, target, key, hash, value);
+                for (; applied < count; applied++) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key = keys[applied];
+                    long hash = hashes[applied];
+                    Object value = getItem.execute(frame, inliningTarget, extraLocals, key, hash);
+                    if (value == null) {
+                        missing.enter(inliningTarget);
+                        throw raise.raise(inliningTarget, PythonBuiltinClassType.KeyError, ErrorMessages.LOCAL_VARIABLE_NOT_DEFINED, repr.execute(frame, inliningTarget, key));
+                    }
+                    setItem.execute(frame, inliningTarget, target, key, hash, value);
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, (long) count + applied));
             }
-            LoopNode.reportLoopCount(inliningTarget, (int) Math.min(Integer.MAX_VALUE, 2L * count));
         }
     }
 

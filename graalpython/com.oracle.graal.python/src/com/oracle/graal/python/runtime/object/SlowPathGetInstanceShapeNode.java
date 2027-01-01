@@ -44,6 +44,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.type.TypeNodesFactory;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.object.Shape;
 
 final class SlowPathGetInstanceShapeNode extends PNodeWithContext {
@@ -59,6 +60,11 @@ final class SlowPathGetInstanceShapeNode extends PNodeWithContext {
             // fast-path for PBCT which avoids the language lookup
             return ((PythonBuiltinClassType) clazz).getInstanceShape(language);
         }
+        return getInstanceShapeUncached(clazz);
+    }
+
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static Shape getInstanceShapeUncached(Object clazz) {
         return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached().execute(clazz);
     }
 }

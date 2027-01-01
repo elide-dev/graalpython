@@ -49,6 +49,7 @@ import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
 import com.oracle.graal.python.builtins.objects.type.PythonClass;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -64,6 +65,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class PyCallableCheckNode extends PNodeWithContext {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyCallableCheckNodeGen.getUncached().execute(null, object);
     }

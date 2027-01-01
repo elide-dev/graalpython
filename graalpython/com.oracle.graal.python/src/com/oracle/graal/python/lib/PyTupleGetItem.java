@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.Sequ
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.builtins.TupleNodes.GetTupleStorage;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -55,6 +56,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached(false)
 @GenerateUncached
 public abstract class PyTupleGetItem extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object tuple, int index) {
         return PyTupleGetItemNodeGen.getUncached().execute(null, tuple, index);
     }

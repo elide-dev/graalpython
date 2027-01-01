@@ -75,6 +75,7 @@ import com.oracle.graal.python.nodes.attributes.ReadAttributeFromPythonObjectNod
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
@@ -90,6 +91,7 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -116,6 +118,7 @@ public abstract class HashingCollectionNodes {
             return execute(frame, inliningTarget, collection, key) != null;
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(PHashingCollection collection, Object key) {
             return GetItemNodeGen.getUncached().execute(null, null, collection, key);
         }
@@ -164,6 +167,7 @@ public abstract class HashingCollectionNodes {
             return CachedGetItemNodeGen.create();
         }
 
+        @TruffleBoundary
         public static CachedGetItemNode getUncached() {
             return CachedGetItemNodeGen.getUncached();
         }
@@ -199,6 +203,7 @@ public abstract class HashingCollectionNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class GetItemWithHashNode extends Node {
+        @TruffleBoundary
         public static GetItemWithHashNode getUncached() {
             return GetItemWithHashNodeGen.getUncached();
         }
@@ -224,6 +229,7 @@ public abstract class HashingCollectionNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class SetItemWithHashNode extends Node {
+        @TruffleBoundary
         public static SetItemWithHashNode getUncached() {
             return SetItemWithHashNodeGen.getUncached();
         }
@@ -263,10 +269,12 @@ public abstract class HashingCollectionNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class DelItemNode extends Node {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static boolean executeUncached(PHashingCollection collection, Object key) {
             return DelItemNodeGen.getUncached().execute(null, null, collection, key);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executePopUncached(PHashingCollection collection, Object key) {
             return DelItemNodeGen.getUncached().executePop(null, null, collection, key);
         }
@@ -374,6 +382,7 @@ public abstract class HashingCollectionNodes {
             execute(null, inliningTarget, collection, key, value);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(PHashingCollection collection, Object key, Object value) {
             getUncached().execute(null, null, collection, key, value);
         }
@@ -411,6 +420,7 @@ public abstract class HashingCollectionNodes {
             updateStorageNode.execute(inliningTarget, c, storage, newStorage);
         }
 
+        @TruffleBoundary
         @NeverDefault
         public static SetItemNode getUncached() {
             return SetItemNodeGen.getUncached();
@@ -456,19 +466,28 @@ public abstract class HashingCollectionNodes {
                         @Exclusive @Cached PutNode putNode,
                         @Exclusive @Cached InlinedLoopConditionProfile loopProfile) {
             HashingStorageIterator it = getIterator.execute(inliningTarget, map);
-            while (itNext.execute(inliningTarget, map, it)) {
-                Object key = itKey.execute(inliningTarget, map, it);
-                HashingStorage newStorage = setItem.execute(frame, inliningTarget, map, key, value);
-                if (newStorage != map) {
-                    // when the storage changes, the iterator state is not a reliable cursor
-                    // anymore and we need to restart.
-                    if (newStorage instanceof EconomicMapStorage mapStorage) {
-                        mapStorage.setValueForAllKeys(frame, inliningTarget, value, putNode, loopProfile);
-                        return mapStorage;
-                    } else {
-                        throw CompilerDirectives.shouldNotReachHere("We only generalize to EconomicMapStorage");
+            int loopCount = 0;
+            try {
+                while (itNext.execute(inliningTarget, map, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object key = itKey.execute(inliningTarget, map, it);
+                    HashingStorage newStorage = setItem.execute(frame, inliningTarget, map, key, value);
+                    if (newStorage != map) {
+                        // when the storage changes, the iterator state is not a reliable cursor
+                        // anymore and we need to restart.
+                        if (newStorage instanceof EconomicMapStorage mapStorage) {
+                            mapStorage.setValueForAllKeys(frame, inliningTarget, value, putNode, loopProfile);
+                            return mapStorage;
+                        } else {
+                            throw CompilerDirectives.shouldNotReachHere("We only generalize to EconomicMapStorage");
+                        }
                     }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return map;
         }
@@ -552,14 +571,23 @@ public abstract class HashingCollectionNodes {
             HashingStorage curStorage = EmptyStorage.INSTANCE;
             Object iterator = getIter.execute(frame, inliningTarget, other);
             Object val = value == PNone.NO_VALUE ? PNone.NONE : value;
-            while (true) {
-                Object key;
-                try {
-                    key = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    return curStorage;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key;
+                    try {
+                        key = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return curStorage;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    curStorage = setStorageItem.execute(frame, inliningTarget, curStorage, key, val);
                 }
-                curStorage = setStorageItem.execute(frame, inliningTarget, curStorage, key, val);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -688,14 +716,23 @@ public abstract class HashingCollectionNodes {
                         @Exclusive @Cached HashingStorageSetItem setStorageItem) {
             HashingStorage curStorage = EmptyStorage.INSTANCE;
             Object iterator = getIter.execute(frame, inliningTarget, other);
-            while (true) {
-                Object key;
-                try {
-                    key = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    return curStorage;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key;
+                    try {
+                        key = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return curStorage;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    curStorage = setStorageItem.execute(frame, inliningTarget, curStorage, key, PNone.NONE);
                 }
-                curStorage = setStorageItem.execute(frame, inliningTarget, curStorage, key, PNone.NONE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }

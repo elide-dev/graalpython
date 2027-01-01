@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.SpecialAttributeNames;
 import com.oracle.graal.python.nodes.attributes.ReadAttributeFromModuleNode;
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -65,6 +66,7 @@ public abstract class ModuleGetNameNode extends Node {
 
     public abstract TruffleString execute(Node inliningTarget, Object module);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static TruffleString executeUncached(Object module) {
         return ModuleGetNameNodeGen.getUncached().execute(null, module);
     }

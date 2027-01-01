@@ -104,6 +104,7 @@ import com.oracle.graal.python.util.OverflowException;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -381,6 +382,7 @@ public final class RangeBuiltins extends PythonBuiltins {
             return RangeBuiltinsFactory.LenNodeFactory.create();
         }
 
+        @TruffleBoundary
         public static LenNode getUncached() {
             return RangeBuiltinsFactory.LenNodeFactory.getUncached();
         }
@@ -784,6 +786,7 @@ public final class RangeBuiltins extends PythonBuiltins {
             return RangeBuiltinsFactory.GetItemNodeFactory.create();
         }
 
+        @TruffleBoundary
         public static GetItemNode getUncached() {
             return RangeBuiltinsFactory.GetItemNodeFactory.getUncached();
         }
@@ -951,16 +954,25 @@ public final class RangeBuiltins extends PythonBuiltins {
                         @Cached PyObjectRichCompareBool eqNode,
                         @SuppressWarnings("unused") @Exclusive @Cached PyLongCheckExactNode isBuiltin) {
             Object iter = getIter.execute(frame, inliningTarget, self);
-            while (true) {
-                Object item;
-                try {
-                    item = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    return false;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object item;
+                    try {
+                        item = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        return false;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
+                        return true;
+                    }
                 }
-                if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
-                    return true;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -1053,23 +1065,26 @@ public final class RangeBuiltins extends PythonBuiltins {
                         @Exclusive @Cached PRaiseNode raiseNode) {
             int idx = 0;
             Object iter = getIter.execute(frame, inliningTarget, self);
-            while (true) {
-                Object item;
-                try {
-                    item = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object item;
+                    try {
+                        item = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
+                        return idx;
+                    }
+                    if (idx == SysModuleBuiltins.MAXSIZE) {
+                        throw raiseNode.raiseOverflow(inliningTarget);
+                    }
+                    idx++;
                 }
-                if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
-                    LoopNode.reportLoopCount(inliningTarget, idx);
-                    return idx;
-                }
-                if (idx == SysModuleBuiltins.MAXSIZE) {
-                    throw raiseNode.raiseOverflow(inliningTarget);
-                }
-                idx++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, idx);
             }
-            LoopNode.reportLoopCount(inliningTarget, idx);
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.D_IS_NOT_IN_RANGE, elem);
         }
     }
@@ -1153,19 +1168,28 @@ public final class RangeBuiltins extends PythonBuiltins {
                         @Cached PRaiseNode raiseNode) {
             int count = 0;
             Object iter = getIter.execute(frame, inliningTarget, self);
-            while (true) {
-                Object item;
-                try {
-                    item = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    return count;
-                }
-                if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
-                    if (count == SysModuleBuiltins.MAXSIZE) {
-                        throw raiseNode.raiseOverflow(inliningTarget);
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object item;
+                    try {
+                        item = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        return count;
                     }
-                    count = count + 1;
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (eqNode.executeEq(frame, inliningTarget, elem, item)) {
+                        if (count == SysModuleBuiltins.MAXSIZE) {
+                            throw raiseNode.raiseOverflow(inliningTarget);
+                        }
+                        count = count + 1;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }

@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -66,6 +67,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached(false)
 @ImportStatic(PGuards.class)
 public abstract class PyTupleSizeNode extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(Object tuple) {
         return PyTupleSizeNodeGen.getUncached().execute(null, tuple);
     }

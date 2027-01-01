@@ -49,6 +49,7 @@ import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode.ReadNativeStringNode;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -119,6 +120,7 @@ public abstract class CastToJavaStringNode extends PNodeWithContext {
         }
     }
 
+    @TruffleBoundary
     public static CastToJavaStringNode getUncached() {
         return CastToJavaStringNodeGen.getUncached();
     }

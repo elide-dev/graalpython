@@ -84,6 +84,7 @@ import com.oracle.graal.python.util.IntArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.TimeUtils;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -223,16 +224,20 @@ public final class SelectModuleBuiltins extends PythonBuiltins {
             ArrayBuilder<Object> objects = new ArrayBuilder<>();
             IntArrayBuilder fds = new IntArrayBuilder();
             PList list = constructListNode.execute(frame, inliningTarget, sequence);
-            for (int i = 0; i < sizeNode.execute(frame, inliningTarget, sequence); i++) {
-                Object pythonObject = callGetItemNode.execute(frame, inliningTarget, list, i);
-                objects.add(pythonObject);
-                int fd = asFileDescriptor.execute(frame, inliningTarget, pythonObject);
-                if (fd >= FD_SETSIZE.value) {
-                    throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.FILE_DESCRIPTOR_OUT_OF_RANGE_IN_SELECT);
+            try {
+                for (int i = 0; i < sizeNode.execute(frame, inliningTarget, sequence); i++) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object pythonObject = callGetItemNode.execute(frame, inliningTarget, list, i);
+                    objects.add(pythonObject);
+                    int fd = asFileDescriptor.execute(frame, inliningTarget, pythonObject);
+                    if (fd >= FD_SETSIZE.value) {
+                        throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.FILE_DESCRIPTOR_OUT_OF_RANGE_IN_SELECT);
+                    }
+                    fds.add(fd);
                 }
-                fds.add(fd);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, objects.size());
             }
-            LoopNode.reportLoopCount(inliningTarget, objects.size());
             return new ObjAndFDList(objects.toArray(new Object[0]), fds.toArray());
         }
 

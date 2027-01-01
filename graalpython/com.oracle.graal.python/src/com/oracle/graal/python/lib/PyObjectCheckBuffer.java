@@ -57,6 +57,7 @@ import com.oracle.graal.python.nodes.attributes.LookupAttributeInMRONode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.nodes.util.LazyInteropLibrary;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -74,6 +75,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyObjectCheckBuffer extends PNodeWithContext {
     public abstract boolean execute(Object object);
 
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyObjectCheckBufferNodeGen.getUncached().execute(object);
     }
@@ -138,6 +140,7 @@ public abstract class PyObjectCheckBuffer extends PNodeWithContext {
         return PyObjectCheckBufferNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectCheckBuffer getUncached() {
         return PyObjectCheckBufferNodeGen.getUncached();
     }

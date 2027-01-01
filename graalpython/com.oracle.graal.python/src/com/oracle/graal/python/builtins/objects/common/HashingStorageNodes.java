@@ -386,6 +386,7 @@ public class HashingStorageNodes {
             return HashingStorageSetItemNodeGen.create();
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static HashingStorage executeUncached(HashingStorage storage, Object key, Object value) {
             return HashingStorageSetItemNodeGen.getUncached().execute(null, null, storage, key, value);
         }
@@ -466,6 +467,7 @@ public class HashingStorageNodes {
             return self;
         }
 
+        @TruffleBoundary
         public static HashingStorageSetItem getUncached() {
             return HashingStorageSetItemNodeGen.getUncached();
         }
@@ -591,6 +593,7 @@ public class HashingStorageNodes {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class HashingStorageLen extends Node {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static int executeUncached(HashingStorage dictStorage) {
             return HashingStorageLenNodeGen.getUncached().execute(null, dictStorage);
         }
@@ -676,6 +679,7 @@ public class HashingStorageNodes {
             return HashingStorageCopyNodeGen.create();
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static HashingStorage executeUncached(HashingStorage source) {
             return HashingStorageCopyNodeGen.getUncached().execute(null, source);
         }
@@ -816,6 +820,7 @@ public class HashingStorageNodes {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class HashingStorageGetIterator extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static HashingStorageIterator executeUncached(HashingStorage storage) {
             return HashingStorageGetIteratorNodeGen.getUncached().execute(null, storage);
         }
@@ -873,6 +878,7 @@ public class HashingStorageNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class HashingStorageGetReverseIterator extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static HashingStorageIterator executeUncached(HashingStorage storage) {
             return HashingStorageGetReverseIteratorNodeGen.getUncached().execute(null, storage);
         }
@@ -923,6 +929,7 @@ public class HashingStorageNodes {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class HashingStorageIteratorNext extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static boolean executeUncached(HashingStorage storage, HashingStorageIterator it) {
             return HashingStorageIteratorNextNodeGen.getUncached().execute(null, storage, it);
         }
@@ -978,17 +985,27 @@ public class HashingStorageNodes {
 
         @Specialization(guards = "!it.isReverse")
         static boolean dom(DynamicObjectStorage self, HashingStorageIterator it,
+                        @Bind Node inliningTarget,
                         @Shared @Cached DynamicObject.GetNode getNode) {
             it.index++;
-            while (it.index < it.domKeys.length) {
-                if (it.domKeys[it.index] instanceof TruffleString) {
-                    Object val = getNode.execute(self.store, it.domKeys[it.index], PNone.NO_VALUE);
-                    if (val != PNone.NO_VALUE) {
-                        it.currentValue = val;
-                        return true;
+            int loopCount = 0;
+            try {
+                while (it.index < it.domKeys.length) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    if (it.domKeys[it.index] instanceof TruffleString) {
+                        Object val = getNode.execute(self.store, it.domKeys[it.index], PNone.NO_VALUE);
+                        if (val != PNone.NO_VALUE) {
+                            it.currentValue = val;
+                            return true;
+                        }
                     }
+                    it.index++;
                 }
-                it.index++;
+            } finally {
+                if (loopCount != 0) {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
+                }
             }
             assert (it.currentValue = null) == null;
             return false;
@@ -996,17 +1013,27 @@ public class HashingStorageNodes {
 
         @Specialization(guards = "it.isReverse")
         static boolean domReverse(DynamicObjectStorage self, HashingStorageIterator it,
+                        @Bind Node inliningTarget,
                         @Shared @Cached DynamicObject.GetNode getNode) {
             it.index--;
-            while (it.index >= 0) {
-                if (it.domKeys[it.index] instanceof TruffleString) {
-                    Object val = getNode.execute(self.store, it.domKeys[it.index], PNone.NO_VALUE);
-                    if (val != PNone.NO_VALUE) {
-                        it.currentValue = val;
-                        return true;
+            int loopCount = 0;
+            try {
+                while (it.index >= 0) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    if (it.domKeys[it.index] instanceof TruffleString) {
+                        Object val = getNode.execute(self.store, it.domKeys[it.index], PNone.NO_VALUE);
+                        if (val != PNone.NO_VALUE) {
+                            it.currentValue = val;
+                            return true;
+                        }
                     }
+                    it.index--;
                 }
-                it.index--;
+            } finally {
+                if (loopCount != 0) {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
+                }
             }
             assert (it.currentValue = null) == null;
             return false;
@@ -1055,6 +1082,7 @@ public class HashingStorageNodes {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class HashingStorageIteratorValue extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(HashingStorage storage, HashingStorageIterator it) {
             return HashingStorageIteratorValueNodeGen.getUncached().execute(null, storage, it);
         }
@@ -1108,6 +1136,7 @@ public class HashingStorageNodes {
     @GenerateUncached
     @GenerateInline(inlineByDefault = true)
     public abstract static class HashingStorageIteratorKey extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(HashingStorage storage, HashingStorageIterator it) {
             return HashingStorageIteratorKeyNodeGen.getUncached().execute(null, storage, it);
         }
@@ -1162,6 +1191,7 @@ public class HashingStorageNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class HashingStorageIteratorKeyHash extends PNodeWithContext {
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static long executeUncached(HashingStorage storage, HashingStorageIterator it) {
             return HashingStorageIteratorKeyHashNodeGen.getUncached().execute(null, null, storage, it);
         }
@@ -1215,11 +1245,22 @@ public class HashingStorageNodes {
          */
         public final Object[] execute(Node inliningTarget, HashingStorage storage, Object toUpdate) {
             HashingStorage current = storage;
-            while (true) {
-                try {
-                    return executeImpl(inliningTarget, current, toUpdate);
-                } catch (StorageChangedException e) {
-                    current = ((PHashingCollection) toUpdate).getDictStorage();
+            int loopCount = 0;
+            try {
+                while (true) {
+                    try {
+                        return executeImpl(inliningTarget, current, toUpdate);
+                    } catch (StorageChangedException e) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        current = ((PHashingCollection) toUpdate).getDictStorage();
+                    }
+                }
+            } finally {
+                if (loopCount != 0) {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
         }
@@ -1302,6 +1343,7 @@ public class HashingStorageNodes {
                     if (!loopProfile.profile(inliningTarget, aIterNext.execute(inliningTarget, aStorage, aIter))) {
                         break;
                     }
+                    TruffleSafepoint.poll(inliningTarget);
                     if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
                         loopCount++;
                     }
@@ -1351,6 +1393,7 @@ public class HashingStorageNodes {
     @ImportStatic({PGuards.class})
     public abstract static class HashingStorageForEach extends Node {
         @SuppressWarnings("unchecked")
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static <T> T executeUncachedWithFixedStorage(HashingStorage storage, HashingStorageForEachCallback<T> callback, T accumulator) {
             return (T) HashingStorageForEachNodeGen.getUncached().executeUntyped(null, null, storage, null, (HashingStorageForEachCallback<Object>) callback, accumulator);
         }
@@ -1381,6 +1424,7 @@ public class HashingStorageNodes {
             try {
                 HashingStorageIterator aIter = getIter.execute(inliningTarget, storage);
                 while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, storage, aIter))) {
+                    TruffleSafepoint.poll(inliningTarget);
                     if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
                         loopCount++;
                     }
@@ -1820,6 +1864,7 @@ public class HashingStorageNodes {
 
         public abstract void execute(Frame frame, Node inliningTarget, HashingStorage source, PHashingCollection sourceOwner, PHashingCollection dest);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncachedWithFixedStorage(HashingStorage source, PHashingCollection dest) {
             HashingStorageAddAllToCollectionNodeGen.getUncached().executeWithFixedStorage(null, null, source, dest);
         }
@@ -1841,6 +1886,7 @@ public class HashingStorageNodes {
         /**
          * The caller must use dest.setDictStorage(result)
          */
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static HashingStorage executeUncachedWithFixedStorage(HashingStorage source, HashingStorage dest) {
             return HashingStorageAddAllToOtherNodeGen.getUncached().executeWithFixedStorage(null, null, source, dest);
         }

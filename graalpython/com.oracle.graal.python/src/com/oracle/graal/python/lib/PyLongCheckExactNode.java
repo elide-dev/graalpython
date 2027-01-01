@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -56,6 +57,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyLongCheckExactNode extends PNodeWithContext {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyLongCheckExactNodeGen.getUncached().execute(null, object);
     }
@@ -82,6 +84,7 @@ public abstract class PyLongCheckExactNode extends PNodeWithContext {
         return false;
     }
 
+    @TruffleBoundary
     public static PyLongCheckExactNode getUncached() {
         return PyLongCheckExactNodeGen.getUncached();
     }

@@ -53,6 +53,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -152,6 +153,7 @@ public abstract class ExceptMatchNode extends Node {
         return ExceptMatchNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ExceptMatchNode getUncached() {
         return ExceptMatchNodeGen.getUncached();
     }

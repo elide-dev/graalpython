@@ -64,6 +64,7 @@ public final class ContextVarNodes {
     public abstract static class GetValueNode extends PNodeWithContext {
         public abstract Object execute(Node inliningTarget, PContextVar var, PythonThreadState threadState);
 
+        @TruffleBoundary
         public static GetValueNode getUncached() {
             return ContextVarNodesFactory.GetValueNodeGen.getUncached();
         }

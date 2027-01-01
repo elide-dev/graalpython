@@ -47,6 +47,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotUnaryFunc.CallS
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -61,6 +62,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached
 @GenerateInline(inlineByDefault = true)
 public abstract class PyObjectGetAIter extends Node {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object object) {
         return PyObjectGetAIterNodeGen.getUncached().execute(null, null, object);
     }

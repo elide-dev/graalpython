@@ -46,6 +46,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -61,6 +62,7 @@ public abstract class NarrowBigIntegerNode extends PNodeWithContext {
 
     public abstract Object execute(Node inliningTarget, BigInteger x);
 
+    @TruffleBoundary
     public static Object executeUncached(BigInteger x) {
         return NarrowBigIntegerNodeGen.getUncached().execute(null, x);
     }

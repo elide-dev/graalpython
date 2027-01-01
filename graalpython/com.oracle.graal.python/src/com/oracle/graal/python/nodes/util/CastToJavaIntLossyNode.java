@@ -59,6 +59,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 @GenerateCached(false)
 public abstract class CastToJavaIntLossyNode extends CastToJavaIntNode {
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(Object x) {
         return CastToJavaIntLossyNodeGen.getUncached().execute(null, x);
     }

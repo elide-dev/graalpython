@@ -86,12 +86,15 @@ import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToJavaIntLossyNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -245,9 +248,18 @@ public final class IsliceBuiltins extends PythonBuiltins {
             int stop = self.getStop();
             Object item;
             try {
-                while (loopProfile.profile(inliningTarget, self.getCnt() < self.getNext())) {
-                    callIterNext.execute(frame, inliningTarget, iterNext, it);
-                    self.setCnt(self.getCnt() + 1);
+                int loopCount = 0;
+                try {
+                    while (loopProfile.profile(inliningTarget, self.getCnt() < self.getNext())) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        callIterNext.execute(frame, inliningTarget, iterNext, it);
+                        self.setCnt(self.getCnt() + 1);
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
                 if (stop != -1 && self.getCnt() >= stop) {
                     self.setIterable(PNone.NONE);

@@ -48,6 +48,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -70,6 +71,7 @@ public abstract class PyIterNextNode extends PNodeWithContext {
         return execute(frame, this, iterator);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object iterator) {
         return PyIterNextNodeGen.getUncached().execute(null, null, iterator);
     }
@@ -95,6 +97,7 @@ public abstract class PyIterNextNode extends PNodeWithContext {
         return PyIterNextNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyIterNextNode getUncached() {
         return PyIterNextNodeGen.getUncached();
     }

@@ -125,6 +125,8 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -456,15 +458,24 @@ public final class IOBaseBuiltins extends PythonBuiltins {
                         @Cached PyIterNextNode nextNode) {
             checkClosedNode.execute(frame, inliningTarget, self);
             Object iter = getIter.execute(frame, inliningTarget, lines);
-            while (true) {
-                Object line;
-                try {
-                    line = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object line;
+                    try {
+                        line = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    callMethod.execute(frame, inliningTarget, self, T_WRITE, line);
+                    // TODO _PyIO_trap_eintr [GR-23297]
                 }
-                callMethod.execute(frame, inliningTarget, self, T_WRITE, line);
-                // TODO _PyIO_trap_eintr [GR-23297]
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PNone.NONE;
         }
@@ -497,41 +508,50 @@ public final class IOBaseBuiltins extends PythonBuiltins {
             /* For backwards compatibility, a (slowish) readline(). */
             Object peek = lookupPeek.execute(frame, inliningTarget, self, T_PEEK);
             ByteArrayOutputStream buffer = createOutputStream();
-            while (limit < 0 || buffer.size() < limit) {
-                int nreadahead = 1;
-                if (hasPeek.profile(inliningTarget, peek != PNone.NO_VALUE)) {
-                    Object readahead = callPeek.execute(frame, peek, 1);
-                    // TODO _PyIO_trap_eintr [GR-23297]
-                    if (isBytes.profile(inliningTarget, !(readahead instanceof PBytes))) {
-                        throw raiseNode.raise(inliningTarget, OSError, S_SHOULD_RETURN_BYTES_NOT_P, "peek()", readahead);
+            int loopCount = 0;
+            try {
+                while (limit < 0 || buffer.size() < limit) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    byte[] buf = bufferLib.getInternalOrCopiedByteArray(readahead);
-                    int bufLen = bufferLib.getBufferLength(readahead);
-                    if (bufLen > 0) {
-                        int n = 0;
-                        while ((limit < 0 || n < limit) && n < bufLen) {
-                            if (buf[n++] == '\n') {
-                                break;
-                            }
+                    int nreadahead = 1;
+                    if (hasPeek.profile(inliningTarget, peek != PNone.NO_VALUE)) {
+                        Object readahead = callPeek.execute(frame, peek, 1);
+                        // TODO _PyIO_trap_eintr [GR-23297]
+                        if (isBytes.profile(inliningTarget, !(readahead instanceof PBytes))) {
+                            throw raiseNode.raise(inliningTarget, OSError, S_SHOULD_RETURN_BYTES_NOT_P, "peek()", readahead);
                         }
-                        nreadahead = n;
+                        byte[] buf = bufferLib.getInternalOrCopiedByteArray(readahead);
+                        int bufLen = bufferLib.getBufferLength(readahead);
+                        if (bufLen > 0) {
+                            int n = 0;
+                            while ((limit < 0 || n < limit) && n < bufLen) {
+                                if (buf[n++] == '\n') {
+                                    break;
+                                }
+                            }
+                            nreadahead = n;
+                        }
+                    }
+
+                    Object b = callRead.execute(frame, inliningTarget, self, T_READ, nreadahead);
+                    if (isBytes.profile(inliningTarget, !(b instanceof PBytes))) {
+                        throw raiseNode.raise(inliningTarget, OSError, S_SHOULD_RETURN_BYTES_NOT_P, "read()", b);
+                    }
+                    byte[] bytes = bufferLib.getInternalOrCopiedByteArray(b);
+                    int bytesLen = bufferLib.getBufferLength(b);
+                    if (bytesLen == 0) {
+                        break;
+                    }
+
+                    append(buffer, bytes, bytesLen);
+                    if (bytes[bytesLen - 1] == '\n') {
+                        break;
                     }
                 }
-
-                Object b = callRead.execute(frame, inliningTarget, self, T_READ, nreadahead);
-                if (isBytes.profile(inliningTarget, !(b instanceof PBytes))) {
-                    throw raiseNode.raise(inliningTarget, OSError, S_SHOULD_RETURN_BYTES_NOT_P, "read()", b);
-                }
-                byte[] bytes = bufferLib.getInternalOrCopiedByteArray(b);
-                int bytesLen = bufferLib.getBufferLength(b);
-                if (bytesLen == 0) {
-                    break;
-                }
-
-                append(buffer, bytes, bytesLen);
-                if (bytes[bytesLen - 1] == '\n') {
-                    break;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return PFactory.createBytes(language, toByteArray(buffer));
@@ -559,21 +579,25 @@ public final class IOBaseBuiltins extends PythonBuiltins {
             int length = 0;
             Object iterator = getIter.execute(frame, inliningTarget, self);
             ArrayBuilder<Object> list = new ArrayBuilder<>();
-            while (true) {
-                Object line;
-                try {
-                    line = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object line;
+                    try {
+                        line = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    list.add(line);
+                    int lineLength = sizeNode.execute(frame, inliningTarget, line);
+                    if (lineLength > hint - length) {
+                        break;
+                    }
+                    length += lineLength;
                 }
-                list.add(line);
-                int lineLength = sizeNode.execute(frame, inliningTarget, line);
-                if (lineLength > hint - length) {
-                    break;
-                }
-                length += lineLength;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, list.size());
             }
-            LoopNode.reportLoopCount(inliningTarget, list.size());
             return PFactory.createList(language, list.toArray(new Object[0]));
         }
     }

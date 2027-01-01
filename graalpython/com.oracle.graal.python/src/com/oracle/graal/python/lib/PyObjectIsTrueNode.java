@@ -52,6 +52,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlot;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotInquiry.CallSlotNbBoolNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotLen.CallSlotLenNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -82,6 +83,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 public abstract class PyObjectIsTrueNode extends PNodeWithContext {
     public abstract boolean execute(Frame frame, Object object);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static boolean executeUncached(Object object) {
         return getUncached().execute(null, object);
     }
@@ -193,6 +195,7 @@ public abstract class PyObjectIsTrueNode extends PNodeWithContext {
         return PyObjectIsTrueNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectIsTrueNode getUncached() {
         return PyObjectIsTrueNodeGen.getUncached();
     }

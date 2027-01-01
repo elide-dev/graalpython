@@ -105,6 +105,7 @@ public final class ExceptionNodes {
     public abstract static class GetCauseNode extends Node {
         public abstract Object execute(Node inliningTarget, Object exception);
 
+        @TruffleBoundary
         public static Object executeUncached(Object e) {
             return ExceptionNodesFactory.GetCauseNodeGen.getUncached().execute(null, e);
         }
@@ -135,6 +136,7 @@ public final class ExceptionNodes {
     public abstract static class SetCauseNode extends Node {
         public abstract void execute(Node inliningTarget, Object exception, Object value);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(Object e, Object value) {
             ExceptionNodesFactory.SetCauseNodeGen.getUncached().execute(null, e, value);
         }
@@ -170,6 +172,7 @@ public final class ExceptionNodes {
     public abstract static class GetContextNode extends Node {
         public abstract Object execute(Node inliningTarget, Object exception);
 
+        @TruffleBoundary
         public static Object executeUncached(Object e) {
             return ExceptionNodesFactory.GetContextNodeGen.getUncached().execute(null, e);
         }
@@ -200,6 +203,7 @@ public final class ExceptionNodes {
     public abstract static class SetContextNode extends Node {
         public abstract void execute(Node inliningTarget, Object exception, Object value);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(Object e, Object value) {
             ExceptionNodesFactory.SetContextNodeGen.getUncached().execute(null, e, value);
         }
@@ -234,6 +238,7 @@ public final class ExceptionNodes {
     public abstract static class GetSuppressContextNode extends Node {
         public abstract boolean execute(Node inliningTarget, Object exception);
 
+        @TruffleBoundary
         public static boolean executeUncached(Object e) {
             return ExceptionNodesFactory.GetSuppressContextNodeGen.getUncached().execute(null, e);
         }
@@ -262,6 +267,7 @@ public final class ExceptionNodes {
     public abstract static class SetSuppressContextNode extends Node {
         public abstract void execute(Node inliningTarget, Object exception, boolean value);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(Object e, boolean value) {
             ExceptionNodesFactory.SetSuppressContextNodeGen.getUncached().execute(null, e, value);
         }
@@ -295,6 +301,7 @@ public final class ExceptionNodes {
 
         public abstract Object execute(Node inliningTarget, Object e);
 
+        @TruffleBoundary
         public static Object executeUncached(Object e) {
             return ExceptionNodesFactory.GetTracebackNodeGen.getUncached().execute(null, e);
         }
@@ -328,6 +335,7 @@ public final class ExceptionNodes {
     public abstract static class SetTracebackNode extends Node {
         public abstract void execute(Node inliningTarget, Object exception, Object value);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(Object e, Object value) {
             ExceptionNodesFactory.SetTracebackNodeGen.getUncached().execute(null, e, value);
         }
@@ -362,6 +370,7 @@ public final class ExceptionNodes {
     public abstract static class GetArgsNode extends PNodeWithContext {
         public abstract PTuple execute(Node inliningTarget, Object exception);
 
+        @TruffleBoundary
         public static PTuple executeUncached(Object e) {
             return ExceptionNodesFactory.GetArgsNodeGen.getUncached().execute(null, e);
         }
@@ -459,6 +468,7 @@ public final class ExceptionNodes {
     public abstract static class SetArgsNode extends Node {
         public abstract void execute(Node inliningTarget, Object exception, PTuple argsTuple);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(Object e, PTuple argsTuple) {
             ExceptionNodesFactory.SetArgsNodeGen.getUncached().execute(null, e, argsTuple);
         }

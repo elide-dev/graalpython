@@ -179,6 +179,7 @@ public final class ComplexBuiltins extends PythonBuiltins {
     public abstract static class ToComplexValueNode extends Node {
         public abstract ComplexValue execute(Node inliningTarget, Object v);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static ComplexValue executeUncached(Object v) {
             return ComplexBuiltinsFactory.ToComplexValueNodeGen.getUncached().execute(null, v);
         }
@@ -237,6 +238,7 @@ public final class ComplexBuiltins extends PythonBuiltins {
     public abstract static class TryComplexSpecialMethodNode extends Node {
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object object);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object object) {
             return ComplexBuiltinsFactory.TryComplexSpecialMethodNodeGen.getUncached().execute(null, null, object);
         }
@@ -276,6 +278,7 @@ public final class ComplexBuiltins extends PythonBuiltins {
 
             public abstract Object execute(Node inliningTarget, Object cls, double real, double imaginary);
 
+            @TruffleBoundary(transferToInterpreterOnException = false)
             public static Object executeUncached(Object cls, double real, double imaginary) {
                 return ComplexBuiltinsFactory.ComplexNewNodeFactory.CreateComplexNodeGen.getUncached().execute(null, cls, real, imaginary);
             }
@@ -289,6 +292,7 @@ public final class ComplexBuiltins extends PythonBuiltins {
 
             @Fallback
             static Object doNative(Node inliningTarget, Object cls, double real, double imaginary,
+                            @Cached("createFor($node)") BoundaryCallData boundaryCallData,
                             @Cached CApiTransitions.PythonToNativeInternalNode toNativeNode,
                             @Cached CApiTransitions.NativeToPythonInternalNode toPythonNode,
                             @Cached(inline = false) PyObjectCheckFunctionResultNode checkFunctionResultNode) {
@@ -300,7 +304,7 @@ public final class ComplexBuiltins extends PythonBuiltins {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, symbol);
                     long nativeResult = ExternalFunctionInvoker.invokeCOMPLEX_SUBTYPE_FROM_DOUBLES(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(), context.getThreadState(PythonLanguage.get(inliningTarget)), callable,
+                                    context.ensureNativeContext(), boundaryCallData, context.getThreadState(PythonLanguage.get(inliningTarget)), callable,
                                     clsPointer, real, imaginary);
                     return checkFunctionResultNode.execute(context, symbol.getTsName(), toPythonNode.executeTransfer(inliningTarget, nativeResult));
                 } finally {

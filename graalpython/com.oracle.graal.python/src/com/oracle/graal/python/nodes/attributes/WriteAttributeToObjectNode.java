@@ -88,6 +88,7 @@ public abstract class WriteAttributeToObjectNode extends PNodeWithContext {
 
     public abstract boolean execute(Object primary, TruffleString key, Object value);
 
+    @TruffleBoundary
     public static WriteAttributeToObjectNode getUncached() {
         return WriteAttributeToObjectNodeGen.getUncached();
     }

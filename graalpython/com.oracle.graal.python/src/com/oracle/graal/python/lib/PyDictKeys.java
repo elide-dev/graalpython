@@ -49,12 +49,14 @@ import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.Hashi
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageLen;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 
 /**
@@ -79,8 +81,13 @@ public abstract class PyDictKeys extends Node {
         HashingStorageIterator it = getIter.execute(inliningTarget, storage);
         Object[] keys = new Object[len];
         int i = 0;
-        while (iterNext.execute(inliningTarget, storage, it)) {
-            keys[i++] = iterKey.execute(inliningTarget, storage, it);
+        try {
+            while (iterNext.execute(inliningTarget, storage, it)) {
+                TruffleSafepoint.poll(inliningTarget);
+                keys[i++] = iterKey.execute(inliningTarget, storage, it);
+            }
+        } finally {
+            LoopNode.reportLoopCount(inliningTarget, i);
         }
         return PFactory.createList(language, keys);
     }

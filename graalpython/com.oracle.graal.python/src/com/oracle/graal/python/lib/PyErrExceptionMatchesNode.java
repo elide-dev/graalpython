@@ -50,6 +50,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -70,6 +71,7 @@ import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 public abstract class PyErrExceptionMatchesNode extends Node {
     public abstract boolean execute(Node inliningTarget, Object exception, Object typeOrTuple);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static boolean executeUncached(Object exception, Object typeOrTuple) {
         return PyErrExceptionMatchesNodeGen.getUncached().execute(null, exception, typeOrTuple);
     }

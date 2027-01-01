@@ -99,6 +99,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -631,6 +632,7 @@ public final class PicklerNodes {
             int parts = 2;
             int start = firstDot + 1;
             while (start < length) {
+                TruffleSafepoint.poll(this);
                 int dot = indexOf.execute(name, '.', start, length, TS_ENCODING);
                 if (dot < 0) {
                     break;

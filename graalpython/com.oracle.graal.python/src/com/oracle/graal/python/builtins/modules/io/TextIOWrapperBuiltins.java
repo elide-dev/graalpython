@@ -174,6 +174,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -184,6 +185,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -519,25 +521,34 @@ public final class TextIOWrapperBuiltins extends PythonBuiltins {
             int remaining = n - codePointLengthNode.execute(result, TS_ENCODING);
             TruffleStringBuilderUTF32 chunks = null;
             /* Keep reading chunks until we have n characters to return */
-            while (remaining > 0) {
-                boolean res = readChunkNode.execute(frame, inliningTarget, self, remaining);
-                // TODO: _PyIO_trap_eintr()
-                if (!res) /* EOF */ {
-                    break;
-                }
-                if (!result.isEmpty()) {
-                    if (chunks == null) {
-                        chunks = TruffleStringBuilder.createUTF32();
+            int loopCount = 0;
+            try {
+                while (remaining > 0) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    appendStringNode.execute(chunks, result);
-                }
+                    boolean res = readChunkNode.execute(frame, inliningTarget, self, remaining);
+                    // TODO: _PyIO_trap_eintr()
+                    if (!res) /* EOF */ {
+                        break;
+                    }
+                    if (!result.isEmpty()) {
+                        if (chunks == null) {
+                            chunks = TruffleStringBuilder.createUTF32();
+                        }
+                        appendStringNode.execute(chunks, result);
+                    }
 
-                if (chunks != null) {
-                    result = self.consumeDecodedChars(remaining, substringNode, true);
-                } else {
-                    result = self.consumeDecodedChars(remaining, substringNode, false);
+                    if (chunks != null) {
+                        result = self.consumeDecodedChars(remaining, substringNode, true);
+                    } else {
+                        result = self.consumeDecodedChars(remaining, substringNode, false);
+                    }
+                    remaining -= codePointLengthNode.execute(result, TS_ENCODING);
                 }
-                remaining -= codePointLengthNode.execute(result, TS_ENCODING);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             if (chunks != null) {
                 appendStringNode.execute(chunks, result);
@@ -960,29 +971,38 @@ public final class TextIOWrapperBuiltins extends PythonBuiltins {
             int skipBytes = (int) (self.getB2cratio() * decodedCharsUsed);
             int skipBack = 1;
             assert (skipBack <= nextInputLength);
-            while (skipBytes > 0) {
-                /* Decode up to temptative start point */
-                decoderSetStateNode.execute(frame, inliningTarget, self, cookie);
-                PBytes in = PFactory.createBytes(language, snapshotNextInput, skipBytes);
-                int charsDecoded = decoderDecode(frame, inliningTarget, self, in, callMethodDecode, toString, codePointLengthNode);
-                if (charsDecoded <= decodedCharsUsed) {
-                    Object[] state = decoderGetstate(frame, inliningTarget, self, savedState, getObjectArrayNode, callMethodGetState, callMethodSetState, tupleCheckNode, raiseNode);
-                    int decFlags = asSizeNode.executeExact(frame, inliningTarget, state[1]);
-                    int decBufferLen = sizeNode.execute(frame, inliningTarget, state[0]);
-                    if (decBufferLen == 0) {
-                        /* Before pos and no bytes buffered in decoder => OK */
-                        cookie.decFlags = decFlags;
-                        decodedCharsUsed -= charsDecoded;
-                        break;
+            int skipLoopCount = 0;
+            try {
+                while (skipBytes > 0) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && skipLoopCount < Integer.MAX_VALUE) {
+                        skipLoopCount++;
                     }
-                    /* Skip back by buffered amount and reset heuristic */
-                    skipBytes -= decBufferLen;
-                    skipBack = 1;
-                } else {
-                    /* We're too far ahead, skip back a bit */
-                    skipBytes -= skipBack;
-                    skipBack *= 2;
+                    /* Decode up to temptative start point */
+                    decoderSetStateNode.execute(frame, inliningTarget, self, cookie);
+                    PBytes in = PFactory.createBytes(language, snapshotNextInput, skipBytes);
+                    int charsDecoded = decoderDecode(frame, inliningTarget, self, in, callMethodDecode, toString, codePointLengthNode);
+                    if (charsDecoded <= decodedCharsUsed) {
+                        Object[] state = decoderGetstate(frame, inliningTarget, self, savedState, getObjectArrayNode, callMethodGetState, callMethodSetState, tupleCheckNode, raiseNode);
+                        int decFlags = asSizeNode.executeExact(frame, inliningTarget, state[1]);
+                        int decBufferLen = sizeNode.execute(frame, inliningTarget, state[0]);
+                        if (decBufferLen == 0) {
+                            /* Before pos and no bytes buffered in decoder => OK */
+                            cookie.decFlags = decFlags;
+                            decodedCharsUsed -= charsDecoded;
+                            break;
+                        }
+                        /* Skip back by buffered amount and reset heuristic */
+                        skipBytes -= decBufferLen;
+                        skipBack = 1;
+                    } else {
+                        /* We're too far ahead, skip back a bit */
+                        skipBytes -= skipBack;
+                        skipBack *= 2;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, skipLoopCount);
             }
             if (skipBytes <= 0) {
                 skipBytes = 0;
@@ -1002,28 +1022,37 @@ public final class TextIOWrapperBuiltins extends PythonBuiltins {
 
             int charsDecoded = 0;
             byte[] input = PythonUtils.arrayCopyOfRange(snapshotNextInput, skipBytes, nextInputLength);
-            while (input.length > 0) {
-                PBytes start = PFactory.createBytes(language, input, 1);
-                int n = decoderDecode(frame, inliningTarget, self, start, callMethodDecode, toString, codePointLengthNode);
-                /* We got n chars for 1 byte */
-                charsDecoded += n;
-                cookie.bytesToFeed += 1;
-                Object[] state = decoderGetstate(frame, inliningTarget, self, savedState, getObjectArrayNode, callMethodGetState, callMethodSetState, tupleCheckNode, raiseNode);
-                int decFlags = asSizeNode.executeExact(frame, inliningTarget, state[1]);
-                int decBufferLen = sizeNode.execute(frame, inliningTarget, state[0]);
+            int scanLoopCount = 0;
+            try {
+                while (input.length > 0) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && scanLoopCount < Integer.MAX_VALUE) {
+                        scanLoopCount++;
+                    }
+                    PBytes start = PFactory.createBytes(language, input, 1);
+                    int n = decoderDecode(frame, inliningTarget, self, start, callMethodDecode, toString, codePointLengthNode);
+                    /* We got n chars for 1 byte */
+                    charsDecoded += n;
+                    cookie.bytesToFeed += 1;
+                    Object[] state = decoderGetstate(frame, inliningTarget, self, savedState, getObjectArrayNode, callMethodGetState, callMethodSetState, tupleCheckNode, raiseNode);
+                    int decFlags = asSizeNode.executeExact(frame, inliningTarget, state[1]);
+                    int decBufferLen = sizeNode.execute(frame, inliningTarget, state[0]);
 
-                if (decBufferLen == 0 && charsDecoded <= decodedCharsUsed) {
-                    /* Decoder buffer is empty, so this is a safe start point. */
-                    cookie.startPos += cookie.bytesToFeed;
-                    decodedCharsUsed -= charsDecoded;
-                    cookie.decFlags = decFlags;
-                    cookie.bytesToFeed = 0;
-                    charsDecoded = 0;
+                    if (decBufferLen == 0 && charsDecoded <= decodedCharsUsed) {
+                        /* Decoder buffer is empty, so this is a safe start point. */
+                        cookie.startPos += cookie.bytesToFeed;
+                        decodedCharsUsed -= charsDecoded;
+                        cookie.decFlags = decFlags;
+                        cookie.bytesToFeed = 0;
+                        charsDecoded = 0;
+                    }
+                    if (charsDecoded >= decodedCharsUsed) {
+                        break;
+                    }
+                    input = PythonUtils.arrayCopyOfRange(input, 1, input.length);
                 }
-                if (charsDecoded >= decodedCharsUsed) {
-                    break;
-                }
-                input = PythonUtils.arrayCopyOfRange(input, 1, input.length);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, scanLoopCount);
             }
             if (input.length == 0) {
                 /* We didn't get enough decoded data; signal EOF to get more. */

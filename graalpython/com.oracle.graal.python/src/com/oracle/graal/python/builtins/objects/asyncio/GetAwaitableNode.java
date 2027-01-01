@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.generator.PGenerator;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -77,6 +78,7 @@ public abstract class GetAwaitableNode extends Node {
         return GetAwaitableNodeGen.create();
     }
 
+    @TruffleBoundary
     public static GetAwaitableNode getUncached() {
         return GetAwaitableNodeGen.getUncached();
     }

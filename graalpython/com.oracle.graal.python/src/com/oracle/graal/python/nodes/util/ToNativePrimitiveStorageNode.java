@@ -44,6 +44,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.sequence.storage.IntSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativePrimitiveSequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -57,6 +58,7 @@ public abstract class ToNativePrimitiveStorageNode extends Node {
 
     public abstract NativePrimitiveSequenceStorage execute(Node inliningTarget, SequenceStorage storage);
 
+    @TruffleBoundary
     public static NativePrimitiveSequenceStorage executeUncached(SequenceStorage storage) {
         return ToNativePrimitiveStorageNodeGen.getUncached().execute(null, storage);
     }

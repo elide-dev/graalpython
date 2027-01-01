@@ -114,6 +114,7 @@ public abstract class PyNumberRshiftNode extends PyNumberRshiftFastPathsBase {
         return PyNumberRshiftNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberRshiftNode getUncached() {
         return PyNumberRshiftNodeGen.getUncached();
     }

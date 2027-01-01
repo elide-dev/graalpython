@@ -83,6 +83,7 @@ import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.ByteArrayBuilder;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -93,6 +94,7 @@ import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -213,14 +215,23 @@ public final class CharmapNodes {
             ByteArrayBuilder builder = new ByteArrayBuilder(len);
             int inPos = 0;
             ErrorHandlerCache cache = new ErrorHandlerCache();
-            while (inPos < len) {
-                int cp = codePointAtIndexNode.execute(src, inPos);
-                boolean x = charmapEncodeOutputNode.execute(frame, inliningTarget, cp, mapping, builder);
-                if (!x) {
-                    inPos = charmapEncodingErrorNode.execute(frame, inliningTarget, cache, src, inPos, len, errors, mapping, builder);
-                } else {
-                    ++inPos;
+            int loopCount = 0;
+            try {
+                while (inPos < len) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int cp = codePointAtIndexNode.execute(src, inPos);
+                    boolean x = charmapEncodeOutputNode.execute(frame, inliningTarget, cp, mapping, builder);
+                    if (!x) {
+                        inPos = charmapEncodingErrorNode.execute(frame, inliningTarget, cache, src, inPos, len, errors, mapping, builder);
+                    } else {
+                        ++inPos;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return builder.toArray();
         }
@@ -244,18 +255,23 @@ public final class CharmapNodes {
                         @Cached CharmapEncodeOutputNode charmapEncodeOutputNode,
                         @Cached RaiseEncodeException raiseEncodeException) {
             int errEnd = pos;
-            while (errEnd < len) {
-                int cp = codePointAtIndexNode.execute(src, errEnd);
-                if (mapping instanceof PEncodingMap map) {
-                    if (encodingMapLookup(cp, map) != -1) {
-                        break;
+            try {
+                while (errEnd < len) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    int cp = codePointAtIndexNode.execute(src, errEnd);
+                    if (mapping instanceof PEncodingMap map) {
+                        if (encodingMapLookup(cp, map) != -1) {
+                            break;
+                        }
+                    } else {
+                        if (charmapEncodeLookupNode.execute(frame, inliningTarget, cp, mapping) != PNone.NONE) {
+                            break;
+                        }
                     }
-                } else {
-                    if (charmapEncodeLookupNode.execute(frame, inliningTarget, cp, mapping) != PNone.NONE) {
-                        break;
-                    }
+                    ++errEnd;
                 }
-                ++errEnd;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, errEnd - pos);
             }
             if (cache.errorHandlerEnum == ErrorHandler.UNKNOWN) {
                 cache.errorHandlerEnum = getErrorHandlerNode.execute(inliningTarget, errors);
@@ -401,36 +417,45 @@ public final class CharmapNodes {
             TruffleStringBuilderUTF32 tsb = TruffleStringBuilder.createUTF32();
             int errorStartPos;
             int srcLen;
-            do {
-                Object srcBuf = getBuffer.executeReadonly(frame, srcObj);
-                try {
-                    srcLen = bufferLib.getBufferLength(srcBuf);
-                    byte[] src = bufferLib.getInternalOrCopiedByteArray(srcBuf);
-                    errorStartPos = -1;
-                    for (; pos < srcLen; ++pos) {
-                        int index = src[pos] & 0xff;
-                        if (index >= mappingLen) {
-                            errorStartPos = pos;
-                            break;
-                        }
-                        int cp = codePointAtIndexNode.execute(mapping, index);
-                        if (cp == UNDEFINED_MAPPING) {
-                            errorStartPos = pos;
-                            break;
-                        }
-                        appendCodePointNode.execute(tsb, cp, 1, true);
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                } finally {
-                    releaseBuffer.execute(frame, srcBuf);
-                }
-                if (errorStartPos != -1) {
-                    DecodingErrorHandlerResult result = callErrorHandlerNode.execute(frame, inliningTarget, cache, errors, T_CHARMAP, srcObj, errorStartPos, errorStartPos + 1,
-                                    ErrorMessages.CHARACTER_MAPS_TO_UNDEFINED);
-                    appendStringNode.execute(tsb, result.str);
-                    pos = result.newPos;
-                    srcObj = result.newSrcObj;
-                }
-            } while (pos < srcLen);
+                    Object srcBuf = getBuffer.executeReadonly(frame, srcObj);
+                    try {
+                        srcLen = bufferLib.getBufferLength(srcBuf);
+                        byte[] src = bufferLib.getInternalOrCopiedByteArray(srcBuf);
+                        errorStartPos = -1;
+                        for (; pos < srcLen; ++pos) {
+                            int index = src[pos] & 0xff;
+                            if (index >= mappingLen) {
+                                errorStartPos = pos;
+                                break;
+                            }
+                            int cp = codePointAtIndexNode.execute(mapping, index);
+                            if (cp == UNDEFINED_MAPPING) {
+                                errorStartPos = pos;
+                                break;
+                            }
+                            appendCodePointNode.execute(tsb, cp, 1, true);
+                        }
+                    } finally {
+                        releaseBuffer.execute(frame, srcBuf);
+                    }
+                    if (errorStartPos != -1) {
+                        DecodingErrorHandlerResult result = callErrorHandlerNode.execute(frame, inliningTarget, cache, errors, T_CHARMAP, srcObj, errorStartPos, errorStartPos + 1,
+                                        ErrorMessages.CHARACTER_MAPS_TO_UNDEFINED);
+                        appendStringNode.execute(tsb, result.str);
+                        pos = result.newPos;
+                        srcObj = result.newSrcObj;
+                    }
+                } while (pos < srcLen);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             return toStringNode.execute(tsb, false);
         }
 
@@ -465,64 +490,77 @@ public final class CharmapNodes {
             TruffleStringBuilderUTF32 tsb = TruffleStringBuilder.createUTF32();
             int errorStartPos;
             int srcLen;
-            do {
-                Object srcBuf = getBuffer.executeReadonly(frame, srcObj);
-                try {
-                    srcLen = bufferLib.getBufferLength(srcBuf);
-                    byte[] src = bufferLib.getInternalOrCopiedByteArray(srcBuf);
-                    errorStartPos = -1;
-                    for (; pos < srcLen; ++pos) {
-                        int key = src[pos] & 0xff;
-                        Object item;
-                        try {
-                            item = pyObjectGetItemNode.execute(frame, inliningTarget, mappingObj, key);
-                        } catch (PException e) {
-                            e.expect(inliningTarget, PythonBuiltinClassType.LookupError, isLookupErrorProfile);
-                            errorStartPos = pos;
-                            break;
-                        }
-                        if (item == PNone.NONE) {
-                            errorStartPos = pos;
-                            break;
-                        }
-                        if (longValuesProfile.profile(inliningTarget, pyLongCheckNode.execute(inliningTarget, item))) {
-                            long value = pyLongAsLongNode.execute(frame, inliningTarget, item);
-                            if (value == UNDEFINED_MAPPING) {
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object srcBuf = getBuffer.executeReadonly(frame, srcObj);
+                    try {
+                        srcLen = bufferLib.getBufferLength(srcBuf);
+                        byte[] src = bufferLib.getInternalOrCopiedByteArray(srcBuf);
+                        errorStartPos = -1;
+                        for (; pos < srcLen; ++pos) {
+                            TruffleSafepoint.poll(inliningTarget);
+                            if (loopCount < Integer.MAX_VALUE) {
+                                loopCount++;
+                            }
+                            int key = src[pos] & 0xff;
+                            Object item;
+                            try {
+                                item = pyObjectGetItemNode.execute(frame, inliningTarget, mappingObj, key);
+                            } catch (PException e) {
+                                e.expect(inliningTarget, PythonBuiltinClassType.LookupError, isLookupErrorProfile);
                                 errorStartPos = pos;
                                 break;
                             }
-                            if (value < 0 || value > Character.MAX_CODE_POINT) {
-                                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CHARACTER_MAPPING_MUST_BE_IN_RANGE, PInt.toHexString(Character.MAX_CODE_POINT + 1));
-                            } else {
-                                appendCodePointNode.execute(tsb, (int) value, 1, true);
+                            if (item == PNone.NONE) {
+                                errorStartPos = pos;
+                                break;
                             }
-                        } else if (strValuesProfile.profile(inliningTarget, pyUnicodeCheckNode.execute(inliningTarget, item))) {
-                            TruffleString ts = castToTruffleStringNode.execute(inliningTarget, item);
-                            if (codePointLengthNode.execute(ts, TS_ENCODING) == 1) {
-                                int cp = codePointAtIndexNode.execute(ts, 0);
-                                if (cp == UNDEFINED_MAPPING) {
+                            if (longValuesProfile.profile(inliningTarget, pyLongCheckNode.execute(inliningTarget, item))) {
+                                long value = pyLongAsLongNode.execute(frame, inliningTarget, item);
+                                if (value == UNDEFINED_MAPPING) {
                                     errorStartPos = pos;
                                     break;
                                 }
-                                appendCodePointNode.execute(tsb, cp, 1, true);
+                                if (value < 0 || value > Character.MAX_CODE_POINT) {
+                                    throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CHARACTER_MAPPING_MUST_BE_IN_RANGE, PInt.toHexString(Character.MAX_CODE_POINT + 1));
+                                } else {
+                                    appendCodePointNode.execute(tsb, (int) value, 1, true);
+                                }
+                            } else if (strValuesProfile.profile(inliningTarget, pyUnicodeCheckNode.execute(inliningTarget, item))) {
+                                TruffleString ts = castToTruffleStringNode.execute(inliningTarget, item);
+                                if (codePointLengthNode.execute(ts, TS_ENCODING) == 1) {
+                                    int cp = codePointAtIndexNode.execute(ts, 0);
+                                    if (cp == UNDEFINED_MAPPING) {
+                                        errorStartPos = pos;
+                                        break;
+                                    }
+                                    appendCodePointNode.execute(tsb, cp, 1, true);
+                                } else {
+                                    appendStringNode.execute(tsb, castToTruffleStringNode.execute(inliningTarget, item));
+                                }
                             } else {
-                                appendStringNode.execute(tsb, castToTruffleStringNode.execute(inliningTarget, item));
+                                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CHARACTER_MAPPING_MUST_RETURN_INT_NONE_OR_STR);
                             }
-                        } else {
-                            throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CHARACTER_MAPPING_MUST_RETURN_INT_NONE_OR_STR);
                         }
+                    } finally {
+                        releaseBuffer.execute(frame, srcBuf);
                     }
-                } finally {
-                    releaseBuffer.execute(frame, srcBuf);
-                }
-                if (errProfile.profile(inliningTarget, errorStartPos != -1)) {
-                    DecodingErrorHandlerResult result = callErrorHandlerNode.execute(frame, inliningTarget, cache, errors, T_CHARMAP, srcObj, errorStartPos, errorStartPos + 1,
-                                    ErrorMessages.CHARACTER_MAPS_TO_UNDEFINED);
-                    appendStringNode.execute(tsb, result.str);
-                    pos = result.newPos;
-                    srcObj = result.newSrcObj;
-                }
-            } while (pos < srcLen);
+                    if (errProfile.profile(inliningTarget, errorStartPos != -1)) {
+                        DecodingErrorHandlerResult result = callErrorHandlerNode.execute(frame, inliningTarget, cache, errors, T_CHARMAP, srcObj, errorStartPos, errorStartPos + 1,
+                                        ErrorMessages.CHARACTER_MAPS_TO_UNDEFINED);
+                        appendStringNode.execute(tsb, result.str);
+                        pos = result.newPos;
+                        srcObj = result.newSrcObj;
+                    }
+                } while (pos < srcLen);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             return toStringNode.execute(tsb, false);
         }
     }

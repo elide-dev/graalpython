@@ -61,6 +61,7 @@ import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.MaybeBindDescriptorNode;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -87,6 +88,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 public abstract class PyNumberLongNode extends PNodeWithContext {
     public abstract Object execute(Frame frame, Node inliningTarget, Object object);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object object) {
         return PyNumberLongNodeGen.getUncached().execute(null, null, object);
     }

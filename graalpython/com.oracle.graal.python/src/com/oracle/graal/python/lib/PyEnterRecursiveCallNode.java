@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonContext.GetThreadStateNode;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -92,10 +93,12 @@ public abstract class PyEnterRecursiveCallNode extends PNodeWithContext {
         return execute(inliningTarget, errorMessage, formatArg, true);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PythonThreadState enterUncached(Node inliningTarget, TruffleString errorMessage) {
         return PyEnterRecursiveCallNodeGen.getUncached().execute(inliningTarget, errorMessage, null, false);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PythonThreadState enterUncached(Node inliningTarget, TruffleString errorMessage, Object formatArg) {
         return PyEnterRecursiveCallNodeGen.getUncached().execute(inliningTarget, errorMessage, formatArg, true);
     }

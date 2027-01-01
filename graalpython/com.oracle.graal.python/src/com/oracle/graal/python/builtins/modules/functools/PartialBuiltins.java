@@ -117,6 +117,8 @@ import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -530,13 +532,22 @@ public final class PartialBuiltins extends PythonBuiltins {
             if (kwDict != null) {
                 HashingStorage storage = kwDict.getDictStorage();
                 HashingStorageIterator it = getHashingStorageIterator.execute(inliningTarget, storage);
-                while (hashingStorageIteratorNext.execute(inliningTarget, storage, it)) {
-                    Object key = hashingStorageIteratorKey.execute(inliningTarget, storage, it);
-                    final Object value = hashingStorageIteratorValue.execute(inliningTarget, storage, it);
-                    appendStringNode.execute(sb, T_COMMA_SPACE);
-                    appendStringNode.execute(sb, strNode.execute(frame, inliningTarget, key));
-                    appendStringNode.execute(sb, T_EQ);
-                    appendStringNode.execute(sb, reprNode.execute(frame, inliningTarget, value));
+                int loopCount = 0;
+                try {
+                    while (hashingStorageIteratorNext.execute(inliningTarget, storage, it)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object key = hashingStorageIteratorKey.execute(inliningTarget, storage, it);
+                        final Object value = hashingStorageIteratorValue.execute(inliningTarget, storage, it);
+                        appendStringNode.execute(sb, T_COMMA_SPACE);
+                        appendStringNode.execute(sb, strNode.execute(frame, inliningTarget, key));
+                        appendStringNode.execute(sb, T_EQ);
+                        appendStringNode.execute(sb, reprNode.execute(frame, inliningTarget, value));
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
         }

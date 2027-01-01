@@ -76,6 +76,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline(false)
 public abstract class GetForeignObjectClassNode extends PNodeWithContext {
 
+    @TruffleBoundary
     public static GetForeignObjectClassNode getUncached() {
         return GetForeignObjectClassNodeGen.getUncached();
     }

@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.traceback;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -124,6 +125,7 @@ public abstract class MaterializeLazyTracebackNode extends Node {
         return execute(this, tb);
     }
 
+    @TruffleBoundary
     public static PTraceback executeUncached(LazyTraceback tb) {
         return MaterializeLazyTracebackNodeGen.getUncached().execute(null, tb);
     }

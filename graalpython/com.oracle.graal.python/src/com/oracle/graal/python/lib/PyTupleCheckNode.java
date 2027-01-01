@@ -52,6 +52,7 @@ import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TypeFlags;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -73,6 +74,7 @@ public abstract class PyTupleCheckNode extends Node {
         return object instanceof PList || execute(inliningTarget, object);
     }
 
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyTupleCheckNodeGen.getUncached().execute(null, object);
     }

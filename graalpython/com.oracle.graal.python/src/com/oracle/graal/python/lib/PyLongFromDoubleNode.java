@@ -69,6 +69,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyLongFromDoubleNode extends Node {
     public abstract Object execute(Node inliningTarget, double value);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(double value) {
         return PyLongFromDoubleNodeGen.getUncached().execute(null, value);
     }

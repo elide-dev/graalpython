@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -70,6 +71,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached
 @GenerateInline(inlineByDefault = true)
 public abstract class PyObjectGetIter extends Node {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object obj) {
         return PyObjectGetIterNodeGen.getUncached().execute(null, null, obj);
     }
@@ -116,6 +118,7 @@ public abstract class PyObjectGetIter extends Node {
         return PyObjectGetIterNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectGetIter getUncached() {
         return PyObjectGetIterNodeGen.getUncached();
     }

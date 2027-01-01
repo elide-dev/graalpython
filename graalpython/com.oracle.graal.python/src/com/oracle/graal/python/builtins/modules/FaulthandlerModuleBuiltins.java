@@ -185,6 +185,7 @@ public final class FaulthandlerModuleBuiltins extends PythonBuiltins {
             Reference.reachabilityFence(fileObj);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private static void waitForDumpTraceback(Node inliningTarget, Future<Void> future) {
             GilNode gil = GilNode.getUncached();
             boolean gilReleased = gil.tryRelease();

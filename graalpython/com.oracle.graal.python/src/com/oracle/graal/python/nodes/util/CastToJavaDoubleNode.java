@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.nodes.truffle.PythonIntegerAndFloatTypes;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -80,6 +81,7 @@ public abstract class CastToJavaDoubleNode extends PNodeWithContext {
 
     public abstract double execute(Node inliningTarget, Object x);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static double executeUncached(Object x) {
         return CastToJavaDoubleNodeGen.getUncached().execute(null, x);
     }

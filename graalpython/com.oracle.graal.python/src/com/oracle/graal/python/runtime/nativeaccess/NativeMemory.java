@@ -508,6 +508,7 @@ public final class NativeMemory {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static ZeroTerminatedUtf8ToTruffleStringNode getUncached() {
             return ZeroTerminatedUtf8ToTruffleStringNodeGen.getUncached();
         }

@@ -52,6 +52,7 @@ import com.oracle.graal.python.lib.PyExceptionInstanceCheckNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -277,6 +278,7 @@ public abstract class PRaiseNode extends Node {
         throw PException.fromObjectFixUncachedLocation(exc, raisingNode, withJavaStacktrace);
     }
 
+    @TruffleBoundary
     public static PRaiseNode getUncached() {
         return PRaiseNodeGen.getUncached();
     }

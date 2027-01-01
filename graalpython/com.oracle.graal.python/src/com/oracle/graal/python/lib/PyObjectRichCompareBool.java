@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.object.IsNode;
 import com.oracle.graal.python.nodes.truffle.PythonIntegerTypes;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -87,6 +88,7 @@ public abstract class PyObjectRichCompareBool extends Node {
         return execute(frame, null, a, b, op);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static boolean executeUncached(Object a, Object b, RichCmpOp op) {
         return getUncached().execute(null, null, a, b, op);
     }
@@ -146,6 +148,7 @@ public abstract class PyObjectRichCompareBool extends Node {
         return isTrueNode.execute(frame, result);
     }
 
+    @TruffleBoundary
     public static PyObjectRichCompareBool getUncached() {
         return PyObjectRichCompareBoolNodeGen.getUncached();
     }
@@ -170,6 +173,7 @@ public abstract class PyObjectRichCompareBool extends Node {
             return CachedPyObjectRichCompareBoolNodeGen.create();
         }
 
+        @TruffleBoundary
         public static CachedPyObjectRichCompareBool getUncached() {
             return CachedPyObjectRichCompareBoolNodeGen.getUncached();
         }

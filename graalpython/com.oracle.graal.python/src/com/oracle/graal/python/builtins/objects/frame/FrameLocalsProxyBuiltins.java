@@ -259,17 +259,21 @@ public final class FrameLocalsProxyBuiltins extends PythonBuiltins {
         HashingStorage storage = snapshot.getDictStorage();
         HashingStorageIterator iterator = getIterator.execute(inliningTarget, storage);
         ArrayBuilder<Object> result = new ArrayBuilder<>();
-        while (iteratorNext.execute(inliningTarget, storage, iterator)) {
-            Object key = iteratorKey.execute(inliningTarget, storage, iterator);
-            Object value = iteratorValue.execute(inliningTarget, storage, iterator);
-            result.add(switch (kind) {
-                case KEYS -> key;
-                case VALUES -> value;
-                case ITEMS -> PFactory.createTuple(language, new Object[]{key, value});
-                default -> throw CompilerDirectives.shouldNotReachHere();
-            });
+        try {
+            while (iteratorNext.execute(inliningTarget, storage, iterator)) {
+                TruffleSafepoint.poll(inliningTarget);
+                Object key = iteratorKey.execute(inliningTarget, storage, iterator);
+                Object value = iteratorValue.execute(inliningTarget, storage, iterator);
+                result.add(switch (kind) {
+                    case KEYS -> key;
+                    case VALUES -> value;
+                    case ITEMS -> PFactory.createTuple(language, new Object[]{key, value});
+                    default -> throw CompilerDirectives.shouldNotReachHere();
+                });
+            }
+        } finally {
+            LoopNode.reportLoopCount(inliningTarget, result.size());
         }
-        LoopNode.reportLoopCount(inliningTarget, result.size());
         return result.toObjectArray();
     }
 

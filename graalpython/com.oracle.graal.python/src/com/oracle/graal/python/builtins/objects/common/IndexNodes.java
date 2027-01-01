@@ -49,6 +49,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.sequence.PTupleListBase;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -141,6 +142,7 @@ public abstract class IndexNodes {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static NormalizeIndexCustomMessageNode getUncached() {
             return NormalizeIndexWithBoundsCheckNodeGen.getUncached();
         }
@@ -157,6 +159,7 @@ public abstract class IndexNodes {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static NormalizeIndexWithBoundsCheckNode getUncached() {
             return NormalizeIndexWithBoundsCheckNodeGen.getUncached();
         }
@@ -262,6 +265,7 @@ public abstract class IndexNodes {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static NormalizeIndexWithoutBoundsCheckNode getUncached() {
             return NormalizeIndexWithoutBoundsCheckNodeGen.getUncached();
         }

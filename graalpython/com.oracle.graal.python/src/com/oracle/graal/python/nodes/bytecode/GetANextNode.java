@@ -52,6 +52,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy.Proxyable;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -67,6 +68,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class GetANextNode extends PNodeWithContext {
     public abstract Object execute(VirtualFrame frame, Object receiver);
 
+    @TruffleBoundary
     public static GetANextNode getUncached() {
         return GetANextNodeGen.getUncached();
     }

@@ -51,6 +51,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.Inplac
 import com.oracle.graal.python.lib.fastpath.PyNumberAddFastPathsBase;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -112,6 +113,7 @@ public abstract class PyNumberInPlaceAddNode extends PyNumberAddFastPathsBase {
         return PyNumberInPlaceAddNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberInPlaceAddNode getUncached() {
         return PyNumberInPlaceAddNodeGen.getUncached();
     }

@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.objects.exception;
 
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -59,6 +60,7 @@ public abstract class GetUnreifiedExceptionNode extends Node {
 
     public abstract Object execute(Node inliningTarget, AbstractTruffleException e);
 
+    @TruffleBoundary
     public static Object executeUncached(AbstractTruffleException e) {
         return GetUnreifiedExceptionNodeGen.getUncached().execute(null, e);
     }

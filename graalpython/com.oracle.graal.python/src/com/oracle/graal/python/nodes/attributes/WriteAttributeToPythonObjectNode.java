@@ -78,6 +78,7 @@ public abstract class WriteAttributeToPythonObjectNode extends PNodeWithContext 
         return WriteAttributeToPythonObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static WriteAttributeToPythonObjectNode getUncached() {
         return WriteAttributeToPythonObjectNodeGen.getUncached();
     }
