@@ -490,6 +490,8 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         final ArrayList<Object> refList;
         final DataOutput out;
         final DataInput in;
+        final byte[] rawBytes;
+        final int rawLimit;
         final int version;
         final boolean allowCode;
         int depth = 0;
@@ -514,6 +516,8 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
             this.out = out;
             this.refMap = new HashMap<>();
             this.in = null;
+            this.rawBytes = null;
+            this.rawLimit = 0;
             this.refList = null;
         }
 
@@ -522,7 +526,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         }
 
         Marshal(PythonLanguage language, byte[] in, int length, long cacheKey, boolean allowCode, TruffleFile bytecodeFile) {
-            this(language, SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(in, 0, length)), bytecodeFile, allowCode);
+            this(language, SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(in, 0, length)), in, length, bytecodeFile, allowCode);
             this.cacheKey = cacheKey;
         }
 
@@ -530,8 +534,14 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
          * Constructor for a Marshal instance that reads input.
          */
         Marshal(PythonLanguage language, DataInput in, TruffleFile bytecodeFile, boolean allowCode) {
+            this(language, in, null, 0, bytecodeFile, allowCode);
+        }
+
+        private Marshal(PythonLanguage language, DataInput in, byte[] rawBytes, int rawLimit, TruffleFile bytecodeFile, boolean allowCode) {
             this.language = language;
             this.in = in;
+            this.rawBytes = rawBytes;
+            this.rawLimit = rawLimit;
             this.refList = new ArrayList<>();
             this.version = -1;
             this.allowCode = allowCode;
@@ -618,7 +628,39 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
 
         private byte[] readBytes() {
             int sz = readSize();
-            return readNBytes(sz, new byte[sz]);
+            return readNBytes(sz);
+        }
+
+        private void skipNBytes(int sz) {
+            if (sz == 0) {
+                return;
+            }
+            if (sz < 0) {
+                throw new MarshalError(PythonBuiltinClassType.EOFError, ErrorMessages.BAD_MARSHAL_DATA_S, "size out of range");
+            }
+            if (in instanceof ByteBufferDataInput bufferIn && rawBytes != null) {
+                int pos = bufferIn.position();
+                if (sz > rawLimit - pos) {
+                    throw new MarshalError(PythonBuiltinClassType.EOFError, ErrorMessages.BAD_MARSHAL_DATA_EOF);
+                }
+            }
+            int remaining = sz;
+            try {
+                while (remaining > 0) {
+                    int skipped = in.skipBytes(remaining);
+                    if (skipped <= 0) {
+                        // Fall back to readByte to trigger EOFException if at end of stream.
+                        in.readUnsignedByte();
+                        remaining--;
+                    } else {
+                        remaining -= skipped;
+                    }
+                }
+            } catch (EOFException e) {
+                throw new MarshalError(PythonBuiltinClassType.EOFError, ErrorMessages.BAD_MARSHAL_DATA_EOF);
+            } catch (IOException e) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
         }
 
         private void writeInt(int v) {
@@ -1221,7 +1263,16 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
             if (sz == 0) {
                 return StringLiterals.T_EMPTY_STRING;
             }
-            var utf8String = TruffleString.fromByteArrayUncached(readNBytes(sz), 0, sz, Encoding.UTF_8, false);
+            TruffleString utf8String;
+            if (sz > 0 && rawBytes != null && in instanceof ByteBufferDataInput bufferIn) {
+                int pos = bufferIn.position();
+                skipNBytes(sz);
+                // copy=true ensures the backing scratch buffer is never retained by TruffleString.
+                utf8String = TruffleString.fromByteArrayUncached(rawBytes, pos, sz, Encoding.UTF_8, true);
+            } else {
+                checkSize(sz);
+                utf8String = TruffleString.fromByteArrayUncached(readNBytes(sz), 0, sz, Encoding.UTF_8, false);
+            }
             var value = utf8String.switchEncodingUncached(TS_ENCODING, TranscodingErrorHandler.DEFAULT_KEEP_SURROGATES_IN_UTF8);
             if (intern) {
                 return PythonUtils.internString(value);
@@ -1240,13 +1291,32 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         // Only used by readDoubleString() so no interning
         private TruffleString readShortString() {
             int sz = readByteSize();
+            if (sz == 0) {
+                return StringLiterals.T_EMPTY_STRING;
+            }
+            if (rawBytes != null && in instanceof ByteBufferDataInput bufferIn) {
+                int pos = bufferIn.position();
+                skipNBytes(sz);
+                return TruffleString.fromByteArrayWithCompactionUTF32Uncached(rawBytes, pos, sz, TruffleString.CompactionLevel.S1, true);
+            }
             byte[] bytes = readNBytes(sz);
             return TruffleString.fromByteArrayWithCompactionUTF32Uncached(bytes, 0, sz, TruffleString.CompactionLevel.S1, false);
         }
 
         private Object readAscii(int sz, boolean intern) {
-            byte[] bytes = readNBytes(sz);
-            TruffleString value = TruffleString.fromByteArrayWithCompactionUTF32Uncached(bytes, 0, sz, TruffleString.CompactionLevel.S1, false);
+            if (sz == 0) {
+                return StringLiterals.T_EMPTY_STRING;
+            }
+            TruffleString value;
+            if (rawBytes != null && in instanceof ByteBufferDataInput bufferIn) {
+                int pos = bufferIn.position();
+                skipNBytes(sz);
+                // copy=true copies only the compact string bytes and never retains rawBytes.
+                value = TruffleString.fromByteArrayWithCompactionUTF32Uncached(rawBytes, pos, sz, TruffleString.CompactionLevel.S1, true);
+            } else {
+                byte[] bytes = readNBytes(sz);
+                value = TruffleString.fromByteArrayWithCompactionUTF32Uncached(bytes, 0, sz, TruffleString.CompactionLevel.S1, false);
+            }
             if (intern) {
                 return PythonUtils.internString(value);
             } else {
@@ -1373,10 +1443,14 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         }
 
         private BytecodeDSLCodeUnit readCodeUnit() {
+            return readCodeUnit(false);
+        }
+
+        private BytecodeDSLCodeUnit readCodeUnit(boolean immediateTopLevelDecode) {
             int codeUnitType = readByte();
             return switch (codeUnitType) {
                 case TYPE_GRAALPYTHON_CODE_UNIT -> readRemovedCodeUnitPayload();
-                case TYPE_GRAALPYTHON_DSL_CODE_UNIT -> readBytecodeDSLCodeUnit();
+                case TYPE_GRAALPYTHON_DSL_CODE_UNIT -> readBytecodeDSLCodeUnit(immediateTopLevelDecode);
                 default -> throw new MarshalError(ValueError, ErrorMessages.BAD_MARSHAL_DATA);
             };
         }
@@ -1388,6 +1462,10 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         }
 
         private BytecodeDSLCodeUnit readBytecodeDSLCodeUnit() {
+            return readBytecodeDSLCodeUnit(false);
+        }
+
+        private BytecodeDSLCodeUnit readBytecodeDSLCodeUnit(boolean immediateTopLevelDecode) {
             int executionBytecodeSize = readSize();
             int executionBytecodeOffset = -1;
             // If input is a ByteBufferDataInput, we can compute bytecode payload offsets, which
@@ -1397,13 +1475,31 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
                 bufferIn = asBufferIn;
                 executionBytecodeOffset = bufferIn.position();
             }
-            byte[] serializedExecution = readNBytes(executionBytecodeSize, new byte[executionBytecodeSize]);
+            boolean canReloadFromFile = bytecodeFile != null && bufferIn != null && cacheKey != 0 &&
+                            !language.getEngineOption(PythonOptions.KeepBytecodeInMemory) &&
+                            !language.getSandboxPolicy().isStricterThan(SandboxPolicy.ISOLATED);
+            byte[] serializedExecution;
+            byte[] transientExecutionBacking = null;
+            if (immediateTopLevelDecode && canReloadFromFile && rawBytes != null) {
+                skipNBytes(executionBytecodeSize);
+                serializedExecution = null;
+                transientExecutionBacking = rawBytes;
+            } else {
+                serializedExecution = readNBytes(executionBytecodeSize);
+            }
             int bytecodeSize = readSize();
             int bytecodeOffset = -1;
             if (bufferIn != null) {
                 bytecodeOffset = bufferIn.position();
             }
-            byte[] serialized = readNBytes(bytecodeSize, new byte[bytecodeSize]);
+            byte[] serialized;
+            if (canReloadFromFile) {
+                // Builder bytecode is only needed if reparsing is triggered later; reload on demand.
+                skipNBytes(bytecodeSize);
+                serialized = null;
+            } else {
+                serialized = readNBytes(bytecodeSize);
+            }
             TruffleString name = readString(true);
             TruffleString qualname = readString(true);
             int argCount = readInt();
@@ -1425,7 +1521,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
             int instrumentationDataIndex = readInt();
             int maxProfileCEventStackSize = readInt();
 
-            BytecodeSupplier provider = new BytecodeSupplier(serializedExecution, serialized, bytecodeFile, sourceReference,
+            BytecodeSupplier provider = new BytecodeSupplier(serializedExecution, serialized, transientExecutionBacking, bytecodeFile, sourceReference,
                             executionBytecodeOffset, executionBytecodeSize, bytecodeOffset, bytecodeSize, cacheKey);
             return new BytecodeDSLCodeUnit(name, qualname, argCount, kwOnlyArgCount, positionalOnlyArgCount, flags, names, varnames, cellvars, freevars, constants,
                             startLine, startColumn, endLine, endColumn, classcellIndex, selfIndex, yieldFromGeneratorIndex, instrumentationDataIndex, maxProfileCEventStackSize, provider);
@@ -1473,25 +1569,31 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         private PCode readCode() {
             TruffleString fileName = readString(true);
             int flags = readInt();
-            BytecodeDSLCodeUnit code = readCodeUnit();
-            int firstLineNo = readInt();
-            byte[] lnoTab = readBytes();
-            com.oracle.graal.python.util.Supplier<CallTarget> supplier = () -> {
-                String jName = code.qualname.toJavaStringUncached();
-                Source source = Source.newBuilder(PythonLanguage.ID, "", jName).content(Source.CONTENT_NONE).build();
-                PythonLanguage language = this.language;
-                if (sourceReference != null && sourceReference.sourceFile != null) {
-                    language.registerOriginalFile(source, sourceReference.sourceFile);
+            BytecodeDSLCodeUnit code = readCodeUnit(true);
+            try {
+                int firstLineNo = readInt();
+                byte[] lnoTab = readBytes();
+                PythonLanguage lang = this.language;
+                SourceReference srcRef = this.sourceReference;
+                com.oracle.graal.python.util.Supplier<CallTarget> supplier = () -> {
+                    String jName = code.qualname.toJavaStringUncached();
+                    Source src = Source.newBuilder(PythonLanguage.ID, "", jName).content(Source.CONTENT_NONE).build();
+                    if (srcRef != null && srcRef.sourceFile != null) {
+                        lang.registerOriginalFile(src, srcRef.sourceFile);
+                    }
+                    return lang.callTargetFromBytecode(src, code);
+                };
+                CallTarget callTarget;
+                if (lang.isSingleContext() || cacheKey == 0) {
+                    callTarget = supplier.get();
+                } else {
+                    callTarget = lang.cacheBytecodeTarget(fileName, cacheKey, supplier);
                 }
-                return language.callTargetFromBytecode(source, code);
-            };
-            CallTarget callTarget;
-            if (language.isSingleContext() || cacheKey == 0) {
-                callTarget = supplier.get();
-            } else {
-                callTarget = language.cacheBytecodeTarget(fileName, cacheKey, supplier);
+                return PFactory.createCode(lang, (RootCallTarget) callTarget, flags, firstLineNo, lnoTab, fileName);
+            } finally {
+                // Never retain the outer .pyc read buffer past readCode().
+                code.clearTransientBuffer();
             }
-            return PFactory.createCode(language, (RootCallTarget) callTarget, flags, firstLineNo, lnoTab, fileName);
         }
     }
 
@@ -1552,6 +1654,7 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
     public static class BytecodeSupplier extends BytecodeDSLCodeUnit.BytecodeSupplier {
         private byte[] serializedExecution;
         private byte[] serialized;
+        private byte[] transientExecutionBacking;
         // Original file for reparsing
         private final TruffleFile bytecodeFile;
         private final SourceReference sourceReference;
@@ -1564,8 +1667,15 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
 
         public BytecodeSupplier(byte[] serializedExecution, byte[] serialized, TruffleFile bytecodeFile, SourceReference sourceReference,
                         int executionBytecodeOffset, int executionBytecodeSize, int bytecodeOffset, int bytecodeSize, long cacheKey) {
+            this(serializedExecution, serialized, null, bytecodeFile, sourceReference,
+                            executionBytecodeOffset, executionBytecodeSize, bytecodeOffset, bytecodeSize, cacheKey);
+        }
+
+        BytecodeSupplier(byte[] serializedExecution, byte[] serialized, byte[] transientExecutionBacking, TruffleFile bytecodeFile, SourceReference sourceReference,
+                        int executionBytecodeOffset, int executionBytecodeSize, int bytecodeOffset, int bytecodeSize, long cacheKey) {
             this.serializedExecution = serializedExecution;
             this.serialized = serialized;
+            this.transientExecutionBacking = transientExecutionBacking;
             this.bytecodeFile = bytecodeFile;
             this.sourceReference = sourceReference;
             this.executionBytecodeOffset = executionBytecodeOffset;
@@ -1576,6 +1686,11 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
         }
 
         @Override
+        public void clearTransientBuffer() {
+            this.transientExecutionBacking = null;
+        }
+
+        @Override
         public PBytecodeDSLRootNode createRootNode(PythonLanguage language) {
             BytecodeRootNodes<PBytecodeDSLRootNode> deserialized;
             try {
@@ -1583,6 +1698,10 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
                 Function<BytecodeConfig, DataInput> executionBytecodeInput = (config) -> {
                     // Execution bytecodes bypass builder validation and must not be used for untrusted code.
                     if (!language.getSandboxPolicy().isStricterThan(SandboxPolicy.ISOLATED) && config.matches(INITIAL_BYTECODE_CONFIG)) {
+                        byte[] transientBacking = this.transientExecutionBacking;
+                        if (transientBacking != null && executionBytecodeOffset >= 0) {
+                            return new CompactBytecodeIO.Input(transientBacking, executionBytecodeOffset, executionBytecodeSize);
+                        }
                         return new CompactBytecodeIO.Input(getExecutionBytecode());
                     }
                     return null;
@@ -1595,6 +1714,8 @@ public final class MarshalModuleBuiltins extends PythonBuiltins {
                 throw PRaiseNode.raiseStatic(EncapsulatingNodeReference.getCurrent().get(), ValueError, ErrorMessages.BAD_MARSHAL_DATA);
             } catch (Marshal.MarshalError e) {
                 throw PRaiseNode.raiseStatic(EncapsulatingNodeReference.getCurrent().get(), e.type, e.message, e.arguments);
+            } finally {
+                this.transientExecutionBacking = null;
             }
             if (bytecodeFile != null && bytecodeOffset >= 0 && cacheKey != 0 && !language.getEngineOption(PythonOptions.KeepBytecodeInMemory)) {
                 // Free the serialized payloads; we will fetch them from the file if needed again.

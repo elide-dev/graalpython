@@ -79,7 +79,6 @@ public final class PFunction extends PythonObject {
     // This guest function cache is cleared by __code__ assignment. getCode guards the stable case.
     @SuppressWarnings("TruffleNonConstantNodeState")
     private RootCallTarget callTarget;
-    private PBytecodeDSLRootNode rootNode;
     @CompilationFinal(dimensions = 1) private Object[] finalDefaultValues;
     private Object[] defaultValues;
     @CompilationFinal(dimensions = 1) private PKeyword[] finalKwDefaultValues;
@@ -103,7 +102,6 @@ public final class PFunction extends PythonObject {
         this.qualname = qualname;
         assert code != null;
         this.code = this.finalCode = code;
-        this.rootNode = code.getRootNode();
         this.globals = globals;
         this.defaultValues = this.finalDefaultValues = defaultValues == null ? PythonUtils.EMPTY_OBJECT_ARRAY : defaultValues;
         this.kwDefaultValues = this.finalKwDefaultValues = kwDefaultValues == null ? PKeyword.EMPTY_KEYWORDS : kwDefaultValues;
@@ -197,7 +195,7 @@ public final class PFunction extends PythonObject {
     }
 
     public PBytecodeDSLRootNode getRootNode() {
-        return rootNode;
+        return getCode().getRootNode();
     }
 
     @TruffleBoundary
@@ -206,7 +204,6 @@ public final class PFunction extends PythonObject {
         assert code != null : "code cannot be null";
         this.finalCode = null;
         this.code = code;
-        this.rootNode = code.getRootNode();
         this.callTarget = null;
     }
 

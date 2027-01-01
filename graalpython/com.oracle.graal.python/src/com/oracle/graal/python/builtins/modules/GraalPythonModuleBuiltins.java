@@ -81,9 +81,13 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.graalvm.polyglot.Value;
@@ -640,6 +644,10 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        private static final int MIN_SCRATCH_PYC_BYTES = 64 * 1024;
+        private static final int MAX_SCRATCH_PYC_BYTES = 2 * 1024 * 1024;
+        private static final int SOURCE_HASH_SCRATCH_BYTES = 8192;
+
         @TruffleBoundary
         private static Object doLoadBytecodeFile(Object bytecodePath, Object sourcePath, Object statResult, Node inliningTarget, PythonContext context) {
             /*
@@ -648,13 +656,73 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
              * memory, so that it can be reparsed later from the same file. It also provides the
              * cache key for CallTarget cache in multicontext mode.
              */
+            PythonContext.BytecodeLoadScratch scratch = context.getThreadState(context.getLanguage()).getOrCreateBytecodeLoadScratch();
+            boolean ownsScratch = !scratch.inUse;
+            if (ownsScratch) {
+                scratch.inUse = true;
+            }
             try {
                 // get_data
                 TruffleString strBytecodePath = PyObjectStrAsTruffleStringNode.executeUncached(bytecodePath);
                 TruffleFile bytecodeFile = context.getPublicTruffleFileRelaxed(strBytecodePath).getAbsoluteFile().normalize();
-                byte[] bytes = bytecodeFile.readAllBytes();
+                byte[] bytes;
+                int bytesLength;
+                try (SeekableByteChannel channel = bytecodeFile.newByteChannel(Set.of(StandardOpenOption.READ))) {
+                    long rawSize = channel.size();
+                    if (rawSize < 16 || rawSize > Integer.MAX_VALUE - 8) {
+                        return PNone.NONE;
+                    }
+                    int expectedSize = (int) rawSize;
+                    // Allocate 1 extra byte capacity so a single read pass detects concurrent file growth.
+                    int requiredCap = expectedSize + 1;
+                    if (ownsScratch && requiredCap <= MAX_SCRATCH_PYC_BYTES) {
+                        bytes = scratch.pycBytes;
+                        if (bytes == null || bytes.length < requiredCap) {
+                            int allocSize = Math.max(MIN_SCRATCH_PYC_BYTES, Integer.highestOneBit(requiredCap - 1) << 1);
+                            if (allocSize < requiredCap || allocSize > MAX_SCRATCH_PYC_BYTES) {
+                                allocSize = MAX_SCRATCH_PYC_BYTES;
+                            }
+                            bytes = new byte[allocSize];
+                            scratch.pycBytes = bytes;
+                        }
+                    } else {
+                        bytes = new byte[requiredCap];
+                    }
+                    int totalRead = 0;
+                    while (totalRead < requiredCap) {
+                        int n = channel.read(ByteBuffer.wrap(bytes, totalRead, requiredCap - totalRead));
+                        if (n < 0) {
+                            break;
+                        }
+                        totalRead += n;
+                    }
+                    if (totalRead > expectedSize) {
+                        // File grew concurrently while reading; fall back to exact remaining stream read.
+                        ByteBuffer extra = ByteBuffer.allocate(8192);
+                        byte[] acc = Arrays.copyOf(bytes, Math.max(totalRead * 2, totalRead + 8192));
+                        int pos = totalRead;
+                        while (true) {
+                            extra.clear();
+                            int n = channel.read(extra);
+                            if (n < 0) {
+                                break;
+                            }
+                            if (n > 0) {
+                                if (pos + n > acc.length) {
+                                    acc = Arrays.copyOf(acc, Math.max(acc.length * 2, pos + n));
+                                }
+                                System.arraycopy(extra.array(), 0, acc, pos, n);
+                                pos += n;
+                            }
+                        }
+                        bytes = acc;
+                        bytesLength = pos;
+                    } else {
+                        bytesLength = totalRead;
+                    }
+                }
                 // _classify_pyc
-                if (bytes.length < 16 || !Arrays.equals(bytes, 0, 4, MAGIC_NUMBER_BYTES, 0, 4)) {
+                if (bytesLength < 16 || !Arrays.equals(bytes, 0, 4, MAGIC_NUMBER_BYTES, 0, 4)) {
                     return PNone.NONE;
                 }
                 int flags = ARRAY_ACCESSOR_LE.getInt(bytes, 4);
@@ -674,12 +742,19 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                         // ignore
                     }
                     if (!checkHashBasedPycs.equals("never") && (checkSource || checkHashBasedPycs.equals("always"))) {
-                        // get_data
+                        // Stream source hashing instead of allocating whole-file byte[] buffers.
                         TruffleString strSourcePath = PyObjectStrAsTruffleStringNode.executeUncached(sourcePath);
                         TruffleFile sourceFile = context.getEnv().getPublicTruffleFile(strSourcePath.toJavaStringUncached()).getAbsoluteFile().normalize();
-                        byte[] sourceBytes = sourceFile.readAllBytes();
+                        byte[] hashScratch = null;
+                        if (ownsScratch) {
+                            hashScratch = scratch.hashBytes;
+                            if (hashScratch == null) {
+                                hashScratch = new byte[SOURCE_HASH_SCRATCH_BYTES];
+                                scratch.hashBytes = hashScratch;
+                            }
+                        }
                         long rawMagicNumber = Integer.toUnsignedLong(ARRAY_ACCESSOR_LE.getInt(MAGIC_NUMBER_BYTES, 0));
-                        long sourceHash = ARRAY_ACCESSOR_LE.getLong(ImpModuleBuiltins.SourceHashNode.hashSource(rawMagicNumber, sourceBytes, sourceBytes.length), 0);
+                        long sourceHash = ImpModuleBuiltins.SourceHashNode.hashSourceLong(rawMagicNumber, sourceFile, hashScratch);
                         // _validate_hash_pyc
                         if (cacheKey != sourceHash) {
                             return PNone.NONE;
@@ -717,12 +792,16 @@ public final class GraalPythonModuleBuiltins extends PythonBuiltins {
                         // Fall back to Marshal's empty source.
                     }
                 }
-                return MarshalModuleBuiltins.fromBytecodeFile(context.getLanguage(), bytecodeFile, sourceFile, bytes, 16, bytes.length - 16, cacheKey);
+                return MarshalModuleBuiltins.fromBytecodeFile(context.getLanguage(), bytecodeFile, sourceFile, bytes, 16, bytesLength - 16, cacheKey);
             } catch (MarshalModuleBuiltins.Marshal.MarshalError me) {
                 throw PRaiseNode.raiseStatic(inliningTarget, me.type, me.message, me.arguments);
             } catch (IOException | SecurityException | UnsupportedOperationException | IllegalArgumentException e) {
                 LOGGER.fine(() -> PythonUtils.formatJString("Failed to load bytecode file using load_bytecode_file: %s", e));
                 return PNone.NONE;
+            } finally {
+                if (ownsScratch) {
+                    scratch.inUse = false;
+                }
             }
         }
     }

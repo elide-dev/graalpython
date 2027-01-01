@@ -468,6 +468,12 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    public static final class BytecodeLoadScratch {
+        public byte[] pycBytes;
+        public byte[] hashBytes;
+        public boolean inUse;
+    }
+
     /**
      * A class to store thread-local data mostly like CPython's {@code PyThreadState}.
      */
@@ -530,6 +536,9 @@ public final class PythonContext extends Python3Core {
 
         /* Last exception object for which sys.monitoring RAISE/RERAISE/PY_THROW was already fired. */
         Object lastMonitoredException;
+
+        /* Per-thread scratch buffers for .pyc loading and source hash validation. */
+        WeakReference<BytecodeLoadScratch> bytecodeLoadScratch;
 
         /* The event currently being traced, only useful if tracing is true. */
         TraceEvent tracingWhat;
@@ -807,6 +816,15 @@ public final class PythonContext extends Python3Core {
 
         public void setLastMonitoredException(Object exc) {
             this.lastMonitoredException = exc;
+        }
+
+        public BytecodeLoadScratch getOrCreateBytecodeLoadScratch() {
+            BytecodeLoadScratch scratch = bytecodeLoadScratch != null ? bytecodeLoadScratch.get() : null;
+            if (scratch == null) {
+                scratch = new BytecodeLoadScratch();
+                bytecodeLoadScratch = new WeakReference<>(scratch);
+            }
+            return scratch;
         }
 
         public Object getProfileFun() {

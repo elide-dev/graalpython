@@ -297,6 +297,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.RootCallTarget;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.debug.Debugger;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -390,10 +391,10 @@ public final class BuiltinFunctions extends PythonBuiltins {
 
             for (int i = 0; loopConditionProfile.profile(inliningTarget, i < seqLength); i++) {
                 if (nodeType == AnyOrAllNodeType.ALL && earlyExitProfile.profile(inliningTarget, !internalArray[i])) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
+                    LoopNode.reportLoopCount(inliningTarget, i + 1);
                     return false;
                 } else if (nodeType == AnyOrAllNodeType.ANY && earlyExitProfile.profile(inliningTarget, internalArray[i])) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
+                    LoopNode.reportLoopCount(inliningTarget, i + 1);
                     return true;
                 }
             }
@@ -410,10 +411,10 @@ public final class BuiltinFunctions extends PythonBuiltins {
 
             for (int i = 0; loopConditionProfile.profile(inliningTarget, i < seqLength); i++) {
                 if (nodeType == AnyOrAllNodeType.ALL && earlyExitProfile.profile(inliningTarget, internalArray[i] == 0)) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
+                    LoopNode.reportLoopCount(inliningTarget, i + 1);
                     return false;
                 } else if (nodeType == AnyOrAllNodeType.ANY && earlyExitProfile.profile(inliningTarget, internalArray[i] != 0)) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
+                    LoopNode.reportLoopCount(inliningTarget, i + 1);
                     return true;
                 }
             }
@@ -428,19 +429,21 @@ public final class BuiltinFunctions extends PythonBuiltins {
                         @Cached PyObjectIsTrueNode isTrueNode,
                         @Cached SequenceStorageNodes.GetItemScalarNode getItem) {
             int seqLength = sequenceStorage.length();
-
-            for (int i = 0; loopConditionProfile.profile(inliningTarget, i < seqLength); i++) {
-                if (nodeType == AnyOrAllNodeType.ALL &&
-                                earlyExitProfile.profile(inliningTarget, !isTrueNode.execute(frame, getItem.execute(inliningTarget, sequenceStorage, i)))) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
-                    return false;
-                } else if (nodeType == AnyOrAllNodeType.ANY &&
-                                earlyExitProfile.profile(inliningTarget, isTrueNode.execute(frame, getItem.execute(inliningTarget, sequenceStorage, i)))) {
-                    LoopNode.reportLoopCount(inliningTarget, i);
-                    return true;
+            int loopCount = 0;
+            try {
+                for (int i = 0; loopConditionProfile.profile(inliningTarget, i < seqLength); i++) {
+                    loopCount = i + 1;
+                    if (nodeType == AnyOrAllNodeType.ALL &&
+                                    earlyExitProfile.profile(inliningTarget, !isTrueNode.execute(frame, getItem.execute(inliningTarget, sequenceStorage, i)))) {
+                        return false;
+                    } else if (nodeType == AnyOrAllNodeType.ANY &&
+                                    earlyExitProfile.profile(inliningTarget, isTrueNode.execute(frame, getItem.execute(inliningTarget, sequenceStorage, i)))) {
+                        return true;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
-            LoopNode.reportLoopCount(inliningTarget, seqLength);
             return nodeType == AnyOrAllNodeType.ALL;
         }
     }
@@ -467,27 +470,36 @@ public final class BuiltinFunctions extends PythonBuiltins {
             int size = lenNode.execute(inliningTarget, hashingStorage);
             int remaining = size;
             HashingStorageIterator it = getIter.execute(inliningTarget, hashingStorage);
-            while (loopConditionProfile.profile(inliningTarget, getIterNext.execute(inliningTarget, hashingStorage, it))) {
-                if (remaining-- == 0 && collection instanceof PDict) {
-                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DICTIONARY_KEYS_CHANGED_DURING_ITERATION);
-                }
-                Object key = getIterKey.execute(inliningTarget, hashingStorage, it);
-                if (nodeType == AnyOrAllNodeType.ALL) {
-                    if (!isTrueNode.execute(frame, key)) {
-                        return false;
+            int loopCount = 0;
+            try {
+                while (loopConditionProfile.profile(inliningTarget, getIterNext.execute(inliningTarget, hashingStorage, it))) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                } else if (nodeType == AnyOrAllNodeType.ANY && isTrueNode.execute(frame, key)) {
-                    return true;
+                    if (remaining-- == 0 && collection instanceof PDict) {
+                        throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DICTIONARY_KEYS_CHANGED_DURING_ITERATION);
+                    }
+                    Object key = getIterKey.execute(inliningTarget, hashingStorage, it);
+                    if (nodeType == AnyOrAllNodeType.ALL) {
+                        if (!isTrueNode.execute(frame, key)) {
+                            return false;
+                        }
+                    } else if (nodeType == AnyOrAllNodeType.ANY && isTrueNode.execute(frame, key)) {
+                        return true;
+                    }
+                    HashingStorage current = collection.getDictStorage();
+                    if (lenNode.execute(inliningTarget, current) != size) {
+                        throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, collection instanceof PDict ? "dictionary" : "Set");
+                    }
+                    if (current != hashingStorage) {
+                        storageChangedProfile.enter(inliningTarget);
+                        it.checkStorageTransition(hashingStorage, current);
+                        hashingStorage = current;
+                    }
                 }
-                HashingStorage current = collection.getDictStorage();
-                if (lenNode.execute(inliningTarget, current) != size) {
-                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, collection instanceof PDict ? "dictionary" : "Set");
-                }
-                if (current != hashingStorage) {
-                    storageChangedProfile.enter(inliningTarget);
-                    it.checkStorageTransition(hashingStorage, current);
-                    hashingStorage = current;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return nodeType == AnyOrAllNodeType.ALL;
         }
@@ -526,20 +538,23 @@ public final class BuiltinFunctions extends PythonBuiltins {
             Object iterator = getIter.execute(frame, inliningTarget, object);
             int loopCount = 0;
 
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                        loopCount++;
+            try {
+                while (true) {
+                    try {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object next = nextNode.execute(frame, inliningTarget, iterator);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        if (!isTrueNode.execute(frame, next)) {
+                            return false;
+                        }
+                    } catch (IteratorExhausted e) {
+                        break;
                     }
-                    if (!isTrueNode.execute(frame, next)) {
-                        return false;
-                    }
-                } catch (IteratorExhausted e) {
-                    break;
-                } finally {
-                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return true;
@@ -579,20 +594,23 @@ public final class BuiltinFunctions extends PythonBuiltins {
             Object iterator = getIter.execute(frame, inliningTarget, object);
             int loopCount = 0;
 
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                        loopCount++;
+            try {
+                while (true) {
+                    try {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object next = nextNode.execute(frame, inliningTarget, iterator);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        if (isTrueNode.execute(frame, next)) {
+                            return true;
+                        }
+                    } catch (IteratorExhausted e) {
+                        break;
                     }
-                    if (isTrueNode.execute(frame, next)) {
-                        return true;
-                    }
-                } catch (IteratorExhausted e) {
-                    break;
-                } finally {
-                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return false;
@@ -1561,23 +1579,26 @@ public final class BuiltinFunctions extends PythonBuiltins {
             }
             Object currentKey = applyKeyFunction(frame, inliningTarget, keywordArg, keyCall, currentValue);
             int loopCount = 0;
-            while (true) {
-                try {
-                    Object nextValue = nextNode.execute(frame, inliningTarget, iterator);
-                    Object nextKey = applyKeyFunction(frame, inliningTarget, keywordArg, keyCall, nextValue);
-                    boolean isTrue = compareNode.execute(frame, inliningTarget, nextKey, currentKey, op);
-                    if (isTrue) {
-                        currentKey = nextKey;
-                        currentValue = nextValue;
+            try {
+                while (true) {
+                    try {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object nextValue = nextNode.execute(frame, inliningTarget, iterator);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object nextKey = applyKeyFunction(frame, inliningTarget, keywordArg, keyCall, nextValue);
+                        boolean isTrue = compareNode.execute(frame, inliningTarget, nextKey, currentKey, op);
+                        if (isTrue) {
+                            currentKey = nextKey;
+                            currentValue = nextValue;
+                        }
+                    } catch (IteratorExhausted e) {
+                        break;
                     }
-                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                        loopCount++;
-                    }
-                } catch (IteratorExhausted e) {
-                    break;
-                } finally {
-                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return currentValue;
