@@ -49,6 +49,7 @@ import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
@@ -104,15 +105,17 @@ public final class CellBuiltins extends PythonBuiltins {
     @SlotSignature(name = "cell", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2)
     @GenerateNodeFactory
     public abstract static class CellTypeNode extends PythonBinaryBuiltinNode {
-        @CompilerDirectives.CompilationFinal private Assumption sharedAssumption;
+        @CompilerDirectives.CompilationFinal private @Nullable Assumption sharedAssumption;
 
         private Assumption getAssumption() {
-            if (sharedAssumption == null) {
+            Assumption assumption = sharedAssumption;
+            if (assumption == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
-                sharedAssumption = Truffle.getRuntime().createAssumption("cell is effectively final");
+                assumption = Truffle.getRuntime().createAssumption("cell is effectively final");
+                sharedAssumption = assumption;
             }
             if (CompilerDirectives.inCompiledCode()) {
-                return sharedAssumption;
+                return assumption;
             } else {
                 return Truffle.getRuntime().createAssumption("cell is effectively final");
             }
@@ -224,16 +227,18 @@ public final class CellBuiltins extends PythonBuiltins {
     @GenerateCached(false)
     @GenerateUncached
     public abstract static class GetRefNode extends PNodeWithContext {
-        public abstract Object execute(Node inliningTarget, PCell self);
+        public abstract @Nullable Object execute(Node inliningTarget, PCell self);
 
         @Specialization(guards = {"isSingleContext()", "self == cachedSelf"}, assumptions = {"cachedSelf.isEffectivelyFinalAssumption()"}, limit = "1")
+        @Nullable
         Object cached(@NeverDefault @SuppressWarnings("unused") PCell self,
                         @SuppressWarnings("unused") @Cached("self") PCell cachedSelf,
-                        @Cached(value = "self.getRef()") Object ref) {
+                        @Cached(value = "self.getRef()") @Nullable Object ref) {
             return ref;
         }
 
         @Specialization(replaces = "cached")
+        @Nullable
         Object uncached(PCell self) {
             return self.getRef();
         }

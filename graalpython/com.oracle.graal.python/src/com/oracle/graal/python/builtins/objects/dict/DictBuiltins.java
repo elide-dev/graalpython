@@ -40,6 +40,7 @@ import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
 import com.oracle.graal.python.annotations.HashNotImplemented;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
@@ -328,7 +329,7 @@ public final class DictBuiltins extends PythonBuiltins {
     @Slot(value = SlotKind.mp_subscript, isComplex = true)
     @GenerateNodeFactory
     public abstract static class GetItemNode extends MpSubscriptBuiltinNode {
-        @Child private DispatchMissingNode missing;
+        @Child private @Nullable DispatchMissingNode missing;
 
         @Specialization
         Object getItem(VirtualFrame frame, Object self, Object key,

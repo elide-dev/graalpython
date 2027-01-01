@@ -535,10 +535,10 @@ public final class DictViewBuiltins extends PythonBuiltins {
             int size = lenNode.execute(inliningTarget, dictView.getWrappedStorage());
             Object toIterate = other;
             Object toSearch = view;
-            boolean searchSet = exactSet != null && size <= lenNode.execute(inliningTarget, exactSet.getDictStorage());
+            PSet searchSet = exactSet != null && size <= lenNode.execute(inliningTarget, exactSet.getDictStorage()) ? exactSet : null;
             boolean searchLargerView = (other instanceof PDictKeysView || other instanceof PDictItemsView) &&
                             size < lenNode.execute(inliningTarget, ((PDictView) other).getWrappedStorage());
-            if (searchSet || searchLargerView) {
+            if (searchSet != null || searchLargerView) {
                 toIterate = view;
                 toSearch = other;
             }
@@ -554,12 +554,12 @@ public final class DictViewBuiltins extends PythonBuiltins {
                     } catch (IteratorExhausted done) {
                         break;
                     }
-                    if (searchSetProfile.profile(inliningTarget, searchSet)) {
+                    if (searchSetProfile.profile(inliningTarget, searchSet != null) && searchSet != null) {
                         // set.intersection(view) hashes once per key and stops when the set is covered.
                         long hash = hashNode.execute(frame, inliningTarget, key);
-                        if (lookup.execute(frame, inliningTarget, exactSet, key, hash) != null) {
+                        if (lookup.execute(frame, inliningTarget, searchSet, key, hash) != null) {
                             addWithHash.execute(frame, inliningTarget, result, key, hash, PNone.NONE);
-                            if (lenNode.execute(inliningTarget, result.getDictStorage()) >= lenNode.execute(inliningTarget, exactSet.getDictStorage())) {
+                            if (lenNode.execute(inliningTarget, result.getDictStorage()) >= lenNode.execute(inliningTarget, searchSet.getDictStorage())) {
                                 break;
                             }
                         }

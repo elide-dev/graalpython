@@ -43,6 +43,8 @@ package com.oracle.graal.python.builtins.objects.module;
 
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 
+import com.oracle.graal.python.annotations.Nullable;
+
 final class NativeModuleData {
     /**
      * Stores the native {@code PyModuleDef *} structure if this module was created via the
@@ -89,5 +91,5 @@ final class NativeModuleData {
      * </pre>
      * </p>
      */
-    Object[] replicatedNativeReferences;
+    Object @Nullable [] replicatedNativeReferences;
 }

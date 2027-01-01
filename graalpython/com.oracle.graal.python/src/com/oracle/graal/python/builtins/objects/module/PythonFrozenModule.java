@@ -48,15 +48,16 @@ import java.io.InputStream;
 
 import org.graalvm.nativeimage.ImageInfo;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.nodes.bytecode_dsl.BytecodeDSLCodeUnit;
 import com.oracle.truffle.api.strings.TruffleString;
 
 public final class PythonFrozenModule {
     private final String symbol;
-    private final TruffleString originalName;
+    private final @Nullable TruffleString originalName;
     private final boolean isPackage;
-    private volatile BytecodeDSLCodeUnit code;
+    private volatile @Nullable BytecodeDSLCodeUnit code;
 
     private synchronized void initCode() {
         if (code != null) {
@@ -80,11 +81,11 @@ public final class PythonFrozenModule {
         return "bin_dsl";
     }
 
-    public PythonFrozenModule(String symbol, String originalName, boolean isPackage) {
-        this(symbol, toTruffleStringUncached(originalName), isPackage, null);
+    public PythonFrozenModule(String symbol, @Nullable String originalName, boolean isPackage) {
+        this(symbol, originalName != null ? toTruffleStringUncached(originalName) : null, isPackage, null);
     }
 
-    private PythonFrozenModule(String symbol, TruffleString originalName, boolean isPackage, BytecodeDSLCodeUnit code) {
+    private PythonFrozenModule(String symbol, @Nullable TruffleString originalName, boolean isPackage, @Nullable BytecodeDSLCodeUnit code) {
         this.symbol = symbol;
         this.originalName = originalName;
         this.isPackage = isPackage;
@@ -99,18 +100,18 @@ public final class PythonFrozenModule {
             return this;
         } else {
             TruffleString origName = originalName;
-            if (isPackage) {
-                origName = T_LANGLE.concatUncached(originalName, TS_ENCODING, false);
+            if (isPackage && origName != null) {
+                origName = T_LANGLE.concatUncached(origName, TS_ENCODING, false);
             }
             return new PythonFrozenModule(symbol, origName, flag, getCode());
         }
     }
 
-    public TruffleString getOriginalName() {
+    public @Nullable TruffleString getOriginalName() {
         return originalName;
     }
 
-    public BytecodeDSLCodeUnit getCode() {
+    public @Nullable BytecodeDSLCodeUnit getCode() {
         if (!ImageInfo.inImageCode() && code == null) {
             initCode();
         }

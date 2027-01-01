@@ -50,6 +50,7 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_LPAREN;
 import static com.oracle.graal.python.nodes.StringLiterals.T_RPAREN;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.NotImplementedError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
+import static com.oracle.graal.python.util.PythonUtils.EMPTY_OBJECT_ARRAY;
 import static com.oracle.graal.python.util.PythonUtils.EMPTY_TRUFFLESTRING_ARRAY;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
@@ -326,7 +327,7 @@ public final class StructSequenceBuiltins extends PythonBuiltins {
                 }
             }
             if (!unexpected.isEmpty()) {
-                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.STRUCTSEQ_REPLACE_UNEXPECTED, PFactory.createList(language, unexpected.toArray()));
+                throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.STRUCTSEQ_REPLACE_UNEXPECTED, PFactory.createList(language, unexpected.toArray(EMPTY_OBJECT_ARRAY)));
             }
         }
     }

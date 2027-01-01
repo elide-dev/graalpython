@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.traceback;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.frame.PFrame;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
@@ -54,8 +55,8 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class PTraceback extends PythonBuiltinObject {
     public static final int UNKNOWN_LINE_NUMBER = -2;
 
-    private PFrame frame;
-    private PFrame.Reference frameInfo;
+    private @Nullable PFrame frame;
+    private PFrame.@Nullable Reference frameInfo;
     private int lineno = UNKNOWN_LINE_NUMBER;
     private int bci = -1;
     /**
@@ -63,16 +64,16 @@ public final class PTraceback extends PythonBuiltinObject {
      * {@link BytecodeNode} that executed the catch BCI, which may not necessarily be the one
      * accessible from in {@link PFrame#getBytecodeNode()}.
      */
-    private BytecodeNode bytecodeNode = null;
+    private @Nullable BytecodeNode bytecodeNode = null;
     private int lasti = -1;
-    private PTraceback next;
-    private LazyTraceback lazyTraceback;
+    private @Nullable PTraceback next;
+    private @Nullable LazyTraceback lazyTraceback;
 
-    public PTraceback(PythonLanguage lang, PFrame frame, int lineno, PTraceback next) {
+    public PTraceback(PythonLanguage lang, PFrame frame, int lineno, @Nullable PTraceback next) {
         this(lang, frame, lineno, -1, next);
     }
 
-    public PTraceback(PythonLanguage lang, PFrame frame, int lineno, int lasti, PTraceback next) {
+    public PTraceback(PythonLanguage lang, PFrame frame, int lineno, int lasti, @Nullable PTraceback next) {
         super(PythonBuiltinClassType.PTraceback, PythonBuiltinClassType.PTraceback.getInstanceShape(lang));
         this.frame = frame;
         this.lineno = lineno;
@@ -97,7 +98,7 @@ public final class PTraceback extends PythonBuiltinObject {
         next = other.next;
     }
 
-    public PFrame getFrame() {
+    public @Nullable PFrame getFrame() {
         return frame;
     }
 
@@ -105,7 +106,7 @@ public final class PTraceback extends PythonBuiltinObject {
         this.frame = frame;
     }
 
-    public PFrame.Reference getFrameInfo() {
+    public PFrame.@Nullable Reference getFrameInfo() {
         return frameInfo;
     }
 
@@ -125,21 +126,21 @@ public final class PTraceback extends PythonBuiltinObject {
         return lasti;
     }
 
-    public void setLocation(int bci, BytecodeNode bytecodeNode) {
+    public void setLocation(int bci, @Nullable BytecodeNode bytecodeNode) {
         this.bci = bci;
         this.bytecodeNode = bytecodeNode; // nullable
         this.lasti = -1;
     }
 
-    public LazyTraceback getLazyTraceback() {
+    public @Nullable LazyTraceback getLazyTraceback() {
         return lazyTraceback;
     }
 
-    public PTraceback getNext() {
+    public @Nullable PTraceback getNext() {
         return next;
     }
 
-    public void setNext(PTraceback next) {
+    public void setNext(@Nullable PTraceback next) {
         this.next = next;
     }
 

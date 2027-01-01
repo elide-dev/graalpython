@@ -154,12 +154,15 @@ public class InstantiableStructSequenceBuiltins extends PythonBuiltins {
             for (int i = 0; i < seq.length(); i++) {
                 dst[i] = getItem.execute(inliningTarget, seq, i);
             }
-            TruffleString[] fieldNames = hasDict ? getFieldNamesNode.execute(inliningTarget, cls) : null;
-            for (int i = seq.length(); i < dst.length; ++i) {
-                if (hasDict) {
-                    Object o = dictGetItem.execute(frame, inliningTarget, (PDict) dict, fieldNames[i - unnamedFields]);
+            if (hasDict) {
+                TruffleString[] fieldNames = getFieldNamesNode.execute(inliningTarget, cls);
+                PDict pDict = (PDict) dict;
+                for (int i = seq.length(); i < dst.length; ++i) {
+                    Object o = dictGetItem.execute(frame, inliningTarget, pDict, fieldNames[i - unnamedFields]);
                     dst[i] = o == null ? PNone.NONE : o;
-                } else {
+                }
+            } else {
+                for (int i = seq.length(); i < dst.length; ++i) {
                     dst[i] = PNone.NONE;
                 }
             }

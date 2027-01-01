@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.builtins.objects.module;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
@@ -64,7 +65,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateCached(false)
 public abstract class ModuleGetNameNode extends Node {
 
-    public abstract TruffleString execute(Node inliningTarget, Object module);
+    public abstract TruffleString execute(@Nullable Node inliningTarget, Object module);
 
     @TruffleBoundary(transferToInterpreterOnException = false)
     public static TruffleString executeUncached(Object module) {
@@ -72,7 +73,7 @@ public abstract class ModuleGetNameNode extends Node {
     }
 
     @Specialization
-    static TruffleString doPythonModule(Node inliningTarget, PythonModule module,
+    static TruffleString doPythonModule(@Nullable Node inliningTarget, PythonModule module,
                     @Cached ReadAttributeFromModuleNode readNameNode,
                     @Cached CastToTruffleStringNode castToTruffleStringNode,
                     @Cached PRaiseNode raiseNode) {

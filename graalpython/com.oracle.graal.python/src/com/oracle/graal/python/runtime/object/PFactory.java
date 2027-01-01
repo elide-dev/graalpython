@@ -37,6 +37,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.modules.PosixModuleBuiltins.PosixFileHandle;
 import com.oracle.graal.python.builtins.modules.bz2.BZ2Object;
@@ -490,11 +491,11 @@ public final class PFactory {
         return new PythonModule(cls, shape);
     }
 
-    public static PythonClass createPythonClassAndFixupSlots(Node location, PythonLanguage language, TruffleString name, Object base, PythonAbstractClass[] bases) {
+    public static PythonClass createPythonClassAndFixupSlots(@Nullable Node location, PythonLanguage language, TruffleString name, Object base, PythonAbstractClass[] bases) {
         return createPythonClassAndFixupSlots(location, language, PythonBuiltinClassType.PythonClass, PythonBuiltinClassType.PythonClass.getInstanceShape(language), name, base, bases);
     }
 
-    public static PythonClass createPythonClassAndFixupSlots(Node location, PythonLanguage language, Object metaclass, Shape metaclassShape, TruffleString name, Object base,
+    public static PythonClass createPythonClassAndFixupSlots(@Nullable Node location, PythonLanguage language, Object metaclass, Shape metaclassShape, TruffleString name, Object base,
                     PythonAbstractClass[] bases) {
         PythonClass result = new PythonClass(location, language, metaclass, metaclassShape, name, base, bases);
         // Fixup tp slots
@@ -505,20 +506,20 @@ public final class PFactory {
         return result;
     }
 
-    public static PythonClass createPythonClass(Node location, PythonLanguage language, Object metaclass, Shape metaclassShape, TruffleString name, boolean invokeMro, Object base,
+    public static PythonClass createPythonClass(@Nullable Node location, PythonLanguage language, Object metaclass, Shape metaclassShape, TruffleString name, boolean invokeMro, Object base,
                     PythonAbstractClass[] bases) {
         return new PythonClass(location, language, metaclass, metaclassShape, name, invokeMro, base, bases);
     }
 
-    public static PMemoryView createMemoryView(PythonLanguage language, PythonContext context, BufferLifecycleManager bufferLifecycleManager, Object buffer, Object owner,
-                    int len, boolean readonly, int itemsize, BufferFormat format, TruffleString formatString, int ndim, long bufPointer,
-                    int offset, int[] shape, int[] strides, int[] suboffsets, int flags) {
+    public static PMemoryView createMemoryView(PythonLanguage language, @Nullable PythonContext context, @Nullable BufferLifecycleManager bufferLifecycleManager, @Nullable Object buffer,
+                    @Nullable Object owner, int len, boolean readonly, int itemsize, BufferFormat format, TruffleString formatString, int ndim, long bufPointer,
+                    int offset, int[] shape, int[] strides, int @Nullable [] suboffsets, int flags) {
         PythonBuiltinClassType cls = PythonBuiltinClassType.PMemoryView;
         return new PMemoryView(cls, cls.getInstanceShape(language), context, bufferLifecycleManager, buffer, owner, len, readonly, itemsize, format, formatString,
                         ndim, bufPointer, offset, shape, strides, suboffsets, flags);
     }
 
-    public static PMemoryView createMemoryViewForManagedObject(PythonLanguage language, Object buffer, Object owner, int itemsize, int length, boolean readonly, TruffleString format,
+    public static PMemoryView createMemoryViewForManagedObject(PythonLanguage language, Object buffer, @Nullable Object owner, int itemsize, int length, boolean readonly, TruffleString format,
                     TruffleString.CodePointLengthNode lengthNode, TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
         PythonBuiltinClassType cls = PythonBuiltinClassType.PMemoryView;
         return new PMemoryView(cls, cls.getInstanceShape(language), null, null, buffer, owner, length, readonly, itemsize,
@@ -542,71 +543,74 @@ public final class PFactory {
         return createMethod(language, PythonBuiltinClassType.PBuiltinFunctionOrMethod, PythonBuiltinClassType.PBuiltinFunctionOrMethod.getInstanceShape(language), self, function);
     }
 
-    public static PBuiltinMethod createBuiltinMethod(Object cls, Shape shape, Object self, PBuiltinFunction function) {
+    public static PBuiltinMethod createBuiltinMethod(Object cls, Shape shape, @Nullable Object self, PBuiltinFunction function) {
         return new PBuiltinMethod(cls, shape, self, function, null);
     }
 
-    public static PBuiltinMethod createBuiltinMethod(PythonLanguage language, Object self, PBuiltinFunction function, Object classObject) {
+    public static PBuiltinMethod createBuiltinMethod(PythonLanguage language, @Nullable Object self, PBuiltinFunction function, @Nullable Object classObject) {
         return new PBuiltinMethod(PythonBuiltinClassType.PBuiltinMethod, PythonBuiltinClassType.PBuiltinMethod.getInstanceShape(language), self, function, classObject);
     }
 
-    public static PBuiltinMethod createBuiltinMethod(PythonLanguage language, Object self, PBuiltinFunction function) {
+    public static PBuiltinMethod createBuiltinMethod(PythonLanguage language, @Nullable Object self, PBuiltinFunction function) {
         return createBuiltinMethod(PythonBuiltinClassType.PBuiltinFunctionOrMethod, PythonBuiltinClassType.PBuiltinFunctionOrMethod.getInstanceShape(language), self, function);
     }
 
-    public static PFunction createFunction(PythonLanguage language, TruffleString name, PCode code, PythonObject globals, PCell[] closure) {
+    public static PFunction createFunction(PythonLanguage language, TruffleString name, PCode code, PythonObject globals, PCell @Nullable [] closure) {
         return new PFunction(language, name, name, code, globals, closure);
     }
 
-    public static PFunction createFunction(PythonLanguage language, TruffleString name, PCode code, PythonObject globals, Object[] defaultValues, PKeyword[] kwDefaultValues, PCell[] closure) {
+    public static PFunction createFunction(PythonLanguage language, TruffleString name, PCode code, PythonObject globals, Object @Nullable [] defaultValues, PKeyword @Nullable [] kwDefaultValues,
+                    PCell @Nullable [] closure) {
         return new PFunction(language, name, name, code, globals, defaultValues, kwDefaultValues, closure);
     }
 
-    public static PFunction createFunction(PythonLanguage language, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object[] defaultValues, PKeyword[] kwDefaultValues,
-                    PCell[] closure, Assumption codeStableAssumption) {
+    public static PFunction createFunction(PythonLanguage language, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object @Nullable [] defaultValues,
+                    PKeyword @Nullable [] kwDefaultValues, PCell @Nullable [] closure, Assumption codeStableAssumption) {
         return new PFunction(language, name, qualname, code, globals, defaultValues, kwDefaultValues, closure, codeStableAssumption);
     }
 
-    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, TruffleString name, Object type, int numDefaults, int flags, BuiltinFunctionRootNode rootNode) {
+    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, TruffleString name, @Nullable Object type, int numDefaults, int flags, BuiltinFunctionRootNode rootNode) {
         return new PBuiltinFunction(PythonBuiltinClassType.PBuiltinFunction, PythonBuiltinClassType.PBuiltinFunction.getInstanceShape(language), name, type,
                         PBuiltinFunction.generateDefaults(numDefaults), null, flags, rootNode, rootNode.getSignature(), null, null);
     }
 
-    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, TruffleString name, Object type, Object[] defaults, PKeyword[] kw, int flags, BuiltinFunctionRootNode rootNode) {
+    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, TruffleString name, @Nullable Object type, Object[] defaults, PKeyword @Nullable [] kw, int flags,
+                    BuiltinFunctionRootNode rootNode) {
         return new PBuiltinFunction(PythonBuiltinClassType.PBuiltinFunction, PythonBuiltinClassType.PBuiltinFunction.getInstanceShape(language), name, type, defaults, kw, flags, rootNode,
                         rootNode.getSignature(), null, null);
     }
 
-    public static PBuiltinFunction createWrapperDescriptor(PythonLanguage language, TruffleString name, Object type, int numDefaults, int flags, BuiltinFunctionRootNode rootNode, TpSlot slot,
-                    PExternalFunctionWrapper slotWrapper) {
+    public static PBuiltinFunction createWrapperDescriptor(PythonLanguage language, TruffleString name, @Nullable Object type, int numDefaults, int flags, BuiltinFunctionRootNode rootNode,
+                    @Nullable TpSlot slot, @Nullable PExternalFunctionWrapper slotWrapper) {
         return new PBuiltinFunction(PythonBuiltinClassType.WrapperDescriptor, PythonBuiltinClassType.WrapperDescriptor.getInstanceShape(language), name, type,
                         PBuiltinFunction.generateDefaults(numDefaults), null, flags, rootNode, rootNode.getSignature(), slot, slotWrapper);
     }
 
-    public static PBuiltinFunction createWrapperDescriptor(PythonLanguage language, TruffleString name, Object type, Object[] defaults, PKeyword[] kw, int flags, BuiltinFunctionRootNode rootNode,
-                    TpSlot slot, PExternalFunctionWrapper slotWrapper) {
+    public static PBuiltinFunction createWrapperDescriptor(PythonLanguage language, TruffleString name, @Nullable Object type, Object[] defaults, PKeyword @Nullable [] kw, int flags,
+                    BuiltinFunctionRootNode rootNode, @Nullable TpSlot slot, @Nullable PExternalFunctionWrapper slotWrapper) {
         return new PBuiltinFunction(PythonBuiltinClassType.WrapperDescriptor, PythonBuiltinClassType.WrapperDescriptor.getInstanceShape(language), name, type, defaults, kw, flags,
                         rootNode, rootNode.getSignature(), slot, slotWrapper);
     }
 
-    public static PBuiltinMethod createNewWrapper(PythonLanguage language, Object type, Object[] defaults, PKeyword[] kwdefaults, BuiltinFunctionRootNode rootNode, TpSlot slot) {
+    public static PBuiltinMethod createNewWrapper(PythonLanguage language, @Nullable Object type, Object[] defaults, PKeyword @Nullable [] kwdefaults, BuiltinFunctionRootNode rootNode,
+                    @Nullable TpSlot slot) {
         PBuiltinFunction func = createWrapperDescriptor(language, T___NEW__, type, defaults, kwdefaults, PyMethodFlags.METH_VARARGS | PyMethodFlags.METH_KEYWORDS, rootNode, slot,
                         PExternalFunctionWrapper.NEW);
         return createBuiltinMethod(language, type, func);
     }
 
-    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, PBuiltinFunction function, Object klass) {
+    public static PBuiltinFunction createBuiltinFunction(PythonLanguage language, PBuiltinFunction function, @Nullable Object klass) {
         PythonBuiltinClassType type = (PythonBuiltinClassType) function.getPythonClass();
         return new PBuiltinFunction(type, type.getInstanceShape(language), function.getName(), klass,
                         function.getDefaults(), function.getKwDefaults(), function.getFlags(), function.getFunctionRootNode(), function.getSignature(),
                         function.getSlot(), function.getSlotWrapper());
     }
 
-    public static GetSetDescriptor createGetSetDescriptor(PythonLanguage language, Object get, Object set, TruffleString name, Object type, boolean allowsDelete) {
+    public static GetSetDescriptor createGetSetDescriptor(PythonLanguage language, @Nullable Object get, @Nullable Object set, TruffleString name, Object type, boolean allowsDelete) {
         return new GetSetDescriptor(language, get, set, name, type, allowsDelete);
     }
 
-    public static GetSetDescriptor createMemberDescriptor(PythonLanguage language, Object get, Object set, TruffleString name, Object type) {
+    public static GetSetDescriptor createMemberDescriptor(PythonLanguage language, @Nullable Object get, @Nullable Object set, TruffleString name, Object type) {
         return new GetSetDescriptor(PythonBuiltinClassType.MemberDescriptor, PythonBuiltinClassType.MemberDescriptor.getInstanceShape(language), get, set, name, type, set != null);
     }
 
@@ -670,10 +674,10 @@ public final class PFactory {
     }
 
     public static PList createList(PythonLanguage language, SequenceStorage storage) {
-        return createList(language, storage, (PList.ListOrigin) null);
+        return createList(language, storage, (PList.@Nullable ListOrigin) null);
     }
 
-    public static PList createList(PythonLanguage language, SequenceStorage storage, PList.ListOrigin origin) {
+    public static PList createList(PythonLanguage language, SequenceStorage storage, PList.@Nullable ListOrigin origin) {
         return createList(PythonBuiltinClassType.PList, PythonBuiltinClassType.PList.getInstanceShape(language), storage, origin);
     }
 
@@ -685,7 +689,7 @@ public final class PFactory {
         return createList(cls, shape, storage, null);
     }
 
-    public static PList createList(Object cls, Shape shape, SequenceStorage storage, PList.ListOrigin origin) {
+    public static PList createList(Object cls, Shape shape, SequenceStorage storage, PList.@Nullable ListOrigin origin) {
         return new PList(cls, shape, storage, origin);
     }
 
@@ -871,12 +875,12 @@ public final class PFactory {
         return new PMappingproxy(cls, shape, object);
     }
 
-    public static PReferenceType createSubclassReference(PythonLanguage language, PythonManagedClass subclass, ReferenceQueue<Object> queue, long key) {
+    public static PReferenceType createSubclassReference(PythonLanguage language, PythonManagedClass subclass, @Nullable ReferenceQueue<Object> queue, long key) {
         PythonBuiltinClassType type = PythonBuiltinClassType.PReferenceType;
         return new PReferenceType(type, type.getInstanceShape(language), subclass, null, queue, key);
     }
 
-    public static PReferenceType createReferenceType(PythonLanguage language, Object cls, Shape shape, Object object, Object callback, ReferenceQueue<Object> queue) {
+    public static PReferenceType createReferenceType(PythonLanguage language, Object cls, Shape shape, Object object, @Nullable Object callback, @Nullable ReferenceQueue<Object> queue) {
         return new PReferenceType(cls, shape, object, callback, queue);
     }
 
@@ -888,11 +892,11 @@ public final class PFactory {
      * Frames, traces and exceptions
      */
 
-    public static PFrame createPFrame(PythonLanguage language, PFrame.Reference frameInfo, BytecodeNode location, Object functionOrCode, Object customLocals) {
+    public static PFrame createPFrame(PythonLanguage language, PFrame.Reference frameInfo, @Nullable BytecodeNode location, Object functionOrCode, @Nullable Object customLocals) {
         return new PFrame(language, frameInfo, location, functionOrCode, customLocals);
     }
 
-    public static PFrame createPFrame(PythonLanguage language, long threadState, PCode code, PythonObject globals, Object customLocals) {
+    public static PFrame createPFrame(PythonLanguage language, long threadState, PCode code, PythonObject globals, @Nullable Object customLocals) {
         return new PFrame(language, threadState, code, globals, customLocals);
     }
 
@@ -900,11 +904,11 @@ public final class PFactory {
         return new PFrameLocalsProxy(PythonBuiltinClassType.PFrameLocalsProxy, PythonBuiltinClassType.PFrameLocalsProxy.getInstanceShape(language), frame);
     }
 
-    public static PTraceback createTraceback(PythonLanguage language, PFrame frame, int lineno, PTraceback next) {
+    public static PTraceback createTraceback(PythonLanguage language, PFrame frame, int lineno, @Nullable PTraceback next) {
         return new PTraceback(language, frame, lineno, -1, next);
     }
 
-    public static PTraceback createTracebackWithLasti(PythonLanguage language, PFrame frame, int lineno, int lasti, PTraceback next) {
+    public static PTraceback createTracebackWithLasti(PythonLanguage language, PFrame frame, int lineno, int lasti, @Nullable PTraceback next) {
         return new PTraceback(language, frame, lineno, lasti, next);
     }
 
@@ -920,11 +924,11 @@ public final class PFactory {
         return createBaseException(cls, cls.getInstanceShape(language), null, args);
     }
 
-    public static PBaseException createBaseException(PythonLanguage language, PythonBuiltinClassType type, Object[] data, PTuple args) {
+    public static PBaseException createBaseException(PythonLanguage language, PythonBuiltinClassType type, Object @Nullable [] data, PTuple args) {
         return createBaseException(type, type.getInstanceShape(language), data, args);
     }
 
-    public static PBaseException createBaseException(Object cls, Shape shape, Object[] data, PTuple args) {
+    public static PBaseException createBaseException(Object cls, Shape shape, Object @Nullable [] data, PTuple args) {
         return new PBaseException(cls, shape, data, args);
     }
 
@@ -942,11 +946,11 @@ public final class PFactory {
         return createBaseException(type, type.getInstanceShape(language), null, format, formatArgs);
     }
 
-    public static PBaseException createBaseException(PythonLanguage language, PythonBuiltinClassType type, Object[] data, TruffleString format, Object[] formatArgs) {
+    public static PBaseException createBaseException(PythonLanguage language, PythonBuiltinClassType type, Object @Nullable [] data, TruffleString format, Object[] formatArgs) {
         return createBaseException(type, type.getInstanceShape(language), data, format, formatArgs);
     }
 
-    public static PBaseException createBaseException(Object cls, Shape shape, Object[] data, TruffleString format, Object[] formatArgs) {
+    public static PBaseException createBaseException(Object cls, Shape shape, Object @Nullable [] data, TruffleString format, Object[] formatArgs) {
         assert format != null;
         return new PBaseException(cls, shape, data, format, formatArgs);
     }
@@ -1077,33 +1081,35 @@ public final class PFactory {
         return new PBaseSetIterator(PythonBuiltinClassType.PIterator, PythonBuiltinClassType.PIterator.getInstanceShape(language), set, iterator, initialSize);
     }
 
-    public static PDictItemIterator createDictItemIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictItemIterator createDictItemIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
         return new PDictItemIterator(PythonBuiltinClassType.PDictItemIterator, PythonBuiltinClassType.PDictItemIterator.getInstanceShape(language), iterator, hashingStorage,
                         initialSize, owner);
     }
 
-    public static PDictItemIterator createDictReverseItemIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+    public static PDictItemIterator createDictReverseItemIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
                     int initialSize) {
         return new PDictItemIterator(PythonBuiltinClassType.PDictReverseItemIterator, PythonBuiltinClassType.PDictReverseItemIterator.getInstanceShape(language), iterator, hashingStorage,
                         initialSize, owner);
     }
 
-    public static PDictKeyIterator createDictKeyIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize) {
+    public static PDictKeyIterator createDictKeyIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+                    int initialSize) {
         return new PDictKeyIterator(PythonBuiltinClassType.PDictKeyIterator, PythonBuiltinClassType.PDictKeyIterator.getInstanceShape(language), iterator, hashingStorage, initialSize, owner);
     }
 
-    public static PDictKeyIterator createDictReverseKeyIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+    public static PDictKeyIterator createDictReverseKeyIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
                     int initialSize) {
         return new PDictKeyIterator(PythonBuiltinClassType.PDictReverseKeyIterator, PythonBuiltinClassType.PDictReverseKeyIterator.getInstanceShape(language), iterator, hashingStorage,
                         initialSize, owner);
     }
 
-    public static PDictValueIterator createDictValueIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+    public static PDictValueIterator createDictValueIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
                     int initialSize) {
         return new PDictValueIterator(PythonBuiltinClassType.PDictValueIterator, PythonBuiltinClassType.PDictValueIterator.getInstanceShape(language), iterator, hashingStorage, initialSize, owner);
     }
 
-    public static PDictValueIterator createDictReverseValueIterator(PythonLanguage language, Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
+    public static PDictValueIterator createDictReverseValueIterator(PythonLanguage language, @Nullable Object owner, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage,
                     int initialSize) {
         return new PDictValueIterator(PythonBuiltinClassType.PDictReverseValueIterator, PythonBuiltinClassType.PDictReverseValueIterator.getInstanceShape(language), iterator, hashingStorage,
                         initialSize, owner);
@@ -1137,36 +1143,36 @@ public final class PFactory {
         return createCode(language, ct, null);
     }
 
-    public static PCode createCode(PythonLanguage language, RootCallTarget ct, TruffleString filename) {
+    public static PCode createCode(PythonLanguage language, RootCallTarget ct, @Nullable TruffleString filename) {
         return createCode(language, (PBytecodeDSLRootNode) ct.getRootNode(), filename);
     }
 
-    public static PCode createCode(PythonLanguage language, PBytecodeDSLRootNode rootNode, TruffleString filename) {
+    public static PCode createCode(PythonLanguage language, PBytecodeDSLRootNode rootNode, @Nullable TruffleString filename) {
         return new PCode(PythonBuiltinClassType.PCode, PythonBuiltinClassType.PCode.getInstanceShape(language), rootNode, rootNode.getSignature(),
                         -1, -1, -1, null, null, null, null, null, filename, null, null, -1, null);
     }
 
-    public static PCode createCode(PythonLanguage language, RootCallTarget ct, int flags, int firstlineno, byte[] linetable, TruffleString filename) {
+    public static PCode createCode(PythonLanguage language, RootCallTarget ct, int flags, int firstlineno, byte @Nullable [] linetable, @Nullable TruffleString filename) {
         PBytecodeDSLRootNode rootNode = (PBytecodeDSLRootNode) ct.getRootNode();
         return new PCode(PythonBuiltinClassType.PCode, PythonBuiltinClassType.PCode.getInstanceShape(language), rootNode, rootNode.getSignature(),
                         -1, -1, flags, null, null, null, null, null, filename, null, null, firstlineno, linetable);
     }
 
-    public static PCode createCode(PythonLanguage language, PBytecodeDSLRootNode rootNode, Signature signature, BytecodeDSLCodeUnit codeUnit, TruffleString filename) {
+    public static PCode createCode(PythonLanguage language, PBytecodeDSLRootNode rootNode, Signature signature, BytecodeDSLCodeUnit codeUnit, @Nullable TruffleString filename) {
         return new PCode(PythonBuiltinClassType.PCode, PythonBuiltinClassType.PCode.getInstanceShape(language), rootNode, signature,
                         codeUnit.varnames.length, -1, -1, null, null, null, null, null, filename, codeUnit.name, codeUnit.qualname, -1, null);
     }
 
-    public static PCode createLazyChildCode(PythonLanguage language, PBytecodeDSLRootNode outerRootNode, Signature signature, BytecodeDSLCodeUnit codeUnit, TruffleString filename) {
+    public static PCode createLazyChildCode(PythonLanguage language, PBytecodeDSLRootNode outerRootNode, Signature signature, BytecodeDSLCodeUnit codeUnit, @Nullable TruffleString filename) {
         return new PCode(PythonBuiltinClassType.PCode, PythonBuiltinClassType.PCode.getInstanceShape(language), outerRootNode, signature, codeUnit, filename);
     }
 
     public static PCode createCode(PythonLanguage language, PBytecodeDSLRootNode rootNode, Signature signature, int nlocals,
-                    int stacksize, int flags, Object[] constants,
-                    TruffleString[] names, TruffleString[] varnames,
-                    TruffleString[] freevars, TruffleString[] cellvars,
-                    TruffleString filename, TruffleString name, TruffleString qualname,
-                    int firstlineno, byte[] linetable) {
+                    int stacksize, int flags, Object @Nullable [] constants,
+                    TruffleString @Nullable [] names, TruffleString @Nullable [] varnames,
+                    TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
+                    @Nullable TruffleString filename, @Nullable TruffleString name, @Nullable TruffleString qualname,
+                    int firstlineno, byte @Nullable [] linetable) {
         return new PCode(PythonBuiltinClassType.PCode, PythonBuiltinClassType.PCode.getInstanceShape(language), rootNode, signature,
                         nlocals, stacksize, flags, constants, names, varnames, freevars, cellvars,
                         filename, name, qualname, firstlineno, linetable);
@@ -1696,25 +1702,25 @@ public final class PFactory {
         return new PTokenizerIter(cls, shape, inputSupplier, extraTokens);
     }
 
-    public static PTypeVar createTypeVar(PythonLanguage language, TruffleString name, Object bound, Object evaluateBound, Object constraints, Object evaluateConstraints,
-                    boolean covariant, boolean contravariant, boolean inferVariance) {
+    public static PTypeVar createTypeVar(PythonLanguage language, TruffleString name, @Nullable Object bound, @Nullable Object evaluateBound, @Nullable Object constraints,
+                    @Nullable Object evaluateConstraints, boolean covariant, boolean contravariant, boolean inferVariance) {
         return createTypeVar(PythonBuiltinClassType.PTypeVar, PythonBuiltinClassType.PTypeVar.getInstanceShape(language), name, bound, evaluateBound, constraints, evaluateConstraints,
                         covariant, contravariant, inferVariance, PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PTypeVar createTypeVar(PythonLanguage language, TruffleString name, Object bound, Object evaluateBound, Object constraints, Object evaluateConstraints,
-                    boolean covariant, boolean contravariant, boolean inferVariance, Object defaultValue, Object evaluateDefault) {
+    public static PTypeVar createTypeVar(PythonLanguage language, TruffleString name, @Nullable Object bound, @Nullable Object evaluateBound, @Nullable Object constraints,
+                    @Nullable Object evaluateConstraints, boolean covariant, boolean contravariant, boolean inferVariance, @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return createTypeVar(PythonBuiltinClassType.PTypeVar, PythonBuiltinClassType.PTypeVar.getInstanceShape(language), name, bound, evaluateBound, constraints, evaluateConstraints,
                         covariant, contravariant, inferVariance, defaultValue, evaluateDefault);
     }
 
-    public static PTypeVar createTypeVar(Object cls, Shape shape, TruffleString name, Object bound, Object evaluateBound, Object constraints, Object evaluateConstraints,
-                    boolean covariant, boolean contravariant, boolean inferVariance) {
+    public static PTypeVar createTypeVar(Object cls, Shape shape, TruffleString name, @Nullable Object bound, @Nullable Object evaluateBound, @Nullable Object constraints,
+                    @Nullable Object evaluateConstraints, boolean covariant, boolean contravariant, boolean inferVariance) {
         return createTypeVar(cls, shape, name, bound, evaluateBound, constraints, evaluateConstraints, covariant, contravariant, inferVariance, PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PTypeVar createTypeVar(Object cls, Shape shape, TruffleString name, Object bound, Object evaluateBound, Object constraints, Object evaluateConstraints,
-                    boolean covariant, boolean contravariant, boolean inferVariance, Object defaultValue, Object evaluateDefault) {
+    public static PTypeVar createTypeVar(Object cls, Shape shape, TruffleString name, @Nullable Object bound, @Nullable Object evaluateBound, @Nullable Object constraints,
+                    @Nullable Object evaluateConstraints, boolean covariant, boolean contravariant, boolean inferVariance, @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return new PTypeVar(cls, shape, name, bound, evaluateBound, constraints, evaluateConstraints, covariant, contravariant, inferVariance, defaultValue, evaluateDefault);
     }
 
@@ -1722,7 +1728,7 @@ public final class PFactory {
         return createTypeVarTuple(PythonBuiltinClassType.PTypeVarTuple, PythonBuiltinClassType.PTypeVarTuple.getInstanceShape(language), name, PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PTypeVarTuple createTypeVarTuple(PythonLanguage language, TruffleString name, Object defaultValue, Object evaluateDefault) {
+    public static PTypeVarTuple createTypeVarTuple(PythonLanguage language, TruffleString name, @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return createTypeVarTuple(PythonBuiltinClassType.PTypeVarTuple, PythonBuiltinClassType.PTypeVarTuple.getInstanceShape(language), name, defaultValue, evaluateDefault);
     }
 
@@ -1730,7 +1736,7 @@ public final class PFactory {
         return createTypeVarTuple(cls, shape, name, PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PTypeVarTuple createTypeVarTuple(Object cls, Shape shape, TruffleString name, Object defaultValue, Object evaluateDefault) {
+    public static PTypeVarTuple createTypeVarTuple(Object cls, Shape shape, TruffleString name, @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return new PTypeVarTuple(cls, shape, name, defaultValue, evaluateDefault);
     }
 
@@ -1739,8 +1745,8 @@ public final class PFactory {
                         PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PParamSpec createParamSpec(PythonLanguage language, TruffleString name, Object bound, boolean covariant, boolean contravariant, boolean inferVariance, Object defaultValue,
-                    Object evaluateDefault) {
+    public static PParamSpec createParamSpec(PythonLanguage language, TruffleString name, Object bound, boolean covariant, boolean contravariant, boolean inferVariance,
+                    @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return createParamSpec(PythonBuiltinClassType.PParamSpec, PythonBuiltinClassType.PParamSpec.getInstanceShape(language), name, bound, covariant, contravariant, inferVariance,
                         defaultValue, evaluateDefault);
     }
@@ -1749,8 +1755,8 @@ public final class PFactory {
         return createParamSpec(cls, shape, name, bound, covariant, contravariant, inferVariance, PNoDefault.NO_DEFAULT, null);
     }
 
-    public static PParamSpec createParamSpec(Object cls, Shape shape, TruffleString name, Object bound, boolean covariant, boolean contravariant, boolean inferVariance, Object defaultValue,
-                    Object evaluateDefault) {
+    public static PParamSpec createParamSpec(Object cls, Shape shape, TruffleString name, Object bound, boolean covariant, boolean contravariant, boolean inferVariance,
+                    @Nullable Object defaultValue, @Nullable Object evaluateDefault) {
         return new PParamSpec(cls, shape, name, bound, covariant, contravariant, inferVariance, defaultValue, evaluateDefault);
     }
 
@@ -1770,11 +1776,11 @@ public final class PFactory {
         return new PParamSpecKwargs(cls, shape, origin);
     }
 
-    public static PTypeAliasType createTypeAliasType(PythonLanguage language, TruffleString name, PTuple typeParams, Object computeValue, Object value, Object module) {
+    public static PTypeAliasType createTypeAliasType(PythonLanguage language, TruffleString name, PTuple typeParams, @Nullable Object computeValue, @Nullable Object value, @Nullable Object module) {
         return createTypeAliasType(PythonBuiltinClassType.PTypeAliasType, PythonBuiltinClassType.PTypeAliasType.getInstanceShape(language), name, typeParams, computeValue, value, module);
     }
 
-    public static PTypeAliasType createTypeAliasType(Object cls, Shape shape, TruffleString name, PTuple typeParams, Object computeValue, Object value, Object module) {
+    public static PTypeAliasType createTypeAliasType(Object cls, Shape shape, TruffleString name, PTuple typeParams, @Nullable Object computeValue, @Nullable Object value, @Nullable Object module) {
         return new PTypeAliasType(cls, shape, name, typeParams, computeValue, value, module);
     }
 

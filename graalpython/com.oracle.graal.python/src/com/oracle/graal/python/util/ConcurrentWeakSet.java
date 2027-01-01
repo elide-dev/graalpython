@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 /**
@@ -121,7 +122,7 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
     /** Same as {@link Set#toArray()} */
     @TruffleBoundary
     public Object[] toArray() {
-        return elements().toArray();
+        return elements().toArray(PythonUtils.EMPTY_OBJECT_ARRAY);
     }
 
     /** Same as {@link Set#iterator()} */
@@ -132,9 +133,9 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
 
     /** Same as {@link Set#remove(Object)} */
     @TruffleBoundary
-    public Boolean remove(E e) {
+    public boolean remove(E e) {
         removeStaleElements();
-        return map.remove(new WeakReferenceWithHashCode<>(e));
+        return map.remove(new WeakReferenceWithHashCode<>(e)) != null;
     }
 
     /** Same as {@link Set#clear()} */
@@ -195,7 +196,7 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
 
     public static final class WeakSetIterator<E> implements Iterator<E> {
         private final Iterator<WeakReference<E>> keysIterator;
-        private E nextElement;
+        private @Nullable E nextElement;
 
         private WeakSetIterator(Iterator<WeakReference<E>> keysIterator) {
             this.keysIterator = keysIterator;
@@ -252,7 +253,7 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
          * reference is cleared so it can still be removed after it's cleared.
          */
         @Override
-        public boolean equals(Object other) {
+        public boolean equals(@Nullable Object other) {
             if (this == other) {
                 return true;
             }
@@ -274,7 +275,7 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
 
     static final class RecordingWeakReferenceWithHashCode<E> extends WeakReferenceWithHashCode<E> {
 
-        private E elementInMap;
+        private @Nullable E elementInMap;
 
         public RecordingWeakReferenceWithHashCode(E element) {
             super(element);
@@ -289,7 +290,7 @@ public final class ConcurrentWeakSet<E> implements Iterable<E> {
          */
         @SuppressWarnings("unchecked")
         @Override
-        public boolean equals(Object other) {
+        public boolean equals(@Nullable Object other) {
             if (!(other instanceof WeakReferenceWithHashCode<?>)) {
                 return false;
             }

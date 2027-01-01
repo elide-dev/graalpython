@@ -40,10 +40,12 @@
  */
 package com.oracle.graal.python.runtime.exception;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.interop.ExceptionType;
 import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
 import com.oracle.truffle.api.source.Source;
@@ -57,16 +59,16 @@ public class PIncompleteSourceException extends AbstractTruffleException {
 
     private static final long serialVersionUID = 4393080397807767467L;
 
-    private transient Source source;
+    private transient @Nullable Source source;
     private final int line;
 
-    public PIncompleteSourceException(String message, Throwable cause, int line, Source source) {
+    public PIncompleteSourceException(String message, @Nullable Throwable cause, int line, @Nullable Source source) {
         super(message, cause, UNLIMITED_STACK_TRACE, null);
         this.line = line;
         this.source = source;
     }
 
-    public PIncompleteSourceException(String message, Throwable cause, int line) {
+    public PIncompleteSourceException(String message, @Nullable Throwable cause, int line) {
         this(message, cause, line, null);
     }
 
@@ -105,18 +107,21 @@ public class PIncompleteSourceException extends AbstractTruffleException {
     @ExportMessage
     @TruffleBoundary
     String getExceptionMessage() {
-        return getMessage();
+        String message = getMessage();
+        return message != null ? message : "";
     }
 
     @ExportMessage
-    @SuppressWarnings("static-method")
     boolean hasSourceLocation() {
-        return true;
+        return source != null;
     }
 
     @ExportMessage(name = "getSourceLocation")
     @TruffleBoundary
-    SourceSection getExceptionSourceLocation() {
+    SourceSection getExceptionSourceLocation() throws UnsupportedMessageException {
+        if (source == null) {
+            throw UnsupportedMessageException.create();
+        }
         if (line > 0 && line < source.getLineCount()) {
             return source.createSection(line);
         }

@@ -47,6 +47,7 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.str.StringUtils;
 
 public class PythonUnicodeEscapeCharsetDecoder extends CharsetDecoder {
@@ -60,7 +61,7 @@ public class PythonUnicodeEscapeCharsetDecoder extends CharsetDecoder {
         super(cs, 1, 1);
     }
 
-    static CoderResult decodeHexUnicodeEscape(ByteBuffer source, CharBuffer target, byte b, int initialPosition) {
+    static @Nullable CoderResult decodeHexUnicodeEscape(ByteBuffer source, CharBuffer target, byte b, int initialPosition) {
         int count;
         switch (b) {
             case 'x':
@@ -92,7 +93,7 @@ public class PythonUnicodeEscapeCharsetDecoder extends CharsetDecoder {
         return outputCodePoint(source, target, codePoint, initialPosition);
     }
 
-    static CoderResult outputCodePoint(ByteBuffer source, CharBuffer target, int codePoint, int initialPosition) {
+    static @Nullable CoderResult outputCodePoint(ByteBuffer source, CharBuffer target, int codePoint, int initialPosition) {
         if (!Character.isValidCodePoint(codePoint)) {
             int pos = source.position();
             source.position(initialPosition);

@@ -50,6 +50,7 @@ import java.util.Iterator;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.ssl.CertUtils.NeedsPasswordException;
 
 public final class BouncyCastleSupportProvider {
@@ -84,13 +85,16 @@ public final class BouncyCastleSupportProvider {
 
     private static BouncyCastleSupport getSupport() throws MissingBouncyCastleException {
         Throwable failure = null;
-        try {
-            BouncyCastleSupport support = getSupport(ServiceLoader.load(ModuleLayer.boot(), BouncyCastleSupport.class));
-            if (support != null) {
-                return support;
+        ModuleLayer bootLayer = ModuleLayer.boot();
+        if (bootLayer != null) {
+            try {
+                BouncyCastleSupport support = getSupport(ServiceLoader.load(bootLayer, BouncyCastleSupport.class));
+                if (support != null) {
+                    return support;
+                }
+            } catch (ServiceConfigurationError | LinkageError e) {
+                failure = e;
             }
-        } catch (ServiceConfigurationError | LinkageError e) {
-            failure = e;
         }
         try {
             BouncyCastleSupport support = getSupport(ServiceLoader.load(BouncyCastleSupport.class));
@@ -117,7 +121,7 @@ public final class BouncyCastleSupportProvider {
         throw new MissingBouncyCastleException(failure);
     }
 
-    private static BouncyCastleSupport getSupport(ServiceLoader<BouncyCastleSupport> serviceLoader) {
+    private static @Nullable BouncyCastleSupport getSupport(ServiceLoader<BouncyCastleSupport> serviceLoader) {
         Iterator<BouncyCastleSupport> iterator = serviceLoader.iterator();
         return iterator.hasNext() ? iterator.next() : null;
     }
@@ -125,7 +129,7 @@ public final class BouncyCastleSupportProvider {
     public static final class MissingBouncyCastleException extends GeneralSecurityException {
         private static final long serialVersionUID = 1L;
 
-        MissingBouncyCastleException(Throwable cause) {
+        MissingBouncyCastleException(@Nullable Throwable cause) {
             super(MISSING_PRIVATE_KEY_MESSAGE, cause);
         }
     }

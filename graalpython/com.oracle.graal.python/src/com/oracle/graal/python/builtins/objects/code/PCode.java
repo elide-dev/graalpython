@@ -44,10 +44,10 @@ import static com.oracle.graal.python.util.PythonUtils.toInternedTruffleStringUn
 
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
 import com.oracle.graal.python.builtins.objects.function.Signature;
@@ -94,10 +94,10 @@ public final class PCode extends PythonBuiltinObject {
     /* GraalPy-specific */
     public static final int CO_GRAALPYHON_MODULE = 0x1000;
 
-    @CompilationFinal private PBytecodeDSLRootNode rootNode;
-    private final PBytecodeDSLRootNode outerRootNode;
-    private final BytecodeDSLCodeUnit codeUnit;
-    @CompilationFinal private RootCallTarget callTarget;
+    @CompilationFinal private @Nullable PBytecodeDSLRootNode rootNode;
+    private final @Nullable PBytecodeDSLRootNode outerRootNode;
+    private final @Nullable BytecodeDSLCodeUnit codeUnit;
+    @CompilationFinal private @Nullable RootCallTarget callTarget;
     private final Signature signature;
 
     // number of local variables
@@ -111,32 +111,32 @@ public final class PCode extends PythonBuiltinObject {
     // set if the function is a generator.
     private int flags = -1;
     // tuple of constants used in the bytecode
-    private Object[] constants;
+    private Object @Nullable [] constants;
     // tuple containing the literals (builtins/globals) used by the bytecode
-    private TruffleString[] names;
+    private TruffleString @Nullable [] names;
     // is a tuple containing the names of the local variables (starting with the argument names)
-    private TruffleString[] varnames;
+    private TruffleString @Nullable [] varnames;
     // name of file in which this code object was created
-    private TruffleString filename;
+    private @Nullable TruffleString filename;
     // name with which this code object was defined
-    private TruffleString name;
+    private @Nullable TruffleString name;
     // qualified name with which this code object was defined
-    private TruffleString qualname;
+    private @Nullable TruffleString qualname;
 
     // number of first line in Python source code
     private int firstlineno = -1;
     // is a string encoding the mapping from bytecode offsets to line numbers
-    private byte[] linetable;
+    private byte @Nullable [] linetable;
     // tuple of names of free variables (referenced via a function’s closure)
-    private TruffleString[] freevars;
+    private TruffleString @Nullable [] freevars;
     // tuple of names of cell variables (referenced by containing scopes)
-    private TruffleString[] cellvars;
+    private TruffleString @Nullable [] cellvars;
 
     public PCode(Object cls, Shape instanceShape, PBytecodeDSLRootNode rootNode, Signature signature, int nlocals,
-                    int stacksize, int flags, Object[] constants, TruffleString[] names,
-                    TruffleString[] varnames, TruffleString[] freevars, TruffleString[] cellvars,
-                    TruffleString filename, TruffleString name, TruffleString qualname,
-                    int firstlineno, byte[] linetable) {
+                    int stacksize, int flags, Object @Nullable [] constants, TruffleString @Nullable [] names,
+                    TruffleString @Nullable [] varnames, TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
+                    @Nullable TruffleString filename, @Nullable TruffleString name, @Nullable TruffleString qualname,
+                    int firstlineno, byte @Nullable [] linetable) {
         super(cls, instanceShape);
         this.nlocals = nlocals;
         this.stacksize = stacksize;
@@ -159,7 +159,7 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     public PCode(Object cls, Shape instanceShape, PBytecodeDSLRootNode outerRootNode, Signature signature,
-                    BytecodeDSLCodeUnit codeUnit, TruffleString filename) {
+                    BytecodeDSLCodeUnit codeUnit, @Nullable TruffleString filename) {
         super(cls, instanceShape);
         assert outerRootNode != null && codeUnit != null && signature != null;
         this.nlocals = codeUnit.varnames.length;
@@ -173,15 +173,15 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     private static TruffleString[] extractFreeVars(BytecodeDSLCodeUnit code) {
-        return Arrays.copyOf(code.freevars, code.freevars.length);
+        return code.freevars.clone();
     }
 
     private static TruffleString[] extractCellVars(BytecodeDSLCodeUnit code) {
-        return Arrays.copyOf(code.cellvars, code.cellvars.length);
+        return code.cellvars.clone();
     }
 
     @TruffleBoundary
-    public static TruffleString extractFileName(PBytecodeDSLRootNode rootNode) {
+    public static @Nullable TruffleString extractFileName(PBytecodeDSLRootNode rootNode) {
         SourceSection sourceSection = rootNode.getSourceSection();
         if (sourceSection == null) {
             rootNode.getRootNodes().ensureSourceInformation();
@@ -195,7 +195,7 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     @TruffleBoundary
-    private static String getSourceSectionFileName(SourceSection src) {
+    private static @Nullable String getSourceSectionFileName(@Nullable SourceSection src) {
         if (src == null) {
             return null;
         }
@@ -226,14 +226,16 @@ public final class PCode extends PythonBuiltinObject {
 
     @TruffleBoundary
     private static TruffleString[] extractVarnames(BytecodeDSLCodeUnit code) {
-        return Arrays.copyOf(code.varnames, code.varnames.length);
+        return code.varnames.clone();
     }
 
     private Object[] ensureConstants() {
-        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, constants == null)) {
-            constants = new Object[getCodeUnit().constants.length];
+        Object[] cachedConstants = constants;
+        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, cachedConstants == null)) {
+            cachedConstants = new Object[requireCodeUnit().constants.length];
+            constants = cachedConstants;
         }
-        return constants;
+        return cachedConstants;
     }
 
     @TruffleBoundary
@@ -249,7 +251,7 @@ public final class PCode extends PythonBuiltinObject {
 
     @TruffleBoundary
     private static TruffleString[] extractNames(BytecodeDSLCodeUnit code) {
-        return Arrays.copyOf(code.names, code.names.length);
+        return code.names.clone();
     }
 
     @TruffleBoundary
@@ -271,7 +273,10 @@ public final class PCode extends PythonBuiltinObject {
     @TruffleBoundary
     private PBytecodeDSLRootNode initializeRootNodeImpl() {
         PBytecodeDSLRootNode rn = rootNode;
-        if (rn == null && outerRootNode != null && codeUnit != null) {
+        if (rn == null) {
+            if (outerRootNode == null || codeUnit == null) {
+                throw CompilerDirectives.shouldNotReachHere("PCode must have either rootNode or outerRootNode and codeUnit");
+            }
             rn = outerRootNode.getOrCreateChildRootNode(codeUnit);
             rootNode = rn;
         }
@@ -286,17 +291,21 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     public TruffleString[] getFreeVars() {
-        if (freevars == null) {
-            freevars = extractFreeVars(getCodeUnit());
+        TruffleString[] vars = freevars;
+        if (vars == null) {
+            vars = extractFreeVars(requireCodeUnit());
+            freevars = vars;
         }
-        return freevars;
+        return vars;
     }
 
     public TruffleString[] getCellVars() {
-        if (cellvars == null) {
-            cellvars = extractCellVars(getCodeUnit());
+        TruffleString[] vars = cellvars;
+        if (vars == null) {
+            vars = extractCellVars(requireCodeUnit());
+            cellvars = vars;
         }
-        return cellvars;
+        return vars;
     }
 
     @TruffleBoundary
@@ -316,7 +325,7 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     @TruffleBoundary
-    public TruffleString getFilename() {
+    public @Nullable TruffleString getFilename() {
         if (filename == null) {
             filename = extractFileName(getRootNode());
             assert filename == null || PythonUtils.isInterned(filename);
@@ -326,7 +335,7 @@ public final class PCode extends PythonBuiltinObject {
 
     public int getFirstLineNo() {
         if (firstlineno == -1) {
-            firstlineno = extractFirstLineno(getCodeUnit());
+            firstlineno = extractFirstLineno(requireCodeUnit());
         }
         return firstlineno;
     }
@@ -363,8 +372,8 @@ public final class PCode extends PythonBuiltinObject {
         int column = -1;
         int endColumn = -1;
 
-        LinetableCursor(byte[] data, int firstLineno) {
-            this.data = data;
+        LinetableCursor(byte @Nullable [] data, int firstLineno) {
+            this.data = data != null ? data : PythonUtils.EMPTY_BYTE_ARRAY;
             this.computedLine = firstLineno;
         }
 
@@ -504,18 +513,22 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     public TruffleString getName() {
-        if (name == null) {
-            name = extractName(getCodeUnit());
+        TruffleString n = name;
+        if (n == null) {
+            n = extractName(requireCodeUnit());
+            name = n;
         }
-        return name;
+        return n;
     }
 
     public TruffleString getQualName() {
-        if (qualname == null) {
-            BytecodeDSLCodeUnit co = getCodeUnit();
-            qualname = co.qualname != null ? co.qualname : co.name;
+        TruffleString qn = qualname;
+        if (qn == null) {
+            BytecodeDSLCodeUnit co = requireCodeUnit();
+            qn = co.qualname != null ? co.qualname : co.name;
+            qualname = qn;
         }
-        return qualname;
+        return qn;
     }
 
     public int getArgcount() {
@@ -547,24 +560,34 @@ public final class PCode extends PythonBuiltinObject {
 
     public int getFlags() {
         if (flags == -1) {
-            flags = extractFlags(getCodeUnit());
+            flags = extractFlags(requireCodeUnit());
         }
         return flags;
     }
 
     public TruffleString[] getVarnames() {
-        if (varnames == null) {
-            varnames = extractVarnames(getCodeUnit());
+        TruffleString[] vn = varnames;
+        if (vn == null) {
+            vn = extractVarnames(requireCodeUnit());
+            varnames = vn;
         }
-        return varnames;
+        return vn;
     }
 
     public byte[] getCodestring(Node node) {
         return getRootNode().getCode(node);
     }
 
-    public BytecodeDSLCodeUnit getCodeUnit() {
+    public @Nullable BytecodeDSLCodeUnit getCodeUnit() {
         return codeUnit != null ? codeUnit : getRootNode().getCodeUnit();
+    }
+
+    private BytecodeDSLCodeUnit requireCodeUnit() {
+        BytecodeDSLCodeUnit co = getCodeUnit();
+        if (co == null) {
+            throw CompilerDirectives.shouldNotReachHere("codeUnit should not be null");
+        }
+        return co;
     }
 
     public Object[] getConstants() {
@@ -594,7 +617,7 @@ public final class PCode extends PythonBuiltinObject {
 
     @TruffleBoundary
     private Object convertConstantToPythonSpace(int index) {
-        Object o = getCodeUnit().constants[index];
+        Object o = requireCodeUnit().constants[index];
         PythonLanguage language = PythonLanguage.get(null);
         if (o instanceof BytecodeDSLCodeUnit code) {
             return getOrCreateChildCode(index, code);
@@ -625,13 +648,15 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     public TruffleString[] getNames() {
-        if (names == null) {
-            names = extractNames(getCodeUnit());
+        TruffleString[] n = names;
+        if (n == null) {
+            n = extractNames(requireCodeUnit());
+            names = n;
         }
-        return names;
+        return n;
     }
 
-    public byte[] getLinetable() {
+    public byte @Nullable [] getLinetable() {
         return linetable;
     }
 
@@ -704,7 +729,7 @@ public final class PCode extends PythonBuiltinObject {
     }
 
     @TruffleBoundary
-    private SourceSection readSourceLocation() {
+    private @Nullable SourceSection readSourceLocation() {
         return getRootNode().getSourceSection();
     }
 
@@ -726,7 +751,9 @@ public final class PCode extends PythonBuiltinObject {
          * This might be called without an active context (i.e. when dumping graphs), we cannot use
          * getFilename
          */
-        String codeFilename = filename != null ? filename.toJavaStringUncached() : (rootNode != null ? getSourceSectionFileName(rootNode.getSourceSection()) : null);
+        TruffleString fn = filename;
+        PBytecodeDSLRootNode rn = rootNode;
+        String codeFilename = fn != null ? fn.toJavaStringUncached() : (rn != null ? getSourceSectionFileName(rn.getSourceSection()) : null);
         if (codeFilename == null) {
             codeFilename = "None";
         }
@@ -740,7 +767,7 @@ public final class PCode extends PythonBuiltinObject {
         return rn.getCodeUnit().toString(quickened, rn);
     }
 
-    private static PTuple createTuple(PythonLanguage language, Object[] array) {
+    private static PTuple createTuple(PythonLanguage language, Object @Nullable [] array) {
         Object[] data = array;
         if (data == null) {
             data = PythonUtils.EMPTY_OBJECT_ARRAY;
@@ -748,7 +775,7 @@ public final class PCode extends PythonBuiltinObject {
         return PFactory.createTuple(language, data);
     }
 
-    private static PBytes createBytes(byte[] array, PythonLanguage language) {
+    private static PBytes createBytes(byte @Nullable [] array, PythonLanguage language) {
         byte[] bytes = array;
         if (bytes == null) {
             bytes = PythonUtils.EMPTY_BYTE_ARRAY;
@@ -770,7 +797,9 @@ public final class PCode extends PythonBuiltinObject {
 
     public TruffleString co_filename() {
         TruffleString fName = this.getFilename();
-        assert fName != null : "PCode.co_filename cannot be null";
+        if (fName == null) {
+            throw CompilerDirectives.shouldNotReachHere("PCode.co_filename cannot be null");
+        }
         return fName;
     }
 

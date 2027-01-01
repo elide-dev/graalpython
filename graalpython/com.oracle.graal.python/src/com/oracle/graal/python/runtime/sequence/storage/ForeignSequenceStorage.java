@@ -43,6 +43,7 @@ package com.oracle.graal.python.runtime.sequence.storage;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.IndexError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
@@ -112,7 +113,7 @@ public final class ForeignSequenceStorage extends SequenceStorage {
     }
 
     @Override
-    public Object getIndicativeValue() {
+    public @Nullable Object getIndicativeValue() {
         return null;
     }
 

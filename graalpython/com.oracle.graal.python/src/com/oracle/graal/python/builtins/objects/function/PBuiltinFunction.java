@@ -33,6 +33,7 @@ import java.util.Arrays;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.BoundBuiltinCallable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
@@ -73,21 +74,21 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class PBuiltinFunction extends PythonBuiltinObject implements BoundBuiltinCallable<PBuiltinFunction> {
     private final PString name;
     private final TruffleString qualname;
-    private final Object enclosingType;
+    private final @Nullable Object enclosingType;
     private final BuiltinFunctionRootNode functionRootNode;
     private final Signature signature;
     private final int flags;
-    private final TpSlot slot;
-    private final PExternalFunctionWrapper slotWrapper;
+    private final @Nullable TpSlot slot;
+    private final @Nullable PExternalFunctionWrapper slotWrapper;
     @CompilationFinal(dimensions = 1) private final Object[] defaults;
     @CompilationFinal(dimensions = 1) private final PKeyword[] kwDefaults;
 
-    @CompilationFinal private RootCallTarget callTarget;
+    @CompilationFinal private @Nullable RootCallTarget callTarget;
 
-    public PBuiltinFunction(PythonBuiltinClassType cls, Shape shape, TruffleString name, Object enclosingType, Object[] defaults, PKeyword[] kwDefaults, int flags,
+    public PBuiltinFunction(PythonBuiltinClassType cls, Shape shape, TruffleString name, @Nullable Object enclosingType, Object[] defaults, PKeyword @Nullable [] kwDefaults, int flags,
                     BuiltinFunctionRootNode functionRootNode,
                     Signature signature,
-                    TpSlot slot, PExternalFunctionWrapper slotWrapper) {
+                    @Nullable TpSlot slot, @Nullable PExternalFunctionWrapper slotWrapper) {
         super(cls, shape);
         this.name = PythonUtils.toPString(name);
         if (enclosingType != null) {
@@ -135,7 +136,7 @@ public final class PBuiltinFunction extends PythonBuiltinObject implements Bound
      * Wrapped slot value ({@code d_wrapped} in CPython). Valid only if this object represents
      * {@code wrapper_descriptor}.
      */
-    public TpSlot getSlot() {
+    public @Nullable TpSlot getSlot() {
         return slot;
     }
 
@@ -143,7 +144,7 @@ public final class PBuiltinFunction extends PythonBuiltinObject implements Bound
      * Slot wrapper ({@code d_base#wrapper} in CPython). Valid only if this object represents
      * {@code wrapper_descriptor}.
      */
-    public PExternalFunctionWrapper getSlotWrapper() {
+    public @Nullable PExternalFunctionWrapper getSlotWrapper() {
         return slotWrapper;
     }
 
@@ -164,7 +165,7 @@ public final class PBuiltinFunction extends PythonBuiltinObject implements Bound
     }
 
     @TruffleBoundary
-    public static int getFlags(Builtin builtin, Signature signature) {
+    public static int getFlags(@Nullable Builtin builtin, Signature signature) {
         if (builtin == null) {
             return 0;
         }
@@ -244,7 +245,7 @@ public final class PBuiltinFunction extends PythonBuiltinObject implements Bound
         return qualname;
     }
 
-    public Object getEnclosingType() {
+    public @Nullable Object getEnclosingType() {
         return enclosingType;
     }
 

@@ -27,6 +27,7 @@ package com.oracle.graal.python.builtins.objects.function;
 
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.nodes.PRootNode;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -51,22 +52,22 @@ public final class Signature {
     private final TruffleString raiseErrorName;
 
     public Signature(boolean takesVarKeywordArgs, int takesVarArgs,
-                    TruffleString[] parameterIds, TruffleString[] keywordNames) {
+                    TruffleString @Nullable [] parameterIds, TruffleString @Nullable [] keywordNames) {
         this(-1, takesVarKeywordArgs, takesVarArgs, parameterIds, keywordNames);
     }
 
     public Signature(int positionOnlyArgIndex, boolean takesVarKeywordArgs, int takesVarArgs,
-                    TruffleString[] parameterIds, TruffleString[] keywordNames) {
+                    TruffleString @Nullable [] parameterIds, TruffleString @Nullable [] keywordNames) {
         this(positionOnlyArgIndex, takesVarKeywordArgs, takesVarArgs, parameterIds, keywordNames, false);
     }
 
     public Signature(int positionOnlyArgIndex, boolean takesVarKeywordArgs, int takesVarArgs,
-                    TruffleString[] parameterIds, TruffleString[] keywordNames, boolean checkEnclosingType) {
+                    TruffleString @Nullable [] parameterIds, TruffleString @Nullable [] keywordNames, boolean checkEnclosingType) {
         this(positionOnlyArgIndex, takesVarKeywordArgs, takesVarArgs, parameterIds, keywordNames, checkEnclosingType, T_EMPTY_STRING);
     }
 
     public Signature(int positionOnlyArgIndex, boolean takesVarKeywordArgs, int takesVarArgs,
-                    TruffleString[] parameterIds, TruffleString[] keywordNames, boolean checkEnclosingType, TruffleString raiseErrorName) {
+                    TruffleString @Nullable [] parameterIds, TruffleString @Nullable [] keywordNames, boolean checkEnclosingType, TruffleString raiseErrorName) {
         this(positionOnlyArgIndex, takesVarKeywordArgs, takesVarArgs, parameterIds, keywordNames, checkEnclosingType, raiseErrorName, false, false);
     }
 
@@ -74,12 +75,14 @@ public final class Signature {
      * Native wrappers use keyword defaults for internal arguments such as the callable and closure.
      * These must be excluded from keyword matching even when the signature itself is visible.
      */
-    public static Signature forNativeWrapper(boolean takesVarKeywordArgs, int varArgIndex, TruffleString[] parameters, TruffleString[] internalNames, boolean checkEnclosingType, boolean hidden) {
+    public static Signature forNativeWrapper(boolean takesVarKeywordArgs, int varArgIndex, TruffleString[] parameters, TruffleString @Nullable [] internalNames, boolean checkEnclosingType,
+                    boolean hidden) {
         return new Signature(parameters.length, takesVarKeywordArgs, varArgIndex, parameters, internalNames, checkEnclosingType, T_EMPTY_STRING, hidden, true);
     }
 
     private Signature(int positionOnlyArgIndex, boolean takesVarKeywordArgs, int takesVarArgs,
-                    TruffleString[] parameterIds, TruffleString[] keywordNames, boolean checkEnclosingType, TruffleString raiseErrorName, boolean hidden, boolean hiddenKeywordDefaults) {
+                    TruffleString @Nullable [] parameterIds, TruffleString @Nullable [] keywordNames, boolean checkEnclosingType, TruffleString raiseErrorName, boolean hidden,
+                    boolean hiddenKeywordDefaults) {
         this.positionalOnlyArgIndex = positionOnlyArgIndex;
         this.takesVarKeywordArgs = takesVarKeywordArgs;
         this.varArgIndex = takesVarArgs;

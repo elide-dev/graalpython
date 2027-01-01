@@ -145,6 +145,8 @@ public final class ArrayBuilder<T> {
         return size;
     }
 
+    // Callers pass newLength == size <= data.length where slots [0, size) are already populated non-null.
+    @SuppressWarnings("NullAway")
     private static <T> T[] arrayCopyOf(T[] original, int newLength, Class<? extends T[]> newType) {
         try {
             return Arrays.copyOf(original, newLength, newType);

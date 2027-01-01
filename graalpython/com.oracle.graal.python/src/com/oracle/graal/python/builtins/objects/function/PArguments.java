@@ -25,6 +25,7 @@
  */
 package com.oracle.graal.python.builtins.objects.function;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.code.PCode;
 import com.oracle.graal.python.builtins.objects.frame.PFrame;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
@@ -70,7 +71,7 @@ public final class PArguments {
         return true;
     }
 
-    public static boolean isPythonFrame(Frame frame) {
+    public static boolean isPythonFrame(@Nullable Frame frame) {
         return frame != null && isPythonFrame(frame.getArguments());
     }
 
@@ -100,7 +101,9 @@ public final class PArguments {
      *
      * @see #getSpecialArgument(Frame)
      */
-    public static void setSpecialArgument(Object[] arguments, Object value) {
+    // Internal header slots in [0, USER_ARGUMENTS_OFFSET) may hold null while user arguments are non-null.
+    @SuppressWarnings("NullAway")
+    public static void setSpecialArgument(Object[] arguments, @Nullable Object value) {
         arguments[INDEX_SPECIAL_ARGUMENT] = value;
     }
 
@@ -111,14 +114,14 @@ public final class PArguments {
      * <code>__build_class__</code></li>
      * </ul>
      */
-    public static Object getSpecialArgument(Frame frame) {
+    public static @Nullable Object getSpecialArgument(Frame frame) {
         return getSpecialArgument(frame.getArguments());
     }
 
     /**
      * @see #getSpecialArgument(Frame)
      */
-    public static Object getSpecialArgument(Object[] arguments) {
+    public static @Nullable Object getSpecialArgument(Object[] arguments) {
         return arguments[INDEX_SPECIAL_ARGUMENT];
     }
 
@@ -142,7 +145,7 @@ public final class PArguments {
         return getGlobalsNoCast(frame.getArguments());
     }
 
-    public static PythonObject getGlobalsSafe(Frame frame) {
+    public static @Nullable PythonObject getGlobalsSafe(Frame frame) {
         if (frame.getArguments()[INDEX_GLOBALS_ARGUMENT] instanceof PythonObject) {
             return getGlobals(frame);
         } else {
@@ -167,19 +170,19 @@ public final class PArguments {
         arguments[INDEX_FRAME_INFO] = info;
     }
 
-    public static AbstractTruffleException getException(Object[] arguments) {
+    public static @Nullable AbstractTruffleException getException(Object[] arguments) {
         return (AbstractTruffleException) getExceptionUnchecked(arguments);
     }
 
-    public static AbstractTruffleException getException(Frame frame) {
+    public static @Nullable AbstractTruffleException getException(Frame frame) {
         return (AbstractTruffleException) getExceptionUnchecked(frame);
     }
 
-    public static Object getExceptionUnchecked(Frame frame) {
+    public static @Nullable Object getExceptionUnchecked(Frame frame) {
         return getExceptionUnchecked(frame.getArguments());
     }
 
-    public static Object getExceptionUnchecked(Object[] arguments) {
+    public static @Nullable Object getExceptionUnchecked(Object[] arguments) {
         return arguments[INDEX_CURRENT_EXCEPTION];
     }
 
@@ -188,39 +191,41 @@ public final class PArguments {
         return exception != null && exception != PException.NO_EXCEPTION;
     }
 
-    public static void setException(Frame frame, AbstractTruffleException exc) {
+    public static void setException(Frame frame, @Nullable AbstractTruffleException exc) {
         setExceptionUnchecked(frame, exc);
     }
 
-    public static void setExceptionUnchecked(Frame frame, Object exc) {
+    public static void setExceptionUnchecked(Frame frame, @Nullable Object exc) {
         setExceptionUnchecked(frame.getArguments(), exc);
     }
 
-    public static void setException(Object[] arguments, AbstractTruffleException exc) {
+    public static void setException(Object[] arguments, @Nullable AbstractTruffleException exc) {
         setExceptionUnchecked(arguments, exc);
     }
 
-    public static void setExceptionUnchecked(Object[] arguments, Object exc) {
+    // Internal header slots in [0, USER_ARGUMENTS_OFFSET) may hold null while user arguments are non-null.
+    @SuppressWarnings("NullAway")
+    public static void setExceptionUnchecked(Object[] arguments, @Nullable Object exc) {
         arguments[INDEX_CURRENT_EXCEPTION] = exc;
     }
 
-    public static Object getFunctionOrCodeObject(Object[] arguments) {
+    public static @Nullable Object getFunctionOrCodeObject(Object[] arguments) {
         return arguments[INDEX_FUNCTION_OR_CODE_OBJECT];
     }
 
-    public static Object getFunctionOrCodeObject(Frame frame) {
+    public static @Nullable Object getFunctionOrCodeObject(Frame frame) {
         return getFunctionOrCodeObject(frame.getArguments());
     }
 
-    public static PFunction getFunctionObject(Object[] arguments) {
+    public static @Nullable PFunction getFunctionObject(Object[] arguments) {
         return (PFunction) arguments[INDEX_FUNCTION_OR_CODE_OBJECT];
     }
 
-    public static PFunction getFunctionObject(Frame frame) {
+    public static @Nullable PFunction getFunctionObject(Frame frame) {
         return getFunctionObject(frame.getArguments());
     }
 
-    public static PCode getCodeObject(Object[] arguments) {
+    public static @Nullable PCode getCodeObject(Object[] arguments) {
         Object functionOrCodeObject = getFunctionOrCodeObject(arguments);
         if (functionOrCodeObject instanceof PFunction function) {
             return function.getCode();
@@ -230,7 +235,7 @@ public final class PArguments {
         return null;
     }
 
-    public static PCode getCodeObject(Frame frame) {
+    public static @Nullable PCode getCodeObject(Frame frame) {
         return getCodeObject(frame.getArguments());
     }
 

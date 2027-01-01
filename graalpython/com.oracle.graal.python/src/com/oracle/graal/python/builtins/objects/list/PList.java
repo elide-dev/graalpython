@@ -27,6 +27,7 @@ package com.oracle.graal.python.builtins.objects.list;
 
 import static com.oracle.graal.python.util.PythonUtils.builtinClassToType;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.common.IndexNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.ints.PInt;
@@ -55,7 +56,7 @@ import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 @SuppressWarnings("truffle-abstract-export")
 @ExportLibrary(InteropLibrary.class)
 public final class PList extends PTupleListBase {
-    private final ListOrigin origin;
+    private final @Nullable ListOrigin origin;
 
     public PList(Object cls, Shape instanceShape, SequenceStorage store) {
         super(builtinClassToType(cls), instanceShape);
@@ -63,7 +64,7 @@ public final class PList extends PTupleListBase {
         this.store = store;
     }
 
-    public PList(Object cls, Shape instanceShape, SequenceStorage store, ListOrigin origin) {
+    public PList(Object cls, Shape instanceShape, SequenceStorage store, @Nullable ListOrigin origin) {
         super(builtinClassToType(cls), instanceShape);
         this.origin = origin;
         this.store = store;
@@ -75,7 +76,7 @@ public final class PList extends PTupleListBase {
         return String.format("list(%s)", store);
     }
 
-    public ListOrigin getOrigin() {
+    public @Nullable ListOrigin getOrigin() {
         return origin;
     }
 

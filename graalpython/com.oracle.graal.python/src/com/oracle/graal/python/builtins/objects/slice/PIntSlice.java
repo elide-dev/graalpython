@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.objects.slice;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.nodes.Node;
@@ -107,7 +108,7 @@ public final class PIntSlice extends PSlice {
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public boolean equals(@Nullable Object obj) {
         CompilerAsserts.neverPartOfCompilation();
         if (obj instanceof PIntSlice) {
             return equals((PIntSlice) obj);

@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.objects.dict;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.common.ForeignHashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes;
@@ -50,14 +51,14 @@ import com.oracle.truffle.api.object.Shape;
 
 public abstract class PDictView extends PythonBuiltinObject {
     private final Object dict;
-    private final ForeignHashingStorage foreignHashingStorage;
+    private final @Nullable ForeignHashingStorage foreignHashingStorage;
     private final String name;
 
     public PDictView(Object clazz, Shape instanceShape, String name, PHashingCollection dict) {
         this(clazz, instanceShape, name, dict, null);
     }
 
-    public PDictView(Object clazz, Shape instanceShape, String name, Object dict, ForeignHashingStorage foreignHashingStorage) {
+    public PDictView(Object clazz, Shape instanceShape, String name, Object dict, @Nullable ForeignHashingStorage foreignHashingStorage) {
         super(clazz, instanceShape);
         this.name = name;
         assert dict != null;
@@ -84,7 +85,7 @@ public abstract class PDictView extends PythonBuiltinObject {
 
     public abstract static class PBaseDictIterator extends PHashingStorageIterator {
 
-        public PBaseDictIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, Object owner) {
+        public PBaseDictIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, @Nullable Object owner) {
             super(clazz, instanceShape, hashingStorage, iterator, initialSize, owner);
         }
 
@@ -99,7 +100,7 @@ public abstract class PDictView extends PythonBuiltinObject {
     //
     // -----------------------------------------------------------------------------------------------------------------
     public static final class PDictKeyIterator extends PBaseDictIterator {
-        public PDictKeyIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, Object owner) {
+        public PDictKeyIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, @Nullable Object owner) {
             super(clazz, instanceShape, iterator, hashingStorage, initialSize, owner);
         }
 
@@ -125,7 +126,7 @@ public abstract class PDictView extends PythonBuiltinObject {
     //
     // -----------------------------------------------------------------------------------------------------------------
     public static final class PDictValueIterator extends PBaseDictIterator {
-        public PDictValueIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, Object owner) {
+        public PDictValueIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, @Nullable Object owner) {
             super(clazz, instanceShape, iterator, hashingStorage, initialSize, owner);
         }
 
@@ -151,7 +152,7 @@ public abstract class PDictView extends PythonBuiltinObject {
     //
     // -----------------------------------------------------------------------------------------------------------------
     public static final class PDictItemIterator extends PBaseDictIterator {
-        public PDictItemIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, Object owner) {
+        public PDictItemIterator(Object clazz, Shape instanceShape, HashingStorageNodes.HashingStorageIterator iterator, HashingStorage hashingStorage, int initialSize, @Nullable Object owner) {
             super(clazz, instanceShape, iterator, hashingStorage, initialSize, owner);
         }
 

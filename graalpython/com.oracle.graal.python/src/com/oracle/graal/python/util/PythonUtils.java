@@ -55,6 +55,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 import javax.management.InstanceNotFoundException;
 import javax.management.MBeanException;
@@ -69,6 +70,7 @@ import org.graalvm.polyglot.io.ByteSequence;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
@@ -253,6 +255,13 @@ public final class PythonUtils {
         return internString(tsLiteral(s));
     }
 
+    @SuppressWarnings("NullAway")
+    private static <T> T legacyNullPassthrough() {
+        // Legacy un-@NullMarked callers (e.g. OSErrorEnum, PosixModuleBuiltins) still pass null at
+        // runtime and expect null back, while @NullMarked callers require @NonNull -> @NonNull.
+        return null;
+    }
+
     /**
      * Consider using {@link #toInternedTruffleStringUncached(String)}. Uncached conversion of
      * {@link String} to {@link TruffleString}. The intended use of this method is in slow-path
@@ -261,12 +270,12 @@ public final class PythonUtils {
      */
     @TruffleBoundary
     public static TruffleString toTruffleStringUncached(String s) {
-        return s == null ? null : TruffleString.fromJavaStringUncached(s, TS_ENCODING);
+        return s == null ? legacyNullPassthrough() : TruffleString.fromJavaStringUncached(s, TS_ENCODING);
     }
 
     @TruffleBoundary
     public static TruffleString toInternedTruffleStringUncached(String s) {
-        return s == null ? null : internString(toTruffleStringUncached(s));
+        return s == null ? legacyNullPassthrough() : internString(toTruffleStringUncached(s));
     }
 
     public static PString toPString(TruffleString name) {
@@ -295,7 +304,7 @@ public final class PythonUtils {
     @TruffleBoundary
     public static TruffleString[] toTruffleStringArrayUncached(String[] s) {
         if (s == null) {
-            return null;
+            return legacyNullPassthrough();
         }
         if (s.length == 0) {
             return EMPTY_TRUFFLESTRING_ARRAY;
@@ -308,7 +317,7 @@ public final class PythonUtils {
     }
 
     @TruffleBoundary
-    public static TruffleString[] toInternedTruffleStringArrayUncached(String[] s) {
+    public static TruffleString @Nullable [] toInternedTruffleStringArrayUncached(String @Nullable [] s) {
         if (s == null) {
             return null;
         }
@@ -326,7 +335,7 @@ public final class PythonUtils {
      * Creates an array of {@link Object}'s. The intended use of this method is in slow-path in
      * calls to methods like {@link PFactory#createTuple}.
      */
-    public static Object[] convertToObjectArray(TruffleString[] src) {
+    public static Object @Nullable [] convertToObjectArray(TruffleString @Nullable [] src) {
         if (src == null) {
             return null;
         }
@@ -373,7 +382,12 @@ public final class PythonUtils {
 
     @TruffleBoundary
     public static TruffleString getMessage(Exception ex) {
-        return toTruffleStringUncached(ex.getMessage());
+        String message = ex.getMessage();
+        if (message != null) {
+            return toTruffleStringUncached(message);
+        }
+        String simpleName = ex.getClass().getSimpleName();
+        return toTruffleStringUncached(simpleName.isEmpty() ? ex.getClass().getName() : simpleName);
     }
 
     /**
@@ -419,6 +433,7 @@ public final class PythonUtils {
      * Executes {@link Arrays#copyOfRange(Object[], int, int)} and puts all exceptions on the slow
      * path.
      */
+    @SuppressWarnings("NullAway") // Arrays.copyOfRange only null-pads when to > original.length; callers rely on T[] for range/capacity copies
     public static <T> T[] arrayCopyOfRange(T[] original, int from, int to) {
         try {
             return Arrays.copyOfRange(original, from, to);
@@ -446,6 +461,7 @@ public final class PythonUtils {
     /**
      * Executes {@link Arrays#copyOf(Object[], int)} and puts all exceptions on the slow path.
      */
+    @SuppressWarnings("NullAway") // Arrays.copyOf only null-pads newly grown capacity slots when newLength > original.length
     public static <T> T[] arrayCopyOf(T[] original, int newLength) {
         try {
             return Arrays.copyOf(original, newLength);
@@ -633,11 +649,11 @@ public final class PythonUtils {
         return ((0xffffffff << twoExponent) & number) == number;
     }
 
-    private static final MBeanServer SERVER;
+    private static final @Nullable MBeanServer SERVER;
     private static final String OPERATION_NAME = "gcRun";
     private static final Object[] PARAMS = new Object[]{null};
     private static final String[] SIGNATURE = new String[]{String[].class.getName()};
-    private static final ObjectName OBJECT_NAME;
+    private static final @Nullable ObjectName OBJECT_NAME;
 
     static {
         if (TruffleOptions.AOT) {
@@ -808,19 +824,19 @@ public final class PythonUtils {
 
     @TruffleBoundary
     public static <E> Object[] toArray(List<E> list) {
-        return list.toArray();
+        return list.toArray(EMPTY_OBJECT_ARRAY);
     }
 
     @TruffleBoundary
-    public static PBuiltinFunction createMethod(PythonLanguage language, Object klass, NodeFactory<? extends PythonBuiltinBaseNode> nodeFactory, Object type, int numDefaults) {
+    public static PBuiltinFunction createMethod(PythonLanguage language, @Nullable Object klass, NodeFactory<? extends PythonBuiltinBaseNode> nodeFactory, Object type, int numDefaults) {
         Class<? extends PythonBuiltinBaseNode> nodeClass = nodeFactory.getNodeClass();
-        Builtin builtin = nodeClass.getAnnotation(Builtin.class);
+        Builtin builtin = Objects.requireNonNull(nodeClass.getAnnotation(Builtin.class));
         BuiltinFunctionRootNode rootNode = language.createCachedRootNode(l -> new BuiltinFunctionRootNode(l, builtin, nodeFactory, true), nodeClass);
         return createMethod(klass, builtin, rootNode, type, numDefaults);
     }
 
     @TruffleBoundary
-    public static PBuiltinFunction createMethod(Object klass, Builtin builtin, BuiltinFunctionRootNode rootNode, Object type, int numDefaults) {
+    public static PBuiltinFunction createMethod(@Nullable Object klass, Builtin builtin, BuiltinFunctionRootNode rootNode, Object type, int numDefaults) {
         assert rootNode.getBuiltin() == builtin : String.format("%s != %s, klass: %s", rootNode.getBuiltin(), builtin, klass);
         int flags = PBuiltinFunction.getFlags(builtin, rootNode.getSignature());
         TruffleString name = toInternedTruffleStringUncached(builtin.name());
@@ -838,7 +854,7 @@ public final class PythonUtils {
             try {
                 Field theUnsafe = Unsafe.class.getDeclaredField("theUnsafe");
                 theUnsafe.setAccessible(true);
-                return (Unsafe) theUnsafe.get(Unsafe.class);
+                return Objects.requireNonNull((Unsafe) theUnsafe.get(Unsafe.class));
             } catch (Exception e) {
                 throw new UnsupportedOperationException("Cannot initialize Unsafe for the native backends", e);
             }

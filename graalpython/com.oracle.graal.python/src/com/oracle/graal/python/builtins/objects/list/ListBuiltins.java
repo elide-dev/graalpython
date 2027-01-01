@@ -95,6 +95,7 @@ import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.argument.ReadArgumentNode;
 import com.oracle.graal.python.nodes.builtins.ListNodes;
 import com.oracle.graal.python.nodes.builtins.ListNodes.ClearListStorageNode;
 import com.oracle.graal.python.nodes.builtins.ListNodes.GetListStorageNode;
@@ -780,7 +781,7 @@ public final class ListBuiltins extends PythonBuiltins {
 
         @NeverDefault
         public static ListSortNode create() {
-            return ListBuiltinsFactory.ListSortNodeFactory.create(null);
+            return ListBuiltinsFactory.ListSortNodeFactory.create(new ReadArgumentNode[0]);
         }
 
         @Override

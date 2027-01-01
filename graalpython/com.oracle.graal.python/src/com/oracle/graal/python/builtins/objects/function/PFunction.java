@@ -28,6 +28,7 @@ package com.oracle.graal.python.builtins.objects.function;
 import java.util.ArrayList;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.cell.PCell;
@@ -73,30 +74,30 @@ public final class PFunction extends PythonObject {
     private final Assumption codeStableAssumption;
     private final PythonObject globals;
     @CompilationFinal private boolean isBuiltin;
-    @CompilationFinal(dimensions = 1) private final PCell[] closure;
-    @CompilationFinal private PCode finalCode;
+    @CompilationFinal(dimensions = 1) private final PCell @Nullable [] closure;
+    @CompilationFinal private @Nullable PCode finalCode;
     private PCode code;
     // This guest function cache is cleared by __code__ assignment. getCode guards the stable case.
     @SuppressWarnings("TruffleNonConstantNodeState")
-    private RootCallTarget callTarget;
-    @CompilationFinal(dimensions = 1) private Object[] finalDefaultValues;
+    private @Nullable RootCallTarget callTarget;
+    @CompilationFinal(dimensions = 1) private Object @Nullable [] finalDefaultValues;
     private Object[] defaultValues;
-    @CompilationFinal(dimensions = 1) private PKeyword[] finalKwDefaultValues;
+    @CompilationFinal(dimensions = 1) private PKeyword @Nullable [] finalKwDefaultValues;
     private PKeyword[] kwDefaultValues;
-    private PDict kwDefaultDict;
-    private Object doc;
+    private @Nullable PDict kwDefaultDict;
+    private @Nullable Object doc;
 
-    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, PCell[] closure) {
+    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, PCell @Nullable [] closure) {
         this(lang, name, qualname, code, globals, PythonUtils.EMPTY_OBJECT_ARRAY, PKeyword.EMPTY_KEYWORDS, closure);
     }
 
-    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object[] defaultValues,
-                    PKeyword[] kwDefaultValues, PCell[] closure) {
+    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object @Nullable [] defaultValues,
+                    PKeyword @Nullable [] kwDefaultValues, PCell @Nullable [] closure) {
         this(lang, name, qualname, code, globals, defaultValues, kwDefaultValues, closure, Truffle.getRuntime().createAssumption());
     }
 
-    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object[] defaultValues,
-                    PKeyword[] kwDefaultValues, PCell[] closure, Assumption codeStableAssumption) {
+    public PFunction(PythonLanguage lang, TruffleString name, TruffleString qualname, PCode code, PythonObject globals, Object @Nullable [] defaultValues,
+                    PKeyword @Nullable [] kwDefaultValues, PCell @Nullable [] closure, Assumption codeStableAssumption) {
         super(PythonBuiltinClassType.PFunction, PythonBuiltinClassType.PFunction.getInstanceShape(lang));
         this.name = name;
         this.qualname = qualname;
@@ -133,7 +134,7 @@ public final class PFunction extends PythonObject {
         this.qualname = qualname;
     }
 
-    public PCell[] getClosure() {
+    public PCell @Nullable [] getClosure() {
         return closure;
     }
 
@@ -146,10 +147,11 @@ public final class PFunction extends PythonObject {
     }
 
     public Object getDoc() {
-        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, doc == null)) {
-            extractDoc();
+        Object d = doc;
+        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, d == null)) {
+            d = extractDoc();
         }
-        return doc;
+        return d;
     }
 
     public void setDoc(Object doc) {
@@ -157,13 +159,16 @@ public final class PFunction extends PythonObject {
     }
 
     @TruffleBoundary
-    private void extractDoc() {
+    private Object extractDoc() {
         BytecodeDSLCodeUnit co = getCode().getCodeUnit();
+        Object d;
         if (co != null && co.constants.length > 0 && PyUnicodeCheckNode.executeUncached(co.constants[0])) {
-            doc = co.constants[0];
+            d = co.constants[0];
         } else {
-            doc = PNone.NONE;
+            d = PNone.NONE;
         }
+        doc = d;
+        return d;
     }
 
     @Override
@@ -175,7 +180,10 @@ public final class PFunction extends PythonObject {
     public PCode getCode() {
         if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
             if (getCodeStableAssumption().isValid()) {
-                return finalCode;
+                PCode fc = finalCode;
+                if (fc != null) {
+                    return fc;
+                }
             }
         }
         return code;
@@ -210,7 +218,10 @@ public final class PFunction extends PythonObject {
     public Object[] getDefaults() {
         if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
             if (codeStableAssumption.isValid()) {
-                return finalDefaultValues;
+                Object[] defaults = finalDefaultValues;
+                if (defaults != null) {
+                    return defaults;
+                }
             }
         }
         return defaultValues;
@@ -227,11 +238,15 @@ public final class PFunction extends PythonObject {
         if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
             if (codeStableAssumption.isValid()) {
                 assert kwDefaultDict == null;
-                return finalKwDefaultValues;
+                PKeyword[] kwDefaults = finalKwDefaultValues;
+                if (kwDefaults != null) {
+                    return kwDefaults;
+                }
             }
         }
-        if (kwDefaultDict != null) {
-            HashingStorage storage = kwDefaultDict.getDictStorage();
+        PDict dict = kwDefaultDict;
+        if (dict != null) {
+            HashingStorage storage = dict.getDictStorage();
             if (CompilerDirectives.injectBranchProbability(CompilerDirectives.LIKELY_PROBABILITY, storage instanceof KeywordsStorage)) {
                 return ((KeywordsStorage) storage).getStore();
             }
@@ -241,18 +256,20 @@ public final class PFunction extends PythonObject {
     }
 
     public Object getKwDefaultsDict(PythonLanguage language) {
-        if (kwDefaultDict == null) {
+        PDict dict = kwDefaultDict;
+        if (dict == null) {
             PKeyword[] kwdefaults = getKwDefaults();
             if (kwdefaults.length == 0) {
                 return PNone.NONE;
             }
-            setKwDefaultsDict(PFactory.createDict(language, kwdefaults));
+            dict = PFactory.createDict(language, kwdefaults);
+            setKwDefaultsDict(dict);
         }
-        return kwDefaultDict;
+        return dict;
     }
 
     @TruffleBoundary
-    public void setKwDefaultsDict(PDict defaults) {
+    public void setKwDefaultsDict(@Nullable PDict defaults) {
         this.codeStableAssumption.invalidate("kw defaults changed for function " + getName());
         this.finalKwDefaultValues = null; // avoid leak, and make code that wrongly uses it crash
         this.kwDefaultValues = PKeyword.EMPTY_KEYWORDS;
@@ -276,6 +293,7 @@ public final class PFunction extends PythonObject {
     }
 
     @TruffleBoundary
+    @Nullable
     String getSourceCode() {
         RootNode rootNode = getCode().getRootNode();
         SourceSection sourceSection = rootNode.getSourceSection();
@@ -319,7 +337,7 @@ public final class PFunction extends PythonObject {
     }
 
     @TruffleBoundary
-    private SourceSection getSourceLocationDirect() {
+    private @Nullable SourceSection getSourceLocationDirect() {
         RootNode rootNode = code.getRootNode();
         SourceSection result;
         if (rootNode instanceof PRootNode) {
@@ -331,7 +349,7 @@ public final class PFunction extends PythonObject {
     }
 
     @TruffleBoundary
-    private static SourceSection getForeignSourceSection(RootNode rootNode) {
+    private static @Nullable SourceSection getForeignSourceSection(RootNode rootNode) {
         return rootNode.getSourceSection();
     }
 
