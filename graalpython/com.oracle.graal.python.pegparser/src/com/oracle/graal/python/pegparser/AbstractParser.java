@@ -310,8 +310,13 @@ public abstract class AbstractParser {
                 throw raiseUnclosedParenthesesError();
             }
         }
-        if (hasPass2Error && tokenizer.getDone() == Tokenizer.StatusCode.EOF) {
-            return true;
+        if (hasPass2Error) {
+            if (tokenizer.getDone() == Tokenizer.StatusCode.EOF) {
+                return true;
+            }
+            if (t.extraData instanceof String errorMsg && (errorMsg.startsWith("f-string:") || errorMsg.startsWith("unterminated f-string"))) {
+                return true;
+            }
         }
         throw tokenizerError(t);
     }

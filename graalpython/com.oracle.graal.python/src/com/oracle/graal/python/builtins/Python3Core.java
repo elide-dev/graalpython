@@ -92,6 +92,7 @@ import com.oracle.graal.python.builtins.modules.LocaleModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MMapModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathModuleBuiltins;
+import com.oracle.graal.python.builtins.modules.MonitoringModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MsvcrtModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.NtModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.OperatorModuleBuiltins;
@@ -398,6 +399,7 @@ import com.oracle.graal.python.builtins.objects.typing.TypeVarTupleBuiltins;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.nodes.BuiltinNames;
+import com.oracle.graal.python.nodes.SpecialAttributeNames;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.attributes.ReadAttributeFromPythonObjectNode;
 import com.oracle.graal.python.nodes.attributes.WriteAttributeToObjectNode;
@@ -701,6 +703,7 @@ public abstract class Python3Core {
                         new FaulthandlerModuleBuiltins(),
                         new UnicodeDataModuleBuiltins(),
                         new LocaleModuleBuiltins(),
+                        new MonitoringModuleBuiltins(),
                         new SysModuleBuiltins(),
                         new MemoryViewBuiltins(),
                         new MemoryViewIteratorBuiltins(),
@@ -1050,7 +1053,13 @@ public abstract class Python3Core {
                         // cannot use the normal import machinery without frozen modules at this
                         // point
                         zipimport = createModule(T_ZIPIMPORT);
-                        loadFile(T_ZIPIMPORT, getContext().getStdlibHome(), zipimport);
+                        TruffleString stdlibHome = getContext().getStdlibHome();
+                        loadFile(T_ZIPIMPORT, stdlibHome, zipimport);
+                        TruffleString zipimportFile = toTruffleStringUncached(
+                                        stdlibHome.toJavaStringUncached() + getContext().getEnv().getFileNameSeparator() + T_ZIPIMPORT.toJavaStringUncached() + J_PY_EXTENSION);
+                        writeNode.execute(zipimport, SpecialAttributeNames.T___FILE__, zipimportFile);
+                        Object spec = callNode.execute(null, null, bootstrapExternal, toTruffleStringUncached("spec_from_file_location"), T_ZIPIMPORT, zipimportFile);
+                        writeNode.execute(zipimport, SpecialAttributeNames.T___SPEC__, spec);
                         setItem.execute(null, null, sysModules, T_ZIPIMPORT, zipimport);
                     }
                 } catch (RuntimeException e) {
@@ -1370,7 +1379,7 @@ public abstract class Python3Core {
         return mod;
     }
 
-    private void addBuiltinsTo(PythonObject obj, PythonBuiltins builtinsForObj) {
+    public void addBuiltinsTo(PythonObject obj, PythonBuiltins builtinsForObj) {
         builtinsForObj.addConstantsToModuleObject(obj);
         builtinsForObj.addFunctionsToModuleObject(obj, getLanguage());
     }

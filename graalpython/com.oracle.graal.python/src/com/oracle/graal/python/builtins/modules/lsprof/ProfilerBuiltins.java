@@ -160,8 +160,13 @@ public class ProfilerBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static void startProfiler(Node inliningTarget, Profiler self) {
+            PythonContext context = PythonContext.get(inliningTarget);
+            context.getMonitoringState().claimProfilerTool(inliningTarget);
+            self.ownsMonitoringTool = true;
             self.time = System.currentTimeMillis();
             if (!self.start()) {
+                self.ownsMonitoringTool = false;
+                context.getMonitoringState().releaseProfilerTool(context);
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.PROFILER_ALREADY_ACTIVE);
             }
         }
@@ -174,6 +179,11 @@ public class ProfilerBuiltins extends PythonBuiltins {
         @TruffleBoundary
         PNone doit(Profiler self) {
             self.stop();
+            if (self.ownsMonitoringTool) {
+                self.ownsMonitoringTool = false;
+                PythonContext context = PythonContext.get(this);
+                context.getMonitoringState().releaseProfilerTool(context);
+            }
             self.time = (System.currentTimeMillis() - self.time) / 1000D;
             return PNone.NONE;
         }

@@ -56,8 +56,10 @@ import static com.oracle.graal.python.runtime.PosixConstants.SOL_SOCKET;
 import static com.oracle.graal.python.runtime.PosixConstants.SO_ERROR;
 import static com.oracle.graal.python.runtime.PosixConstants.SO_PROTOCOL;
 import static com.oracle.graal.python.runtime.PosixConstants.SO_TYPE;
+import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -70,21 +72,30 @@ import com.oracle.graal.python.annotations.Slot.SlotSignature;
 import com.oracle.graal.python.builtins.CoreFunctions;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
+import com.oracle.graal.python.builtins.modules.SocketModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
+import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.exception.OSErrorEnum;
+import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.socket.SocketUtils.TimeoutHelper;
 import com.oracle.graal.python.builtins.objects.str.StringUtils.SimpleTruffleStringFormatNode;
+import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
+import com.oracle.graal.python.lib.IteratorExhausted;
 import com.oracle.graal.python.lib.PyBufferRelease;
+import com.oracle.graal.python.lib.PyIterNextNode;
 import com.oracle.graal.python.lib.PyLongAsIntNode;
+import com.oracle.graal.python.lib.PyNumberIndexNode;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
+import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.builtins.TupleNodes.GetTupleStorage;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
@@ -95,19 +106,25 @@ import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuilti
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
+import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PosixConstants;
 import com.oracle.graal.python.runtime.PosixSupport;
+import com.oracle.graal.python.runtime.PosixSupport.CmsgItem;
 import com.oracle.graal.python.runtime.PosixSupport.PosixErrnoException;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PosixSupport.RecvfromResult;
+import com.oracle.graal.python.runtime.PosixSupport.RecvmsgResult;
 import com.oracle.graal.python.runtime.PosixSupport.UniversalSockAddr;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.TimeUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -130,6 +147,7 @@ public final class SocketBuiltins extends PythonBuiltins {
     private static final TruffleString T_SOCKET_BIND = tsLiteral("socket.bind");
     private static final TruffleString T_SOCKET_CONNECT = tsLiteral("socket.connect");
     private static final TruffleString T_SOCKET_SENDTO = tsLiteral("socket.sendto");
+    private static final TruffleString T_SOCKET_SENDMSG = tsLiteral("socket.sendmsg");
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
@@ -987,6 +1005,305 @@ public final class SocketBuiltins extends PythonBuiltins {
                 }
             } finally {
                 releaseBuffer.execute(frame, buffer);
+            }
+        }
+    }
+
+    @TruffleBoundary
+    private static Object[] snapshotIterable(Object iterable) {
+        Object iter = PyObjectGetIter.executeUncached(iterable);
+        ArrayList<Object> items = new ArrayList<>();
+        while (true) {
+            try {
+                items.add(PyIterNextNode.executeUncached(iter));
+            } catch (IteratorExhausted e) {
+                break;
+            }
+        }
+        return items.toArray(PythonUtils.EMPTY_OBJECT_ARRAY);
+    }
+
+    @Builtin(name = "sendmsg", minNumOfPositionalArgs = 2, parameterNames = {"$self", "buffers", "ancdata", "flags", "address"}, os = PythonOS.PLATFORM_LINUX)
+    @Builtin(name = "sendmsg", minNumOfPositionalArgs = 2, parameterNames = {"$self", "buffers", "ancdata", "flags", "address"}, os = PythonOS.PLATFORM_DARWIN)
+    @GenerateNodeFactory
+    abstract static class SendMsgNode extends PythonBuiltinNode {
+        @Specialization
+        static Object sendMsg(VirtualFrame frame, PSocket socket, Object buffersObj, Object ancdataObj, Object flagsObj, Object addressObj,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached GetTupleStorage getTupleStorage,
+                        @Cached SequenceStorageNodes.GetItemScalarNode getTupleItem,
+                        @Cached PyNumberIndexNode indexNode,
+                        @Cached PyLongAsIntNode asIntNode,
+                        @Cached SocketNodes.GetSockAddrArgNode getSockAddrArgNode,
+                        @Cached SysModuleBuiltins.AuditNode auditNode,
+                        @Cached GilNode gil,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
+                        @Cached PRaiseNode raiseNode,
+                        @Cached PyBufferRelease releaseBuffer) {
+            int flags = 0;
+            if (flagsObj != PNone.NO_VALUE) {
+                flags = asIntNode.execute(frame, inliningTarget, indexNode.execute(frame, inliningTarget, flagsObj));
+            }
+            UniversalSockAddr addr = null;
+            Object auditAddr = PNone.NONE;
+            if (addressObj != PNone.NO_VALUE && addressObj != PNone.NONE) {
+                addr = getSockAddrArgNode.execute(frame, socket, addressObj, "sendmsg");
+                auditAddr = addressObj;
+            }
+
+            Object[] rawBuffers;
+            Object[] rawAncdata = PythonUtils.EMPTY_OBJECT_ARRAY;
+            Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                rawBuffers = snapshotIterable(buffersObj);
+                if (ancdataObj != PNone.NO_VALUE) {
+                    rawAncdata = snapshotIterable(ancdataObj);
+                }
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, saved);
+            }
+
+            Object[] acquiredBuffers = new Object[rawBuffers.length];
+            int acquiredCount = 0;
+            try {
+                long totalLenLong = 0;
+                for (int i = 0; i < rawBuffers.length; i++) {
+                    Object buf = getBuffer.executeReadonly(frame, rawBuffers[i]);
+                    acquiredBuffers[acquiredCount++] = buf;
+                    totalLenLong += bufferLib.getBufferLength(buf);
+                    if (totalLenLong > Integer.MAX_VALUE) {
+                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, ErrorMessages.CANNOT_FIT_P_INTO_INDEXSIZED_INT, totalLenLong);
+                    }
+                }
+
+                CmsgItem[] cmsgs = PosixSupport.EMPTY_CMSG_ARRAY;
+                if (rawAncdata.length > 0) {
+                    cmsgs = new CmsgItem[rawAncdata.length];
+                    long totalCmsgSpace = 0;
+                    int hdr = SocketModuleBuiltins.cmsgHeaderLen();
+                    long mask = SocketModuleBuiltins.cmsgAlignMask();
+                    for (int i = 0; i < rawAncdata.length; i++) {
+                        Object item = rawAncdata[i];
+                        if (!(item instanceof PTuple tuple)) {
+                            throw raiseNode.raise(inliningTarget, TypeError, toTruffleStringUncached("sendmsg() ancillary data items must be (level, type, data) tuples"));
+                        }
+                        SequenceStorage ts = getTupleStorage.execute(inliningTarget, tuple);
+                        if (ts.length() != 3) {
+                            throw raiseNode.raise(inliningTarget, TypeError, toTruffleStringUncached("sendmsg() ancillary data items must be 3-tuples"));
+                        }
+                        int cLevel = asIntNode.execute(frame, inliningTarget, indexNode.execute(frame, inliningTarget, getTupleItem.execute(inliningTarget, ts, 0)));
+                        int cType = asIntNode.execute(frame, inliningTarget, indexNode.execute(frame, inliningTarget, getTupleItem.execute(inliningTarget, ts, 1)));
+                        Object cDataBuf = getBuffer.executeReadonly(frame, getTupleItem.execute(inliningTarget, ts, 2));
+                        byte[] cBytes;
+                        try {
+                            cBytes = bufferLib.getCopiedByteArray(cDataBuf);
+                        } finally {
+                            releaseBuffer.execute(frame, cDataBuf);
+                        }
+                        long aligned = (cBytes.length + mask) & ~mask;
+                        totalCmsgSpace += hdr + aligned;
+                        if (totalCmsgSpace > Integer.MAX_VALUE) {
+                            throw raiseNode.raise(inliningTarget, OSError, toTruffleStringUncached("too much ancillary data"));
+                        }
+                        cmsgs[i] = new CmsgItem(cLevel, cType, cBytes);
+                    }
+                }
+
+                checkSelectable(inliningTarget, raiseNode, socket);
+                auditNode.audit(frame, inliningTarget, T_SOCKET_SENDMSG, socket, auditAddr);
+
+                final byte[] gathered;
+                final int totalLen = (int) totalLenLong;
+                if (rawBuffers.length == 0) {
+                    gathered = PythonUtils.EMPTY_BYTE_ARRAY;
+                } else if (rawBuffers.length == 1 && totalLen == 0) {
+                    gathered = new byte[1];
+                } else if (rawBuffers.length == 1) {
+                    gathered = bufferLib.getInternalOrCopiedByteArray(acquiredBuffers[0]);
+                } else {
+                    try {
+                        gathered = new byte[Math.max(1, totalLen)];
+                    } catch (OutOfMemoryError e) {
+                        throw raiseNode.raise(inliningTarget, MemoryError);
+                    }
+                    int pos = 0;
+                    for (int i = 0; i < acquiredCount; i++) {
+                        int blen = bufferLib.getBufferLength(acquiredBuffers[i]);
+                        if (blen > 0) {
+                            bufferLib.readIntoByteArray(acquiredBuffers[i], 0, gathered, pos, blen);
+                            pos += blen;
+                        }
+                    }
+                }
+
+                final CmsgItem[] finalCmsgs = cmsgs;
+                final int finalFlags = flags;
+                final UniversalSockAddr finalAddr = addr;
+                try {
+                    return SocketUtils.callSocketFunctionWithRetry(frame, inliningTarget, constructAndRaiseNode, context.getPosixSupport(), gil, socket,
+                                    s -> s.sendmsg(socket.getFd(), gathered, 0, totalLen, finalCmsgs, finalFlags, finalAddr),
+                                    true, false);
+                } catch (PosixException e) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                }
+            } finally {
+                for (int i = 0; i < acquiredCount; i++) {
+                    releaseBuffer.execute(frame, acquiredBuffers[i]);
+                }
+            }
+        }
+    }
+
+    private static PList buildAncdataList(PythonLanguage language, CmsgItem[] ancdata) {
+        if (ancdata == null || ancdata.length == 0) {
+            return PFactory.createList(language);
+        }
+        Object[] tuples = new Object[ancdata.length];
+        for (int i = 0; i < ancdata.length; i++) {
+            CmsgItem item = ancdata[i];
+            tuples[i] = PFactory.createTuple(language, new Object[]{item.level(), item.type(), PFactory.createBytes(language, item.data())});
+        }
+        return PFactory.createList(language, tuples);
+    }
+
+    @Builtin(name = "recvmsg", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 4, parameterNames = {"$self", "bufsize", "ancbufsize", "flags"}, os = PythonOS.PLATFORM_LINUX)
+    @Builtin(name = "recvmsg", minNumOfPositionalArgs = 2, numOfPositionalOnlyArgs = 4, parameterNames = {"$self", "bufsize", "ancbufsize", "flags"}, os = PythonOS.PLATFORM_DARWIN)
+    @ArgumentClinic(name = "bufsize", conversion = ArgumentClinic.ClinicConversion.Index)
+    @ArgumentClinic(name = "ancbufsize", conversion = ArgumentClinic.ClinicConversion.Index, defaultValue = "0")
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
+    @GenerateNodeFactory
+    abstract static class RecvMsgNode extends PythonQuaternaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return SocketBuiltinsClinicProviders.RecvMsgNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static Object recvMsg(VirtualFrame frame, PSocket socket, int bufsize, int ancbufsize, int flags,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached GilNode gil,
+                        @Cached SocketNodes.MakeSockAddrNode makeSockAddrNode,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
+                        @Cached PRaiseNode raiseNode) {
+            if (bufsize < 0) {
+                throw raiseNode.raise(inliningTarget, ValueError, toTruffleStringUncached("negative buffer size in recvmsg()"));
+            }
+            if (ancbufsize < 0) {
+                throw raiseNode.raise(inliningTarget, ValueError, toTruffleStringUncached("negative ancillary data buffer size in recvmsg()"));
+            }
+            checkSelectable(inliningTarget, raiseNode, socket);
+            byte[] bytes;
+            try {
+                bytes = new byte[bufsize];
+            } catch (OutOfMemoryError e) {
+                throw raiseNode.raise(inliningTarget, MemoryError);
+            }
+            try {
+                RecvmsgResult result = SocketUtils.callSocketFunctionWithRetry(frame, inliningTarget, constructAndRaiseNode, context.getPosixSupport(), gil, socket,
+                                s -> s.recvmsg(socket.getFd(), bytes, 0, bytes.length, ancbufsize, flags),
+                                false, false);
+                PythonLanguage language = context.getLanguage(inliningTarget);
+                int actualLen = Math.min(result.readBytes(), bytes.length);
+                PBytes resultBytes = actualLen == 0 ? PFactory.createEmptyBytes(language) : PFactory.createBytes(language, bytes, actualLen);
+                PList ancList = buildAncdataList(language, result.ancdata());
+                Object addrObj = makeSockAddrNode.execute(frame, inliningTarget, result.sockAddr());
+                return PFactory.createTuple(language, new Object[]{resultBytes, ancList, result.msgFlags(), addrObj});
+            } catch (PosixException e) {
+                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            }
+        }
+    }
+
+    @Builtin(name = "recvmsg_into", minNumOfPositionalArgs = 2, parameterNames = {"$self", "buffers", "ancbufsize", "flags"}, os = PythonOS.PLATFORM_LINUX)
+    @Builtin(name = "recvmsg_into", minNumOfPositionalArgs = 2, parameterNames = {"$self", "buffers", "ancbufsize", "flags"}, os = PythonOS.PLATFORM_DARWIN)
+    @ArgumentClinic(name = "ancbufsize", conversion = ArgumentClinic.ClinicConversion.Index, defaultValue = "0")
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int, defaultValue = "0")
+    @GenerateNodeFactory
+    abstract static class RecvMsgIntoNode extends PythonQuaternaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return SocketBuiltinsClinicProviders.RecvMsgIntoNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static Object recvMsgInto(VirtualFrame frame, PSocket socket, Object buffersObj, int ancbufsize, int flags,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
+                        @Cached GilNode gil,
+                        @Cached SocketNodes.MakeSockAddrNode makeSockAddrNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData,
+                        @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
+                        @Cached PRaiseNode raiseNode,
+                        @Cached PyBufferRelease releaseBuffer) {
+            if (ancbufsize < 0) {
+                throw raiseNode.raise(inliningTarget, ValueError, toTruffleStringUncached("negative ancillary data buffer size in recvmsg_into()"));
+            }
+            Object[] rawBuffers;
+            Object saved = BoundaryCallContext.enter(frame, boundaryCallData);
+            try {
+                rawBuffers = snapshotIterable(buffersObj);
+            } finally {
+                BoundaryCallContext.exit(frame, boundaryCallData, saved);
+            }
+
+            Object[] acquiredBuffers = new Object[rawBuffers.length];
+            int acquiredCount = 0;
+            try {
+                long totalLenLong = 0;
+                for (int i = 0; i < rawBuffers.length; i++) {
+                    Object buf;
+                    try {
+                        buf = getBuffer.executeWritable(frame, rawBuffers[i]);
+                    } catch (PException e) {
+                        throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.S_BRACKETS_ARG_MUST_BE_READ_WRITE_BYTES_LIKE_NOT_P, "recvmsg_into", rawBuffers[i]);
+                    }
+                    acquiredBuffers[acquiredCount++] = buf;
+                    totalLenLong += bufferLib.getBufferLength(buf);
+                    if (totalLenLong > Integer.MAX_VALUE) {
+                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.OverflowError, ErrorMessages.CANNOT_FIT_P_INTO_INDEXSIZED_INT, totalLenLong);
+                    }
+                }
+                checkSelectable(inliningTarget, raiseNode, socket);
+                int totalLen = (int) totalLenLong;
+                byte[] bytes;
+                try {
+                    bytes = new byte[totalLen];
+                } catch (OutOfMemoryError e) {
+                    throw raiseNode.raise(inliningTarget, MemoryError);
+                }
+                try {
+                    RecvmsgResult result = SocketUtils.callSocketFunctionWithRetry(frame, inliningTarget, constructAndRaiseNode, context.getPosixSupport(), gil, socket,
+                                    s -> s.recvmsg(socket.getFd(), bytes, 0, bytes.length, ancbufsize, flags),
+                                    false, false);
+                    int remaining = Math.min(result.readBytes(), totalLen);
+                    int srcOffset = 0;
+                    for (int i = 0; i < acquiredCount && remaining > 0; i++) {
+                        int blen = bufferLib.getBufferLength(acquiredBuffers[i]);
+                        int chunk = Math.min(blen, remaining);
+                        if (chunk > 0) {
+                            bufferLib.writeFromByteArray(acquiredBuffers[i], 0, bytes, srcOffset, chunk);
+                            srcOffset += chunk;
+                            remaining -= chunk;
+                        }
+                    }
+                    PythonLanguage language = context.getLanguage(inliningTarget);
+                    PList ancList = buildAncdataList(language, result.ancdata());
+                    Object addrObj = makeSockAddrNode.execute(frame, inliningTarget, result.sockAddr());
+                    return PFactory.createTuple(language, new Object[]{result.readBytes(), ancList, result.msgFlags(), addrObj});
+                } catch (PosixException e) {
+                    throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                }
+            } finally {
+                for (int i = 0; i < acquiredCount; i++) {
+                    releaseBuffer.execute(frame, acquiredBuffers[i]);
+                }
             }
         }
     }

@@ -97,7 +97,7 @@ public abstract class CallQuaternaryMethodNode extends AbstractCallMethodNode {
     }
 
     @Specialization(guards = {"func.getFunctionRootNode() == rootNode", "builtinNode != null"}, //
-                    limit = "getCallSiteInlineCacheMaxDepth()")
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callSingle")
     public static Object call(VirtualFrame frame, @SuppressWarnings("unused") PBuiltinFunction func, Object arg1, Object arg2, Object arg3, Object arg4,
                     @SuppressWarnings("unused") @Cached(value = "func.getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
                     @Cached("getBuiltin(frame, func, 4, $node)") PythonBuiltinBaseNode builtinNode) {
@@ -112,7 +112,8 @@ public abstract class CallQuaternaryMethodNode extends AbstractCallMethodNode {
         return callQuaternaryBuiltin(frame, builtinNode, arg1, arg2, arg3, arg4);
     }
 
-    @Specialization(guards = {"builtinNode != null", "func.getBuiltinFunction().getFunctionRootNode() == rootNode", "!takesSelfArg"}, limit = "getCallSiteInlineCacheMaxDepth()")
+    @Specialization(guards = {"builtinNode != null", "func.getBuiltinFunction().getFunctionRootNode() == rootNode", "!takesSelfArg"}, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callMethodSingle")
     public static Object callMethod(VirtualFrame frame, @SuppressWarnings("unused") PBuiltinMethod func, Object arg1, Object arg2, Object arg3, Object arg4,
                     @SuppressWarnings("unused") @Cached(value = "func.getBuiltinFunction().getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
                     @SuppressWarnings("unused") @Cached("takesSelfArg(func)") boolean takesSelfArg,

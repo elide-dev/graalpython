@@ -1163,6 +1163,8 @@ public final class EmulatedPosixSupport extends PosixResources {
             return Runtime.getRuntime().availableProcessors();
         } else if (name == PosixConstants._SC_NPROCESSORS_ONLN.value) {
             return Runtime.getRuntime().availableProcessors();
+        } else if (PosixConstants._SC_IOV_MAX.defined && name == PosixConstants._SC_IOV_MAX.getValueIfDefined()) {
+            return 1024;
         }
         throw posixException(OSErrorEnum.EINVAL);
     }
@@ -3374,6 +3376,10 @@ public final class EmulatedPosixSupport extends PosixResources {
         }
     }
 
+    private static int getMsgDontWaitFlag() {
+        return PosixConstants.IS_LINUX ? 0x40 : (PosixConstants.IS_DARWIN ? 0x80 : 0);
+    }
+
     @Override
     @TruffleBoundary
     public int send(int sockfd, byte[] buf, int offset, int len, int flags) throws PosixException {
@@ -3382,8 +3388,19 @@ public final class EmulatedPosixSupport extends PosixResources {
         }
         EmulatedSocket socket = getEmulatedSocket(sockfd);
         ByteBuffer bb = ByteBuffer.wrap(buf, offset, len);
+        int dontWait = getMsgDontWaitFlag();
+        boolean tempNonBlocking = dontWait != 0 && (flags & dontWait) != 0 && socket.isBlocking();
         try {
-            return socket.send(bb, flags);
+            if (tempNonBlocking) {
+                socket.configureBlocking(false);
+            }
+            try {
+                return socket.send(bb, flags);
+            } finally {
+                if (tempNonBlocking) {
+                    socket.configureBlocking(true);
+                }
+            }
         } catch (Exception e) {
             throw posixException(e);
         }
@@ -3401,8 +3418,19 @@ public final class EmulatedPosixSupport extends PosixResources {
             throw posixException(OSErrorEnum.EINVAL);
         }
         ByteBuffer bb = ByteBuffer.wrap(buf, offset, len);
+        int dontWait = getMsgDontWaitFlag();
+        boolean tempNonBlocking = dontWait != 0 && (flags & dontWait) != 0 && socket.isBlocking();
         try {
-            return socket.sendto(bb, flags, usa.socketAddress);
+            if (tempNonBlocking) {
+                socket.configureBlocking(false);
+            }
+            try {
+                return socket.sendto(bb, flags, usa.socketAddress);
+            } finally {
+                if (tempNonBlocking) {
+                    socket.configureBlocking(true);
+                }
+            }
         } catch (Exception e) {
             throw posixException(e);
         }
@@ -4273,6 +4301,10 @@ public final class EmulatedPosixSupport extends PosixResources {
         @Override
         public int read(ByteBuffer dst) throws IOException {
             neverPartOfCompilation();
+            if (!dst.hasRemaining()) {
+                getClientChannel();
+                return 0;
+            }
             int cnt = getClientChannel().read(dst);
             if (cnt == 0) {
                 throw new OperationWouldBlockException();
@@ -4286,6 +4318,10 @@ public final class EmulatedPosixSupport extends PosixResources {
         @Override
         public int write(ByteBuffer src) throws IOException {
             neverPartOfCompilation();
+            if (!src.hasRemaining()) {
+                getClientChannel();
+                return 0;
+            }
             int cnt = getClientChannel().write(src);
             if (cnt == 0) {
                 throw new OperationWouldBlockException();

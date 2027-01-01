@@ -125,6 +125,19 @@ public class CharsetMapping {
     }
 
     @TruffleBoundary
+    public static CharsetWrapper getSourceCharsetNormalized(TruffleString normalizedEncoding) {
+        CharsetWrapper wrapper = getCharsetNormalized(normalizedEncoding);
+        if (wrapper != null) {
+            return wrapper;
+        }
+        TruffleString canonical = NAMES.canonicalNames.get(normalizedEncoding);
+        if (canonical != null && "utf-7".equals(canonical.toJavaStringUncached())) {
+            return getJavaCharset("UTF-7");
+        }
+        return null;
+    }
+
+    @TruffleBoundary
     public static TruffleString getPythonEncodingNameFromJavaName(String javaEncodingName) {
         return NAMES.pythonNames.get(javaEncodingName.toLowerCase());
     }
@@ -208,6 +221,8 @@ public class CharsetMapping {
         canonicalNames.put(normalized, toInternedTruffleStringUncached(toCanonicalCodecName(pythonName)));
         if (javaName != null) {
             pythonNames.put(javaName.toLowerCase(), toTruffleStringUncached(pythonName.replace('_', '-')));
+        } else if ("utf_7".equals(pythonName)) {
+            pythonNames.put("utf-7", toTruffleStringUncached("utf-7"));
         }
     }
 

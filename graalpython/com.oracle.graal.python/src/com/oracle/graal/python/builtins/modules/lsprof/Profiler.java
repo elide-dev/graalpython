@@ -53,6 +53,7 @@ public class Profiler extends PythonBuiltinObject {
     double timeunit;
     Object externalTimer;
     double time;
+    boolean ownsMonitoringTool;
     final CPUSampler sampler;
     private final SamplingSession session;
 

@@ -525,6 +525,12 @@ public final class PythonContext extends Python3Core {
         /* Keep track of execution to avoid profiling code inside the profile function. */
         boolean profiling;
 
+        /* Keep track of execution to avoid re-entering sys.monitoring callbacks. */
+        boolean inMonitoring;
+
+        /* Last exception object for which sys.monitoring RAISE/RERAISE/PY_THROW was already fired. */
+        Object lastMonitoredException;
+
         /* The event currently being traced, only useful if tracing is true. */
         TraceEvent tracingWhat;
 
@@ -771,7 +777,7 @@ public final class PythonContext extends Python3Core {
             }
         }
 
-        private void enableTracingOrProfiling(Node location, PythonLanguage language) {
+        public void enableTracingOrProfiling(Node location, PythonLanguage language) {
             if (language.noTracingOrProfilingAssumption.isValid()) {
                 language.noTracingOrProfilingAssumption.invalidate();
             }
@@ -781,6 +787,26 @@ public final class PythonContext extends Python3Core {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw PRaiseNode.raiseStatic(location, SystemError, ErrorMessages.FAILED_TO_REPARSE_BYTECODE_FILE);
             }
+        }
+
+        public boolean isInMonitoring() {
+            return inMonitoring;
+        }
+
+        public void enterMonitoring() {
+            this.inMonitoring = true;
+        }
+
+        public void exitMonitoring() {
+            this.inMonitoring = false;
+        }
+
+        public Object getLastMonitoredException() {
+            return lastMonitoredException;
+        }
+
+        public void setLastMonitoredException(Object exc) {
+            this.lastMonitoredException = exc;
         }
 
         public Object getProfileFun() {
@@ -966,6 +992,11 @@ public final class PythonContext extends Python3Core {
 
     /** Initialization state of the C API context. */
     private volatile CApiState cApiState = CApiState.UNINITIALIZED;
+    private final SysMonitoringState monitoringState = new SysMonitoringState();
+
+    public SysMonitoringState getMonitoringState() {
+        return monitoringState;
+    }
     private final ReentrantLock cApiInitializationLock = new ReentrantLock(false);
     @CompilationFinal private CApiContext cApiContext;
     @CompilationFinal private boolean nativeAccessAllowed;

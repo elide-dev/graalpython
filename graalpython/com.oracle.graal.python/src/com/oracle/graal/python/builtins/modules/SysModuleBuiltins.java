@@ -814,14 +814,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         if (env.isPreInitialization() || stdlibHome.isEmpty()) {
             return;
         }
-        TruffleFile stdlibDir = env.getPublicTruffleFile(stdlibHome.toJavaStringUncached());
-        try {
-            if (!stdlibDir.isDirectory()) {
-                return;
-            }
-        } catch (SecurityException e) {
-            return;
-        }
         PDict sysModules = core.getSysModules();
         if (sysModules == null) {
             return;
@@ -868,20 +860,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             Object specName = PyObjectLookupAttr.executeUncached(spec, tsName);
             Object smsl = PyObjectLookupAttr.executeUncached(spec, tsSmsl);
             boolean isPkg = smsl != PNone.NO_VALUE && smsl != PNone.NONE;
-            if (isPkg) {
-                try {
-                    TruffleString nameTs = CastToTruffleStringNode.executeUncached(specName);
-                    TruffleFile pkgDir = stdlibDir;
-                    for (String segment : nameTs.toJavaStringUncached().split("\\.")) {
-                        pkgDir = pkgDir.resolve(segment);
-                    }
-                    if (!pkgDir.isDirectory()) {
-                        continue;
-                    }
-                } catch (CannotCastException | SecurityException e) {
-                    continue;
-                }
-            }
             Object resolvedObj = PyObjectCallMethodObjArgs.executeUncached(frozenImporter, tsResolveFilename, origname, specName, isPkg);
             if (resolvedObj instanceof PTuple resolved) {
                 Object filename = PyTupleGetItem.executeUncached(resolved, 0);
