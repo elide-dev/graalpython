@@ -492,7 +492,7 @@ public class ElidePosixBackendTest {
     @Test
     public void composeWithClock() {
         PythonClockTest.Clock clock = new PythonClockTest.Clock(42);
-        try (Context context = new Adapter().createContext(builder(), clock::createContext)) {
+        try (Context context = new Adapter().createContext(builder().guestClock(clock))) {
             assertEquals(42L, context.eval("python", "__import__('time').time_ns()").asLong());
             assertEquals("elide", context.eval("python", "__import__('__graalpython__').posix_module_backend()").asString());
         }

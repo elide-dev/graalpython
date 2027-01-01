@@ -305,7 +305,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
         @TruffleBoundary
         private static Object todayBoundary(Object cls) {
             PythonContext context = PythonContext.get(null);
-            var local = context.getClock() == null ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
+            var local = !context.hasGuestClock() ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
             return DateTimeNodes.SubclassNewNode.executeUncached(
                             cls,
                             local.getYear(),
@@ -328,7 +328,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
         @TruffleBoundary
         static Object nowNaive(Object cls, PNone tzInfo) {
             PythonContext context = PythonContext.get(null);
-            var local = context.getClock() == null ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
+            var local = !context.hasGuestClock() ? LocalDateTime.now() : LocalDateTime.ofInstant(context.wallTime(), context.getCurrentZoneId());
             return DateTimeNodes.SubclassNewNode.executeUncached(
                             cls,
                             local.getYear(),

@@ -142,7 +142,7 @@ public abstract class ElidePosixSupport extends EncodedPosixSupport {
     @TruffleBoundary
     public abstract Capabilities getCapabilities();
 
-    /** Called without the GIL. An explicitly installed {@link PythonClock} takes precedence. */
+    /** Called without the GIL. An explicitly configured {@link org.graalvm.polyglot.GuestClock} takes precedence. */
     @TruffleBoundary
     public abstract void sleepNanos(long nanos);
 

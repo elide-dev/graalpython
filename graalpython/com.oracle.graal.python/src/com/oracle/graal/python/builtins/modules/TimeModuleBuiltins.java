@@ -212,8 +212,8 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
 
     @TruffleBoundary
     public static double timeSeconds() {
-        var clock = PythonContext.get(null).getClock();
-        return clock == null ? System.currentTimeMillis() / 1000.0 : clock.epochNanos() / 1e9;
+        PythonContext context = PythonContext.get(null);
+        return context.hasGuestClock() ? context.clockEpochNanos() / 1e9 : System.currentTimeMillis() / 1000.0;
     }
 
     @TruffleBoundary
@@ -473,9 +473,9 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
     }
 
     private static long threadTimeNanos() {
-        var clock = PythonContext.get(null).getClock();
-        if (clock != null) {
-            return clock.threadTimeNanos();
+        PythonContext context = PythonContext.get(null);
+        if (context.hasGuestClock()) {
+            return context.clockThreadTimeNanos();
         }
         return TruffleOptions.AOT ? 0 : ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
     }
@@ -505,8 +505,8 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
     abstract static class SleepNode extends PythonBuiltinNode {
         @TruffleBoundary
         private static void sleepWithHost(PythonContext context, long timeoutNs) {
-            if (context.getClock() != null) {
-                context.getClock().sleepNanos(timeoutNs);
+            if (context.hasGuestClock()) {
+                context.clockSleepNanos(timeoutNs);
             } else {
                 context.getHostPosixSupport().sleepNanos(timeoutNs);
             }
@@ -529,7 +529,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             }
             gil.release(true);
             try {
-                if (context.getClock() != null || context.getHostPosixSupport() != null) {
+                if (context.hasGuestClock() || context.getHostPosixSupport() != null) {
                     sleepWithHost(context, timeoutNs);
                 } else if (timeoutNs == 0) {
                     yieldThread();
@@ -1343,8 +1343,8 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         long timeSlept;
 
         long processTimeNanos(PythonContext context) {
-            if (context.getClock() != null) {
-                long cpu = context.getClock().processTimeNanos();
+            if (context.hasGuestClock()) {
+                long cpu = context.clockProcessTimeNanos();
                 if (cpu >= 0) {
                     return cpu;
                 }

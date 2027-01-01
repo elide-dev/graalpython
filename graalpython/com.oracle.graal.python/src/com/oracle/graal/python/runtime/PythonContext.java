@@ -100,6 +100,7 @@ import java.util.logging.Level;
 
 import org.graalvm.options.OptionKey;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.GuestClock;
 import org.graalvm.polyglot.SandboxPolicy;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -1153,21 +1154,7 @@ public final class PythonContext extends Python3Core {
     @SuppressWarnings("TruffleStaticContextState")
     private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
     @CompilationFinal private ElidePosixSupport hostPosix;
-
-    private static final class ClockBinding extends InitialBinding {
-        final PythonClock clock;
-        final LongSupplier randomSeeds;
-
-        ClockBinding(PythonClock clock, LongSupplier randomSeeds) {
-            this.clock = clock;
-            this.randomSeeds = randomSeeds;
-        }
-    }
-
-    // Scoped host-to-context bootstrap handoff before TruffleContext exists; cleared in finally.
-    @SuppressWarnings("TruffleStaticContextState")
-    private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
-    @CompilationFinal private PythonClock clock;
+    @CompilationFinal private GuestClock clock;
     @CompilationFinal private LongSupplier randomSeeds;
     @CompilationFinal private long perfCounterStart;
 
@@ -1182,11 +1169,6 @@ public final class PythonContext extends Python3Core {
     }
 
     @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
-    static Context createContextWithClock(Supplier<Context> create, PythonClock clock, LongSupplier randomSeeds) {
-        return initializeWith(create, INITIAL_CLOCK, new ClockBinding(clock, randomSeeds));
-    }
-
-    @SuppressWarnings("TruffleHostInterop") // Host entry point for context construction.
     private static <T extends InitialBinding> Context initializeWith(Supplier<Context> create, ThreadLocal<T> slot, T value) {
         T previous = slot.get();
         slot.set(value);
@@ -1196,9 +1178,6 @@ public final class PythonContext extends Python3Core {
                 context.initialize("python");
                 if (value instanceof PosixBinding && value.owner == null) {
                     throw new IllegalStateException("The initializer did not install the supplied POSIX implementation");
-                }
-                if (value instanceof ClockBinding && value.owner == null) {
-                    throw new IllegalStateException("The initializer did not install the supplied Python clock");
                 }
                 return context;
             } catch (RuntimeException | Error e) {
@@ -1222,12 +1201,6 @@ public final class PythonContext extends Python3Core {
         PosixSupport support = posixSupport instanceof LoggingPosixSupport logging ? logging.getDelegate() : posixSupport;
         if (support instanceof NativePosixSupport nativeSupport) {
             nativeSupport.disposeChildPipes();
-        }
-        if (clock != null) {
-            ClockBinding binding = INITIAL_CLOCK.get();
-            if (binding != null && binding.owner == this) {
-                binding.owner = null;
-            }
         }
         if (hostPosix != null) {
             // Failed initialization can skip finalizeContext, including signal detachment.
@@ -1255,8 +1228,28 @@ public final class PythonContext extends Python3Core {
         return hostPosix == null ? ElidePosixSupport.Identity.DYNAMIC : hostPosix.identity();
     }
 
-    public PythonClock getClock() {
-        return clock;
+    public boolean hasGuestClock() {
+        return clock != null;
+    }
+
+    @TruffleBoundary
+    public long clockEpochNanos() {
+        return clock.epochNanos();
+    }
+
+    @TruffleBoundary
+    public long clockProcessTimeNanos() {
+        return clock.processTimeNanos();
+    }
+
+    @TruffleBoundary
+    public long clockThreadTimeNanos() {
+        return clock.threadTimeNanos();
+    }
+
+    @TruffleBoundary
+    public void clockSleepNanos(long nanos) {
+        clock.sleepNanos(nanos);
     }
 
     public LongSupplier getRandomSeeds() {
@@ -1404,11 +1397,9 @@ public final class PythonContext extends Python3Core {
         this.interopGeneratedClassCache = PFactory.createDict(language);
         this.env = env;
         if (env.isPreInitialization()) {
-            // Context.Builder.build() can preinitialize and then patch on the same thread. Bind only when
-            // PythonLanguage.patchContext restores the context for this embedder.
             perfCounterStart = monotonicNanos();
         } else {
-            resetPerfCounter();
+            resetPerfCounter(env);
         }
         this.handler = new AsyncHandler(this);
         this.sharedFinalizer = new AsyncHandler.SharedFinalizer(this);
@@ -1715,16 +1706,9 @@ public final class PythonContext extends Python3Core {
         decimalModuleState = state;
     }
 
-    public void resetPerfCounter() {
-        ClockBinding binding = INITIAL_CLOCK.get();
-        if (binding != null && binding.owner == null) {
-            binding.owner = this;
-            clock = binding.clock;
-            randomSeeds = binding.randomSeeds;
-        } else {
-            clock = null;
-            randomSeeds = null;
-        }
+    public void resetPerfCounter(Env targetEnv) {
+        clock = targetEnv.getGuestClock();
+        randomSeeds = targetEnv.getRandomSeedSupplier();
         perfCounterStart = monotonicNanos();
     }
 
