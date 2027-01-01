@@ -2502,11 +2502,9 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                     "Return the current thread switch interval; see sys.setswitchinterval().")
     @GenerateNodeFactory
     abstract static class GetSwitchIntervalNode extends PythonBuiltinNode {
-        private static final double FACTOR = 1.e-6;
-
         @Specialization
         Object getCheckInterval(@SuppressWarnings("unused") PythonModule sys) {
-            return FACTOR * getContext().getSysModuleState().getSwitchInterval();
+            return getContext().getSysModuleState().getSwitchInterval();
         }
     }
 
@@ -2523,8 +2521,6 @@ public final class SysModuleBuiltins extends PythonBuiltins {
                     "A typical value is 0.005 (5 milliseconds).")
     @GenerateNodeFactory
     abstract static class SetSwitchIntervalNode extends PythonBuiltinNode {
-        private static final double FACTOR = 1.e6;
-
         @Specialization
         static Object setCheckInterval(VirtualFrame frame, @SuppressWarnings("unused") PythonModule sys, Object arg,
                         @Bind Node inliningTarget,
@@ -2534,7 +2530,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             if (interval <= 0.0) {
                 throw raiseNode.raise(inliningTarget, ValueError, SWITCH_INTERVAL_MUST_BE_POSITIVE);
             }
-            PythonContext.get(inliningTarget).getSysModuleState().setSwitchInterval(FACTOR * interval);
+            PythonContext.get(inliningTarget).getSysModuleState().setSwitchInterval(interval);
             return PNone.NONE;
         }
     }

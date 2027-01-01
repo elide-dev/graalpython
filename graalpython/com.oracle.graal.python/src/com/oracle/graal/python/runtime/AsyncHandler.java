@@ -659,7 +659,9 @@ public class AsyncHandler {
         }
 
         public void schedulePendingActions(Thread targetThread) {
-            if (pythonContext.getOption(PythonOptions.HoldCollectorActions)) {
+            if (pythonContext.getEnv().isPreInitialization() ||
+                            pythonContext.getOption(PythonOptions.HoldCollectorActions) ||
+                            pythonContext.getOption(PythonOptions.NoAsyncActions)) {
                 return;
             }
             AsyncAction action = drainQueue(null);

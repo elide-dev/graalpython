@@ -40,12 +40,16 @@
  */
 package com.oracle.graal.python.test.runtime;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 
@@ -53,7 +57,10 @@ import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.junit.Test;
 
+import com.oracle.graal.python.runtime.AsyncHandler.AsyncAction;
+import com.oracle.graal.python.runtime.AsyncHandler.SharedFinalizer;
 import com.oracle.graal.python.runtime.GilNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonOptions;
 
 public class AsyncHandlerTests {
@@ -151,6 +158,46 @@ public class AsyncHandlerTests {
                 context.leave();
             }
             worker.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    public void testNoAsyncActionsPreservesHeldFinalizersUntilContextClose() throws Exception {
+        AtomicInteger released = new AtomicInteger();
+        Path tempFile = Files.createTempFile("graalpy-noasync-fd-", ".txt");
+        Files.writeString(tempFile, "hello");
+        try {
+            try (Context context = Context.newBuilder("python").allowAllAccess(true).allowExperimentalOptions(true).option("python.NoAsyncActions", "true").build()) {
+                context.initialize("python");
+                context.enter();
+                try {
+                    PythonContext pyCtx = PythonContext.get(null);
+                    Object referent = new Object();
+                    new SharedFinalizer.FinalizableReference(referent, "token", pyCtx.getSharedFinalizer()) {
+                        @Override
+                        public AsyncAction release() {
+                            return (ctx, access) -> released.incrementAndGet();
+                        }
+                    };
+                    referent = null;
+                    // Open and drop an unclosed FileIO, then run gc.collect() while NoAsyncActions=true.
+                    context.getBindings("python").putMember("temp_path", tempFile.toString());
+                    context.eval("python", """
+                                    import _io, gc
+                                    def open_and_drop(p):
+                                        f = _io.FileIO(p, 'r')
+                                        assert f.read() == b'hello'
+                                    open_and_drop(temp_path)
+                                    gc.collect()
+                                    """);
+                    assertEquals("NoAsyncActions must not run or drop finalizers during gc.collect()", 0, released.get());
+                } finally {
+                    context.leave();
+                }
+            }
+            assertEquals("Context close must release collected SharedFinalizer resources when NoAsyncActions=true", 1, released.get());
+        } finally {
+            Files.deleteIfExists(tempFile);
         }
     }
 }

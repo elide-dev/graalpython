@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.posix;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___ENTER__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___EXIT__;
 
+import java.lang.ref.Reference;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -126,6 +127,8 @@ public final class ScandirIteratorBuiltins extends PythonBuiltins {
             } catch (PosixException e) {
                 self.ref.rewindAndClose(posixSupport);
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            } finally {
+                Reference.reachabilityFence(self);
             }
         }
     }
