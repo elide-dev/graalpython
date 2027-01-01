@@ -257,3 +257,26 @@ class ProfilerTests(unittest.TestCase):
         first.getstats()
         second.enable()
         second.disable()
+
+
+class SwitchIntervalTests(unittest.TestCase):
+    def test_default_and_roundtrip_seconds(self):
+        # Fresh interpreter default must match CPython's 5 ms (0.005 s), not microseconds scaled again.
+        result = subprocess.run(
+            [sys.executable, "-c", "import sys; print(repr(sys.getswitchinterval()))"],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        self.assertEqual(float(result.stdout.strip()), 0.005)
+
+        original = sys.getswitchinterval()
+        try:
+            for value in (0.001, 0.005, 0.025, 1.5):
+                sys.setswitchinterval(value)
+                self.assertEqual(sys.getswitchinterval(), value)
+            with self.assertRaises(ValueError):
+                sys.setswitchinterval(0.0)
+            with self.assertRaises(ValueError):
+                sys.setswitchinterval(-0.005)
+        finally:
+            sys.setswitchinterval(original)
+

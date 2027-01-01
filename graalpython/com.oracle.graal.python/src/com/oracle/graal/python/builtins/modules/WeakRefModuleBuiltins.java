@@ -188,7 +188,10 @@ public final class WeakRefModuleBuiltins extends PythonBuiltins {
     }
 
     public static void schedulePendingCallbacks(PythonContext ctx, Thread targetThread) {
-        if (!ctx.getGcState().isEnabled() || ctx.getOption(PythonOptions.HoldCollectorActions)) {
+        if (!ctx.getGcState().isEnabled() ||
+                        ctx.getEnv().isPreInitialization() ||
+                        ctx.getOption(PythonOptions.HoldCollectorActions) ||
+                        ctx.getOption(PythonOptions.NoAsyncActions)) {
             return;
         }
         PythonModule weakrefModule = ctx.lookupBuiltinModule(T__WEAKREF);

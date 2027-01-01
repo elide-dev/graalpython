@@ -1191,7 +1191,6 @@ public final class PythonContext extends Python3Core {
         return clock == null ? Instant.now() : Instant.ofEpochSecond(0, clock.epochNanos());
     }
 
-
     private boolean codecsInitialized;
     private final List<Object> codecSearchPath = new ArrayList<>();
     private final Map<TruffleString, PTuple> codecSearchCache = new HashMap<>();
@@ -2374,7 +2373,7 @@ public final class PythonContext extends Python3Core {
             // Flushing may execute arbitrary guest code, including C extension code. Do it before
             // finalizeCApi tears down native wrappers and other C API state.
             stdioFlushFailed = flushStdFiles();
-            if (getOption(PythonOptions.HoldCollectorActions)) {
+            if (getOption(PythonOptions.HoldCollectorActions) || getOption(PythonOptions.NoAsyncActions)) {
                 sharedFinalizer.releaseHeldResources();
             }
             if (cApiContext != null) {

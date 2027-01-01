@@ -95,6 +95,7 @@ import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.ref.Reference;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -473,6 +474,8 @@ public final class FileIOBuiltins extends PythonBuiltins {
                  */
                 self.setClosed();
                 throw e;
+            } finally {
+                Reference.reachabilityFence(self);
             }
         }
 
@@ -553,6 +556,8 @@ public final class FileIOBuiltins extends PythonBuiltins {
                     return PNone.NONE;
                 }
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            } finally {
+                Reference.reachabilityFence(self);
             }
         }
 
@@ -583,80 +588,84 @@ public final class FileIOBuiltins extends PythonBuiltins {
                         @Cached GilNode gil,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode,
                         @Cached PRaiseNode raiseNode) {
-            int bufsize = SMALLCHUNK;
             try {
-                PosixSupport posixSupport = PosixSupport.get(inliningTarget);
-                long pos = posixSupport.lseek(self.getFD(), 0L, mapPythonSeekWhenceToPosix(SEEK_CUR));
-                long[] status = posixSupport.fstat(self.getFD());
-                long end = status[6]; // TODO: st_size
-                if (end > 0 && end >= pos && pos >= 0 && end - pos < MAX_SIZE) {
-                    /*
-                     * This is probably a real file, so we try to allocate a buffer one byte larger
-                     * than the rest of the file. If the calculation is right then we should get EOF
-                     * without having to enlarge the buffer.
-                     */
-                    bufsize = (int) (end - pos + 1); // cast guaranteed since we check against
-                                                     // (MAX_SIZE: MAX_INT)
-                }
-            } catch (PosixException e) {
-                // ignore
-            }
-
-            int bytesRead = 0;
-            PBytes b;
-            try {
-                b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
-                bytesRead = b.getSequenceStorage().length();
-                if (bytesRead == 0) {
-                    return b;
-                }
-            } catch (PosixException e) {
-                if (e.hasErrno(EAGAIN)) {
-                    return PNone.NONE;
-                }
-                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
-            }
-
-            multipleReadsProfile.enter(inliningTarget);
-            byte[] buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
-            ByteArrayOutputStream result = createOutputStream();
-            append(result, buffer, bytesRead);
-
-            while (true) {
-                if (bytesRead >= bufsize) {
-                    // see CPython's function 'fileio.c: new_buffersize'
-                    bufsize = bytesRead + Math.max(SMALLCHUNK, bytesRead + 256);
-                    if (bufsize <= 0) {
-                        throw raiseNode.raise(inliningTarget, OverflowError, UNBOUNDED_READ_RETURNED_MORE_BYTES);
-                    }
-                }
-
-                int n;
+                int bufsize = SMALLCHUNK;
                 try {
-                    b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize - bytesRead, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
-                    /*
-                     * PosixModuleBuiltins#ReadNode creates PBytes with exact size;
-                     */
-                    buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
-                    n = b.getSequenceStorage().length();
-                    if (n == 0) {
-                        break;
+                    PosixSupport posixSupport = PosixSupport.get(inliningTarget);
+                    long pos = posixSupport.lseek(self.getFD(), 0L, mapPythonSeekWhenceToPosix(SEEK_CUR));
+                    long[] status = posixSupport.fstat(self.getFD());
+                    long end = status[6]; // TODO: st_size
+                    if (end > 0 && end >= pos && pos >= 0 && end - pos < MAX_SIZE) {
+                        /*
+                         * This is probably a real file, so we try to allocate a buffer one byte
+                         * larger than the rest of the file. If the calculation is right then we
+                         * should get EOF without having to enlarge the buffer.
+                         */
+                        bufsize = (int) (end - pos + 1); // cast guaranteed since we check against
+                                                         // (MAX_SIZE: MAX_INT)
+                    }
+                } catch (PosixException e) {
+                    // ignore
+                }
+
+                int bytesRead = 0;
+                PBytes b;
+                try {
+                    b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
+                    bytesRead = b.getSequenceStorage().length();
+                    if (bytesRead == 0) {
+                        return b;
                     }
                 } catch (PosixException e) {
                     if (e.hasErrno(EAGAIN)) {
-                        if (bytesRead > 0) {
-                            break;
-                        }
                         return PNone.NONE;
                     }
                     throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
                 }
 
-                append(result, buffer, n);
-                bytesRead += n;
-            }
+                multipleReadsProfile.enter(inliningTarget);
+                byte[] buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
+                ByteArrayOutputStream result = createOutputStream();
+                append(result, buffer, bytesRead);
 
-            return PFactory.createBytes(PythonLanguage.get(inliningTarget), toByteArray(result));
+                while (true) {
+                    if (bytesRead >= bufsize) {
+                        // see CPython's function 'fileio.c: new_buffersize'
+                        bufsize = bytesRead + Math.max(SMALLCHUNK, bytesRead + 256);
+                        if (bufsize <= 0) {
+                            throw raiseNode.raise(inliningTarget, OverflowError, UNBOUNDED_READ_RETURNED_MORE_BYTES);
+                        }
+                    }
+
+                    int n;
+                    try {
+                        b = PosixModuleBuiltins.ReadNode.read(self.getFD(), bufsize - bytesRead, inliningTarget, context.getPosixSupport(), readErrorProfile, gil);
+                        /*
+                         * PosixModuleBuiltins#ReadNode creates PBytes with exact size;
+                         */
+                        buffer = getBytes.execute(inliningTarget, b.getSequenceStorage());
+                        n = b.getSequenceStorage().length();
+                        if (n == 0) {
+                            break;
+                        }
+                    } catch (PosixException e) {
+                        if (e.hasErrno(EAGAIN)) {
+                            if (bytesRead > 0) {
+                                break;
+                            }
+                            return PNone.NONE;
+                        }
+                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                    }
+
+                    append(result, buffer, n);
+                    bytesRead += n;
+                }
+
+                return PFactory.createBytes(PythonLanguage.get(inliningTarget), toByteArray(result));
+            } finally {
+                Reference.reachabilityFence(self);
+            }
         }
 
         @Specialization(guards = "self.isClosed()")
@@ -697,6 +706,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                     throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
                 }
             } finally {
+                Reference.reachabilityFence(self);
                 releaseBuffer.execute(frame, buffer);
             }
         }
@@ -753,6 +763,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                     throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
                 }
             } finally {
+                Reference.reachabilityFence(self);
                 releaseBuffer.execute(frame, buffer);
             }
         }
@@ -808,6 +819,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                 if (self.getSeekable() < 0) {
                     self.setSeekable(0);
                 }
+                Reference.reachabilityFence(self);
             }
         }
     }
@@ -846,17 +858,25 @@ public final class FileIOBuiltins extends PythonBuiltins {
         @Specialization(guards = {"!self.isClosed()", "self.isWritable()", "!isPNone(posobj)"})
         static Object num(VirtualFrame frame, PFileIO self, Object posobj,
                         @Shared("ft") @Cached FtruncateNode posixTruncate) {
-            posixTruncate.execute(frame, self.getFD(), posobj);
-            return posobj;
+            try {
+                posixTruncate.execute(frame, self.getFD(), posobj);
+                return posobj;
+            } finally {
+                Reference.reachabilityFence(self);
+            }
         }
 
         @Specialization(guards = {"!self.isClosed()", "self.isWritable()"})
         static Object none(VirtualFrame frame, PFileIO self, @SuppressWarnings("unused") PNone posobj,
                         @Shared("ft") @Cached FtruncateNode posixTruncate,
                         @Cached LseekNode posixSeek) {
-            Object pos = posixSeek.execute(frame, self.getFD(), 0, SEEK_CUR);
-            posixTruncate.execute(frame, self.getFD(), pos);
-            return pos;
+            try {
+                Object pos = posixSeek.execute(frame, self.getFD(), 0, SEEK_CUR);
+                posixTruncate.execute(frame, self.getFD(), pos);
+                return pos;
+            } finally {
+                Reference.reachabilityFence(self);
+            }
         }
 
         @SuppressWarnings("unused")
@@ -890,6 +910,8 @@ public final class FileIOBuiltins extends PythonBuiltins {
             } catch (PosixException e) {
                 self.setSeekable(0);
                 // pass through as CPython clears the exception.
+            } finally {
+                Reference.reachabilityFence(self);
             }
             return false;
         }
@@ -917,6 +939,7 @@ public final class FileIOBuiltins extends PythonBuiltins {
                 return getPosixSupport().isatty(self.getFD());
             } finally {
                 gil.acquire();
+                Reference.reachabilityFence(self);
             }
         }
 

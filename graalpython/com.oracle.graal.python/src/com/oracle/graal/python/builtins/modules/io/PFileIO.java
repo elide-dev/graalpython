@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.builtins.modules.io;
 
+import java.lang.ref.Reference;
+
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.runtime.AsyncHandler;
 import com.oracle.graal.python.runtime.AsyncHandler.SharedFinalizer.FinalizableReference;
@@ -96,8 +98,12 @@ public final class PFileIO extends PythonBuiltinObject {
     }
 
     boolean matchesBorrowedDescriptor(PythonContext context) throws PosixException {
-        long[] stat = context.getPosixSupport().fstat(getFD());
-        return inode == stat[1] && device == stat[2];
+        try {
+            long[] stat = context.getPosixSupport().fstat(getFD());
+            return inode == stat[1] && device == stat[2];
+        } finally {
+            Reference.reachabilityFence(this);
+        }
     }
 
     int getOpenGeneration() {
@@ -109,7 +115,7 @@ public final class PFileIO extends PythonBuiltinObject {
         standardStream = context == null;
         inode = 0;
         if (closefd) {
-            this.fd = new FD(fd, context);
+            this.fd = new FD(this, fd, context);
         } else {
             this.fd = new FD(fd);
         }
@@ -200,10 +206,10 @@ final class FD {
     private final int fd;
     private final OwnFD ownFD;
 
-    public FD(int fd, PythonContext context) {
+    public FD(PFileIO owner, int fd, PythonContext context) {
         this.fd = fd;
         if (fd > 2) {
-            this.ownFD = new OwnFD(this, fd, context);
+            this.ownFD = new OwnFD(owner, fd, context);
         } else {
             /*
              * FD_STDIN(0), FD_STDOUT(1) and FD_STDERR(2) should not be closed using AsyncHandler.
