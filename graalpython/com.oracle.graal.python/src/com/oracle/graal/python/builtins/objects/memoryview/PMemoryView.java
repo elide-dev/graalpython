@@ -47,7 +47,9 @@ import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.oracle.graal.python.builtins.objects.array.PArray;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
+import com.oracle.graal.python.builtins.objects.bytes.PByteArray;
 import com.oracle.graal.python.builtins.objects.cext.structs.CFields;
 import com.oracle.graal.python.builtins.objects.cext.structs.CStructAccess;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
@@ -74,6 +76,7 @@ public final class PMemoryView extends PythonBuiltinObject {
     public static final int FLAG_FORTRAN = 0x004;
     public static final int FLAG_SCALAR = 0x008;
     public static final int FLAG_PIL = 0x010;
+    public static final int FLAG_RELEASE_CALLBACK = 0x020;
 
     private Object owner;
     // The buffer object that the PythonBufferAccessLibrary API delegates to
@@ -124,6 +127,11 @@ public final class PMemoryView extends PythonBuiltinObject {
         this.flags = flags;
         if (bufferLifecycleManager != null) {
             this.reference = BufferReference.createBufferReference(this, bufferLifecycleManager, context);
+        }
+        if (owner instanceof PByteArray byteArray) {
+            byteArray.acquireManagedExport(this);
+        } else if (owner instanceof PArray array) {
+            array.acquireManagedExport(this);
         }
     }
 
@@ -241,6 +249,11 @@ public final class PMemoryView extends PythonBuiltinObject {
 
     public void setReleased() {
         flags |= FLAG_RELEASED;
+        if (owner instanceof PByteArray byteArray) {
+            byteArray.releaseManagedExport(this);
+        } else if (owner instanceof PArray array) {
+            array.releaseManagedExport(this);
+        }
         if (reference != null) {
             boolean markedReleased = reference.markReleased();
             assert markedReleased || reference.isReleased();
@@ -259,6 +272,20 @@ public final class PMemoryView extends PythonBuiltinObject {
 
     public void checkReleased(Node inliningTarget, PRaiseNode raiseNode) {
         if (isReleased()) {
+            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MEMORYVIEW_FORBIDDEN_RELEASED);
+        }
+    }
+
+    public void setInReleaseCallback(boolean active) {
+        if (active) {
+            flags |= FLAG_RELEASE_CALLBACK;
+        } else {
+            flags &= ~FLAG_RELEASE_CALLBACK;
+        }
+    }
+
+    public void checkNotInReleaseCallback(Node inliningTarget, PRaiseNode raiseNode) {
+        if ((flags & (FLAG_RELEASED | FLAG_RELEASE_CALLBACK)) != 0) {
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MEMORYVIEW_FORBIDDEN_RELEASED);
         }
     }

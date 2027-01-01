@@ -43,9 +43,11 @@ package com.oracle.graal.python.lib;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.BufferError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T___BUFFER__;
 
 import com.oracle.graal.python.builtins.modules.io.PBytesIOBuffer;
 import com.oracle.graal.python.builtins.modules.pickle.PPickleBuffer;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.array.PArray;
 import com.oracle.graal.python.builtins.objects.buffer.BufferFlags;
 import com.oracle.graal.python.builtins.objects.buffer.ForeignBufferAdapter;
@@ -59,6 +61,8 @@ import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.attributes.LookupAttributeInMRONode;
+import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.nodes.util.LazyInteropLibrary;
@@ -66,6 +70,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -98,9 +103,12 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
         return execute(frame, object, BufferFlags.PyBUF_WRITABLE);
     }
 
-    @Specialization
+    @Specialization(guards = "!hasCustomPep688(inliningTarget, object, getClassNode, lookupBuffer, lookupRelease)", limit = "1")
     static Object doBytes(PBytes object, int flags,
                     @Bind Node inliningTarget,
+                    @SuppressWarnings("unused") @Shared @Cached GetClassNode getClassNode,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupBuffer,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupRelease,
                     @Exclusive @Cached PRaiseNode raiseNode) {
         if (BufferFlags.requestsWritable(flags)) {
             throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.OBJ_IS_NOT_WRITABLE);
@@ -108,14 +116,27 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
         return object;
     }
 
-    @Specialization
-    static Object doPByteArray(PByteArray object, @SuppressWarnings("unused") int flags) {
+    @Specialization(guards = "!hasCustomPep688(inliningTarget, object, getClassNode, lookupBuffer, lookupRelease)", limit = "1")
+    static Object doPByteArray(PByteArray object, @SuppressWarnings("unused") int flags,
+                    @SuppressWarnings("unused") @Bind Node inliningTarget,
+                    @SuppressWarnings("unused") @Shared @Cached GetClassNode getClassNode,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupBuffer,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupRelease) {
         return object;
     }
 
-    @Specialization
-    static Object doPArray(PArray object, @SuppressWarnings("unused") int flags) {
+    @Specialization(guards = "!hasCustomPep688(inliningTarget, object, getClassNode, lookupBuffer, lookupRelease)", limit = "1")
+    static Object doPArray(PArray object, @SuppressWarnings("unused") int flags,
+                    @SuppressWarnings("unused") @Bind Node inliningTarget,
+                    @SuppressWarnings("unused") @Shared @Cached GetClassNode getClassNode,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupBuffer,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupRelease) {
         return object;
+    }
+
+    static boolean hasCustomPep688(Node inliningTarget, Object object, GetClassNode getClassNode,
+                    LookupAttributeInMRONode.Dynamic lookupBuffer, LookupAttributeInMRONode.Dynamic lookupRelease) {
+        return PyMemoryViewFromObject.hasCustomPep688(getClassNode.execute(inliningTarget, object), lookupBuffer, lookupRelease);
     }
 
     @Specialization
@@ -194,11 +215,17 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
     }
 
     @Fallback
-    static Object doOther(Object object, int flags,
+    static Object doOther(VirtualFrame frame, Object object, int flags,
                     @Bind Node inliningTarget,
                     @Cached IsForeignObjectNode isForeignObjectNode,
                     @Cached CastToJavaIntExactNode castInt,
-                    @Cached LazyInteropLibrary lazyInteropLib) {
+                    @Cached LazyInteropLibrary lazyInteropLib,
+                    @Shared @Cached GetClassNode getClassNode,
+                    @Shared @Cached LookupAttributeInMRONode.Dynamic lookupBuffer,
+                    @SuppressWarnings("unused") @Shared @Cached LookupAttributeInMRONode.Dynamic lookupRelease,
+                    @Cached PyMemoryViewFromObject createMemoryView,
+                    @Cached PyBufferRelease releaseBuffer,
+                    @Exclusive @Cached PRaiseNode raiseNode) {
         if (isForeignObjectNode.execute(inliningTarget, object)) {
             InteropLibrary interopLib = lazyInteropLib.get(inliningTarget);
             if (interopLib.hasBufferElements(object)) {
@@ -206,15 +233,23 @@ public abstract class PyObjectGetBuffer extends PNodeWithContext {
                     long size = interopLib.getBufferSize(object);
                     boolean readonly = !interopLib.isBufferWritable(object);
                     if (BufferFlags.requestsWritable(flags) && readonly) {
-                        throw PRaiseNode.raiseStatic(inliningTarget, BufferError, ErrorMessages.OBJ_IS_NOT_WRITABLE);
+                        throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.OBJ_IS_NOT_WRITABLE);
                     }
                     return new ForeignBufferAdapter(object, castInt.execute(inliningTarget, size), readonly);
                 } catch (UnsupportedMessageException e) {
                     throw CompilerDirectives.shouldNotReachHere(e);
                 }
             }
+        } else if (lookupBuffer.execute(frame, getClassNode.execute(inliningTarget, object), T___BUFFER__) != PNone.NO_VALUE) {
+            PMemoryView view = createMemoryView.executeWithFlags(frame, object, flags);
+            if (BufferFlags.requestsWritable(flags) && view.isReadOnly()) {
+                releaseBuffer.execute(frame, view);
+                throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.OBJ_IS_NOT_WRITABLE);
+            }
+            view.setShouldReleaseImmediately(true);
+            return view;
         }
-        throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.BYTESLIKE_OBJ_REQUIRED, object);
+        throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.BYTESLIKE_OBJ_REQUIRED, object);
     }
 
     @NeverDefault

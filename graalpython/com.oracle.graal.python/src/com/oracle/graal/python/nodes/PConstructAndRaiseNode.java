@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.nodes;
 
+import static com.oracle.graal.python.builtins.objects.exception.ImportErrorBuiltins.T_NAME_FROM;
 import static com.oracle.graal.python.builtins.objects.exception.OsErrorBuiltins.errorType2errno;
 import static com.oracle.graal.python.builtins.objects.ssl.SSLErrorBuiltins.setSSLErrorAttributes;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NAME;
@@ -148,6 +149,10 @@ public abstract class PConstructAndRaiseNode extends Node {
     // ImportError helpers
     public final PException raiseImportErrorWithModule(Frame frame, Object name, Object path, TruffleString format, Object... formatArgs) {
         return raiseImportErrorInternal(frame, format, formatArgs, new PKeyword[]{new PKeyword(T_NAME, name), new PKeyword(T_PATH, path)});
+    }
+
+    public final PException raiseImportErrorWithModuleAndNameFrom(Frame frame, Object name, Object path, Object nameFrom, TruffleString format, Object... formatArgs) {
+        return raiseImportErrorInternal(frame, format, formatArgs, new PKeyword[]{new PKeyword(T_NAME, name), new PKeyword(T_PATH, path), new PKeyword(T_NAME_FROM, nameFrom)});
     }
 
     public final PException raiseImportError(Frame frame, TruffleString format, Object... formatArgs) {

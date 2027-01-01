@@ -3231,17 +3231,30 @@ public final class EmulatedPosixSupport extends PosixResources {
         if (domain != AF_INET.value && domain != AF_INET6.value) {
             throw posixException(OSErrorEnum.EAFNOSUPPORT);
         }
-        if (type != SOCK_DGRAM.value && type != SOCK_STREAM.value) {
+        int baseType = type;
+        boolean nonBlock = false;
+        if (PosixConstants.SOCK_CLOEXEC.defined) {
+            baseType &= ~PosixConstants.SOCK_CLOEXEC.getValueIfDefined();
+        }
+        if (PosixConstants.SOCK_NONBLOCK.defined && (baseType & PosixConstants.SOCK_NONBLOCK.getValueIfDefined()) != 0) {
+            baseType &= ~PosixConstants.SOCK_NONBLOCK.getValueIfDefined();
+            nonBlock = true;
+        }
+        if (baseType != SOCK_DGRAM.value && baseType != SOCK_STREAM.value) {
             throw posixException(OSErrorEnum.EINVAL);
         }
         try {
             EmulatedSocket socket;
-            if (type == SOCK_DGRAM.value) {
+            if (baseType == SOCK_DGRAM.value) {
                 socket = new EmulatedDatagramSocket(domain, protocol);
             } else {
                 socket = new EmulatedStreamSocket(domain, protocol);
             }
-            return assignFileDescriptor(socket);
+            int fd = assignFileDescriptor(socket);
+            if (nonBlock) {
+                setBlocking(fd, false);
+            }
+            return fd;
         } catch (Exception e) {
             throw posixException(e);
         }
@@ -3709,7 +3722,14 @@ public final class EmulatedPosixSupport extends PosixResources {
         if (family != AF_UNSPEC.value && family != AF_INET.value && family != AF_INET6.value) {
             throw gaiError(EAI_FAMILY.value);
         }
-        if (sockType != 0 && sockType != SOCK_DGRAM.value && sockType != SOCK_STREAM.value) {
+        int baseSockType = sockType;
+        if (PosixConstants.SOCK_CLOEXEC.defined) {
+            baseSockType &= ~PosixConstants.SOCK_CLOEXEC.getValueIfDefined();
+        }
+        if (PosixConstants.SOCK_NONBLOCK.defined) {
+            baseSockType &= ~PosixConstants.SOCK_NONBLOCK.getValueIfDefined();
+        }
+        if (baseSockType != 0 && baseSockType != SOCK_DGRAM.value && baseSockType != SOCK_STREAM.value) {
             throw gaiError(EAI_SOCKTYPE.value);
         }
         if (node == null && (flags & AI_CANONNAME.value) != 0) {
@@ -3717,8 +3737,8 @@ public final class EmulatedPosixSupport extends PosixResources {
         }
         boolean ip4 = family == AF_UNSPEC.value || family == AF_INET.value;
         boolean ip6 = family == AF_UNSPEC.value || family == AF_INET6.value;
-        boolean udp = (sockType == 0 && (protocol == 0 || protocol == IPPROTO_UDP.value)) || sockType == SOCK_DGRAM.value;
-        boolean tcp = (sockType == 0 && (protocol == 0 || protocol == IPPROTO_TCP.value)) || sockType == SOCK_STREAM.value;
+        boolean udp = (baseSockType == 0 && (protocol == 0 || protocol == IPPROTO_UDP.value)) || baseSockType == SOCK_DGRAM.value;
+        boolean tcp = (baseSockType == 0 && (protocol == 0 || protocol == IPPROTO_TCP.value)) || baseSockType == SOCK_STREAM.value;
         List<InetAddress> addresses = null;     // null means wildcard (INADDR_ANY)
         if (node != null || (flags & AI_PASSIVE.value) == 0) {
             InetAddress[] addrs;

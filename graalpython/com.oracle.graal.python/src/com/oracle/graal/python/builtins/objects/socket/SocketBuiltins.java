@@ -267,10 +267,18 @@ public final class SocketBuiltins extends PythonBuiltins {
                         PSocket self, int fd, int family, int type, int proto) throws PosixException {
             self.setFd(fd);
             self.setFamily(family);
-            // TODO remove SOCK_CLOEXEC and SOCK_NONBLOCK
-            self.setType(type);
+            int cleanType = type;
+            boolean sockNonBlock = false;
+            if (PosixConstants.SOCK_CLOEXEC.defined) {
+                cleanType &= ~PosixConstants.SOCK_CLOEXEC.getValueIfDefined();
+            }
+            if (PosixConstants.SOCK_NONBLOCK.defined && (cleanType & PosixConstants.SOCK_NONBLOCK.getValueIfDefined()) != 0) {
+                cleanType &= ~PosixConstants.SOCK_NONBLOCK.getValueIfDefined();
+                sockNonBlock = true;
+            }
+            self.setType(cleanType);
             self.setProto(proto);
-            long defaultTimeout = context.lookupBuiltinModule(T__SOCKET).getModuleState(Long.class);
+            long defaultTimeout = sockNonBlock ? 0L : context.lookupBuiltinModule(T__SOCKET).getModuleState(Long.class);
             self.setTimeoutNs(defaultTimeout);
             if (defaultTimeout >= 0) {
                 context.getPosixSupport().setBlocking(fd, false);

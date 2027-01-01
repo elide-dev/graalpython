@@ -237,6 +237,8 @@ class PosixConstantsLinux {
         constants.put("AF_UNIX", 1);
         constants.put("SOCK_DGRAM", 2);
         constants.put("SOCK_STREAM", 1);
+        constants.put("SOCK_NONBLOCK", 0x00000800);
+        constants.put("SOCK_CLOEXEC", 0x00080000);
         constants.put("INADDR_ANY", 0x00000000);
         constants.put("INADDR_BROADCAST", 0xFFFFFFFF);
         constants.put("INADDR_NONE", 0xFFFFFFFF);

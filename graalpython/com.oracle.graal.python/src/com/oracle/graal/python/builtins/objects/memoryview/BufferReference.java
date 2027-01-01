@@ -78,7 +78,9 @@ abstract class BufferReference extends AsyncHandler.SharedFinalizer.FinalizableR
     }
 
     public static BufferReference createBufferReference(PMemoryView referent, BufferLifecycleManager bufferLifecycleManager, PythonContext context) {
-        if (bufferLifecycleManager instanceof NativeBufferLifecycleManager) {
+        if (bufferLifecycleManager instanceof NativeBufferLifecycleManager ||
+                        bufferLifecycleManager instanceof PythonBufferLifecycleManager ||
+                        bufferLifecycleManager instanceof PythonBufferLifecycleManager.MemoryViewExportLifecycleManager) {
             return createNativeBufferReference(referent, bufferLifecycleManager, context);
         }
         return createSimpleBufferReference(referent, bufferLifecycleManager, context);

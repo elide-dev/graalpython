@@ -28,6 +28,7 @@ package com.oracle.graal.python.builtins.objects.bytes;
 import static com.oracle.graal.python.builtins.objects.bytes.BytesNodes.compareByteArrays;
 import static com.oracle.graal.python.builtins.objects.cext.capi.NativeCAPISymbol.FUN_BYTES_SUBTYPE_NEW;
 import static com.oracle.graal.python.nodes.BuiltinNames.J_BYTES;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___BUFFER__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___BYTES__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___BYTES__;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
@@ -430,6 +431,27 @@ public class BytesBuiltins extends PythonBuiltins {
             } else {
                 return PFactory.createBytes(language, getBytesStorage.execute(inliningTarget, self));
             }
+        }
+    }
+
+    @Builtin(name = J___BUFFER__, minNumOfPositionalArgs = 2, parameterNames = {"$self", "flags"})
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int)
+    @GenerateNodeFactory
+    abstract static class BufferNode extends PythonBinaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return BytesBuiltinsClinicProviders.BufferNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static Object buffer(VirtualFrame frame, PBytes self, int flags,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached TruffleString.CodePointLengthNode lengthNode,
+                        @Cached TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
+            getBuffer.execute(frame, self, flags);
+            return PFactory.createMemoryViewForManagedObject(PythonLanguage.get(inliningTarget), self, self, 1, self.getSequenceStorage().length(), true,
+                            com.oracle.graal.python.util.BufferFormat.T_UINT_8_TYPE_CODE, lengthNode, atIndexNode);
         }
     }
 }

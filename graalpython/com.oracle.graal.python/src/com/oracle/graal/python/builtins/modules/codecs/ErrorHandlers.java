@@ -82,6 +82,7 @@ import com.oracle.graal.python.builtins.objects.exception.UnicodeEncodeErrorBuil
 import com.oracle.graal.python.builtins.objects.str.StringNodes.CastToTruffleStringChecked0Node;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyBytesCheckNode;
+import com.oracle.graal.python.lib.PyLongCheckNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.lib.PyObjectSizeNode;
@@ -869,6 +870,7 @@ public final class ErrorHandlers {
                         @Cached GetTupleStorage getTupleStorage,
                         @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarNode,
                         @Cached CastToTruffleStringChecked0Node castToTruffleStringCheckedNode,
+                        @Cached PyLongCheckNode pyLongCheckNode,
                         @Cached PyNumberAsSizeNode asSizeNode,
                         @Cached PRaiseNode raiseNode) {
             SequenceStorage storage = getTupleStorage.execute(inliningTarget, result);
@@ -878,7 +880,10 @@ public final class ErrorHandlers {
             Object item1 = getItemScalarNode.execute(inliningTarget, storage, 0);
             Object item2 = getItemScalarNode.execute(inliningTarget, storage, 1);
             TruffleString str = castToTruffleStringCheckedNode.cast(inliningTarget, item1, ErrorMessages.DECODING_ERROR_HANDLER_MUST_RETURN_STR_INT_TUPLE);
-            int pos = asSizeNode.executeExact(frame, inliningTarget, item2);
+            if (!pyLongCheckNode.execute(inliningTarget, item2)) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.DECODING_ERROR_HANDLER_MUST_RETURN_STR_INT_TUPLE);
+            }
+            int pos = asSizeNode.executeExact(frame, inliningTarget, item2, PythonBuiltinClassType.IndexError);
             return new DecodingErrorHandlerResult(str, pos);
         }
 
@@ -946,6 +951,7 @@ public final class ErrorHandlers {
                         @SuppressWarnings("unused") @Cached PyTupleCheckNode tupleCheckNode,
                         @Cached GetTupleStorage getTupleStorage,
                         @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarNode,
+                        @Cached PyLongCheckNode pyLongCheckNode,
                         @Cached PyNumberAsSizeNode asSizeNode,
                         @Cached PyUnicodeCheckNode pyUnicodeCheckNode,
                         @Cached PyBytesCheckNode pyBytesCheckNode,
@@ -964,7 +970,10 @@ public final class ErrorHandlers {
             } else {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ENCODING_ERROR_HANDLER_MUST_RETURN_STR_BYTES_INT_TUPLE);
             }
-            int pos = asSizeNode.executeExact(frame, inliningTarget, item2);
+            if (!pyLongCheckNode.execute(inliningTarget, item2)) {
+                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.ENCODING_ERROR_HANDLER_MUST_RETURN_STR_BYTES_INT_TUPLE);
+            }
+            int pos = asSizeNode.executeExact(frame, inliningTarget, item2, PythonBuiltinClassType.IndexError);
             return new EncodingErrorHandlerResult(item1, pos, isUnicode);
         }
 

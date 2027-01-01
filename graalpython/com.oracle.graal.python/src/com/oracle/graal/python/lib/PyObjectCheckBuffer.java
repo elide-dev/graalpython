@@ -40,8 +40,11 @@
  */
 package com.oracle.graal.python.lib;
 
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T___BUFFER__;
+
 import com.oracle.graal.python.builtins.modules.io.PBytesIOBuffer;
 import com.oracle.graal.python.builtins.modules.pickle.PPickleBuffer;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.array.PArray;
 import com.oracle.graal.python.builtins.objects.bytes.PByteArray;
 import com.oracle.graal.python.builtins.objects.bytes.PBytes;
@@ -50,6 +53,8 @@ import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes;
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
 import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.graal.python.nodes.attributes.LookupAttributeInMRONode;
+import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.nodes.util.LazyInteropLibrary;
 import com.oracle.truffle.api.dsl.Bind;
@@ -119,12 +124,13 @@ public abstract class PyObjectCheckBuffer extends PNodeWithContext {
     static boolean doOther(Object object,
                     @Bind Node inliningTarget,
                     @Cached IsForeignObjectNode isForeignObjectNode,
-                    @Cached LazyInteropLibrary interopLib) {
+                    @Cached LazyInteropLibrary interopLib,
+                    @Cached GetClassNode getClassNode,
+                    @Cached LookupAttributeInMRONode.Dynamic lookupBuffer) {
         if (isForeignObjectNode.execute(inliningTarget, object)) {
             return interopLib.get(inliningTarget).hasBufferElements(object);
-        } else {
-            return false;
         }
+        return lookupBuffer.execute(null, getClassNode.execute(inliningTarget, object), T___BUFFER__) != PNone.NO_VALUE;
     }
 
     @NeverDefault

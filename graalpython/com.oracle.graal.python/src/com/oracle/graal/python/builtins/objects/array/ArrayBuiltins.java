@@ -42,10 +42,12 @@ import static com.oracle.graal.python.nodes.ErrorMessages.S_TAKES_AT_LEAST_D_ARG
 import static com.oracle.graal.python.nodes.ErrorMessages.S_TAKES_AT_MOST_D_ARGUMENTS_D_GIVEN;
 import static com.oracle.graal.python.nodes.ErrorMessages.S_TAKES_NO_KEYWORD_ARGS;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___DICT__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___BUFFER__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___CLASS_GETITEM__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___COPY__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___DEEPCOPY__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___REDUCE_EX__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___RELEASE_BUFFER__;
 import static com.oracle.graal.python.nodes.StringLiterals.T_COMMA_SPACE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_LBRACKET;
 import static com.oracle.graal.python.nodes.StringLiterals.T_LPAREN;
@@ -81,6 +83,8 @@ import com.oracle.graal.python.builtins.objects.common.SequenceNodes;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.list.PList;
+import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltins;
+import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.range.PIntRange;
 import com.oracle.graal.python.builtins.objects.slice.PSlice;
@@ -1607,6 +1611,38 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 bufferLib.writeFromByteArray(self.getBuffer(), (length - i - 1) << itemShift, tmp, 0, itemsize);
             }
             LoopNode.reportLoopCount(inliningTarget, length / 2);
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = J___BUFFER__, minNumOfPositionalArgs = 2, parameterNames = {"$self", "flags"})
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int)
+    @GenerateNodeFactory
+    abstract static class DunderBufferNode extends PythonBinaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return ArrayBuiltinsClinicProviders.DunderBufferNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static Object buffer(PArray self, @SuppressWarnings("unused") int flags,
+                        @Bind Node inliningTarget,
+                        @Cached TruffleString.CodePointLengthNode lengthNode,
+                        @Cached TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
+            return PFactory.createMemoryViewForManagedObject(PythonLanguage.get(inliningTarget), self, self, self.getFormat().bytesize, self.getBytesLength(), false,
+                            self.getFormatStringForBuffer(), lengthNode, atIndexNode);
+        }
+    }
+
+    @Builtin(name = J___RELEASE_BUFFER__, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    abstract static class DunderReleaseBufferNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object releaseBuffer(VirtualFrame frame, PArray self, Object buffer,
+                        @Bind Node inliningTarget,
+                        @Cached MemoryViewNodes.ReleaseNode releaseNode,
+                        @Cached PRaiseNode raiseNode) {
+            MemoryViewBuiltins.validateAndReleaseBuffer(frame, inliningTarget, self, buffer, releaseNode, raiseNode);
             return PNone.NONE;
         }
     }

@@ -48,8 +48,10 @@ import static com.oracle.graal.python.nodes.BuiltinNames.J_MEMORYVIEW;
 import static com.oracle.graal.python.nodes.ErrorMessages.DIM_MEMORY_HAS_NO_LENGTH;
 import static com.oracle.graal.python.nodes.ErrorMessages.INVALID_INDEXING_OF_0_DIM_MEMORY;
 import static com.oracle.graal.python.nodes.ErrorMessages.MULTI_DIMENSIONAL_SUB_VIEWS_NOT_IMPLEMENTED;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___BUFFER__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___ENTER__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___EXIT__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___RELEASE_BUFFER__;
 import static com.oracle.graal.python.nodes.StringLiterals.T_EMPTY_STRING;
 import static com.oracle.graal.python.util.BufferFormat.T_UINT_8_TYPE_CODE;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
@@ -90,6 +92,8 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotRichCompare;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotSizeArgFun.SqItemBuiltinNode;
 import com.oracle.graal.python.lib.PyMemoryViewFromObject;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
+import com.oracle.graal.python.lib.PyObjectGetBuffer;
+import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.lib.PyObjectRichCompareBool;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.lib.RichCmpOp;
@@ -99,8 +103,10 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.builtins.TupleNodes;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonQuaternaryBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonTernaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
@@ -223,7 +229,7 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Cached MemoryViewNodes.InitFlagsNode initFlagsNode,
                         @Cached MemoryViewNodes.ReleaseBufferNode releaseBufferNode,
                         @Exclusive @Cached PRaiseNode raiseNode) {
-            self.checkReleased(inliningTarget, raiseNode);
+            self.checkNotInReleaseCallback(inliningTarget, raiseNode);
             if (zeroDimProfile.profile(inliningTarget, self.getDimensions() == 0)) {
                 throw raiseNode.raise(inliningTarget, TypeError, INVALID_INDEXING_OF_0_DIM_MEMORY);
             }
@@ -612,39 +618,36 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
     }
 
     @Builtin(name = "hex", minNumOfPositionalArgs = 1, parameterNames = {"$self", "sep", "bytes_per_sep"})
-    @ArgumentClinic(name = "sep", conversionClass = SepExpectByteNode.class, defaultValue = "PNone.NO_VALUE")
-    @ArgumentClinic(name = "bytes_per_sep", conversionClass = ExpectIntNode.class, defaultValue = "1")
     @GenerateNodeFactory
-    abstract static class HexNode extends PythonTernaryClinicBuiltinNode {
+    abstract static class HexNode extends PythonTernaryBuiltinNode {
 
         @Specialization
-        TruffleString none(PMemoryView self, @SuppressWarnings("unused") PNone sep, @SuppressWarnings("unused") int bytesPerSepGroup,
+        static TruffleString hex(VirtualFrame frame, PMemoryView self, Object sepObj, Object bytesPerSepObj,
                         @Bind Node inliningTarget,
-                        @Shared("p") @Cached InlinedConditionProfile earlyExit,
-                        @Shared("b") @Cached MemoryViewNodes.ToJavaBytesNode toJavaBytesNode,
-                        @Shared("h") @Cached BytesNodes.ByteToHexNode toHexNode,
-                        @Shared @Cached PRaiseNode raiseNode) {
-            return hex(self, (byte) 0, 0, inliningTarget, earlyExit, toJavaBytesNode, toHexNode, raiseNode);
-        }
-
-        @Specialization
-        TruffleString hex(PMemoryView self, byte sep, int bytesPerSepGroup,
-                        @Bind Node inliningTarget,
-                        @Shared("p") @Cached InlinedConditionProfile earlyExit,
-                        @Shared("b") @Cached MemoryViewNodes.ToJavaBytesNode toJavaBytesNode,
-                        @Shared("h") @Cached BytesNodes.ByteToHexNode toHexNode,
-                        @Shared @Cached PRaiseNode raiseNode) {
+                        @Cached("createNoValue()") SepExpectByteNode sepCast,
+                        @Cached("create(1)") ExpectIntNode bpgCast,
+                        @Cached InlinedConditionProfile earlyExit,
+                        @Cached MemoryViewNodes.ToJavaBytesNode toJavaBytesNode,
+                        @Cached BytesNodes.ByteToHexNode toHexNode,
+                        @Cached PRaiseNode raiseNode) {
+            self.checkReleased(inliningTarget, raiseNode);
+            Object convertedSep;
+            int bytesPerSepGroup;
+            self.getExports().incrementAndGet();
+            try {
+                convertedSep = sepCast.execute(frame, sepObj);
+                bytesPerSepGroup = bpgCast.executeInt(frame, bytesPerSepObj);
+            } finally {
+                self.getExports().decrementAndGet();
+            }
             self.checkReleased(inliningTarget, raiseNode);
             if (earlyExit.profile(inliningTarget, self.getLength() == 0)) {
                 return T_EMPTY_STRING;
             }
             byte[] b = toJavaBytesNode.execute(self);
-            return toHexNode.execute(inliningTarget, b, b.length, sep, bytesPerSepGroup);
-        }
-
-        @Override
-        protected ArgumentClinicProvider getArgumentClinic() {
-            return MemoryViewBuiltinsClinicProviders.HexNodeClinicProviderGen.INSTANCE;
+            byte sep = convertedSep instanceof PNone ? (byte) 0 : (byte) convertedSep;
+            int effectiveBpg = convertedSep instanceof PNone ? 0 : bytesPerSepGroup;
+            return toHexNode.execute(inliningTarget, b, b.length, sep, effectiveBpg);
         }
     }
 
@@ -661,7 +664,7 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Bind Node inliningTarget,
                         @Cached PRaiseNode raiseNode) {
-            self.checkReleased(inliningTarget, raiseNode);
+            self.checkNotInReleaseCallback(inliningTarget, raiseNode);
             return PFactory.createMemoryView(language, PythonContext.get(inliningTarget), self.getLifecycleManager(), self.getBuffer(), self.getOwner(), self.getLength(), true,
                             self.getItemSize(), self.getFormat(), self.getFormatString(), self.getDimensions(), self.getBufferPointer(),
                             self.getOffset(), self.getBufferShape(), self.getBufferStrides(), self.getBufferSuboffsets(), self.getFlags());
@@ -685,7 +688,7 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
                         @Cached TruffleString.CodePointAtIndexUTF32Node atIndexNode,
                         @Exclusive @Cached TupleNodes.GetTupleStorage getTupleStorage,
                         @Cached PRaiseNode raiseNode) {
-            self.checkReleased(inliningTarget, raiseNode);
+            self.checkNotInReleaseCallback(inliningTarget, raiseNode);
             int[] shape;
             if (shapeObj instanceof PNone) {
                 isPNoneProfile.enter(inliningTarget);
@@ -821,24 +824,34 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class HashNode extends HashBuiltinNode {
         @Specialization
-        static long hash(PMemoryView self,
+        static long hash(VirtualFrame frame, PMemoryView self,
                         @Bind Node inliningTarget,
                         @Cached InlinedConditionProfile cachedProfile,
                         @Cached InlinedConditionProfile writableProfile,
+                        @Cached PyObjectHashNode ownerHashNode,
                         @Cached MemoryViewNodes.ToJavaBytesNode toJavaBytesNode,
                         @Cached PRaiseNode raiseNode) {
+            self.checkReleased(inliningTarget, raiseNode);
             if (cachedProfile.profile(inliningTarget, self.getCachedHash() != -1)) {
                 return self.getCachedHash();
             }
-            self.checkReleased(inliningTarget, raiseNode);
             if (writableProfile.profile(inliningTarget, !self.isReadOnly())) {
                 throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.CANNOT_HASH_WRITEABLE_MEMORYVIEW);
-            } else {
-                // TODO avoid copying
-                int hash = hashArray(toJavaBytesNode.execute(self));
-                self.setCachedHash(hash);
-                return hash;
             }
+            Object owner = self.getOwner();
+            if (owner != null) {
+                self.getExports().incrementAndGet();
+                try {
+                    ownerHashNode.execute(frame, inliningTarget, owner);
+                } finally {
+                    self.getExports().decrementAndGet();
+                }
+                self.checkReleased(inliningTarget, raiseNode);
+            }
+            // TODO avoid copying
+            int hash = hashArray(toJavaBytesNode.execute(self));
+            self.setCachedHash(hash);
+            return hash;
         }
 
         @TruffleBoundary
@@ -1061,6 +1074,72 @@ public final class MemoryViewBuiltins extends PythonBuiltins {
             self.checkReleased(inliningTarget, raiseNode);
             return self.isFortranContiguous();
         }
+    }
+
+    @Builtin(name = "_from_flags", minNumOfPositionalArgs = 3, parameterNames = {"$cls", "object", "flags"}, isClassmethod = true)
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int)
+    @GenerateNodeFactory
+    public abstract static class FromFlagsNode extends PythonTernaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return MemoryViewBuiltinsClinicProviders.FromFlagsNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static PMemoryView fromFlags(VirtualFrame frame, @SuppressWarnings("unused") Object cls, Object object, int flags,
+                        @Cached PyMemoryViewFromObject memoryViewFromObject) {
+            return memoryViewFromObject.executeWithFlags(frame, object, flags);
+        }
+    }
+
+    @Builtin(name = J___BUFFER__, minNumOfPositionalArgs = 2, parameterNames = {"$self", "flags"})
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int)
+    @GenerateNodeFactory
+    public abstract static class DunderBufferNode extends PythonBinaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return MemoryViewBuiltinsClinicProviders.DunderBufferNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static PMemoryView buffer(VirtualFrame frame, PMemoryView self, int flags,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetBuffer getBuffer,
+                        @Cached PRaiseNode raiseNode) {
+            self.checkNotInReleaseCallback(inliningTarget, raiseNode);
+            getBuffer.execute(frame, self, flags);
+            PythonContext context = PythonContext.get(inliningTarget);
+            PythonBufferLifecycleManager.MemoryViewExportLifecycleManager lifecycle = new PythonBufferLifecycleManager.MemoryViewExportLifecycleManager(self);
+            return PFactory.createMemoryView(context.getLanguage(inliningTarget), context, lifecycle, self.getBuffer(), self, self.getLength(),
+                            self.isReadOnly(), self.getItemSize(), self.getFormat(), self.getFormatString(), self.getDimensions(),
+                            self.getBufferPointer(), self.getOffset(), self.getBufferShape(), self.getBufferStrides(),
+                            self.getBufferSuboffsets(), self.getFlags());
+        }
+    }
+
+    @Builtin(name = J___RELEASE_BUFFER__, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    public abstract static class DunderReleaseBufferNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object releaseBuffer(VirtualFrame frame, PMemoryView self, Object buffer,
+                        @Bind Node inliningTarget,
+                        @Cached MemoryViewNodes.ReleaseNode releaseNode,
+                        @Cached PRaiseNode raiseNode) {
+            validateAndReleaseBuffer(frame, inliningTarget, self, buffer, releaseNode, raiseNode);
+            return PNone.NONE;
+        }
+    }
+
+    public static void validateAndReleaseBuffer(VirtualFrame frame, Node inliningTarget, Object owner, Object buffer,
+                    MemoryViewNodes.ReleaseNode releaseNode, PRaiseNode raiseNode) {
+        if (!(buffer instanceof PMemoryView mv)) {
+            throw raiseNode.raise(inliningTarget, TypeError, tsLiteral("expected a memoryview object"));
+        }
+        mv.checkReleased(inliningTarget, raiseNode);
+        if (mv.getOwner() != owner) {
+            throw raiseNode.raise(inliningTarget, ValueError, tsLiteral("memoryview's buffer is not this object"));
+        }
+        releaseNode.execute(frame, mv);
     }
 
     @Builtin(name = "contiguous", minNumOfPositionalArgs = 1, isGetter = true)

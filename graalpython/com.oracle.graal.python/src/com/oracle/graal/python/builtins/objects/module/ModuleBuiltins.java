@@ -526,9 +526,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
     }
 
     private static PException raiseImportFromError(TruffleString nameFrom, Object modName, Object origin, TruffleString format, Object... formatArgs) {
-        PException pException = PConstructAndRaiseNode.getUncached().raiseImportErrorWithModule(null, modName, origin, format, formatArgs);
-        PyObjectSetAttr.executeUncached(pException.getUnreifiedException(), T_NAME_FROM, nameFrom);
-        throw pException;
+        throw PConstructAndRaiseNode.getUncached().raiseImportErrorWithModuleAndNameFrom(null, modName, origin, nameFrom, format, formatArgs);
     }
 
     // GR-67751: Should be HandleGetattrExceptionNode.Lazy but that fails to compile

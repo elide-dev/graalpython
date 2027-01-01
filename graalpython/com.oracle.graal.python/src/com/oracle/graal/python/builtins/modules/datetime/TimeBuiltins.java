@@ -115,6 +115,8 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleString.FromJavaStringNode;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 
 @CoreFunctions(extendClasses = PythonBuiltinClassType.PTime)
 public final class TimeBuiltins extends PythonBuiltins {
@@ -1195,39 +1197,46 @@ public final class TimeBuiltins extends PythonBuiltins {
             TimeValue self = TemporalValueNodes.GetTimeValue.executeUncached(inliningTarget, selfObj);
             // Reuse time.strftime(format, time_tuple) method.
             int[] timeTuple = new int[]{1900, 1, 1, self.hour, self.minute, self.second, 0, 1, -1};
-            String formatPreprocessed = preprocessFormat(format, self, inliningTarget, tzInfo);
-            return TimeModuleBuiltins.StrfTimeNode.format(formatPreprocessed, timeTuple, TruffleString.FromJavaStringNode.getUncached());
+            TruffleString formatPreprocessed = preprocessFormat(format, self, inliningTarget, tzInfo);
+            return TimeModuleBuiltins.StrfTimeNode.format(formatPreprocessed, timeTuple);
         }
+
+        private static final TruffleString T_REPLACE = tsLiteral("replace");
+        private static final TruffleString T_PERCENT = tsLiteral("%");
+        private static final TruffleString T_DOUBLE_PERCENT = tsLiteral("%%");
 
         // The datetime.time.strftime() method supports some extra formatters - %f, %z, %:z, and
         // %Z so handle them here.
         // CPython: wrap_strftime()
         @TruffleBoundary
-        private static String preprocessFormat(TruffleString tsformat, TimeValue self, Node inliningTarget, Object tzInfo) {
-            String format = tsformat.toString();
-            StringBuilder builder = new StringBuilder();
+        private static TruffleString preprocessFormat(TruffleString tsformat, TimeValue self, Node inliningTarget, Object tzInfo) {
+            int len = tsformat.codePointLengthUncached(TS_ENCODING);
+            TruffleStringBuilderUTF32 builder = TruffleStringBuilder.createUTF32();
+            TruffleStringBuilder.AppendStringNode appendStringNode = TruffleStringBuilder.AppendStringNode.getUncached();
+            TruffleStringBuilder.AppendCodePointNode appendCodePointNode = TruffleStringBuilder.AppendCodePointNode.getUncached();
+            FromJavaStringNode fromJavaStringNode = FromJavaStringNode.getUncached();
             int i = 0;
 
-            while (i != format.length()) {
-                int p = format.indexOf('%', i);
+            while (i != len) {
+                int p = tsformat.indexOfCodePointUncached('%', i, len, TS_ENCODING);
                 if (p == -1) {
-                    builder.append(format, i, format.length());
+                    appendStringNode.execute(builder, tsformat.substringUncached(i, len - i, TS_ENCODING, true));
                     break;
-                } else {
-                    builder.append(format, i, p); // append a fragment till the found '%' character
+                } else if (p > i) {
+                    appendStringNode.execute(builder, tsformat.substringUncached(i, p - i, TS_ENCODING, true));
                 }
 
                 // '%' at the end of the string
-                if (p + 1 == format.length()) {
-                    builder.append('%');
+                if (p + 1 == len) {
+                    appendCodePointNode.execute(builder, '%', 1, true);
                     break;
                 }
 
-                char c = format.charAt(p + 1);
+                int c = tsformat.codePointAtIndexUncached(p + 1, TS_ENCODING);
 
                 if (c == 'z') {
-                    Object utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, PNone.NONE, false, inliningTarget);
-                    builder.append(utcOffsetString);
+                    String utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, PNone.NONE, false, inliningTarget);
+                    appendStringNode.execute(builder, fromJavaStringNode.execute(utcOffsetString, TS_ENCODING));
                     i = p + 2;
                 } else if (c == 'Z') {
                     if (tzInfo != null) {
@@ -1237,10 +1246,15 @@ public final class TimeBuiltins extends PythonBuiltins {
                         // ignore None value
                         if (tzNameObject != PNone.NONE) {
                             if (PyUnicodeCheckNode.executeUncached(tzNameObject)) {
-                                // escape %-sequences to prevent their further interpolation
-                                String tzName = CastToJavaStringNode.getUncached().execute(tzNameObject);
-                                tzName = tzName.replace("%", "%%");
-                                builder.append(tzName);
+                                // escape %-sequences via Python str.replace("%", "%%")
+                                Object escapedObj = PyObjectCallMethodObjArgs.executeUncached(tzNameObject, T_REPLACE, T_PERCENT, T_DOUBLE_PERCENT);
+                                if (!PyUnicodeCheckNode.executeUncached(escapedObj)) {
+                                    throw PRaiseNode.raiseStatic(inliningTarget,
+                                                    TypeError,
+                                                    ErrorMessages.TZINFO_TZNAME_MUST_RETURN_NONE_OR_A_STRING_NOT_P,
+                                                    escapedObj);
+                                }
+                                appendStringNode.execute(builder, CastToTruffleStringNode.executeUncached(escapedObj));
                             } else {
                                 throw PRaiseNode.raiseStatic(inliningTarget,
                                                 TypeError,
@@ -1253,28 +1267,31 @@ public final class TimeBuiltins extends PythonBuiltins {
                     i = p + 2;
                 } else if (c == 'f') {
                     String microseconds = String.format("%06d", self.microsecond);
-                    builder.append(microseconds);
+                    appendStringNode.execute(builder, fromJavaStringNode.execute(microseconds, TS_ENCODING));
                     i = p + 2;
                 } else if (c == ':') {
-                    if (p + 2 == format.length()) {
-                        builder.append(':');
+                    if (p + 2 == len) {
+                        appendCodePointNode.execute(builder, ':', 1, true);
                         break;
                     }
 
-                    char d = format.charAt(p + 2);
+                    int d = tsformat.codePointAtIndexUncached(p + 2, TS_ENCODING);
                     if (d == 'z') {
-                        Object utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, PNone.NONE, true, inliningTarget);
-                        builder.append(utcOffsetString);
+                        String utcOffsetString = DatetimeModuleBuiltins.formatUtcOffset(tzInfo, PNone.NONE, true, inliningTarget);
+                        appendStringNode.execute(builder, fromJavaStringNode.execute(utcOffsetString, TS_ENCODING));
 
                         i = p + 3;
+                    } else {
+                        appendStringNode.execute(builder, tsformat.substringUncached(p, 2, TS_ENCODING, true));
+                        i = p + 2;
                     }
                 } else {
-                    builder.append(format, p, p + 2); // unknown formatter - ignore it and add as is
+                    appendStringNode.execute(builder, tsformat.substringUncached(p, 2, TS_ENCODING, true));
                     i = p + 2;
                 }
             }
 
-            return builder.toString();
+            return TruffleStringBuilder.ToStringNode.getUncached().execute(builder);
         }
     }
 

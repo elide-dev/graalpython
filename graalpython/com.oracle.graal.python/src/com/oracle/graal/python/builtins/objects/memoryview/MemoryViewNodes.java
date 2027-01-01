@@ -680,8 +680,38 @@ public class MemoryViewNodes {
 
         @Specialization
         static void doCExtBuffer(VirtualFrame frame, NativeBufferLifecycleManagerFromSlot buffer,
-                        @Cached(inline = false) CallNode callNode) {
+                        @Exclusive @Cached(inline = false) CallNode callNode) {
             callNode.execute(frame, buffer.releaseFunction, buffer.self, buffer.buffer);
+        }
+
+        @Specialization
+        static void doPythonBuffer(VirtualFrame frame, PythonBufferLifecycleManager buffer,
+                        @Cached(inline = false) com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode callReleaseNode,
+                        @Cached(inline = false) ReleaseNode releaseDelegateNode) {
+            boolean sameOwner = buffer.delegateView.getOwner() == buffer.self;
+            if (buffer.releaseFunction != null) {
+                if (sameOwner) {
+                    buffer.delegateView.setInReleaseCallback(true);
+                    try {
+                        callReleaseNode.executeObject(frame, buffer.releaseFunction, buffer.self, buffer.delegateView);
+                    } finally {
+                        buffer.delegateView.setInReleaseCallback(false);
+                        if (!buffer.delegateView.isReleased()) {
+                            releaseDelegateNode.execute(frame, buffer.delegateView);
+                        }
+                    }
+                } else {
+                    callReleaseNode.executeObject(frame, buffer.releaseFunction, buffer.self, buffer.delegateView);
+                }
+            } else if (!buffer.delegateView.isReleased()) {
+                releaseDelegateNode.execute(frame, buffer.delegateView);
+            }
+        }
+
+        @Specialization
+        static void doMemoryViewExport(PythonBufferLifecycleManager.MemoryViewExportLifecycleManager buffer) {
+            long remaining = buffer.exportedOwner.getExports().decrementAndGet();
+            assert remaining >= 0;
         }
 
         @Fallback
