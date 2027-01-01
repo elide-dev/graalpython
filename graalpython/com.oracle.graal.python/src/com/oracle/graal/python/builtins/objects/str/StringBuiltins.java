@@ -2538,7 +2538,7 @@ public final class StringBuiltins extends PythonBuiltins {
             int len = codePointLengthNode.execute(str, TS_ENCODING);
             int index;
             try {
-                index = asSizeNode.executeExact(frame, inliningTarget, idx);
+                index = asSizeNode.executeExact(frame, inliningTarget, idx, IndexError);
             } catch (PException e) {
                 if (!indexCheckNode.execute(inliningTarget, idx)) {
                     throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.STRING_INDICES_MUST_BE_INTEGERS_NOT_P, idx);

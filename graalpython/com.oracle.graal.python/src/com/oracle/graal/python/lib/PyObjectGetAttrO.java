@@ -42,11 +42,13 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.exception.AttributeErrorBuiltins;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.CallSlotGetAttrONode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -75,6 +77,7 @@ public abstract class PyObjectGetAttrO extends Node {
                     @Cached GetClassNode getClass,
                     @Cached GetCachedTpSlotsNode getSlotsNode,
                     @Cached CallSlotGetAttrONode callGetAttrNode,
+                    @Cached AttributeErrorBuiltins.SetAttributeErrorContext setContext,
                     @Cached TruffleString.CodePointLengthNode codePointLengthNode,
                     @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
         Object type = getClass.execute(inliningTarget, receiver);
@@ -84,11 +87,15 @@ public abstract class PyObjectGetAttrO extends Node {
             Object result = PyObjectLookupAttr.readAttributeQuickly(frame, type, slots, receiver, tsName, codePointLengthNode, codePointAtIndexNode);
             if (result != null) {
                 if (result == PNone.NO_VALUE) {
-                    throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.AttributeError, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, receiver, name);
+                    throw PRaiseNode.raiseAttributeErrorStatic(inliningTarget, ErrorMessages.OBJ_P_HAS_NO_ATTR_S, receiver, tsName);
                 }
                 return result;
             }
         }
-        return callGetAttrNode.execute((VirtualFrame) frame, inliningTarget, slots, receiver, name);
+        try {
+            return callGetAttrNode.execute((VirtualFrame) frame, inliningTarget, slots, receiver, name);
+        } catch (PException e) {
+            throw setContext.execute(inliningTarget, e, receiver, name);
+        }
     }
 }

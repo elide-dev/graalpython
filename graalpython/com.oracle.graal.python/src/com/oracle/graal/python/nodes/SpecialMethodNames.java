@@ -79,6 +79,12 @@ public abstract class SpecialMethodNames {
     public static final String J___BYTES__ = "__bytes__";
     public static final TruffleString T___BYTES__ = tsLiteral(J___BYTES__);
 
+    public static final String J___BUFFER__ = "__buffer__";
+    public static final TruffleString T___BUFFER__ = tsLiteral(J___BUFFER__);
+
+    public static final String J___RELEASE_BUFFER__ = "__release_buffer__";
+    public static final TruffleString T___RELEASE_BUFFER__ = tsLiteral(J___RELEASE_BUFFER__);
+
     public static final String J___FORMAT__ = "__format__";
     public static final TruffleString T___FORMAT__ = tsLiteral(J___FORMAT__);
 

@@ -261,7 +261,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/modules/csv/CSVReaderBuiltins.
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/csv/CSVWriterBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/csv/CSVWriterBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/csv/CSVWriterBuiltins.java	while (tsi.hasNext()) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	while (i != format.length()) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/functools/FunctoolsModuleBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/functools/PartialBuiltins.java	while (hashingStorageIteratorNext.execute(inliningTarget, storage, it)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/modules/io/BufferedReaderMixinBuiltins.java	while (remaining > 0 && self.getReadEnd() < self.getBufferSize()) {
@@ -444,9 +443,6 @@ TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltin
 TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/SysModuleBuiltins.java	fileWriteString(out, String.format("and %d more exception%s", exceptionsRemaining, exceptionsRemaining > 1 ? "s" : ""));
 TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/TimeModuleBuiltins.java	return PythonUtils.formatJString("%02d/%02d/", date[TM_MON], date[TM_MDAY]) + truncYear(date[TM_YEAR]);
 TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/cext/PythonCextBuiltins.java	LOGGER.logp(Level.SEVERE, "ExecuteCApiBuiltinNode", "create", "while creating CApiBuiltin " + self.name, t);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/datetime/DateBuiltins.java	int p = format.indexOf('%', i);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	String microseconds = String.format("%06d", self.microsecond);
-TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	int p = format.indexOf('%', i);
 TruffleMissingBoundary	com/oracle/graal/python/builtins/modules/lsprof/ProfilerBuiltins.java	rootName = sec.getSource().getName() + ":" + sec.getStartLine() + "(" + node.getRootName() + ")";
 TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x + %d)\n", pointer, refCount, refCount, refCntDelta);
 TruffleMissingBoundary	com/oracle/graal/python/builtins/objects/cext/capi/transitions/CApiTransitions.java	assert (refCount & 0xFFFFFFFF00000000L) == 0 : String.format("suspicious refcnt value during managed adjustment for %016x (%d %016x - %d)\n", pointer, refCount, refCount, refCntDelta);
@@ -576,7 +572,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/Date
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateNodes.java	return NewNodeGen.getUncached().execute(NewNodeGen.getUncached(), cls, yearObject, monthObject, dayObject);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateNodes.java	return NewNodeGen.getUncached().execute(NewNodeGen.getUncached(), cls, yearObject, monthObject, dayObject);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	Object offset = TimeDeltaNodes.NewNode.getUncached().execute(inliningTarget, PythonBuiltinClassType.PTimeDelta, 0, 0, 0, offsetMilliseconds, 0, 0, 0);
-TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	String tzName = CastToJavaStringNode.getUncached().execute(tzNameObject);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	TruffleString timeZoneNameTS = TruffleString.FromJavaStringNode.getUncached().execute(timeZoneName, TS_ENCODING);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	return DateTimeNodes.NewUnsafeNode.getUncached().execute(inliningTarget, cls, year, month, day, hours, minutes, seconds, microseconds, tzInfo, fold);
 TruffleUncachedOnFastPath	com/oracle/graal/python/builtins/modules/datetime/DateTimeBuiltins.java	return TimeZoneNodes.NewNode.getUncached().execute(inliningTarget, getContext(inliningTarget), timeZoneType, offset, timeZoneNameTS);

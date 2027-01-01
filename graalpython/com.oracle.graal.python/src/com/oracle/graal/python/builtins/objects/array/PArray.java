@@ -31,6 +31,7 @@ import static com.oracle.graal.python.util.PythonUtils.EMPTY_BYTE_ARRAY;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.nio.ByteOrder;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
@@ -49,6 +50,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.BufferFormat;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -74,6 +76,7 @@ public final class PArray extends PythonBuiltinObject {
 
     // Count of exports via native buffer interface
     private final AtomicLong exports = new AtomicLong();
+    private WeakHashMap<Object, Boolean> managedExports;
 
     public PArray(Object clazz, Shape instanceShape, TruffleString formatString, BufferFormat format) {
         super(clazz, instanceShape);
@@ -136,8 +139,39 @@ public final class PArray extends PythonBuiltinObject {
         return exports;
     }
 
+    @TruffleBoundary
+    public void acquireManagedExport(Object owner) {
+        if (managedExports == null) {
+            managedExports = new WeakHashMap<>(2);
+        }
+        managedExports.put(owner, Boolean.TRUE);
+    }
+
+    @TruffleBoundary
+    public void releaseManagedExport(Object owner) {
+        if (managedExports != null) {
+            managedExports.remove(owner);
+            if (managedExports.isEmpty()) {
+                managedExports = null;
+            }
+        }
+    }
+
+    @TruffleBoundary
+    private boolean hasManagedExports() {
+        if (managedExports.isEmpty()) {
+            managedExports = null;
+            return false;
+        }
+        return true;
+    }
+
+    public boolean canResize() {
+        return exports.get() == 0 && (managedExports == null || !hasManagedExports());
+    }
+
     public void checkCanResize(Node inliningTarget, PRaiseNode raiseNode) {
-        if (exports.get() != 0) {
+        if (!canResize()) {
             throw raiseNode.raise(inliningTarget, BufferError, ErrorMessages.EXPORTS_CANNOT_RESIZE);
         }
     }
@@ -382,7 +416,7 @@ public final class PArray extends PythonBuiltinObject {
         boolean mustRelease = gil.acquire();
         try {
             int itemIndex = checkedIndex(index);
-            if (exports.get() != 0) {
+            if (!canResize()) {
                 throw UnsupportedMessageException.create();
             }
             deleteSlice.execute(inliningTarget, this, itemIndex, 1);
@@ -408,7 +442,7 @@ public final class PArray extends PythonBuiltinObject {
 
     @ExportMessage
     public boolean isArrayElementRemovable(long idx) {
-        return isInBounds(idx) && exports.get() == 0;
+        return isInBounds(idx) && canResize();
     }
 
     @ExportMessage(library = PythonBufferAccessLibrary.class, name = "isNative")

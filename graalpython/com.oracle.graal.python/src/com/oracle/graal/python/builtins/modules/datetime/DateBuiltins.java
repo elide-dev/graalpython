@@ -93,6 +93,7 @@ import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.BinaryOpBuiltinNode;
 import com.oracle.graal.python.lib.PyDateCheckNode;
+import com.oracle.graal.python.lib.PyDateTimeCheckNode;
 import com.oracle.graal.python.lib.PyDeltaCheckNode;
 import com.oracle.graal.python.lib.PyFloatAsDoubleNode;
 import com.oracle.graal.python.lib.PyFloatCheckNode;
@@ -131,6 +132,8 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 
 @CoreFunctions(extendClasses = {PythonBuiltinClassType.PDate, PythonBuiltinClassType.PDateTime})
 public final class DateBuiltins extends PythonBuiltins {
@@ -297,8 +300,10 @@ public final class DateBuiltins extends PythonBuiltins {
         static Object richCmp(Object selfObj, Object otherObj, RichCmpOp op,
                         @Bind Node inliningTarget,
                         @Cached PyDateCheckNode dateCheckNode,
+                        @Cached PyDateTimeCheckNode dateTimeCheckNode,
                         @Cached TemporalValueNodes.GetDateValue readDateValueNode) {
-            if (dateCheckNode.execute(inliningTarget, selfObj) && dateCheckNode.execute(inliningTarget, otherObj)) {
+            if (dateCheckNode.execute(inliningTarget, selfObj) && dateCheckNode.execute(inliningTarget, otherObj) &&
+                            dateTimeCheckNode.execute(inliningTarget, selfObj) == dateTimeCheckNode.execute(inliningTarget, otherObj)) {
                 DateValue self = readDateValueNode.execute(inliningTarget, selfObj);
                 DateValue other = readDateValueNode.execute(inliningTarget, otherObj);
                 int result = self.compareTo(other);
@@ -976,35 +981,40 @@ public final class DateBuiltins extends PythonBuiltins {
             int dayOfYear = localDate.getDayOfYear();
             int[] timeTuple = new int[]{self.year, self.month, self.day, 0, 0, 0, dayOfWeek, dayOfYear, -1};
 
-            String formatPreprocessed = preprocessFormat(format);
+            TruffleString formatPreprocessed = preprocessFormat(format);
 
-            return TimeModuleBuiltins.StrfTimeNode.format(formatPreprocessed, timeTuple, TruffleString.FromJavaStringNode.getUncached());
+            return TimeModuleBuiltins.StrfTimeNode.format(formatPreprocessed, timeTuple);
         }
+
+        private static final TruffleString T_ZERO_MICROSECONDS = tsLiteral("000000");
 
         // The datetime.date.strftime() method supports some extra formatters - %f, %z, %:z, and
         // %Z so handle them here.
         // CPython: wrap_strftime()
-        private static String preprocessFormat(TruffleString tsformat) {
-            String format = tsformat.toString();
-            StringBuilder builder = new StringBuilder();
+        @TruffleBoundary
+        private static TruffleString preprocessFormat(TruffleString tsformat) {
+            int len = tsformat.codePointLengthUncached(TS_ENCODING);
+            TruffleStringBuilderUTF32 builder = TruffleStringBuilder.createUTF32();
+            TruffleStringBuilder.AppendStringNode appendStringNode = TruffleStringBuilder.AppendStringNode.getUncached();
+            TruffleStringBuilder.AppendCodePointNode appendCodePointNode = TruffleStringBuilder.AppendCodePointNode.getUncached();
             int i = 0;
 
-            while (i != format.length()) {
-                int p = format.indexOf('%', i);
+            while (i != len) {
+                int p = tsformat.indexOfCodePointUncached('%', i, len, TS_ENCODING);
                 if (p == -1) {
-                    builder.append(format, i, format.length());
+                    appendStringNode.execute(builder, tsformat.substringUncached(i, len - i, TS_ENCODING, true));
                     break;
-                } else {
-                    builder.append(format, i, p); // append a fragment till the found '%' character
+                } else if (p > i) {
+                    appendStringNode.execute(builder, tsformat.substringUncached(i, p - i, TS_ENCODING, true));
                 }
 
                 // '%' at the end of the string
-                if (p + 1 == format.length()) {
-                    builder.append('%');
+                if (p + 1 == len) {
+                    appendCodePointNode.execute(builder, '%', 1, true);
                     break;
                 }
 
-                char c = format.charAt(p + 1);
+                int c = tsformat.codePointAtIndexUncached(p + 1, TS_ENCODING);
 
                 if (c == 'z') {
                     i = p + 2; // replace %z with ""
@@ -1012,24 +1022,27 @@ public final class DateBuiltins extends PythonBuiltins {
                     i = p + 2; // replace %Z with ""
                 } else if (c == 'f') {
                     i = p + 2;
-                    builder.append("000000");
+                    appendStringNode.execute(builder, T_ZERO_MICROSECONDS);
                 } else if (c == ':') {
-                    if (p + 2 == format.length()) {
-                        builder.append(':');
+                    if (p + 2 == len) {
+                        appendCodePointNode.execute(builder, ':', 1, true);
                         break;
                     }
 
-                    char d = format.charAt(p + 2);
+                    int d = tsformat.codePointAtIndexUncached(p + 2, TS_ENCODING);
                     if (d == 'z') {
                         i = p + 3; // replace %:z with ""
+                    } else {
+                        appendStringNode.execute(builder, tsformat.substringUncached(p, 2, TS_ENCODING, true));
+                        i = p + 2;
                     }
                 } else {
                     i = p + 2;
-                    builder.append(format, p, p + 2); // append %<formatter> without change
+                    appendStringNode.execute(builder, tsformat.substringUncached(p, 2, TS_ENCODING, true));
                 }
             }
 
-            return builder.toString();
+            return TruffleStringBuilder.ToStringNode.getUncached().execute(builder);
         }
     }
 

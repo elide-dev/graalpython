@@ -45,6 +45,7 @@ import static com.oracle.graal.python.nodes.SpecialMethodNames.J___REDUCE__;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NAME;
 import static com.oracle.graal.python.nodes.StringLiterals.T_PATH;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+import static com.oracle.graal.python.util.PythonUtils.tsInternedLiteral;
 
 import java.util.List;
 
@@ -95,7 +96,9 @@ public final class ImportErrorBuiltins extends PythonBuiltins {
     protected static final int IDX_MSG = 0;
     protected static final int IDX_NAME = 1;
     protected static final int IDX_PATH = 2;
-    public static final int IMPORT_ERR_NUM_ATTRS = IDX_PATH + 1;
+    protected static final int IDX_NAME_FROM = 3;
+    public static final int IMPORT_ERR_NUM_ATTRS = IDX_NAME_FROM + 1;
+    public static final TruffleString T_NAME_FROM = tsInternedLiteral("name_from");
 
     public static final BaseExceptionAttrNode.StorageFactory IMPORT_ERROR_ATTR_FACTORY = (args) -> {
         Object[] attrs = new Object[IMPORT_ERR_NUM_ATTRS];
@@ -129,6 +132,8 @@ public final class ImportErrorBuiltins extends PythonBuiltins {
                     attrs[IDX_NAME] = kw.getValue();
                 } else if (equalNode.execute(kwName, T_PATH, TS_ENCODING)) {
                     attrs[IDX_PATH] = kw.getValue();
+                } else if (equalNode.execute(kwName, T_NAME_FROM, TS_ENCODING)) {
+                    attrs[IDX_NAME_FROM] = kw.getValue();
                 } else {
                     throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, GOT_UNEXPECTED_KEYWORD_ARG, "ImportError", kw.getName());
                 }
@@ -168,6 +173,16 @@ public final class ImportErrorBuiltins extends PythonBuiltins {
         }
     }
 
+    @Builtin(name = "name_from", minNumOfPositionalArgs = 1, maxNumOfPositionalArgs = 2, isGetter = true, isSetter = true, allowsDelete = true, doc = "imported name")
+    @GenerateNodeFactory
+    public abstract static class ImportErrorNameFromNode extends PythonBuiltinNode {
+        @Specialization
+        Object generic(PBaseException self, Object value,
+                        @Cached BaseExceptionAttrNode attrNode) {
+            return attrNode.execute(self, value, IDX_NAME_FROM, IMPORT_ERROR_ATTR_FACTORY);
+        }
+    }
+
     @Builtin(name = J___REDUCE__, minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class ImportErrorReduceNode extends PythonUnaryBuiltinNode {
@@ -176,13 +191,17 @@ public final class ImportErrorBuiltins extends PythonBuiltins {
             PDict dict = getDictIfExistsNode.execute(self);
             final Object name = attrNode.get(self, IDX_NAME, IMPORT_ERROR_ATTR_FACTORY);
             final Object path = attrNode.get(self, IDX_PATH, IMPORT_ERROR_ATTR_FACTORY);
-            if (name != null || path != null) {
+            final Object nameFrom = attrNode.get(self, IDX_NAME_FROM, IMPORT_ERROR_ATTR_FACTORY);
+            if (name != null || path != null || nameFrom != null) {
                 HashingStorage storage = (dict != null) ? copyStorageNode.execute(inliningTarget, dict.getDictStorage()) : EmptyStorage.INSTANCE;
                 if (name != null) {
                     storage = setHashingStorageItem.execute(inliningTarget, storage, T_NAME, name);
                 }
                 if (path != null) {
                     storage = setHashingStorageItem.execute(inliningTarget, storage, T_PATH, path);
+                }
+                if (nameFrom != null) {
+                    storage = setHashingStorageItem.execute(inliningTarget, storage, T_NAME_FROM, nameFrom);
                 }
                 return PFactory.createDict(language, storage);
             } else if (dict != null) {

@@ -223,8 +223,8 @@ public final class AttributeErrorBuiltins extends PythonBuiltins {
                         @Cached InlinedConditionProfile writeAttrsProfile) {
             e.expectAttributeError(inliningTarget, errorProfile);
             if (writeAttrsProfile.profile(inliningTarget, e.getUnreifiedException() instanceof PBaseException exception &&
-                            exception.getExceptionAttributes() != null &&
-                            exception.getExceptionAttributes()[IDX_NAME] == null && exception.getExceptionAttributes()[IDX_OBJ] == null)) {
+                            (exception.getExceptionAttributes() == null ||
+                                            (exception.getExceptionAttributes()[IDX_NAME] == null && exception.getExceptionAttributes()[IDX_OBJ] == null)))) {
                 PBaseException exception = (PBaseException) e.getUnreifiedException();
                 attrNode.set(exception, name, IDX_NAME, ATTR_FACTORY);
                 attrNode.set(exception, obj, IDX_OBJ, ATTR_FACTORY);

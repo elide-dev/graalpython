@@ -118,6 +118,8 @@ import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleString.ToJavaStringNode;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 
 @CoreFunctions(defineModule = "time")
 public final class TimeModuleBuiltins extends PythonBuiltins {
@@ -919,20 +921,189 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
+        public static TruffleString format(TruffleString format, int[] date) {
+            return format(format, date, TimeZone.getDefault());
+        }
+
+        @TruffleBoundary
+        public static TruffleString format(TruffleString format, int[] date, TimeZone timeZone) {
+            TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32();
+            TruffleStringBuilder.AppendStringNode appendStringNode = TruffleStringBuilder.AppendStringNode.getUncached();
+            TruffleStringBuilder.AppendCodePointNode appendCodePointNode = TruffleStringBuilder.AppendCodePointNode.getUncached();
+            TruffleString.FromJavaStringNode fromJavaStringNode = TruffleString.FromJavaStringNode.getUncached();
+            int len = format.codePointLengthUncached(TS_ENCODING);
+            int lastc = 0;
+            int j;
+            String[] syms;
+            GregorianCalendar cal = null;
+            while (lastc < len) {
+                int i = format.indexOfCodePointUncached('%', lastc, len, TS_ENCODING);
+                if (i < 0) {
+                    appendStringNode.execute(sb, format.substringUncached(lastc, len - lastc, TS_ENCODING, true));
+                    break;
+                }
+                if (i > lastc) {
+                    appendStringNode.execute(sb, format.substringUncached(lastc, i - lastc, TS_ENCODING, true));
+                }
+                if (i == len - 1) {
+                    appendCodePointNode.execute(sb, '%', 1, true);
+                    break;
+                }
+
+                boolean pad = true;
+                if (i < len - 1 && format.codePointAtIndexUncached(i + 1, TS_ENCODING) == '-') {
+                    if (i + 2 == len) {
+                        appendCodePointNode.execute(sb, '%', 1, true);
+                        appendCodePointNode.execute(sb, '-', 1, true);
+                        break;
+                    }
+                    pad = false;
+                    i++;
+                }
+
+                i++;
+                int spec = format.codePointAtIndexUncached(i, TS_ENCODING);
+                String piece = null;
+                switch (spec) {
+                    case 'a':
+                        piece = getDayShortName(date[TM_WDAY]);
+                        break;
+                    case 'A':
+                        piece = getDayLongName(date[TM_WDAY]);
+                        break;
+                    case 'b':
+                        piece = getMonthShortName(date[TM_MON]);
+                        break;
+                    case 'B':
+                        piece = getMonthLongName(date[TM_MON]);
+                        break;
+                    case 'c':
+                        appendStringNode.execute(sb, CTimeNode.format(date, fromJavaStringNode));
+                        break;
+                    case 'd':
+                        piece = pad ? format("%02d", date[TM_MDAY]) : format("%d", date[TM_MDAY]);
+                        break;
+                    case 'G': {
+                        LocalDate localDate = LocalDate.of(date[TM_YEAR], date[TM_MON], date[TM_MDAY]);
+                        j = localDate.get(IsoFields.WEEK_BASED_YEAR);
+                        piece = format("%04d", j);
+                        break;
+                    }
+                    case 'H':
+                        piece = pad ? format("%02d", date[TM_HOUR]) : format("%d", date[TM_HOUR]);
+                        break;
+                    case 'I':
+                        j = date[TM_HOUR] % 12;
+                        if (j == 0) {
+                            j = 12;
+                        }
+                        piece = pad ? format("%02d", j) : format("%d", j);
+                        break;
+                    case 'j':
+                        piece = pad ? format("%03d", date[TM_YDAY]) : format("%d", date[TM_YDAY]);
+                        break;
+                    case 'm':
+                        piece = pad ? format("%02d", date[TM_MON]) : format("%d", date[TM_MON]);
+                        break;
+                    case 'M':
+                        piece = pad ? format("%02d", date[TM_MIN]) : format("%d", date[TM_MIN]);
+                        break;
+                    case 'p':
+                        j = date[TM_HOUR];
+                        syms = datesyms.getAmPmStrings();
+                        if (0 <= j && j < 12) {
+                            piece = syms[0];
+                        } else if (12 <= j && j < 24) {
+                            piece = syms[1];
+                        }
+                        break;
+                    case 'S':
+                        piece = pad ? format("%02d", date[TM_SEC]) : format("%d", date[TM_SEC]);
+                        break;
+                    case 'u': {
+                        LocalDate localDate = LocalDate.of(date[TM_YEAR], date[TM_MON], date[TM_MDAY]);
+                        j = localDate.getDayOfWeek().getValue();
+                        piece = format("%d", j);
+                        break;
+                    }
+                    case 'U':
+                        if (cal == null) {
+                            cal = getCalendar(date, timeZone);
+                        }
+                        cal.setFirstDayOfWeek(Calendar.SUNDAY);
+                        cal.setMinimalDaysInFirstWeek(7);
+                        j = cal.get(Calendar.WEEK_OF_YEAR);
+                        if (cal.get(Calendar.MONTH) == Calendar.JANUARY && j >= 52) {
+                            j = 0;
+                        }
+                        piece = pad ? format("%02d", j) : format("%d", j);
+                        break;
+                    case 'V': {
+                        LocalDate localDate = LocalDate.of(date[TM_YEAR], date[TM_MON], date[TM_MDAY]);
+                        j = localDate.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+                        piece = format("%02d", j);
+                        break;
+                    }
+                    case 'w':
+                        j = (date[TM_WDAY] + 1) % 7;
+                        piece = Integer.toString(j);
+                        break;
+                    case 'W':
+                        if (cal == null) {
+                            cal = getCalendar(date, timeZone);
+                        }
+                        cal.setFirstDayOfWeek(Calendar.MONDAY);
+                        cal.setMinimalDaysInFirstWeek(7);
+                        j = cal.get(Calendar.WEEK_OF_YEAR);
+                        if (cal.get(Calendar.MONTH) == Calendar.JANUARY && j >= 52) {
+                            j = 0;
+                        }
+                        piece = pad ? format("%02d", j) : format("%d", j);
+                        break;
+                    case 'x':
+                        piece = dateFormat(date);
+                        break;
+                    case 'X':
+                        piece = timeFormat(date);
+                        break;
+                    case 'Y':
+                        piece = Integer.toString(date[TM_YEAR]);
+                        break;
+                    case 'y':
+                        piece = truncYear(date[TM_YEAR]);
+                        break;
+                    case 'Z':
+                        if (cal == null) {
+                            cal = getCalendar(date, timeZone);
+                        }
+                        piece = cal.getTimeZone().getDisplayName(date[TM_ISDST] > 0, 0);
+                        break;
+                    case '%':
+                        appendCodePointNode.execute(sb, '%', 1, true);
+                        break;
+                    default:
+                        appendCodePointNode.execute(sb, '%', 1, true);
+                        appendCodePointNode.execute(sb, spec, 1, true);
+                        break;
+                }
+                if (piece != null) {
+                    appendStringNode.execute(sb, fromJavaStringNode.execute(piece, TS_ENCODING));
+                }
+                lastc = i + 1;
+            }
+            return TruffleStringBuilder.ToStringNode.getUncached().execute(sb);
+        }
+
+        @TruffleBoundary
         private static TimeZone getTimeZone(ZoneId currentZoneId) {
             return TimeZone.getTimeZone(currentZoneId);
         }
 
         @Specialization
         static TruffleString formatTime(@SuppressWarnings("unused") PythonModule module, TruffleString format, @SuppressWarnings("unused") PNone time,
-                        @Bind Node inliningTarget,
-                        @Bind PythonContext context,
-                        @Shared("byteIndexOfCp") @Cached TruffleString.ByteIndexOfCodePointNode byteIndexOfCodePointNode,
-                        @Shared("ts2js") @Cached ToJavaStringNode toJavaStringNode,
-                        @Shared("js2ts") @Cached TruffleString.FromJavaStringNode fromJavaStringNode,
-                        @Exclusive @Cached PRaiseNode raiseNode) {
+                        @Bind PythonContext context) {
             ZoneId currentZoneId = context.getCurrentZoneId();
-            return format(toJavaStringNode.execute(format), getIntLocalTimeStruct(currentZoneId, currentSecond()), getTimeZone(currentZoneId), fromJavaStringNode);
+            return format(format, getIntLocalTimeStruct(currentZoneId, currentSecond()), getTimeZone(currentZoneId));
         }
 
         @Specialization(guards = "tupleCheckNode.execute(inliningTarget, time)", limit = "1")
@@ -943,12 +1114,9 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
                         @Cached GetTupleStorage getTupleStorage,
                         @Cached SequenceStorageNodes.GetInternalObjectArrayNode getArray,
                         @Cached PyNumberAsSizeNode asSizeNode,
-                        @Shared("byteIndexOfCp") @Cached TruffleString.ByteIndexOfCodePointNode byteIndexOfCodePointNode,
-                        @Shared("ts2js") @Cached ToJavaStringNode toJavaStringNode,
-                        @Shared("js2ts") @Cached TruffleString.FromJavaStringNode fromJavaStringNode,
                         @Exclusive @Cached PRaiseNode raiseNode) {
             int[] date = checkStructtime(frame, inliningTarget, getTupleStorage.execute(inliningTarget, time), getArray, asSizeNode, raiseNode);
-            return format(toJavaStringNode.execute(format), date, getTimeZone(context.getCurrentZoneId()), fromJavaStringNode);
+            return format(format, date, getTimeZone(context.getCurrentZoneId()));
         }
 
         @Specialization

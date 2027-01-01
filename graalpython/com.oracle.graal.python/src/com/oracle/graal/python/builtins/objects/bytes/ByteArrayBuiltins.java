@@ -32,6 +32,8 @@ import static com.oracle.graal.python.nodes.BuiltinNames.J_BYTEARRAY;
 import static com.oracle.graal.python.nodes.BuiltinNames.J_EXTEND;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___REDUCE__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___INIT__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___BUFFER__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___RELEASE_BUFFER__;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.MemoryError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
@@ -63,6 +65,8 @@ import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.GetI
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.SequenceStorageMpSubscriptNode;
 import com.oracle.graal.python.builtins.objects.common.SequenceStorageNodes.SequenceStorageSqItemNode;
 import com.oracle.graal.python.builtins.objects.list.PList;
+import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewBuiltins;
+import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes;
 import com.oracle.graal.python.builtins.objects.slice.PSlice;
 import com.oracle.graal.python.builtins.objects.slice.PSlice.SliceInfo;
 import com.oracle.graal.python.builtins.objects.slice.SliceNodes;
@@ -884,6 +888,38 @@ public final class ByteArrayBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Shared @Cached PyByteArrayCheckNode check) {
             throw PRaiseNode.raiseStatic(inliningTarget, TypeError, ErrorMessages.DESCRIPTOR_S_REQUIRES_S_OBJ_RECEIVED_P, op.getPythonName(), J_BYTEARRAY, self);
+        }
+    }
+
+    @Builtin(name = J___BUFFER__, minNumOfPositionalArgs = 2, parameterNames = {"$self", "flags"})
+    @ArgumentClinic(name = "flags", conversion = ArgumentClinic.ClinicConversion.Int)
+    @GenerateNodeFactory
+    abstract static class BufferNode extends PythonBinaryClinicBuiltinNode {
+        @Override
+        protected ArgumentClinicProvider getArgumentClinic() {
+            return ByteArrayBuiltinsClinicProviders.BufferNodeClinicProviderGen.INSTANCE;
+        }
+
+        @Specialization
+        static Object buffer(PByteArray self, @SuppressWarnings("unused") int flags,
+                        @Bind Node inliningTarget,
+                        @Cached TruffleString.CodePointLengthNode lengthNode,
+                        @Cached TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
+            return PFactory.createMemoryViewForManagedObject(PythonLanguage.get(inliningTarget), self, self, 1, self.getSequenceStorage().length(), false,
+                            com.oracle.graal.python.util.BufferFormat.T_UINT_8_TYPE_CODE, lengthNode, atIndexNode);
+        }
+    }
+
+    @Builtin(name = J___RELEASE_BUFFER__, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    abstract static class ReleaseBufferNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object releaseBuffer(VirtualFrame frame, PByteArray self, Object buffer,
+                        @Bind Node inliningTarget,
+                        @Cached MemoryViewNodes.ReleaseNode releaseNode,
+                        @Cached PRaiseNode raiseNode) {
+            MemoryViewBuiltins.validateAndReleaseBuffer(frame, inliningTarget, self, buffer, releaseNode, raiseNode);
+            return PNone.NONE;
         }
     }
 }

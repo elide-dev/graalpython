@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 GraalPy is an alternative implementation of Python. The reference implementation of Python is CPython and GraalPy aims to be as compatible with CPython as possible.
-It consists of: Java (Truffle) + C (CPython C-API compatibility) + Python stdlib/overrides, built and tested via the `mx` build tool.
+It consists of: Java (Truffle) + C (CPython C-API compatibility) + Python stdlib/overrides, built and tested via Bazel (`rules_mx`, wrapped by `.bazeliskrc` and `ci/elide/bin/bazel`).
 
 ## STRUCTURE
 ```text
@@ -13,29 +13,28 @@ It consists of: Java (Truffle) + C (CPython C-API compatibility) + Python stdlib
 │   ├── com.oracle.graal.python.test/ # Python-level + Java-level tests and runners
 │   ├── lib-graalpython/         # GraalPy-specific Python modules/patches
 │   └── lib-python/              # Vendored/adapted CPython stdlib + CPython tests
-├── mx.graalpython/              # `mx` suite + helper commands (build/test/bench/bisect)
+├── mx.graalpython/              # Suite metadata consumed by `rules_mx`
 ├── scripts/                     # Dev utilities (launcher, formatting hooks, codegen)
-├── .github/workflows/           # GitHub Actions entrypoints
-├── ci/                          # CI definitions (jsonnet/libsonnet)
+├── .github/workflows/           # GitHub Actions CI entrypoints
+├── ci/elide/                    # Elide Bazel launcher (`ci/elide/bin/bazel`) & TruffleCheck
 ├── docs/                        # User + contributor docs
 ├── benchmarks/                  # Benchmark harnesses
-└── mxbuild/                     # GENERATED build artifacts (ignore for code navigation)
+└── mxbuild/                     # GENERATED legacy build artifacts (ignore for code navigation)
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Build / run | `docs/contributor/CONTRIBUTING.md`, `mx.graalpython/` | This repo is `mx`-first. The project build command is `mx python-jvm`; do not substitute generic `mx build` for normal build/test workflows. |
+| Build / test | `.bazelrc`, `.bazeliskrc`, `ci/elide/bin/bazel` | This repo is **Bazel-first** (`bazel` / `bazelisk` via `rules_mx`). Build with `bazel build //graal/graalpy:build` and test with `bazel test //graal/graalpy:test`. Do not use `mx` directly for normal build/test workflows. |
 | Java runtime & Truffle nodes | `graalpython/com.oracle.graal.python/src/com/oracle/graal/python/{runtime,nodes,builtins}` | Main interpreter implementation. |
 | C-API / native extensions | `graalpython/com.oracle.graal.python.cext/{include,src,modules}` | Mirrors CPython naming; many files are adapted from CPython. |
 | Python stdlib overrides | `graalpython/lib-graalpython/` | GraalPy-specific modules executed at startup and/or used by builtins. |
 | Vendored stdlib + CPython tests | `graalpython/lib-python/3/` | Large; treat as upstream-ish unless you are explicitly changing stdlib/tests. |
 | Python-level tests | `graalpython/com.oracle.graal.python.test/src/tests/` | Includes tagged tests + C-API tests. Runner: `.../src/runner.py`. |
-| CI pipelines | `.github/workflows/`, `ci.jsonnet`, `ci/` | Workflows typically drive `mx` gates/tags. |
+| CI pipelines | `.github/workflows/`, `ci/elide/` | GitHub Actions workflows drive Bazel (`rules_mx`), TruffleCheck, and test gates. |
 
 ## CONVENTIONS (DEVIATIONS)
-- `mx` is the primary build/test entrypoint; suite definition lives in `mx.graalpython/suite.py`.
-- By default always pass `--java-home=lookup:default` to `mx` to select the default JDK.
+- **Bazel** (`bazel` / `bazelisk`, routed automatically through `ci/elide/bin/bazel` via `.bazeliskrc`) is the primary build and test entrypoint; `mx.graalpython/suite.py` holds suite metadata consumed by `rules_mx`. Do not invoke `mx` directly unless maintaining legacy `mx` metadata or running a tool that explicitly requires an `mx` classpath.
 - `black` is configured but intentionally **disabled** for this repo (root `pyproject.toml`); line length is 120 and version locked to `23` for consistency.
 - Formatting/linting is enforced via **pre-commit** with repo-specific hooks (Eclipse formatter, checkstyle, copyright), and pylint only on `mx.graalpython/*.py`.
 - Large generated/build outputs exist in-tree (`mxbuild/`, `*.dist/`); do not use them as the source of truth when navigating code.
@@ -63,8 +62,8 @@ When editing Java code, you should always be conscious of whether the code is on
 - When raising Python exceptions from code that is not runtime-compiled, use the `PRaiseNode.raiseStatic` family of methods. Do not pass a `null` location unless you know for sure that the exception location was set using `EncapsulatingNodeReference` (this is always true for C upcalls) or you're in initialization code that really has no location.
 
 ## ANTI-PATTERNS (THIS PROJECT)
-- **Do not** base edits or reviews on `mxbuild/**` or `*.dist/**` outputs; change sources under `graalpython/**`, `mx.graalpython/**`, etc.
-- To build the project locally, use `mx python-jvm`. Do **not** treat generic `mx build` as the repo's normal build command unless a task explicitly requires something narrower.
+- **Do not** base edits or reviews on `bazel-*`, `mxbuild/**`, or `*.dist/**` outputs; change sources under `graalpython/**`, `ci/elide/**`, etc.
+- **Do not** use `mx` directly for normal builds or test runs; use `bazel` / `bazelisk` (`//graal/graalpy:build`, `//graal/graalpy:test`).
 - Security reports: follow `SECURITY.md` (do **NOT** file public issues for vulnerabilities).
 - C-API: heed CPython-style invariants in headers (e.g. `ceval.h`: **NEVER** nest `Py_BEGIN_ALLOW_THREADS` blocks; avoid mixing PyMem/PyObject allocators with `malloc`).
 - Interop: foreign `executable` / `instantiable` objects are **never** called with keyword arguments (see `docs/user/Interoperability.md`).
@@ -75,22 +74,14 @@ When editing Java code, you should always be conscious of whether the code is on
 
 ## COMMANDS
 
-* Import dependent suites / download deps
-  `mx sforceimport`
-* Build the project
-  `mx python-jvm`
-* Run after building
-  `mx python -c 'print(42)'`
-* Common local testing
-    * Run cpyext tests
-      `mx graalpytest cpyext`
-    * Rerun a specific failing test
-      `mx graalpytest TEST-SELECTOR`
-    * Run JUnit tests
-      `mx python-gate --tags python-junit`
-* Building standalones for benchmarking
-  - use `mx --env native-ee sforceimports && mx --env native-ee checkout-downstream compiler graal-enterprise` to get the right revisions
-  - use `mx --env jvm-ee-libgraal` and `mx --env native-ee` to build the JAVA and NATIVE standalone distributions
+* Build GraalPy via Bazel (`rules_mx`)
+  `bazel build //graal/graalpy:build`
+* Run GraalPy smoke & conformance tests via Bazel
+  `bazel test //graal/graalpy:test`
+* Validate the Elide Bazel launcher
+  `python3 ci/elide/test-bazel-launcher.py`
+* Run TruffleCheck static diagnostics on Java edits
+  `python3 ci/elide/trufflecheck.py` (update baseline after verified fixes with `--update-baseline`)
 
 ## NOTES
 - When searching for implementation, prefer `graalpython/com.oracle.graal.python/src/...` over vendored `lib-python` unless you are intentionally modifying upstream stdlib/tests.
@@ -100,10 +91,9 @@ When editing Java code, you should always be conscious of whether the code is on
 - Verify that `CompilerAsserts` checks cannot fail, including checks for partial evaluation constants.
 - Ensure GraalPy’s asymptotic time complexity is no worse than CPython’s for equivalent Python and C API operations, including amortized costs across repeated calls.
 
-## PULL REQUESTS AND JIRA TICKETS
+## PULL REQUESTS AND GITHUB ISSUES
 
-We use Jira and Bitbucket, and each PR name should reference a Jira ticket with the form [GR-XXXX] where XXXX is the ticket number. Don't use the ticket number in commit messages unless requested.
-When asked to open pull requests, agents should ask for the Jira ticket number.
-When asked to create a ticket, the `gdev-cli jira` tool can be used to create a ticket for the "Python" component.
-When asked to create, run gates on, or check on the builds previously run on a pull request, use the `gdev-cli bitbucket` tool.
-When asked to add default reviewers to a graalpython PR, that currently means michael.simacek@oracle.com, florian.angerer@oracle.com and stepan.sindelar@oracle.com.
+We use **GitHub** (`elide-dev/graalpython`) for issues, pull requests, and CI — **not** Jira or Bitbucket.
+- Use the `gh` CLI (`gh issue`, `gh pr`, `gh run`) to create or inspect issues, open/merge pull requests, and monitor GitHub Actions checks.
+- Target the active Elide release branch (e.g., `elide-25.7.x`) or stack on top of dependent feature branches as requested.
+- Do not require `[GR-XXXX]` Jira ticket prefixes or invoke `gdev-cli`.

@@ -834,45 +834,50 @@ public final class BytesCommonBuiltins extends PythonBuiltins {
         public static SepExpectByteNode create(@ClinicConverterFactory.DefaultValue Object defaultValue) {
             return BytesCommonBuiltinsFactory.SepExpectByteNodeGen.create(defaultValue);
         }
+
+        @NeverDefault
+        public static SepExpectByteNode createNoValue() {
+            return create(PNone.NO_VALUE);
+        }
     }
 
     @Builtin(name = "hex", minNumOfPositionalArgs = 1, parameterNames = {"$self", "sep", "bytes_per_sep"})
-    @ArgumentClinic(name = "sep", conversionClass = SepExpectByteNode.class, defaultValue = "PNone.NO_VALUE")
-    @ArgumentClinic(name = "bytes_per_sep", conversionClass = ExpectIntNode.class, defaultValue = "1")
     @GenerateNodeFactory
-    abstract static class HexNode extends PythonTernaryClinicBuiltinNode {
-
-        @Override
-        protected ArgumentClinicProvider getArgumentClinic() {
-            return BytesCommonBuiltinsClinicProviders.HexNodeClinicProviderGen.INSTANCE;
-        }
+    abstract static class HexNode extends PythonTernaryBuiltinNode {
 
         @Specialization(guards = "check.execute(inliningTarget, self)")
-        static TruffleString none(Object self, @SuppressWarnings("unused") PNone sep, @SuppressWarnings("unused") int bytesPerSepGroup,
+        static TruffleString hex(VirtualFrame frame, Object self, Object sepObj, Object bytesPerSepObj,
                         @Bind Node inliningTarget,
                         @SuppressWarnings("unused") @Shared @Cached BytesLikeCheck check,
-                        @Shared @Cached GetBytesStorage getBytesStorage,
-                        @Shared @Cached InlinedConditionProfile earlyExit,
-                        @Shared @Cached SequenceStorageNodes.GetInternalByteArrayNode getBytes,
-                        @Shared @Cached BytesNodes.ByteToHexNode toHexNode) {
-            return hex(self, (byte) 0, 0, inliningTarget, check, getBytesStorage, earlyExit, getBytes, toHexNode);
-        }
-
-        @Specialization(guards = "check.execute(inliningTarget, self)")
-        static TruffleString hex(Object self, byte sep, int bytesPerSepGroup,
-                        @Bind Node inliningTarget,
-                        @SuppressWarnings("unused") @Shared @Cached BytesLikeCheck check,
-                        @Shared @Cached GetBytesStorage getBytesStorage,
-                        @Shared @Cached InlinedConditionProfile earlyExit,
-                        @Shared @Cached SequenceStorageNodes.GetInternalByteArrayNode getBytes,
-                        @Shared @Cached BytesNodes.ByteToHexNode toHexNode) {
+                        @Cached("createNoValue()") SepExpectByteNode sepCast,
+                        @Cached("create(1)") ExpectIntNode bpgCast,
+                        @Cached GetBytesStorage getBytesStorage,
+                        @Cached InlinedConditionProfile earlyExit,
+                        @Cached SequenceStorageNodes.GetInternalByteArrayNode getBytes,
+                        @Cached BytesNodes.ByteToHexNode toHexNode) {
+            Object convertedSep;
+            int bytesPerSepGroup;
+            Object exportToken = self instanceof PByteArray ? new Object() : null;
+            if (exportToken != null) {
+                ((PByteArray) self).acquireManagedExport(exportToken);
+            }
+            try {
+                convertedSep = sepCast.execute(frame, sepObj);
+                bytesPerSepGroup = bpgCast.executeInt(frame, bytesPerSepObj);
+            } finally {
+                if (exportToken != null) {
+                    ((PByteArray) self).releaseManagedExport(exportToken);
+                }
+            }
             SequenceStorage storage = getBytesStorage.execute(inliningTarget, self);
             int len = storage.length();
             if (earlyExit.profile(inliningTarget, len == 0)) {
                 return T_EMPTY_STRING;
             }
             byte[] b = getBytes.execute(inliningTarget, storage);
-            return toHexNode.execute(inliningTarget, b, len, sep, bytesPerSepGroup);
+            byte sep = convertedSep instanceof PNone ? (byte) 0 : (byte) convertedSep;
+            int effectiveBpg = convertedSep instanceof PNone ? 0 : bytesPerSepGroup;
+            return toHexNode.execute(inliningTarget, b, len, sep, effectiveBpg);
         }
 
         @SuppressWarnings("unused")

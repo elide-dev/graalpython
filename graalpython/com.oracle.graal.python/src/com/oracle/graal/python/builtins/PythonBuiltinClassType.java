@@ -1258,7 +1258,7 @@ public enum PythonBuiltinClassType implements TruffleObject {
     PIsoCalendarDate(
                     "IsoCalendarDate",
                     PTuple,
-                    newBuilder().moduleName("datetime").publishInModule("_datetime").slots(StructSequenceBuiltins.SLOTS).doc("""
+                    newBuilder().moduleName("datetime").slots(StructSequenceBuiltins.SLOTS).doc("""
                                     The result of date.isocalendar() or datetime.isocalendar()
 
                                     This object may be accessed either as a tuple of

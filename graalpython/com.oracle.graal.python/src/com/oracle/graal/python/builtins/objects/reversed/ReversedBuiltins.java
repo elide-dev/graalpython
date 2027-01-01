@@ -68,7 +68,6 @@ import com.oracle.graal.python.lib.PySequenceSizeNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
-import com.oracle.graal.python.nodes.call.special.LookupAndCallUnaryNode;
 import com.oracle.graal.python.nodes.call.special.LookupSpecialMethodNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
@@ -292,25 +291,15 @@ public final class ReversedBuiltins extends PythonBuiltins {
             return reduceInternal(inliningTarget, self, self.value, self.index, getClassNode, language);
         }
 
-        @Specialization(guards = "self.isPSequence()")
+        @Specialization
         static Object reduce(PSequenceReverseIterator self,
                         @Bind Node inliningTarget,
                         @Shared("getClassNode") @Cached GetClassNode getClassNode,
                         @Bind PythonLanguage language) {
             if (self.isExhausted()) {
-                return reduceInternal(inliningTarget, self, PFactory.createList(language), null, getClassNode, language);
+                return reduceInternal(inliningTarget, self, PFactory.createEmptyTuple(language), null, getClassNode, language);
             }
-            return reduceInternal(inliningTarget, self, self.getPSequence(), self.index, getClassNode, language);
-        }
-
-        @Specialization(guards = "!self.isPSequence()")
-        static Object reduce(VirtualFrame frame, PSequenceReverseIterator self,
-                        @Bind Node inliningTarget,
-                        @Cached("create(T___REDUCE__)") LookupAndCallUnaryNode callReduce,
-                        @Shared("getClassNode") @Cached GetClassNode getClassNode,
-                        @Bind PythonLanguage language) {
-            Object content = callReduce.executeObject(frame, self.getObject());
-            return reduceInternal(inliningTarget, self, content, self.index, getClassNode, language);
+            return reduceInternal(inliningTarget, self, self.getObject(), self.index, getClassNode, language);
         }
 
         private static PTuple reduceInternal(Node inliningTarget, Object self, Object arg, Object state, GetClassNode getClassNode, PythonLanguage language) {

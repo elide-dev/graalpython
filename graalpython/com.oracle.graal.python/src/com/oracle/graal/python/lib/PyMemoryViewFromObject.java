@@ -42,25 +42,34 @@ package com.oracle.graal.python.lib;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T___BUFFER__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.T___RELEASE_BUFFER__;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.modules.pickle.PPickleBuffer;
+import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
 import com.oracle.graal.python.builtins.objects.buffer.BufferFlags;
 import com.oracle.graal.python.builtins.objects.buffer.PythonBufferAccessLibrary;
 import com.oracle.graal.python.builtins.objects.cext.PythonNativeObject;
 import com.oracle.graal.python.builtins.objects.cext.capi.CExtNodes;
+import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.memoryview.BufferLifecycleManager;
 import com.oracle.graal.python.builtins.objects.memoryview.CExtPyBuffer;
 import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes;
 import com.oracle.graal.python.builtins.objects.memoryview.NativeBufferLifecycleManager.NativeBufferLifecycleManagerFromSlot;
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
+import com.oracle.graal.python.builtins.objects.memoryview.PythonBufferLifecycleManager;
 import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.HiddenAttr;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.attributes.LookupAttributeInMRONode;
 import com.oracle.graal.python.nodes.call.CallNode;
+import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
+import com.oracle.graal.python.nodes.call.special.MaybeBindDescriptorNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -85,13 +94,22 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateUncached
 @GenerateInline(false)          // footprint reduction 48 -> 29
 public abstract class PyMemoryViewFromObject extends PNodeWithContext {
-    public abstract PMemoryView execute(VirtualFrame frame, Object object);
+    public final PMemoryView execute(VirtualFrame frame, Object object) {
+        return executeWithFlags(frame, object, BufferFlags.PyBUF_FULL_RO);
+    }
+
+    public abstract PMemoryView executeWithFlags(VirtualFrame frame, Object object, int flags);
 
     @Specialization
-    static PMemoryView fromMemoryView(PMemoryView object,
+    static PMemoryView fromMemoryView(VirtualFrame frame, PMemoryView object, int flags,
                     @Bind Node inliningTarget,
+                    @Exclusive @Cached PyObjectGetBuffer getBuffer,
                     @Exclusive @Cached PRaiseNode raiseNode) {
-        object.checkReleased(inliningTarget, raiseNode);
+        object.checkNotInReleaseCallback(inliningTarget, raiseNode);
+        if (flags != BufferFlags.PyBUF_FULL_RO) {
+            getBuffer.execute(frame, object, flags);
+            object.getExports().decrementAndGet();
+        }
         PythonContext context = PythonContext.get(inliningTarget);
         return PFactory.createMemoryView(context.getLanguage(inliningTarget), context, object.getLifecycleManager(), object.getBuffer(), object.getOwner(), object.getLength(),
                         object.isReadOnly(), object.getItemSize(), object.getFormat(), object.getFormatString(), object.getDimensions(),
@@ -100,14 +118,14 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
     }
 
     @Specialization
-    static PMemoryView fromNative(VirtualFrame frame, PythonNativeObject object,
+    static PMemoryView fromNative(VirtualFrame frame, PythonNativeObject object, int flags,
                     @Bind Node inliningTarget,
                     @Cached CExtNodes.CreateMemoryViewFromNativeNode fromNativeNode) {
-        return fromNativeNode.execute(frame, inliningTarget, object, BufferFlags.PyBUF_FULL_RO);
+        return fromNativeNode.execute(frame, inliningTarget, object, flags);
     }
 
     @Specialization
-    static PMemoryView fromPickleBuffer(VirtualFrame frame, PPickleBuffer object,
+    static PMemoryView fromPickleBuffer(VirtualFrame frame, PPickleBuffer object, int flags,
                     @Bind Node inliningTarget,
                     @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                     @Cached PyMemoryViewFromObject recursive,
@@ -123,16 +141,21 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
         if (owner == null) {
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.OP_FORBIDDEN_ON_OBJECT, "PickleBuffer");
         }
-        return recursive.execute(frame, owner);
+        return recursive.executeWithFlags(frame, owner, flags);
     }
 
     @Specialization
-    static PMemoryView fromMMap(PMMap object,
+    static PMemoryView fromMMap(VirtualFrame frame, PMMap object, int flags,
                     @Bind Node inliningTarget,
+                    @Exclusive @Cached PyObjectGetBuffer getBuffer,
                     @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                     @Exclusive @Cached PRaiseNode raiseNode) {
         if (object.isClosed()) {
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.MMAP_CLOSED_OR_INVALID);
+        }
+        if (flags != BufferFlags.PyBUF_FULL_RO) {
+            getBuffer.execute(frame, object, flags);
+            object.getBufferLifecycle().decrementExports();
         }
         PythonContext context = PythonContext.get(inliningTarget);
         int length = bufferLib.getBufferLength(object);
@@ -141,17 +164,34 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
                         new int[]{length}, new int[]{1}, null, PMemoryView.FLAG_C | PMemoryView.FLAG_FORTRAN);
     }
 
+    public static boolean hasCustomPep688(Object typeObj, LookupAttributeInMRONode.Dynamic lookupBuffer, LookupAttributeInMRONode.Dynamic lookupRelease) {
+        if (typeObj instanceof PythonBuiltinClassType) {
+            return false;
+        }
+        Object bufAttr = lookupBuffer.execute(null, typeObj, T___BUFFER__);
+        if (bufAttr != PNone.NO_VALUE && !(bufAttr instanceof PBuiltinFunction)) {
+            return true;
+        }
+        Object relAttr = lookupRelease.execute(null, typeObj, T___RELEASE_BUFFER__);
+        return relAttr != PNone.NO_VALUE && !(relAttr instanceof PBuiltinFunction);
+    }
+
     @Fallback
-    static PMemoryView fromManaged(VirtualFrame frame, Object object,
+    static PMemoryView fromManaged(VirtualFrame frame, Object object, int flags,
                     @Bind Node inliningTarget,
                     @Cached PyObjectCheckBuffer checkBufferNode,
-                    @Cached PyObjectGetBuffer getBuffer,
+                    @Exclusive @Cached PyObjectGetBuffer getBuffer,
                     @Shared @CachedLibrary(limit = "3") PythonBufferAccessLibrary bufferLib,
                     @Cached InlinedConditionProfile hasSlotProfile,
                     @Cached InlinedConditionProfile isBuiltinClassTypeProfile,
                     @Cached GetClassNode getClassNode,
                     @Cached HiddenAttr.ReadNode readGetBufferNode,
                     @Cached HiddenAttr.ReadNode readReleaseBufferNode,
+                    @Cached LookupAttributeInMRONode.Dynamic lookupBuffer,
+                    @Cached LookupAttributeInMRONode.Dynamic lookupRelease,
+                    @Cached MaybeBindDescriptorNode bindBufferNode,
+                    @Cached MaybeBindDescriptorNode bindReleaseNode,
+                    @Cached CallBinaryMethodNode callBufferMethod,
                     @Cached CallNode callNode,
                     @Cached MemoryViewNodes.InitFlagsNode initFlagsNode,
                     @Cached TruffleString.CodePointLengthNode lengthNode,
@@ -169,7 +209,7 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
         Object getBufferAttr = readGetBufferNode.execute(inliningTarget, type, HiddenAttr.GETBUFFER, null);
         if (hasSlotProfile.profile(inliningTarget, getBufferAttr != null)) {
             // Native object with buffer slot
-            Object result = callNode.execute(frame, getBufferAttr, object, BufferFlags.PyBUF_FULL_RO);
+            Object result = callNode.execute(frame, getBufferAttr, object, flags);
             if (!(result instanceof CExtPyBuffer)) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw CompilerDirectives.shouldNotReachHere("The internal " + HiddenAttr.GETBUFFER + " is expected to return a CExtPyBuffer object.");
@@ -191,17 +231,35 @@ public abstract class PyMemoryViewFromObject extends PNodeWithContext {
                 strides = PMemoryView.initStridesFromShape(cBuffer.getDims(), cBuffer.getItemSize(), shape);
             }
             int[] suboffsets = cBuffer.getSuboffsets();
-            int flags = initFlagsNode.execute(inliningTarget, cBuffer.getDims(), cBuffer.getItemSize(), shape, strides, suboffsets);
+            int bufferFlags = initFlagsNode.execute(inliningTarget, cBuffer.getDims(), cBuffer.getItemSize(), shape, strides, suboffsets);
             // TODO when Sulong allows exposing pointers as interop buffer, we can get rid of this
             Object pythonBuffer = NativeByteSequenceStorage.create(cBuffer.getBuf(), cBuffer.getLen(), cBuffer.getLen(), false);
             TruffleString format = cBuffer.getFormat();
             return PFactory.createMemoryView(context.getLanguage(inliningTarget), context, bufferLifecycleManager, pythonBuffer, cBuffer.getObj(), cBuffer.getLen(), cBuffer.isReadOnly(),
                             cBuffer.getItemSize(),
                             BufferFormat.forMemoryView(format, lengthNode, atIndexNode),
-                            format, cBuffer.getDims(), cBuffer.getBuf(), 0, shape, strides, suboffsets, flags);
+                            format, cBuffer.getDims(), cBuffer.getBuf(), 0, shape, strides, suboffsets, bufferFlags);
+        }
+        Object dunderBuffer = !(typeObj instanceof PythonBuiltinClassType) ? lookupBuffer.execute(frame, type, T___BUFFER__) : PNone.NO_VALUE;
+        if (dunderBuffer != PNone.NO_VALUE && (!(dunderBuffer instanceof PBuiltinFunction) || hasCustomPep688(type, lookupBuffer, lookupRelease))) {
+            Object releaseAttr = lookupRelease.execute(frame, type, T___RELEASE_BUFFER__);
+            Object boundBuffer = bindBufferNode.execute(frame, inliningTarget, dunderBuffer, object, type);
+            Object res = callBufferMethod.executeObject(frame, boundBuffer, object, flags);
+            if (!(res instanceof PMemoryView innerMv)) {
+                throw raiseNode.raise(inliningTarget, TypeError, tsLiteral("__buffer__() should return a memoryview, not %p"), res);
+            }
+            innerMv.checkReleased(inliningTarget, raiseNode);
+            Object boundRelease = (releaseAttr != PNone.NO_VALUE && !(releaseAttr instanceof PBuiltinFunction))
+                            ? bindReleaseNode.execute(frame, inliningTarget, releaseAttr, object, type)
+                            : null;
+            BufferLifecycleManager lifecycle = new PythonBufferLifecycleManager(innerMv, object, boundRelease);
+            return PFactory.createMemoryView(context.getLanguage(inliningTarget), context, lifecycle, innerMv.getBuffer(), object, innerMv.getLength(),
+                            innerMv.isReadOnly(), innerMv.getItemSize(), innerMv.getFormat(), innerMv.getFormatString(), innerMv.getDimensions(),
+                            innerMv.getBufferPointer(), innerMv.getOffset(), innerMv.getBufferShape(), innerMv.getBufferStrides(),
+                            innerMv.getBufferSuboffsets(), innerMv.getFlags());
         } else if (checkBufferNode.execute(object)) {
             // Managed object supporting the buffer protocol
-            Object buffer = getBuffer.execute(frame, object, BufferFlags.PyBUF_FULL_RO);
+            Object buffer = getBuffer.execute(frame, object, flags);
             return PFactory.createMemoryViewForManagedObject(context.getLanguage(inliningTarget), buffer, bufferLib.getOwner(buffer), bufferLib.getItemSize(buffer), bufferLib.getBufferLength(buffer),
                             bufferLib.isReadonly(buffer),
                             bufferLib.getFormatString(buffer), lengthNode, atIndexNode);

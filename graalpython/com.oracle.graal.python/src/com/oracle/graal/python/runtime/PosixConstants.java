@@ -305,6 +305,8 @@ public final class PosixConstants {
     public static final MandatoryIntConstant AF_UNIX;
     public static final MandatoryIntConstant SOCK_DGRAM;
     public static final MandatoryIntConstant SOCK_STREAM;
+    public static final OptionalIntConstant SOCK_NONBLOCK;
+    public static final OptionalIntConstant SOCK_CLOEXEC;
     public static final MandatoryIntConstant INADDR_ANY;
     public static final MandatoryIntConstant INADDR_BROADCAST;
     public static final MandatoryIntConstant INADDR_NONE;
@@ -737,6 +739,8 @@ public final class PosixConstants {
         AF_UNIX = reg.createMandatoryInt("AF_UNIX");
         SOCK_DGRAM = reg.createMandatoryInt("SOCK_DGRAM");
         SOCK_STREAM = reg.createMandatoryInt("SOCK_STREAM");
+        SOCK_NONBLOCK = reg.createOptionalInt("SOCK_NONBLOCK");
+        SOCK_CLOEXEC = reg.createOptionalInt("SOCK_CLOEXEC");
         INADDR_ANY = reg.createMandatoryInt("INADDR_ANY");
         INADDR_BROADCAST = reg.createMandatoryInt("INADDR_BROADCAST");
         INADDR_NONE = reg.createMandatoryInt("INADDR_NONE");
@@ -934,7 +938,7 @@ public final class PosixConstants {
         winapiLoadLibraryFlags = new IntConstant[]{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS,
                         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
         socketFamily = new IntConstant[]{AF_UNSPEC, AF_INET, AF_INET6, AF_PACKET, AF_UNIX};
-        socketType = new IntConstant[]{SOCK_DGRAM, SOCK_STREAM};
+        socketType = new IntConstant[]{SOCK_DGRAM, SOCK_STREAM, SOCK_NONBLOCK, SOCK_CLOEXEC};
         ip4Address = new IntConstant[]{INADDR_ANY, INADDR_BROADCAST, INADDR_NONE, INADDR_LOOPBACK, INADDR_ALLHOSTS_GROUP, INADDR_MAX_LOCAL_GROUP, INADDR_UNSPEC_GROUP};
         gaiFlags = new IntConstant[]{AI_PASSIVE, AI_CANONNAME, AI_NUMERICHOST, AI_V4MAPPED, AI_ALL, AI_ADDRCONFIG, AI_IDN, AI_CANONIDN, AI_NUMERICSERV};
         gaiErrors = new IntConstant[]{EAI_BADFLAGS, EAI_NONAME, EAI_AGAIN, EAI_FAIL, EAI_FAMILY, EAI_SOCKTYPE, EAI_SERVICE, EAI_MEMORY, EAI_SYSTEM, EAI_OVERFLOW, EAI_NODATA, EAI_ADDRFAMILY,

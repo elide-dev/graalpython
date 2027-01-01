@@ -358,7 +358,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             for (int i = 0; i < scope.getVarnames().size(); i++) {
                 varnames.put(scope.getVarnames().get(i), i);
             }
-            varnames.putAll(scope.getSymbolsByType(EnumSet.of(DefUse.Local), EnumSet.of(DefUse.DefParam, DefUse.Cell, DefUse.Free), varnames.size()));
+            varnames.putAll(scope.getSymbolsByTypeInsertionOrder(EnumSet.of(DefUse.Local), EnumSet.of(DefUse.DefParam, DefUse.Cell, DefUse.Free), varnames.size()));
         }
 
         this.cellvars = scope.getSymbolsByType(EnumSet.of(Scope.DefUse.Cell), 0);

@@ -45,6 +45,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 import com.oracle.graal.python.pegparser.tokenizer.SourceRange;
@@ -96,7 +97,7 @@ public class Scope {
         static EnumSet<DefUse> DefBound = EnumSet.of(DefLocal, DefParam, DefImport);
     }
 
-    HashMap<String, EnumSet<DefUse>> symbols = new HashMap<>();
+    HashMap<String, EnumSet<DefUse>> symbols = new LinkedHashMap<>();
     private List<String> sortedSymbols; // for lazy sorting
 
     String name;
@@ -265,6 +266,18 @@ public class Scope {
         int i = start;
         HashMap<String, Integer> mapping = new HashMap<>();
         for (String key : getSortedSymbols()) {
+            EnumSet<DefUse> keyFlags = getUseOfName(key);
+            if (!Collections.disjoint(expectedFlags, keyFlags) && Collections.disjoint(unexpectedFlags, keyFlags)) {
+                mapping.put(key, i++);
+            }
+        }
+        return mapping;
+    }
+
+    public HashMap<String, Integer> getSymbolsByTypeInsertionOrder(EnumSet<DefUse> expectedFlags, EnumSet<DefUse> unexpectedFlags, int start) {
+        int i = start;
+        HashMap<String, Integer> mapping = new LinkedHashMap<>();
+        for (String key : symbols.keySet()) {
             EnumSet<DefUse> keyFlags = getUseOfName(key);
             if (!Collections.disjoint(expectedFlags, keyFlags) && Collections.disjoint(unexpectedFlags, keyFlags)) {
                 mapping.put(key, i++);

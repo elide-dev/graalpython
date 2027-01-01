@@ -40,12 +40,16 @@
  */
 package com.oracle.graal.python.builtins.modules;
 
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.AttributeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.LookupError;
+import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.modules.io.IONodes.T_NAME;
 import static com.oracle.graal.python.nodes.BuiltinNames.J_ENCODE;
 import static com.oracle.graal.python.nodes.BuiltinNames.J__CODECS_TRUFFLE;
 import static com.oracle.graal.python.nodes.BuiltinNames.T_ENCODE;
 import static com.oracle.graal.python.nodes.BuiltinNames.T__CODECS_TRUFFLE;
+import static com.oracle.graal.python.nodes.ErrorMessages.CANNOT_DELETE;
+import static com.oracle.graal.python.nodes.ErrorMessages.ERRORS_MUST_BE_A_STRING;
 import static com.oracle.graal.python.nodes.ErrorMessages.IS_NOT_TEXT_ENCODING;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___QUALNAME__;
@@ -79,14 +83,19 @@ import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFacto
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecHashNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecInitNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.EncodeNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ErrorsGetNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ErrorsSetNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.IncrementalDecodeNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.IncrementalEncodeNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.StreamDecodeNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.StreamReadNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.TruffleCodecInitNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.TruffleCodecReduceNodeFactory;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.PNotImplemented;
+import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
+import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
@@ -105,11 +114,14 @@ import com.oracle.graal.python.lib.PyObjectRichCompareBool;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
 import com.oracle.graal.python.lib.PyObjectStrAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyTupleGetItem;
+import com.oracle.graal.python.lib.PyUnicodeCheckNode;
 import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.BuiltinNames;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.attributes.ReadAttributeFromPythonObjectNode;
+import com.oracle.graal.python.nodes.attributes.WriteAttributeToPythonObjectNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
@@ -161,6 +173,9 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
 
     private static final TruffleString T_ATTR_ENCODING = tsLiteral("encoding");
     private static final TruffleString T_ATTR_ERRORS = tsLiteral("errors");
+    private static final TruffleString T_PRIVATE_ERRORS = tsLiteral("_truffle_errors");
+    private static final TruffleString T_STRICT = tsLiteral("strict");
+    private static final TruffleString T_READ = tsLiteral("read");
     private static final TruffleString T_ATTR_FN = tsLiteral("fn");
     public static final TruffleString T_INCREMENTALENCODER = tsLiteral("incrementalencoder");
     public static final TruffleString T_INCREMENTALDECODER = tsLiteral("incrementaldecoder");
@@ -310,6 +325,7 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
                                         new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
                                         new BuiltinDescr(IncrementalEncodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
+        addErrorsDescriptor(language, codecsTruffleBuiltins.truffleIncrementalEncoderClass);
 
         // class TruffleIncrementalDecoder(codecs.BufferedIncrementalDecoder):
         //     def __init__(self, encoding, *args, **kwargs):
@@ -322,6 +338,7 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
                                         new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
                                         new BuiltinDescr(IncrementalDecodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
+        addErrorsDescriptor(language, codecsTruffleBuiltins.truffleIncrementalDecoderClass);
 
         // class TruffleStreamWriter(codecs.StreamWriter):
         //     def __init__(self, encoding, *args, **kwargs):
@@ -334,6 +351,7 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
                                         new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
                                         new BuiltinDescr(EncodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
+        addErrorsDescriptor(language, codecsTruffleBuiltins.truffleStreamWriterClass);
 
         // class TruffleStreamReader(codecs.StreamReader):
         //     def __init__(self, encoding, *args, **kwargs):
@@ -344,8 +362,10 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         codecsTruffleBuiltins.truffleStreamReaderClass = initClass(T_TRUFFLE_STREAM_READER, T_STREAM_READER,
                         new BuiltinDescr[]{
                                         new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
-                                        new BuiltinDescr(StreamDecodeNodeFactory.getInstance(), true, 1)},
+                                        new BuiltinDescr(StreamDecodeNodeFactory.getInstance(), true, 1),
+                                        new BuiltinDescr(StreamReadNodeFactory.getInstance(), true, 3)},
                         codecsTruffleModule, codecsModule, language);
+        addErrorsDescriptor(language, codecsTruffleBuiltins.truffleStreamReaderClass);
 
         // serves as factory function for CodecInfo-s incrementalencoder/decode and streamwriter/reader
         // class apply_encoding:
@@ -361,6 +381,64 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
                         codecsTruffleModule, language);
     }
     // @formatter:on
+
+    private static void addErrorsDescriptor(PythonLanguage language, PythonClass clazz) {
+        PBuiltinFunction getter = PythonUtils.createMethod(language, null, ErrorsGetNodeFactory.getInstance(), clazz, 0);
+        PBuiltinFunction setter = PythonUtils.createMethod(language, null, ErrorsSetNodeFactory.getInstance(), clazz, 0);
+        clazz.setAttribute(T_ATTR_ERRORS, PFactory.createGetSetDescriptor(language, getter, setter, T_ATTR_ERRORS, clazz, true));
+    }
+
+    @Builtin(name = "errors", autoRegister = false, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    protected abstract static class ErrorsGetNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object get(PythonObject self,
+                        @Cached ReadAttributeFromPythonObjectNode readAttrNode) {
+            Object val = readAttrNode.execute(self, T_PRIVATE_ERRORS);
+            return val == PNone.NO_VALUE ? T_STRICT : val;
+        }
+    }
+
+    @Builtin(name = "errors", autoRegister = false, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    protected abstract static class ErrorsSetNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object set(PythonObject self, Object value,
+                        @Bind Node inliningTarget,
+                        @Cached PyUnicodeCheckNode unicodeCheckNode,
+                        @Cached WriteAttributeToPythonObjectNode writeAttrNode,
+                        @Cached PRaiseNode raiseNode) {
+            if (value == DescriptorDeleteMarker.INSTANCE || value == PNone.NO_VALUE) {
+                throw raiseNode.raise(inliningTarget, AttributeError, CANNOT_DELETE);
+            }
+            if (!unicodeCheckNode.execute(inliningTarget, value)) {
+                throw raiseNode.raise(inliningTarget, TypeError, ERRORS_MUST_BE_A_STRING);
+            }
+            writeAttrNode.execute(self, T_PRIVATE_ERRORS, value);
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = "read", autoRegister = false, minNumOfPositionalArgs = 1, parameterNames = {"self", "size", "chars", "firstline"})
+    @GenerateNodeFactory
+    protected abstract static class StreamReadNode extends PythonQuaternaryBuiltinNode {
+        @Specialization
+        static Object read(VirtualFrame frame, PythonObject self, Object sizeObj, Object charsObj, Object firstlineObj,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached GetBaseClassNode getBaseClassNode,
+                        @Cached PyObjectGetAttr getAttrNode,
+                        @Cached CallNode callNode) {
+            Object normSize = (sizeObj == PNone.NO_VALUE || sizeObj == PNone.NONE) ? -1 : sizeObj;
+            Object normChars = (charsObj == PNone.NO_VALUE || charsObj == PNone.NONE) ? -1 : charsObj;
+            Object normFirstline = (firstlineObj == PNone.NO_VALUE) ? false : firstlineObj;
+            PythonModule codecsTruffle = context.lookupBuiltinModule(T__CODECS_TRUFFLE);
+            CodecsTruffleModuleBuiltins builtins = (CodecsTruffleModuleBuiltins) codecsTruffle.getBuiltins();
+            Object base = getBaseClassNode.execute(inliningTarget, builtins.truffleStreamReaderClass);
+            Object baseRead = getAttrNode.execute(frame, inliningTarget, base, T_READ);
+            return callNode.execute(frame, baseRead, self, normSize, normChars, normFirstline);
+        }
+    }
 
     @Builtin(name = J___INIT__, autoRegister = false, minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true)
     @GenerateNodeFactory
