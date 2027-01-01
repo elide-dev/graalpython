@@ -88,6 +88,8 @@ import static com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere;
 import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_16LE;
 import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_8;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -649,6 +651,12 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         @DowncallSignature(returnType = SINT64, argumentTypes = {SINT32, POINTER, SINT64})
         abstract long call_confstr(int name, long buffer, long bufferSize);
 
+        @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32, POINTER, SINT32, SINT32, POINTER, SINT32, SINT32, POINTER, SINT32})
+        abstract int call_sendmsg(int sockfd, long buf, int len, int hasEmptyIov, long cmsgWire, int cmsgCount, int flags, long addr, int addrLen);
+
+        @DowncallSignature(returnType = SINT32, argumentTypes = {SINT32, POINTER, SINT32, POINTER, SINT32, POINTER, POINTER, SINT32, POINTER, POINTER})
+        abstract int call_recvmsg(int sockfd, long buf, int len, long ancOut, int ancbufsize, long ancOutBytes, long outMsgFlags, int flags, long srcAddr, long addrLen);
+
         boolean hasOptionalSymbol(@SuppressWarnings("unused") String symbolName) {
             return false;
         }
@@ -684,6 +692,7 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @CompilationFinal(dimensions = 1) private long[] constantValues;
     private volatile int hasNativeGettid;
     private volatile int hasNativeConfstr;
+    private volatile int hasNativeSendmsg;
 
     public NativePosixSupport(PythonContext context, TruffleString nativeBackend) {
         this(context, nativeBackend, null);
@@ -818,6 +827,15 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         if (state == 0) {
             state = posixNativeFunctionInvoker.hasOptionalSymbol("call_confstr") ? 1 : -1;
             hasNativeConfstr = state;
+        }
+        return state > 0;
+    }
+
+    private boolean supportsNativeSendmsg() {
+        int state = hasNativeSendmsg;
+        if (state == 0) {
+            state = (posixNativeFunctionInvoker.hasOptionalSymbol("call_sendmsg") && posixNativeFunctionInvoker.hasOptionalSymbol("call_recvmsg")) ? 1 : -1;
+            hasNativeSendmsg = state;
         }
         return state > 0;
     }
@@ -3115,6 +3133,128 @@ public final class NativePosixSupport extends EncodedPosixSupport {
         } finally {
             NativeMemory.free(nativeAddrLen);
             NativeMemory.free(nativeSrcAddr);
+            NativeMemory.free(nativeBuffer);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public int sendmsg(int sockfd, byte[] buf, int offset, int len, CmsgItem[] ancdata, int flags, UniversalSockAddr usa) throws PosixException {
+        if (PosixConstants.IS_WIN32 || !supportsNativeSendmsg()) {
+            return super.sendmsg(sockfd, buf, offset, len, ancdata, flags, usa);
+        }
+        checkBounds(buf, offset, len);
+        int cmsgCount = ancdata == null ? 0 : ancdata.length;
+        long wireSize = 0;
+        for (int i = 0; i < cmsgCount; i++) {
+            wireSize += 12L + ancdata[i].data().length;
+        }
+        if (wireSize > Integer.MAX_VALUE) {
+            throw newPosixException(OSErrorEnum.ENOMEM.getNumber());
+        }
+        long nativeBuffer = NULLPTR;
+        long nativeCmsgWire = NULLPTR;
+        long nativeDestAddr = NULLPTR;
+        try {
+            nativeBuffer = NativeMemory.mallocByteArrayOrNull(len);
+            if (len > 0) {
+                NativeMemory.writeByteArrayElements(nativeBuffer, 0, buf, offset, len);
+            }
+            if (cmsgCount > 0) {
+                byte[] wire = new byte[(int) wireSize];
+                ByteBuffer bb = ByteBuffer.wrap(wire).order(ByteOrder.nativeOrder());
+                for (int i = 0; i < cmsgCount; i++) {
+                    CmsgItem item = ancdata[i];
+                    bb.putInt(item.level());
+                    bb.putInt(item.type());
+                    bb.putInt(item.data().length);
+                    bb.put(item.data());
+                }
+                nativeCmsgWire = NativeMemory.mallocByteArray(wire.length);
+                NativeMemory.writeByteArrayElements(nativeCmsgWire, 0, wire, 0, wire.length);
+            }
+            int destAddrLen = 0;
+            if (usa != null) {
+                UniversalSockAddrImpl destAddr = (UniversalSockAddrImpl) usa;
+                destAddrLen = destAddr.getLen();
+                nativeDestAddr = NativeMemory.mallocByteArrayOrNull(destAddrLen);
+                NativeMemory.writeByteArrayElements(nativeDestAddr, 0, destAddr.data, 0, destAddrLen);
+            }
+            int hasEmptyIov = (len == 0 && buf.length == 0) ? 0 : 1;
+            int result = posixNativeFunctionInvoker.call_sendmsg(sockfd, nativeBuffer, len, hasEmptyIov, nativeCmsgWire, cmsgCount, flags, nativeDestAddr, destAddrLen);
+            if (result == -1) {
+                throw getErrnoAndThrowPosixException();
+            }
+            return result;
+        } finally {
+            NativeMemory.free(nativeDestAddr);
+            NativeMemory.free(nativeCmsgWire);
+            NativeMemory.free(nativeBuffer);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public RecvmsgResult recvmsg(int sockfd, byte[] buf, int offset, int len, int ancbufsize, int flags) throws PosixException {
+        if (PosixConstants.IS_WIN32 || !supportsNativeSendmsg()) {
+            return super.recvmsg(sockfd, buf, offset, len, ancbufsize, flags);
+        }
+        checkBounds(buf, offset, len);
+        UniversalSockAddrImpl srcAddr = new UniversalSockAddrImpl(this);
+        long ancOutCapLong = ancbufsize > 0 ? Math.min(Integer.MAX_VALUE - 64L, 2L * ancbufsize) + 64L : 0L;
+        int ancOutCap = (int) ancOutCapLong;
+        long nativeBuffer = NULLPTR;
+        long nativeAncOut = NULLPTR;
+        long nativeAncOutBytes = NULLPTR;
+        long nativeMsgFlags = NULLPTR;
+        long nativeSrcAddr = NULLPTR;
+        long nativeAddrLen = NULLPTR;
+        try {
+            nativeBuffer = NativeMemory.mallocByteArrayOrNull(len);
+            if (ancOutCap > 0) {
+                nativeAncOut = NativeMemory.mallocByteArray(ancOutCap);
+            }
+            nativeAncOutBytes = NativeMemory.mallocIntArray(1);
+            nativeMsgFlags = NativeMemory.mallocIntArray(1);
+            nativeSrcAddr = NativeMemory.mallocByteArray(srcAddr.data.length);
+            nativeAddrLen = NativeMemory.mallocIntArray(1);
+            int result = posixNativeFunctionInvoker.call_recvmsg(sockfd, nativeBuffer, len, nativeAncOut, ancbufsize, nativeAncOutBytes, nativeMsgFlags, flags, nativeSrcAddr, nativeAddrLen);
+            if (result == -1) {
+                throw getErrnoAndThrowPosixException();
+            }
+            int toCopy = Math.min(result, len);
+            if (toCopy > 0) {
+                NativeMemory.readByteArrayElements(nativeBuffer, 0, buf, offset, toCopy);
+            }
+            readNativeSockAddr(nativeSrcAddr, nativeAddrLen, srcAddr);
+            int msgFlags = NativeMemory.readIntArrayElement(nativeMsgFlags, 0);
+            int ancBytes = NativeMemory.readIntArrayElement(nativeAncOutBytes, 0);
+            CmsgItem[] items = EMPTY_CMSG_ARRAY;
+            if (ancBytes > 0 && nativeAncOut != NULLPTR) {
+                byte[] wire = new byte[ancBytes];
+                NativeMemory.readByteArrayElements(nativeAncOut, 0, wire, 0, ancBytes);
+                ByteBuffer bb = ByteBuffer.wrap(wire).order(ByteOrder.nativeOrder());
+                java.util.ArrayList<CmsgItem> list = new java.util.ArrayList<>(4);
+                while (bb.remaining() >= 12) {
+                    int cLevel = bb.getInt();
+                    int cType = bb.getInt();
+                    int cLen = bb.getInt();
+                    if (cLen < 0 || cLen > bb.remaining()) {
+                        break;
+                    }
+                    byte[] cData = new byte[cLen];
+                    bb.get(cData);
+                    list.add(new CmsgItem(cLevel, cType, cData));
+                }
+                items = list.toArray(EMPTY_CMSG_ARRAY);
+            }
+            return new RecvmsgResult(result, items, msgFlags, srcAddr);
+        } finally {
+            NativeMemory.free(nativeAddrLen);
+            NativeMemory.free(nativeSrcAddr);
+            NativeMemory.free(nativeMsgFlags);
+            NativeMemory.free(nativeAncOutBytes);
+            NativeMemory.free(nativeAncOut);
             NativeMemory.free(nativeBuffer);
         }
     }

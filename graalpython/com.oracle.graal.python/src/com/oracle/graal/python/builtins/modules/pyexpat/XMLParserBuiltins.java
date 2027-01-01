@@ -1482,9 +1482,9 @@ public final class XMLParserBuiltins extends PythonBuiltins {
                 if (isExternalDtd && EXT_DTD_ROOT.equals(qName.isEmpty() ? localName : qName)) {
                     return;
                 }
-                if (inInput && !sawRootElement) {
+                if (!sawRootElement) {
                     sawRootElement = true;
-                    if (!sawDoctype && !foreignDtdHandled && parser.isForeignDTD() && parseParamEntities && parser.getExternalEntityRefHandler() != PNone.NONE) {
+                    if (inInput && !sawDoctype && !foreignDtdHandled && parser.isForeignDTD() && parseParamEntities && parser.getExternalEntityRefHandler() != PNone.NONE) {
                         foreignDtdHandled = true;
                         callInt(parser.getExternalEntityRefHandler(), PXMLParser.XML_ERROR_EXTERNAL_ENTITY_HANDLING,
                                         PNone.NONE, parser.getBase() == null ? PNone.NONE : parser.getBase(), PNone.NONE, PNone.NONE);

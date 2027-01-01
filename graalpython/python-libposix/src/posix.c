@@ -2519,6 +2519,8 @@ GP_EXPORT int32_t call_send(int32_t sockfd, void *buf, int32_t len, int32_t flag
 GP_EXPORT int32_t call_sendto(int32_t sockfd, void *buf, int32_t offset, int32_t len, int32_t flags, int8_t *addr, int32_t addr_len) { int r = sendto(win_socket_from_fd(sockfd), ((char *) buf) + offset, len, flags, (struct sockaddr *) addr, addr_len); return r == SOCKET_ERROR ? set_wsa_errno() : r; }
 GP_EXPORT int32_t call_recv(int32_t sockfd, void *buf, int32_t len, int32_t flags) { int r = recv(win_socket_from_fd(sockfd), buf, len, flags); return r == SOCKET_ERROR ? set_wsa_errno() : r; }
 GP_EXPORT int32_t call_recvfrom(int32_t sockfd, void *buf, int32_t offset, int32_t len, int32_t flags, int8_t *src_addr, int32_t *addr_len) { int l = sizeof(struct sockaddr_storage); int r = recvfrom(win_socket_from_fd(sockfd), ((char *) buf) + offset, len, flags, (struct sockaddr *) src_addr, &l); if (r == SOCKET_ERROR) return set_wsa_errno(); *addr_len = l; return r; }
+GP_EXPORT int32_t call_sendmsg(int32_t sockfd, void *buf, int32_t len, int32_t has_empty_iov, void *cmsg_wire, int32_t cmsg_count, int32_t flags, int8_t *addr, int32_t addr_len) { errno = ENOSYS; return -1; }
+GP_EXPORT int32_t call_recvmsg(int32_t sockfd, void *buf, int32_t len, void *anc_out, int32_t ancbufsize, int32_t *anc_out_bytes, int32_t *out_msg_flags, int32_t flags, int8_t *src_addr, int32_t *addr_len) { errno = ENOSYS; return -1; }
 GP_EXPORT int32_t call_shutdown(int32_t sockfd, int32_t how) { int r = shutdown(win_socket_from_fd(sockfd), how); return r == SOCKET_ERROR ? set_wsa_errno() : r; }
 GP_EXPORT int32_t call_getsockopt(int32_t sockfd, int32_t level, int32_t optname, void *buf, int32_t *bufLen) { int len = *bufLen; int r = getsockopt(win_socket_from_fd(sockfd), level, optname, buf, &len); if (r == SOCKET_ERROR) return set_wsa_errno(); *bufLen = len; return r; }
 GP_EXPORT int32_t call_setsockopt(int32_t sockfd, int32_t level, int32_t optname, void *buf, int32_t bufLen) {
@@ -3766,6 +3768,142 @@ int32_t call_recvfrom(int32_t sockfd, void *buf, int32_t offset, int32_t len, in
         capture_errno();
     }
     assert (res == (int32_t) res);
+    return (int32_t) res;
+}
+
+int32_t call_sendmsg(int32_t sockfd, void *buf, int32_t len, int32_t has_empty_iov, void *cmsg_wire, int32_t cmsg_count, int32_t flags, int8_t *addr, int32_t addr_len) {
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    struct sockaddr_storage sa;
+    if (addr != NULL && addr_len > 0) {
+        memset(&sa, 0, sizeof(sa));
+        memcpy(&sa, addr, (size_t) addr_len);
+        msg.msg_name = &sa;
+        msg.msg_namelen = (socklen_t) addr_len;
+    }
+    struct iovec iov;
+    if (len > 0 || has_empty_iov) {
+        iov.iov_base = buf;
+        iov.iov_len = (size_t) len;
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+    }
+    void *control_buf = NULL;
+    if (cmsg_count > 0 && cmsg_wire != NULL) {
+        size_t total_space = 0;
+        const uint8_t *p = (const uint8_t *) cmsg_wire;
+        for (int32_t i = 0; i < cmsg_count; i++) {
+            int32_t dlen;
+            memcpy(&dlen, p + 8, 4);
+            total_space += CMSG_SPACE((size_t) dlen);
+            p += 12 + dlen;
+        }
+        if (total_space > 0) {
+            control_buf = calloc(1, total_space);
+            if (control_buf == NULL) {
+                errno = ENOMEM;
+                capture_errno();
+                return -1;
+            }
+            msg.msg_control = control_buf;
+            msg.msg_controllen = total_space;
+            p = (const uint8_t *) cmsg_wire;
+            struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+            for (int32_t i = 0; i < cmsg_count && cmsg != NULL; i++) {
+                int32_t clevel, ctype, dlen;
+                memcpy(&clevel, p, 4);
+                memcpy(&ctype, p + 4, 4);
+                memcpy(&dlen, p + 8, 4);
+                cmsg->cmsg_level = clevel;
+                cmsg->cmsg_type = ctype;
+                cmsg->cmsg_len = CMSG_LEN((size_t) dlen);
+                if (dlen > 0) {
+                    memcpy(CMSG_DATA(cmsg), p + 12, (size_t) dlen);
+                }
+                p += 12 + dlen;
+                cmsg = CMSG_NXTHDR(&msg, cmsg);
+            }
+        }
+    }
+    ssize_t res = sendmsg(sockfd, &msg, flags);
+    if (res == -1) {
+        capture_errno();
+    }
+    free(control_buf);
+    return (int32_t) res;
+}
+
+int32_t call_recvmsg(int32_t sockfd, void *buf, int32_t len, void *anc_out, int32_t ancbufsize, int32_t *anc_out_bytes, int32_t *out_msg_flags, int32_t flags, int8_t *src_addr, int32_t *addr_len) {
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    struct sockaddr_storage sa;
+    memset(&sa, 0, sizeof(sa));
+    msg.msg_name = &sa;
+    msg.msg_namelen = sizeof(sa);
+    struct iovec iov;
+    iov.iov_base = buf;
+    iov.iov_len = (size_t) len;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    void *control_buf = NULL;
+    if (ancbufsize > 0) {
+        control_buf = calloc(1, (size_t) ancbufsize);
+        if (control_buf == NULL) {
+            errno = ENOMEM;
+            capture_errno();
+            return -1;
+        }
+        msg.msg_control = control_buf;
+        msg.msg_controllen = (size_t) ancbufsize;
+    }
+    *anc_out_bytes = 0;
+    *out_msg_flags = 0;
+    *addr_len = 0;
+    ssize_t res = recvmsg(sockfd, &msg, flags);
+    if (res != -1) {
+        *out_msg_flags = (int32_t) msg.msg_flags;
+        socklen_t namelen = msg.msg_namelen;
+        if (namelen > sizeof(sa)) {
+            namelen = sizeof(sa);
+        }
+        *addr_len = (int32_t) namelen;
+        if (namelen > 0) {
+            memcpy(src_addr, &sa, namelen);
+        }
+        if (control_buf != NULL && anc_out != NULL && msg.msg_controllen > 0) {
+            uint8_t *outp = (uint8_t *) anc_out;
+            size_t out_cap = ((size_t) ancbufsize * 2) + 64;
+            size_t written = 0;
+            const uint8_t *ctrl_end = (const uint8_t *) msg.msg_control + msg.msg_controllen;
+            for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg != NULL; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+                const uint8_t *data_ptr = CMSG_DATA(cmsg);
+                const uint8_t *cmsg_end = (const uint8_t *) cmsg + cmsg->cmsg_len;
+                if (cmsg_end > ctrl_end) {
+                    cmsg_end = ctrl_end;
+                }
+                if (cmsg_end < data_ptr) {
+                    continue;
+                }
+                int32_t dlen = (int32_t) (cmsg_end - data_ptr);
+                if (written + 12 + (size_t) dlen > out_cap) {
+                    break;
+                }
+                int32_t clevel = cmsg->cmsg_level;
+                int32_t ctype = cmsg->cmsg_type;
+                memcpy(outp + written, &clevel, 4);
+                memcpy(outp + written + 4, &ctype, 4);
+                memcpy(outp + written + 8, &dlen, 4);
+                if (dlen > 0) {
+                    memcpy(outp + written + 12, data_ptr, (size_t) dlen);
+                }
+                written += 12 + (size_t) dlen;
+            }
+            *anc_out_bytes = (int32_t) written;
+        }
+    } else {
+        capture_errno();
+    }
+    free(control_buf);
     return (int32_t) res;
 }
 

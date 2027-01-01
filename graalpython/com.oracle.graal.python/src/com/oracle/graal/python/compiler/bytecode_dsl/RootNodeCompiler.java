@@ -2969,16 +2969,32 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         }
 
         private void visitArguments(ExprTy func, ExprTy[] args, int numArgs, boolean instrumentCall) {
+            visitArguments(func, args, numArgs, instrumentCall, false);
+        }
+
+        private void visitArguments(ExprTy func, ExprTy[] args, int numArgs, boolean instrumentCall, boolean captureFirstArg) {
             if (numArgs > 0) {
                 for (int i = 0; i < numArgs - 1; i++) {
-                    args[i].accept(this);
+                    if (i == 0 && captureFirstArg) {
+                        b.beginInstrumentCallArg0();
+                        args[i].accept(this);
+                        b.endInstrumentCallArg0();
+                    } else {
+                        args[i].accept(this);
+                    }
                 }
                 if (instrumentCall) {
                     b.beginInstrumentCall();
                 }
+                if (numArgs == 1 && captureFirstArg) {
+                    b.beginInstrumentCallArg0();
+                }
                 beginTraceLineChecked(b);
                 args[numArgs - 1].accept(this);
                 endTraceLineChecked(func, b);
+                if (numArgs == 1 && captureFirstArg) {
+                    b.endInstrumentCallArg0();
+                }
                 if (instrumentCall) {
                     b.endInstrumentCall();
                 }
@@ -3040,10 +3056,12 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     }
                     b.endInstrumentCallable();
 
+                    b.beginInstrumentCallArg0();
                     b.beginCollectToObjectArray();
                     StackValue finalReceiver = receiver;
                     emitUnstar(() -> b.emitLoadStackValue(finalReceiver), args, null, func);
                     b.endCollectToObjectArray();
+                    b.endInstrumentCallArg0();
                     b.beginInstrumentCall();
                     emitEmptyKeywords();
                     b.endInstrumentCall();
@@ -3059,10 +3077,14 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     b.endInstrumentCallable();
                     if (numArgs == 1) {
                         b.beginInstrumentCall();
+                        b.beginInstrumentCallArg0();
                         b.emitLoadStackValue(receiver); // callable
+                        b.endInstrumentCallArg0();
                         b.endInstrumentCall();
                     } else {
+                        b.beginInstrumentCallArg0();
                         b.emitLoadStackValue(receiver); // callable
+                        b.endInstrumentCallArg0();
                         visitArguments(func, args, numArgs - 1);
                     }
                 }
@@ -3081,9 +3103,11 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                         b.endInstrumentCallable();
                     }
 
+                    b.beginInstrumentCallArg0();
                     b.beginCollectToObjectArray();
                     emitUnstar(null, args, null, func);
                     b.endCollectToObjectArray();
+                    b.endInstrumentCallArg0();
                     b.beginInstrumentCall();
                     if (hasKeywords) {
                         emitNonEmptyKeywords(keywordGroups, function);
@@ -3109,7 +3133,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     if (numArgs == 0) {
                         b.endInstrumentCall();
                     }
-                    visitArguments(func, args, numArgs);
+                    visitArguments(func, args, numArgs, true, true);
 
                     if (isBreakpoint) {
                         b.endTag(DebuggerTags.AlwaysHalt.class);
@@ -3937,7 +3961,10 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 if (node.value != null) {
                     node.value.accept(this);
                 } else {
+                    statementCompiler.b.beginBlock();
+                    emitTraceLineChecked(node, statementCompiler.b);
                     statementCompiler.b.emitLoadConstant(PNone.NONE);
+                    statementCompiler.b.endBlock();
                 }
                 if (scopeType == CompilationScope.AsyncFunction) {
                     b.endAsyncGenWrap();

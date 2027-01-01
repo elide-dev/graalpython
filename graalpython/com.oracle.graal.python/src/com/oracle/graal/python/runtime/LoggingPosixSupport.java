@@ -1545,6 +1545,28 @@ public class LoggingPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final int sendmsg(int sockfd, byte[] buf, int offset, int len, CmsgItem[] ancdata, int flags, UniversalSockAddr destAddr) throws PosixException {
+        logEnter("sendmsg", "%d, %d, %d, %d, %s", sockfd, offset, len, flags, destAddr);
+        try {
+            return logExit("sendmsg", "%d", delegate.sendmsg(sockfd, buf, offset, len, ancdata, flags, destAddr));
+        } catch (PosixException e) {
+            throw logException("sendmsg", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
+    public final RecvmsgResult recvmsg(int sockfd, byte[] buf, int offset, int len, int ancbufsize, int flags) throws PosixException {
+        logEnter("recvmsg", "%d, %d, %d, %d, %d", sockfd, offset, len, ancbufsize, flags);
+        try {
+            return logExit("recvmsg", "%s", delegate.recvmsg(sockfd, buf, offset, len, ancbufsize, flags));
+        } catch (PosixException e) {
+            throw logException("recvmsg", e);
+        }
+    }
+
+    @Override
+    @TruffleBoundary
     public final void shutdown(int sockfd, int how) throws PosixException {
         logEnter("shutdown", "%d, %d", sockfd, how);
         try {

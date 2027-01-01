@@ -143,7 +143,7 @@ public final class PythonFileDetector implements TruffleFile.FileTypeDetector {
                 throw new InvalidEncodingException(encoding + " with BOM", true);
             }
             TruffleString normalizedEncoding = CharsetMapping.normalizeUncached(toTruffleStringUncached(normalName));
-            CharsetMapping.CharsetWrapper charset = CharsetMapping.getCharsetNormalized(normalizedEncoding);
+            CharsetMapping.CharsetWrapper charset = CharsetMapping.getSourceCharsetNormalized(normalizedEncoding);
             if (charset == null) {
                 throw new InvalidEncodingException(encoding, false);
             }

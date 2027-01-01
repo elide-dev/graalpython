@@ -88,6 +88,7 @@ import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.lib.PyBufferRelease;
 import com.oracle.graal.python.lib.PyLongAsIntNode;
 import com.oracle.graal.python.lib.PyLongAsLongNode;
+import com.oracle.graal.python.lib.PyNumberIndexNode;
 import com.oracle.graal.python.lib.PyObjectGetBuffer;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
@@ -191,6 +192,91 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
         addConstants(PosixConstants.shutdownHow);
         addConstants(PosixConstants.ip4Address);
         addConstants(PosixConstants.ipv6Options);
+
+        PythonOS os = PythonLanguage.getPythonOS();
+        if (os == PythonOS.PLATFORM_LINUX) {
+            addBuiltinConstant("MSG_OOB", 0x1);
+            addBuiltinConstant("MSG_PEEK", 0x2);
+            addBuiltinConstant("MSG_DONTROUTE", 0x4);
+            addBuiltinConstant("MSG_CTRUNC", 0x8);
+            addBuiltinConstant("MSG_TRUNC", 0x20);
+            addBuiltinConstant("MSG_DONTWAIT", 0x40);
+            addBuiltinConstant("MSG_EOR", 0x80);
+            addBuiltinConstant("MSG_WAITALL", 0x100);
+            addBuiltinConstant("MSG_CONFIRM", 0x800);
+            addBuiltinConstant("MSG_ERRQUEUE", 0x2000);
+            addBuiltinConstant("MSG_NOSIGNAL", 0x4000);
+            addBuiltinConstant("MSG_MORE", 0x8000);
+            addBuiltinConstant("MSG_FASTOPEN", 0x20000000);
+            addBuiltinConstant("MSG_CMSG_CLOEXEC", 0x40000000);
+            addBuiltinConstant("SCM_RIGHTS", 0x1);
+            addBuiltinConstant("SCM_CREDENTIALS", 0x2);
+        } else if (os == PythonOS.PLATFORM_DARWIN) {
+            addBuiltinConstant("MSG_OOB", 0x1);
+            addBuiltinConstant("MSG_PEEK", 0x2);
+            addBuiltinConstant("MSG_DONTROUTE", 0x4);
+            addBuiltinConstant("MSG_EOR", 0x8);
+            addBuiltinConstant("MSG_TRUNC", 0x10);
+            addBuiltinConstant("MSG_CTRUNC", 0x20);
+            addBuiltinConstant("MSG_WAITALL", 0x40);
+            addBuiltinConstant("MSG_DONTWAIT", 0x80);
+            addBuiltinConstant("MSG_EOF", 0x100);
+            addBuiltinConstant("MSG_NOSIGNAL", 0x80000);
+            addBuiltinConstant("SCM_RIGHTS", 0x1);
+        }
+    }
+
+    public static int cmsgHeaderLen() {
+        return PythonLanguage.getPythonOS() == PythonOS.PLATFORM_DARWIN ? 12 : 16;
+    }
+
+    public static long cmsgAlignMask() {
+        return PythonLanguage.getPythonOS() == PythonOS.PLATFORM_DARWIN ? 3L : 7L;
+    }
+
+    @Builtin(name = "CMSG_LEN", minNumOfPositionalArgs = 1, os = PythonOS.PLATFORM_LINUX)
+    @Builtin(name = "CMSG_LEN", minNumOfPositionalArgs = 1, os = PythonOS.PLATFORM_DARWIN)
+    @GenerateNodeFactory
+    public abstract static class CmsgLenNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static int cmsgLen(VirtualFrame frame, Object lengthObj,
+                        @Bind Node inliningTarget,
+                        @Cached PyNumberIndexNode indexNode,
+                        @Cached PyLongAsLongNode asLongNode,
+                        @Cached PRaiseNode raiseNode) {
+            Object idx = indexNode.execute(frame, inliningTarget, lengthObj);
+            long n = asLongNode.execute(frame, inliningTarget, idx);
+            int hdr = cmsgHeaderLen();
+            if (n < 0 || n > Integer.MAX_VALUE - hdr) {
+                throw raiseNode.raise(inliningTarget, OverflowError, ErrorMessages.CANNOT_FIT_P_INTO_INDEXSIZED_INT, lengthObj);
+            }
+            return (int) (hdr + n);
+        }
+    }
+
+    @Builtin(name = "CMSG_SPACE", minNumOfPositionalArgs = 1, os = PythonOS.PLATFORM_LINUX)
+    @Builtin(name = "CMSG_SPACE", minNumOfPositionalArgs = 1, os = PythonOS.PLATFORM_DARWIN)
+    @GenerateNodeFactory
+    public abstract static class CmsgSpaceNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static int cmsgSpace(VirtualFrame frame, Object lengthObj,
+                        @Bind Node inliningTarget,
+                        @Cached PyNumberIndexNode indexNode,
+                        @Cached PyLongAsLongNode asLongNode,
+                        @Cached PRaiseNode raiseNode) {
+            Object idx = indexNode.execute(frame, inliningTarget, lengthObj);
+            long n = asLongNode.execute(frame, inliningTarget, idx);
+            int hdr = cmsgHeaderLen();
+            long mask = cmsgAlignMask();
+            if (n < 0 || n > Integer.MAX_VALUE - (hdr + mask + 1)) {
+                throw raiseNode.raise(inliningTarget, OverflowError, ErrorMessages.CANNOT_FIT_P_INTO_INDEXSIZED_INT, lengthObj);
+            }
+            long aligned = (n + mask) & ~mask;
+            if (aligned < n || hdr + aligned > Integer.MAX_VALUE) {
+                throw raiseNode.raise(inliningTarget, OverflowError, ErrorMessages.CANNOT_FIT_P_INTO_INDEXSIZED_INT, lengthObj);
+            }
+            return (int) (hdr + aligned);
+        }
     }
 
     @Override

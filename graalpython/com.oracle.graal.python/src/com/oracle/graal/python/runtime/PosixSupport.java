@@ -810,6 +810,31 @@ public abstract class PosixSupport {
     @TruffleBoundary
     public abstract RecvfromResult recvfrom(int sockfd, byte[] buf, int offset, int len, int flags) throws PosixException;
 
+    public record CmsgItem(int level, int type, byte[] data) {
+    }
+
+    public static final CmsgItem[] EMPTY_CMSG_ARRAY = new CmsgItem[0];
+
+    public record RecvmsgResult(int readBytes, CmsgItem[] ancdata, int msgFlags, UniversalSockAddr sockAddr) {
+    }
+
+    @TruffleBoundary
+    public int sendmsg(int sockfd, byte[] buf, int offset, int len, CmsgItem[] ancdata, int flags, UniversalSockAddr destAddr) throws PosixException {
+        if (ancdata != null && ancdata.length > 0) {
+            throw new PosixErrnoException(OSErrorEnum.EOPNOTSUPP.getNumber(), OSErrorEnum.EOPNOTSUPP.getMessage());
+        }
+        if (destAddr != null) {
+            return sendto(sockfd, buf, offset, len, flags, destAddr);
+        }
+        return send(sockfd, buf, offset, len, flags);
+    }
+
+    @TruffleBoundary
+    public RecvmsgResult recvmsg(int sockfd, byte[] buf, int offset, int len, @SuppressWarnings("unused") int ancbufsize, int flags) throws PosixException {
+        RecvfromResult res = recvfrom(sockfd, buf, offset, len, flags);
+        return new RecvmsgResult(res.readBytes, EMPTY_CMSG_ARRAY, 0, res.sockAddr);
+    }
+
     @TruffleBoundary
     public abstract void shutdown(int sockfd, int how) throws PosixException;
 

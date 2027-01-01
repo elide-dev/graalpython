@@ -184,6 +184,20 @@ public abstract class AbstractCallMethodNode extends Node {
         return method.getFunction();
     }
 
+    public static Object callNullaryBuiltin(VirtualFrame frame, PythonBuiltinBaseNode builtin) {
+        CompilerAsserts.partialEvaluationConstant(builtin);
+        if (builtin instanceof PythonUnaryBuiltinNode) {
+            return ((PythonUnaryBuiltinNode) builtin).execute(frame, PNone.NO_VALUE);
+        } else if (builtin instanceof PythonBinaryBuiltinNode) {
+            return ((PythonBinaryBuiltinNode) builtin).execute(frame, PNone.NO_VALUE, PNone.NO_VALUE);
+        } else if (builtin instanceof PythonTernaryBuiltinNode) {
+            return ((PythonTernaryBuiltinNode) builtin).execute(frame, PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE);
+        } else if (builtin instanceof PythonQuaternaryBuiltinNode) {
+            return ((PythonQuaternaryBuiltinNode) builtin).execute(frame, PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE);
+        }
+        throw CompilerDirectives.shouldNotReachHere("Unexpected builtin node type");
+    }
+
     public static Object callUnaryBuiltin(VirtualFrame frame, PythonBuiltinBaseNode builtin, Object arg1) {
         CompilerAsserts.partialEvaluationConstant(builtin);
         if (builtin instanceof PythonUnaryBuiltinNode) {

@@ -1160,6 +1160,8 @@ public class ObjectHashMap extends HashingStorage {
         static boolean compare(Frame frame, Node inliningTarget, ObjectHashMap map, int index, Object key, long keyHash, PHashingCollection owner, HashingStorage expectedStorage,
                         int indicesOffset, int indexByteSize, int compactIndex,
                         @Cached InlinedConditionProfile bothStrings,
+                        @Cached InlinedConditionProfile bothInts,
+                        @Cached InlinedConditionProfile bothLongs,
                         @Cached TruffleString.EqualNode equalNode,
                         @Cached PyObjectRichCompareBool eqNode) throws RestartLookupException, StorageChangedException {
             if (map.getHash(index) != keyHash) {
@@ -1171,6 +1173,12 @@ public class ObjectHashMap extends HashingStorage {
             }
             if (bothStrings.profile(inliningTarget, originalKey instanceof TruffleString && key instanceof TruffleString)) {
                 return equalNode.execute((TruffleString) originalKey, (TruffleString) key, TS_ENCODING);
+            }
+            if (bothInts.profile(inliningTarget, originalKey instanceof Integer && key instanceof Integer)) {
+                return ((Integer) originalKey).intValue() == ((Integer) key).intValue();
+            }
+            if (bothLongs.profile(inliningTarget, originalKey instanceof Long && key instanceof Long)) {
+                return ((Long) originalKey).longValue() == ((Long) key).longValue();
             }
             boolean result = eqNode.executeEq(frame, inliningTarget, originalKey, key);
             checkStorage(owner, expectedStorage);

@@ -1135,6 +1135,20 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final int sendmsg(int sockfd, byte[] buf, int offset, int len, CmsgItem[] ancdata, int flags, UniversalSockAddr destAddr) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.sendmsg(sockfd, buf, offset, len, ancdata, flags, destAddr);
+    }
+
+    @Override
+    @TruffleBoundary
+    public final RecvmsgResult recvmsg(int sockfd, byte[] buf, int offset, int len, int ancbufsize, int flags) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.recvmsg(sockfd, buf, offset, len, ancbufsize, flags);
+    }
+
+    @Override
+    @TruffleBoundary
     public final void shutdown(int sockfd, int how) throws PosixException {
         checkNotInPreInitialization();
         nativePosixSupport.shutdown(sockfd, how);

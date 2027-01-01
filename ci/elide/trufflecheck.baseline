@@ -1,4 +1,3 @@
-TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/FcntlModuleBuiltins.java	synchronized PNone flock(VirtualFrame frame, int fd, int operation,
 TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/bz2/BZ2DecompressorBuiltins.java	synchronized (self) {
 TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/bz2/BZ2DecompressorBuiltins.java	synchronized (self) {
 TruffleBlockingInNode	com/oracle/graal/python/builtins/modules/zlib/ZlibCompressBuiltins.java	synchronized (self) {

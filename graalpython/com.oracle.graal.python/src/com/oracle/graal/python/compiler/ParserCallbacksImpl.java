@@ -234,7 +234,7 @@ public class ParserCallbacksImpl implements ParserCallbacks {
         // Not very nice. This counts on the implementation in traceback.py where if the value of
         // text attribute is NONE, then the line is not printed
         Object text = PNone.NONE;
-        if (source.hasCharacters() && sourceRange.startLine >= 1 && sourceRange.startLine <= source.getLineCount() && (fromParser || source.getPath() != null)) {
+        if (source.hasCharacters() && sourceRange.startLine >= 1 && sourceRange.startLine <= source.getLineCount()) {
             String lineText = stripLeadingBom(source.getCharacters(sourceRange.startLine).toString());
             if (fromParser) {
                 String msgStr = message.toJavaStringUncached();

@@ -231,17 +231,28 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
         }
 
         @Specialization
-        synchronized PNone flock(VirtualFrame frame, int fd, int operation,
+        PNone flock(VirtualFrame frame, int fd, int operation,
                         @Bind Node inliningTarget,
                         @Cached SysModuleBuiltins.AuditNode auditNode,
+                        @Cached GilNode gil,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_FCNTL_FLOCK, fd, operation);
-            try {
-                getPosixSupport().flock(fd, operation);
-            } catch (PosixException e) {
-                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            while (true) {
+                try {
+                    gil.release(true);
+                    try {
+                        getPosixSupport().flock(fd, operation);
+                    } finally {
+                        gil.acquire();
+                    }
+                    return PNone.NONE;
+                } catch (PosixException e) {
+                    if (!e.hasErrno(OSErrorEnum.EINTR)) {
+                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                    }
+                    PythonContext.triggerAsyncActions(inliningTarget);
+                }
             }
-            return PNone.NONE;
         }
     }
 
@@ -256,6 +267,7 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached SysModuleBuiltins.AuditNode auditNode,
                         @Cached PyLongAsLongNode asLongNode,
+                        @Cached GilNode gil,
                         @Cached PRaiseNode raiseNode,
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             auditNode.audit(frame, inliningTarget, T_FCNTL_LOCKF, fd, code, lenObj != PNone.NO_VALUE ? lenObj : PNone.NONE, startObj != PNone.NO_VALUE ? startObj : PNone.NONE, whence);
@@ -277,12 +289,23 @@ public final class FcntlModuleBuiltins extends PythonBuiltins {
             if (lenObj != PNone.NO_VALUE) {
                 len = asLongNode.execute(frame, inliningTarget, lenObj);
             }
-            try {
-                getPosixSupport().fcntlLock(fd, (code & LOCK_NB.value) == 0, lockType, whence, start, len);
-            } catch (PosixException e) {
-                throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+            boolean blocking = (code & LOCK_NB.value) == 0;
+            while (true) {
+                try {
+                    gil.release(true);
+                    try {
+                        getPosixSupport().fcntlLock(fd, blocking, lockType, whence, start, len);
+                    } finally {
+                        gil.acquire();
+                    }
+                    return PNone.NONE;
+                } catch (PosixException e) {
+                    if (!e.hasErrno(OSErrorEnum.EINTR)) {
+                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                    }
+                    PythonContext.triggerAsyncActions(inliningTarget);
+                }
             }
-            return PNone.NONE;
         }
 
         @Override

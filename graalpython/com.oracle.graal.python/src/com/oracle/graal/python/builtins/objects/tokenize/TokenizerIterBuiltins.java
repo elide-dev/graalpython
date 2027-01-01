@@ -192,6 +192,11 @@ public final class TokenizerIterBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static Charset getCharset(String s) {
+            TruffleString normalized = com.oracle.graal.python.util.CharsetMapping.normalizeUncached(TruffleString.fromJavaStringUncached(s, TS_ENCODING));
+            com.oracle.graal.python.util.CharsetMapping.CharsetWrapper wrapper = com.oracle.graal.python.util.CharsetMapping.getSourceCharsetNormalized(normalized);
+            if (wrapper != null) {
+                return wrapper.charset();
+            }
             return Charset.forName(s);
         }
 

@@ -262,6 +262,8 @@ import com.oracle.graal.python.nodes.frame.ReadFromLocalsNode;
 import com.oracle.graal.python.nodes.frame.ReadGlobalOrBuiltinNode;
 import com.oracle.graal.python.nodes.frame.WriteGlobalNode;
 import com.oracle.graal.python.nodes.frame.WriteNameNode;
+import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
+import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinClassExactProfile;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
@@ -279,6 +281,7 @@ import com.oracle.graal.python.runtime.PythonContext.ProfileEvent;
 import com.oracle.graal.python.runtime.PythonContext.PythonThreadState;
 import com.oracle.graal.python.runtime.PythonContext.TraceEvent;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.graal.python.runtime.SysMonitoringState;
 import com.oracle.graal.python.runtime.exception.ExceptionUtils;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonThreadKillException;
@@ -443,6 +446,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                     addInstrumentation(TraceLineAtLoopHeader.class).//
                     addInstrumentation(ClearTraceLine.class).//
                     addInstrumentation(InstrumentCallable.class).//
+                    addInstrumentation(InstrumentCallArg0.class).//
                     addInstrumentation(InstrumentCall.class).//
                     addInstrumentation(InstrumentCallReturn.class).//
                     addInstrumentation(TraceOrProfileReturn.class).//
@@ -580,6 +584,16 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         PBytecodeDSLRootNodeGen.BYTECODE.update(language, TRACE_AND_PROFILE_CONFIG);
     }
 
+    @TruffleBoundary
+    public static void enableMonitoringInstructionTracer(PythonLanguage language) {
+        PBytecodeDSLRootNodeGen.BYTECODE.addInstructionTracer(language, MONITORING_INSTRUCTION_TRACER);
+    }
+
+    @TruffleBoundary
+    public static void disableMonitoringInstructionTracer(PythonLanguage language) {
+        PBytecodeDSLRootNodeGen.BYTECODE.removeInstructionTracer(language, MONITORING_INSTRUCTION_TRACER);
+    }
+
     @Override
     @TruffleBoundary
     protected void prepareForInstrumentation(Set<Class<?>> materializedTags) {
@@ -715,7 +729,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind PBytecodeDSLRootNode root,
                         @Bind BytecodeNode location) {
             if (root.needsTraceAndProfileInstrumentation()) {
-                root.traceOrProfileReturn(frame, location, returnValue);
+                root.traceOrProfileReturn(frame, location, returnValue, false);
             }
             root.calleeContext.exit(frame, root, location);
             return returnValue;
@@ -738,7 +752,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             }
             // We cannot use instrumentation for exceptional exit
             if (root.needsTraceAndProfileInstrumentation()) {
-                root.traceOrProfileReturn(frame, location, null);
+                if (ate instanceof PException pe && !root.isInternal()) {
+                    root.fireMonitoringUnwind(frame, location, effectiveBci, pe);
+                }
+                root.traceOrProfileReturn(frame, location, null, true);
             }
             root.calleeContext.exit(frame, root, location);
         }
@@ -784,9 +801,21 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         private final Object[] profileCEventCallables;
         private int profileCEventStackTop;
         private boolean profileCEventCallStarted;
+        private final Object[] monitoredCallables;
+        private final Object[] monitoredCallArg0s;
+        private final int[] monitoredCallOffsets;
+        private final boolean[] monitoredIsCCall;
+        private int monitoredCallStackTop;
+        private boolean monitoredCallStarted;
+        private int pendingControlFlowEvent = -1;
+        private int pendingControlFlowFromOffset = -1;
 
         public InstrumentationData(int maxProfileCEventStackSize) {
             this.profileCEventCallables = new Object[maxProfileCEventStackSize];
+            this.monitoredCallables = new Object[maxProfileCEventStackSize];
+            this.monitoredCallArg0s = new Object[maxProfileCEventStackSize];
+            this.monitoredCallOffsets = new int[maxProfileCEventStackSize];
+            this.monitoredIsCCall = new boolean[maxProfileCEventStackSize];
             reset();
         }
 
@@ -815,7 +844,88 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             this.returned = false;
             this.pastLine = -1;
             this.nonClearingPastLine = -1;
+            this.pendingControlFlowEvent = -1;
+            this.pendingControlFlowFromOffset = -1;
             clearProfileCEventCallableStack();
+            clearMonitoredCallStack();
+        }
+
+        void clearMonitoredCallStack() {
+            if (monitoredCallables != null) {
+                PythonUtils.fill(monitoredCallables, 0, monitoredCallStackTop, null);
+                PythonUtils.fill(monitoredCallArg0s, 0, monitoredCallStackTop, null);
+            }
+            monitoredCallStackTop = 0;
+            monitoredCallStarted = false;
+        }
+
+        void pushMonitoredCallable(Object callable, Object missing) {
+            if (monitoredCallStackTop < monitoredCallables.length) {
+                Object unwrapped = unwrapBoundDescriptor(callable);
+                monitoredCallables[monitoredCallStackTop] = unwrapped;
+                monitoredCallArg0s[monitoredCallStackTop] = missing;
+                monitoredIsCCall[monitoredCallStackTop] = !(unwrapped instanceof PFunction || unwrapped instanceof PMethod);
+                monitoredCallStackTop++;
+                monitoredCallStarted = false;
+            }
+        }
+
+        void setMonitoredCallArg0(Object value, Object missing) {
+            if (monitoredCallStackTop > 0 && !monitoredCallStarted) {
+                Object arg0 = value instanceof Object[] arr ? (arr.length > 0 ? arr[0] : missing) : value;
+                monitoredCallArg0s[monitoredCallStackTop - 1] = arg0;
+            }
+        }
+
+        void startMonitoredCall(PBytecodeDSLRootNode root, VirtualFrame frame, BytecodeNode location, int bci, SysMonitoringState mon, PythonThreadState ts) {
+            if (monitoredCallStackTop > 0 && !root.isInternal()) {
+                int idx = monitoredCallStackTop - 1;
+                int offset = Math.max(0, bciToLasti(bci, location));
+                monitoredCallOffsets[idx] = offset;
+                monitoredCallStarted = true;
+                if (mon.isEventActive(SysMonitoringState.MASK_CALL)) {
+                    mon.fire4(location, ts, root, SysMonitoringState.EV_CALL, offset, root.getCodeForFrame(frame), offset, monitoredCallables[idx], monitoredCallArg0s[idx]);
+                }
+            }
+        }
+
+        void exitMonitoredCall(PBytecodeDSLRootNode root, VirtualFrame frame, BytecodeNode location, SysMonitoringState mon, PythonThreadState ts) {
+            if (monitoredCallStackTop == 0) {
+                return;
+            }
+            boolean started = monitoredCallStarted;
+            int idx = --monitoredCallStackTop;
+            Object callable = monitoredCallables[idx];
+            Object arg0 = monitoredCallArg0s[idx];
+            int offset = monitoredCallOffsets[idx];
+            boolean isCCall = monitoredIsCCall[idx];
+            monitoredCallables[idx] = null;
+            monitoredCallArg0s[idx] = null;
+            monitoredCallStarted = false;
+            if (started && isCCall && !root.isInternal() && mon.isEventActive(SysMonitoringState.MASK_C_RETURN)) {
+                mon.fire4(location, ts, root, SysMonitoringState.EV_C_RETURN, offset, root.getCodeForFrame(frame), offset, callable, arg0);
+            }
+        }
+
+        void monitoredCallForException(PBytecodeDSLRootNode root, VirtualFrame frame, BytecodeNode location, SysMonitoringState mon, PythonThreadState ts) {
+            int oldTop = monitoredCallStackTop;
+            boolean started = monitoredCallStarted;
+            monitoredCallStackTop = 0;
+            monitoredCallStarted = false;
+            try {
+                if (started && oldTop > 0 && !root.isInternal()) {
+                    int idx = oldTop - 1;
+                    if (monitoredIsCCall[idx] && mon.isEventActive(SysMonitoringState.MASK_C_RAISE)) {
+                        int offset = monitoredCallOffsets[idx];
+                        mon.fire4(location, ts, root, SysMonitoringState.EV_C_RAISE, offset, root.getCodeForFrame(frame), offset, monitoredCallables[idx], monitoredCallArg0s[idx]);
+                    }
+                }
+            } finally {
+                for (int i = oldTop - 1; i >= 0; i--) {
+                    monitoredCallables[i] = null;
+                    monitoredCallArg0s[i] = null;
+                }
+            }
         }
 
         boolean hasProfileCEventCallables() {
@@ -961,11 +1071,81 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @InliningCutoff
     private void profilePendingCExceptions(VirtualFrame frame, BytecodeNode location) {
-        getInstrumentationData(frame, location).profileCEventCallablesForException(this, frame, location);
+        InstrumentationData data = getInstrumentationData(frame, location);
+        data.profileCEventCallablesForException(this, frame, location);
+        SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+        if (mon.isEventActive(SysMonitoringState.MASK_CALL)) {
+            data.monitoredCallForException(this, frame, location, mon, getThreadState());
+        } else if (data.monitoredCallStackTop > 0) {
+            data.clearMonitoredCallStack();
+        }
     }
 
     private void clearPendingCExceptions(VirtualFrame frame, BytecodeNode location) {
-        getInstrumentationData(frame, location).clearProfileCEventCallableStack();
+        InstrumentationData data = getInstrumentationData(frame, location);
+        data.clearProfileCEventCallableStack();
+        data.clearMonitoredCallStack();
+    }
+
+    PCode getCodeForFrame(Frame frame) {
+        Object fnOrCode = PArguments.getFunctionOrCodeObject(frame);
+        if (fnOrCode instanceof PFunction fn) {
+            return fn.getCode();
+        }
+        if (fnOrCode instanceof PCode code) {
+            return code;
+        }
+        return createFallbackCode();
+    }
+
+    @TruffleBoundary
+    private PCode createFallbackCode() {
+        return PFactory.createCode(getLanguage(), getCallTarget());
+    }
+
+    @InliningCutoff
+    private void flushPendingMonitoringControlFlow(VirtualFrame frame, BytecodeNode location, int bci) {
+        SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+        if (!mon.isEventActive(SysMonitoringState.MASK_JUMP | SysMonitoringState.MASK_BRANCH) || isInternal()) {
+            return;
+        }
+        InstrumentationData data = getInstrumentationData(frame, location);
+        int ev = data.pendingControlFlowEvent;
+        if (ev != -1) {
+            int fromOff = data.pendingControlFlowFromOffset;
+            data.pendingControlFlowEvent = -1;
+            if (mon.isEventActive(1 << ev)) {
+                int toOff = Math.max(0, bciToLasti(bci, location));
+                mon.fire3(location, getThreadState(), this, ev, fromOff, getCodeForFrame(frame), fromOff, toOff);
+            }
+        }
+    }
+
+    @InliningCutoff
+    private void fireMonitoringUnwind(VirtualFrame frame, BytecodeNode location, int bci, PException pe) {
+        flushPendingMonitoringControlFlow(frame, location, bci);
+        PythonThreadState ts = getThreadState();
+        ts.setLastMonitoredException(null);
+        SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+        if (mon.isEventActive(SysMonitoringState.MASK_PY_UNWIND)) {
+            int offset = Math.max(0, bciToLasti(bci, location));
+            Object excObj = pe.getEscapedException();
+            mon.fire3(location, ts, this, SysMonitoringState.EV_PY_UNWIND, offset, getCodeForFrame(frame), offset, excObj);
+        }
+    }
+
+    @InliningCutoff
+    private void fireMonitoringStopIteration(VirtualFrame frame, BytecodeNode location, Object excValue) {
+        if (isInternal()) {
+            return;
+        }
+        SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+        if (mon.isEventActive(SysMonitoringState.MASK_STOP_ITERATION)) {
+            int bci = location.getBytecodeIndex(frame);
+            int offset = Math.max(0, bciToLasti(bci, location));
+            Object excObj = excValue != null ? excValue : PFactory.createBaseException(getLanguage(), PythonBuiltinClassType.StopIteration);
+            mon.fire3(location, getThreadState(), this, SysMonitoringState.EV_STOP_ITERATION, offset, getCodeForFrame(frame), offset, excObj);
+        }
     }
 
     @InliningCutoff
@@ -1046,7 +1226,23 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @InliningCutoff
     private void traceOrProfileCall(VirtualFrame frame, BytecodeNode bytecode, int bci) {
+        traceOrProfileCall(frame, bytecode, bci, SysMonitoringState.EV_PY_START, null);
+    }
+
+    @InliningCutoff
+    private void traceOrProfileCall(VirtualFrame frame, BytecodeNode bytecode, int bci, int monitoringEventId, Object monitoringArg) {
         PythonThreadState threadState = getThreadState();
+        if (!isInternal()) {
+            SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+            if (mon.isEventActive(1 << monitoringEventId)) {
+                int offset = monitoringEventId == SysMonitoringState.EV_PY_START ? 0 : Math.max(0, bciToLasti(bci, bytecode));
+                if (monitoringEventId == SysMonitoringState.EV_PY_THROW) {
+                    mon.fire3(bytecode, threadState, this, monitoringEventId, offset, getCodeForFrame(frame), offset, monitoringArg);
+                } else {
+                    mon.fire2(bytecode, threadState, this, monitoringEventId, offset, getCodeForFrame(frame), offset);
+                }
+            }
+        }
         Object traceFun = threadState.getTraceFun();
         if (traceFun != null && !threadState.isTracing()) {
             PFrame caller = null;
@@ -1067,6 +1263,75 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         Object profileFun = threadState.getProfileFun();
         if (profileFun != null) {
             invokeProfileFunction(frame, bytecode, profileFun, threadState, ProfileEvent.CALL, null);
+        }
+    }
+
+    private static final InstructionTracer MONITORING_INSTRUCTION_TRACER = PBytecodeDSLRootNode::traceMonitoringInstruction;
+
+    @InliningCutoff
+    private static void traceMonitoringInstruction(InstructionTracer.InstructionAccess access, BytecodeNode bytecode, int bci, Frame frame) {
+        PBytecodeDSLRootNode root = (PBytecodeDSLRootNode) bytecode.getRootNode();
+        if (root.isInternal()) {
+            return;
+        }
+        PythonContext context = PythonContext.get(bytecode);
+        SysMonitoringState mon = context.getMonitoringState();
+        if (!mon.isEventActive(SysMonitoringState.OPCODE_TRACER_EVENTS_MASK)) {
+            return;
+        }
+        PythonThreadState ts = context.getThreadState(root.getLanguage());
+        if (ts.isInMonitoring()) {
+            return;
+        }
+        PFrame.Reference ref = PArguments.getFrameInfo(frame);
+        if (ref == null || ref.getRootNode() != root) {
+            return;
+        }
+        Instruction instruction = access.getTracedInstruction(bytecode, bci);
+        Class<?> op = instruction.getDescriptor().getOperationClass();
+        VirtualFrame vf = (VirtualFrame) frame;
+        if (op == EnterCalleeContext.class) {
+            return;
+        }
+        InstrumentationData data = root.getInstrumentationData(vf, bytecode);
+        if (data.returned) {
+            return;
+        }
+        int index = instruction.getBytecodeIndex();
+        int offset = Math.max(0, bciToLasti(index, bytecode));
+        if (data.pendingControlFlowEvent != -1) {
+            int ev = data.pendingControlFlowEvent;
+            int fromOff = data.pendingControlFlowFromOffset;
+            data.pendingControlFlowEvent = -1;
+            if (mon.isEventActive(1 << ev)) {
+                bytecode.setBytecodeIndex(frame, index);
+                mon.fire3(bytecode, ts, root, ev, fromOff, root.getCodeForFrame(vf), fromOff, offset);
+            }
+        }
+        if (instruction.isInstrumentation() || op == EpilogForReturn.class) {
+            return;
+        }
+        if (mon.isEventActive(SysMonitoringState.MASK_LINE) && root.getTracingNodes(bytecode).startsTracedLine(bytecode, index)) {
+            int line = root.bciToLine(index, bytecode);
+            if (line != -1) {
+                root.traceLine(vf, bytecode, line);
+            }
+        }
+        if (mon.isEventActive(SysMonitoringState.MASK_INSTRUCTION)) {
+            bytecode.setBytecodeIndex(frame, index);
+            mon.fire2(bytecode, ts, root, SysMonitoringState.EV_INSTRUCTION, offset, root.getCodeForFrame(vf), offset);
+        }
+        String opName = instruction.getDescriptor().getName();
+        if ("branch.backward".equals(opName)) {
+            if (mon.isEventActive(SysMonitoringState.MASK_JUMP)) {
+                data.pendingControlFlowEvent = SysMonitoringState.EV_JUMP;
+                data.pendingControlFlowFromOffset = offset;
+            }
+        } else if ("branch.false".equals(opName) || opName.startsWith("sc.")) {
+            if (mon.isEventActive(SysMonitoringState.MASK_BRANCH)) {
+                data.pendingControlFlowEvent = SysMonitoringState.EV_BRANCH;
+                data.pendingControlFlowFromOffset = offset;
+            }
         }
     }
 
@@ -1131,6 +1396,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         instrumentationData.setPastLine(line);
         instrumentationData.setNonClearingPastLine(line);
 
+        if (!isInternal()) {
+            SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+            if (mon.isEventActive(SysMonitoringState.MASK_LINE)) {
+                mon.fire2(location, threadState, this, SysMonitoringState.EV_LINE, line, getCodeForFrame(frame), line);
+            }
+        }
+
         PFrame pyFrame = instrumentationData.comprehensionCaller;
         if (pyFrame == null) {
             pyFrame = ensurePyFrame(frame, location);
@@ -1151,6 +1423,16 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
         instrumentationData.setPastLine(line);
         instrumentationData.setNonClearingPastLine(line);
+
+        if (!isInternal() && line != pastLine) {
+            SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+            if (mon.isEventActive(SysMonitoringState.MASK_LINE)) {
+                mon.fire2(location, threadState, this, SysMonitoringState.EV_LINE, line, getCodeForFrame(frame), line);
+            }
+        }
+        if (!isInternal() && PythonContext.get(this).getMonitoringState().isEventActive(SysMonitoringState.MASK_LINE)) {
+            instrumentationData.clearPastLine();
+        }
 
         PFrame pyFrame = ensurePyFrame(frame, location);
         if (pyFrame.getTraceLine()) {
@@ -1183,7 +1465,32 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @InliningCutoff
     private void traceOrProfileReturn(VirtualFrame frame, BytecodeNode location, Object value) {
+        traceOrProfileReturn(frame, location, value, false);
+    }
+
+    @InliningCutoff
+    private void traceOrProfileReturn(VirtualFrame frame, BytecodeNode location, Object value, boolean isExceptionExit) {
+        traceOrProfileReturnImpl(frame, location, value, isExceptionExit, false);
+    }
+
+    @InliningCutoff
+    private void traceOrProfileYield(VirtualFrame frame, BytecodeNode location, Object value) {
+        traceOrProfileReturnImpl(frame, location, value, false, true);
+    }
+
+    @InliningCutoff
+    private void traceOrProfileReturnImpl(VirtualFrame frame, BytecodeNode location, Object value, boolean isExceptionExit, boolean isYield) {
         PythonThreadState threadState = getThreadState();
+        if (!isExceptionExit && !isInternal()) {
+            int bci = location.getBytecodeIndex(frame);
+            flushPendingMonitoringControlFlow(frame, location, bci);
+            SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+            int evId = isYield ? SysMonitoringState.EV_PY_YIELD : SysMonitoringState.EV_PY_RETURN;
+            if (mon.isEventActive(1 << evId)) {
+                int offset = Math.max(0, bciToLasti(bci, location));
+                mon.fire3(location, threadState, this, evId, offset, getCodeForFrame(frame), offset, value == null ? PNone.NONE : value);
+            }
+        }
         Object traceFun = threadState.getTraceFun();
         if (traceFun != null && !threadState.isTracing()) {
             InstrumentationData instrumentationData = getInstrumentationData(frame, location);
@@ -1205,6 +1512,20 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
         PythonThreadState threadState = getThreadState();
         profilePendingCExceptions(frame, bytecode);
+        if (!isInternal()) {
+            SysMonitoringState mon = PythonContext.get(this).getMonitoringState();
+            if (mon.isEventActive(SysMonitoringState.MASK_RAISE | SysMonitoringState.MASK_RERAISE)) {
+                Object excObj = pe.getEscapedException();
+                if (threadState.getLastMonitoredException() != excObj) {
+                    threadState.setLastMonitoredException(excObj);
+                    int evId = pe.isReraised() ? SysMonitoringState.EV_RERAISE : SysMonitoringState.EV_RAISE;
+                    if (mon.isEventActive(1 << evId)) {
+                        int offset = Math.max(0, bciToLasti(bci, bytecode));
+                        mon.fire3(bytecode, threadState, this, evId, offset, getCodeForFrame(frame), offset, excObj);
+                    }
+                }
+            }
+        }
         // We should only trace the exception if tracing is enabled.
         // A reraise in __anext__ suppresses duplicate tracing there. Awaiting it is a new frame.
         if (threadState.getTraceFun() != null && (!pe.getShouldTrace() ||
@@ -1237,6 +1558,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     @InliningCutoff
     private void traceAwaitCompletion(VirtualFrame frame, BytecodeNode bytecode, PException exception) {
+        fireMonitoringStopIteration(frame, bytecode, exception.getEscapedException());
         PythonThreadState threadState = getThreadState();
         if (threadState.getTraceFun() == null || threadState.isTracing()) {
             return;
@@ -1341,10 +1663,16 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind BytecodeNode location,
                         @Bind PBytecodeDSLRootNode root) {
             PythonThreadState threadState = root.getThreadState();
+            InstrumentationData instrumentationData = root.getInstrumentationData(frame, location);
+            SysMonitoringState mon = PythonContext.get(root).getMonitoringState();
+            if (!threadState.isInMonitoring() && mon.isEventActive(SysMonitoringState.MASK_CALL)) {
+                instrumentationData.pushMonitoredCallable(callable, mon.getMissingSentinel());
+            } else if (instrumentationData.monitoredCallStackTop > 0) {
+                instrumentationData.pushMonitoredCallable(callable, mon.getMissingSentinel());
+            }
             if (threadState.isProfiling()) {
                 return callable;
             }
-            InstrumentationData instrumentationData = root.getInstrumentationData(frame, location);
             if (threadState.getProfileFun() == null) {
                 if (instrumentationData.hasProfileCEventCallables()) {
                     instrumentationData.pushProfileCEventCallable(null);
@@ -1361,15 +1689,34 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         }
     }
 
+    @Instrumentation(storeBytecodeIndex = false)
+    public static final class InstrumentCallArg0 {
+        @Specialization
+        public static Object perform(VirtualFrame frame, Object value,
+                        @Bind BytecodeNode location,
+                        @Bind PBytecodeDSLRootNode root) {
+            InstrumentationData instrumentationData = root.getInstrumentationData(frame, location);
+            if (instrumentationData.monitoredCallStackTop > 0) {
+                instrumentationData.setMonitoredCallArg0(value, PythonContext.get(root).getMonitoringState().getMissingSentinel());
+            }
+            return value;
+        }
+    }
+
     @Instrumentation(storeBytecodeIndex = true)
     public static final class InstrumentCall {
         @Specialization
         public static Object perform(VirtualFrame frame, Object value,
                         @Bind BytecodeNode location,
-                        @Bind PBytecodeDSLRootNode root) {
+                        @Bind PBytecodeDSLRootNode root,
+                        @Bind("$bytecodeIndex") int bci) {
             PythonThreadState threadState = root.getThreadState();
+            InstrumentationData data = root.getInstrumentationData(frame, location);
+            if (data.monitoredCallStackTop > 0 && !threadState.isInMonitoring()) {
+                data.startMonitoredCall(root, frame, location, bci, PythonContext.get(root).getMonitoringState(), threadState);
+            }
             if (!threadState.isProfiling()) {
-                root.getInstrumentationData(frame, location).startProfileCEventCall(root, frame, location);
+                data.startProfileCEventCall(root, frame, location);
             }
             return value;
         }
@@ -1382,10 +1729,13 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind BytecodeNode location,
                         @Bind PBytecodeDSLRootNode root) {
             PythonThreadState threadState = root.getThreadState();
+            InstrumentationData instrumentationData = root.getInstrumentationData(frame, location);
+            if (instrumentationData.monitoredCallStackTop > 0 && !threadState.isInMonitoring()) {
+                instrumentationData.exitMonitoredCall(root, frame, location, PythonContext.get(root).getMonitoringState(), threadState);
+            }
             if (threadState.isProfiling()) {
                 return value;
             }
-            InstrumentationData instrumentationData = root.getInstrumentationData(frame, location);
             if (threadState.getProfileFun() == null) {
                 instrumentationData.exitProfileCall();
                 return value;
@@ -1811,7 +2161,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind BytecodeNode bytecode,
                         @Bind("$bytecodeIndex") int bci) {
             root.resetInstrumentationDataForResume(frame, bytecode, bci);
-            root.traceOrProfileCall(frame, bytecode, bci);
+            if (generator instanceof ThrowData td) {
+                root.traceOrProfileCall(frame, bytecode, bci, SysMonitoringState.EV_PY_THROW, td.pythonException);
+            } else {
+                root.traceOrProfileCall(frame, bytecode, bci, SysMonitoringState.EV_PY_START, null);
+            }
             return generator;
         }
     }
@@ -1823,7 +2177,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind MaterializedFrame frame,
                         @Bind PBytecodeDSLRootNode root,
                         @Bind BytecodeNode bytecode) {
-            root.traceOrProfileReturn(frame, bytecode, value);
+            root.traceOrProfileYield(frame, bytecode, value);
             return value;
         }
     }
@@ -2283,6 +2637,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         public static boolean doIterator(VirtualFrame frame, LocalAccessor output, Object object,
                         @Bind Node inliningTarget,
                         @Bind BytecodeNode bytecode,
+                        @Bind PBytecodeDSLRootNode root,
                         @Cached PyIterNextNode next,
                         @Cached IsBuiltinObjectProfile errorProfile) {
             try {
@@ -2290,6 +2645,9 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 output.setObject(bytecode, frame, value);
                 return true;
             } catch (IteratorExhausted e) {
+                if (root.needsTraceAndProfileInstrumentation()) {
+                    root.fireMonitoringStopIteration(frame, bytecode, null);
+                }
                 return false;
             }
         }
@@ -4527,11 +4885,25 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     public static final class MarkExceptionAsCaught {
         @Specialization
         public static void doPException(VirtualFrame frame, PException ex,
+                        @Bind BytecodeNode bytecode,
                         @Bind PBytecodeDSLRootNode rootNode) {
             ex.markAsCaught(frame, rootNode);
             PFrame.Reference frameInfo = PArguments.getFrameInfo(frame);
             if (frameInfo != null) {
                 frameInfo.setLastCaughtBci(ex.getCatchBci());
+            }
+            if (rootNode.needsTraceAndProfileInstrumentation() && !rootNode.isInternal()) {
+                PythonThreadState ts = rootNode.getThreadState();
+                Object excObj = ex.getEscapedException();
+                if (ts.getLastMonitoredException() == excObj) {
+                    ts.setLastMonitoredException(null);
+                    SysMonitoringState mon = PythonContext.get(rootNode).getMonitoringState();
+                    if (mon.isEventActive(SysMonitoringState.MASK_EXCEPTION_HANDLED)) {
+                        int bci = bytecode.getBytecodeIndex(frame);
+                        int offset = Math.max(0, bciToLasti(bci, bytecode));
+                        mon.fire3(bytecode, ts, rootNode, SysMonitoringState.EV_EXCEPTION_HANDLED, offset, rootNode.getCodeForFrame(frame), offset, excObj);
+                    }
+                }
             }
         }
 
@@ -4933,6 +5305,59 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
     @ImportStatic({AbstractCallMethodNode.class, CallDispatchers.class, PythonOptions.class, PGuards.class})
     public static final class CallNilaryMethod {
         @ForceQuickening
+        @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "isSameObject(func, cachedFunc)", "builtinNode != null"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()")
+        public static Object callObjectSingle(VirtualFrame frame, @SuppressWarnings("unused") Object func,
+                        @SuppressWarnings("unused") @Cached(value = "asPBuiltinFunctionOrNull(func)", weak = true) PBuiltinFunction cachedFunc,
+                        @Cached("getBuiltin(frame, cachedFunc, 0, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callNullaryBuiltin(frame, builtinNode);
+        }
+
+        @Specialization(guards = {"func.getFunctionRootNode() == rootNode", "builtinNode != null"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callObjectSingle")
+        public static Object callObject(VirtualFrame frame, @SuppressWarnings("unused") PBuiltinFunction func,
+                        @SuppressWarnings("unused") @Cached(value = "func.getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
+                        @Cached("getBuiltin(frame, func, 0, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callNullaryBuiltin(frame, builtinNode);
+        }
+
+        @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "isSameObject(func, cachedFunc)", "builtinNode != null", "!takesSelfArg"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()")
+        public static Object callMethodSingleContext(VirtualFrame frame, @SuppressWarnings("unused") Object func,
+                        @SuppressWarnings("unused") @Cached(value = "asPBuiltinMethodOrNull(func)", weak = true) PBuiltinMethod cachedFunc,
+                        @SuppressWarnings("unused") @Cached("takesSelfArg(cachedFunc)") boolean takesSelfArg,
+                        @Cached("getBuiltin(frame, cachedFunc.getBuiltinFunction(), 0, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callNullaryBuiltin(frame, builtinNode);
+        }
+
+        @Specialization(guards = {"builtinNode != null", "func.getBuiltinFunction().getFunctionRootNode() == rootNode", "!takesSelfArg"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callMethodSingleContext")
+        public static Object callMethod(VirtualFrame frame, @SuppressWarnings("unused") PBuiltinMethod func,
+                        @SuppressWarnings("unused") @Cached(value = "func.getBuiltinFunction().getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
+                        @SuppressWarnings("unused") @Cached("takesSelfArg(func)") boolean takesSelfArg,
+                        @Cached("getBuiltin(frame, func.getBuiltinFunction(), 0, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callNullaryBuiltin(frame, builtinNode);
+        }
+
+        @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "isSameObject(func, cachedFunc)", "builtinNode != null", "takesSelfArg"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()")
+        public static Object callSelfMethodSingleContext(VirtualFrame frame, @SuppressWarnings("unused") Object func,
+                        @SuppressWarnings("unused") @Cached(value = "asPBuiltinMethodOrNull(func)", weak = true) PBuiltinMethod cachedFunc,
+                        @SuppressWarnings("unused") @Cached("takesSelfArg(cachedFunc)") boolean takesSelfArg,
+                        @Cached("getBuiltin(frame, cachedFunc.getBuiltinFunction(), 1, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callUnaryBuiltin(frame, builtinNode, cachedFunc.getSelf());
+        }
+
+        @Specialization(guards = {"builtinNode != null", "func.getBuiltinFunction().getFunctionRootNode() == rootNode", "takesSelfArg"}, //
+                        excludeForUncached = true, limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callSelfMethodSingleContext")
+        public static Object callSelfMethod(VirtualFrame frame, @SuppressWarnings("unused") PBuiltinMethod func,
+                        @SuppressWarnings("unused") @Cached(value = "func.getBuiltinFunction().getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
+                        @SuppressWarnings("unused") @Cached("takesSelfArg(func)") boolean takesSelfArg,
+                        @Cached("getBuiltin(frame, func.getBuiltinFunction(), 1, $node)") PythonBuiltinBaseNode builtinNode) {
+            return AbstractCallMethodNode.callUnaryBuiltin(frame, builtinNode, func.getSelf());
+        }
+
+        @ForceQuickening
         @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "hasSimpleSignature(cachedFunc, 0)", "isSameObject(func, cachedFunc)"}, excludeForUncached = true, //
                         assumptions = "cachedFunc.getCodeStableAssumption()", limit = "getCallSiteInlineCacheMaxDepth()")
         public static Object callPFunction(VirtualFrame frame, Object func,
@@ -4980,7 +5405,8 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
         }
 
-        @Specialization(replaces = {"callPFunction", "callPFunctionCt", "callPMethod", "callPMethodCt"})
+        @Specialization(replaces = {"callObjectSingle", "callObject", "callMethodSingleContext", "callMethod", "callSelfMethodSingleContext", "callSelfMethod", //
+                        "callPFunction", "callPFunctionCt", "callPMethod", "callPMethodCt"})
         public static Object doCall(VirtualFrame frame, Object callable,
                         @Bind Node inliningTarget,
                         @Exclusive @Cached FunctionIndirectInvokeNode indirectInvoke,
@@ -5547,7 +5973,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             InstrumentationData data = root.getInstrumentationData(frame, bytecode);
             LineJump jump = data.resumeJump;
             data.resumeJump = null;
-            root.traceOrProfileCall(frame, bytecode, bci);
+            if (sendValue instanceof ThrowData td) {
+                root.traceOrProfileCall(frame, bytecode, bci, SysMonitoringState.EV_PY_THROW, td.pythonException);
+            } else {
+                root.traceOrProfileCall(frame, bytecode, bci, SysMonitoringState.EV_PY_RESUME, null);
+            }
             // An injected exception, including GeneratorExit on close(), takes priority.
             if (jump != null && !(sendValue instanceof ThrowData)) {
                 throw jump;
