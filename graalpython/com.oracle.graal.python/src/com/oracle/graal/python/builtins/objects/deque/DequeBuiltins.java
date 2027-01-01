@@ -61,7 +61,6 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_RPAREN;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
-import java.util.Iterator;
 import java.util.List;
 
 import com.oracle.graal.python.PythonLanguage;
@@ -193,7 +192,7 @@ public final class DequeBuiltins extends PythonBuiltins {
             while (true) {
                 try {
                     Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    self.append(next);
+                    self.append(inliningTarget, next);
                 } catch (IteratorExhausted e) {
                     break;
                 }
@@ -257,8 +256,9 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeAppendNode extends PythonBinaryBuiltinNode {
 
         @Specialization
-        static PNone doGeneric(PDeque self, Object arg) {
-            self.append(arg);
+        static PNone doGeneric(PDeque self, Object arg,
+                        @Bind Node inliningTarget) {
+            self.append(inliningTarget, arg);
             return PNone.NONE;
         }
 
@@ -276,8 +276,9 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeAppendLeftNode extends PythonBinaryBuiltinNode {
 
         @Specialization
-        static PNone doGeneric(PDeque self, Object arg) {
-            self.appendLeft(arg);
+        static PNone doGeneric(PDeque self, Object arg,
+                        @Bind Node inliningTarget) {
+            self.appendLeft(inliningTarget, arg);
             return PNone.NONE;
         }
 
@@ -295,7 +296,6 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeClearNode extends PythonUnaryBuiltinNode {
 
         @Specialization
-        @TruffleBoundary
         static PNone doGeneric(PDeque self) {
             self.clear();
             return PNone.NONE;
@@ -322,7 +322,7 @@ public final class DequeBuiltins extends PythonBuiltins {
             Object cls = getClassNode.execute(inliningTarget, self);
             PDeque copy = PFactory.createDeque(cls, getInstanceShape.execute(cls));
             copy.setMaxLength(self.getMaxLength());
-            copy.addAll(self);
+            copy.addAll(inliningTarget, self);
             return copy;
         }
 
@@ -339,22 +339,23 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeCountNode extends PythonBinaryBuiltinNode {
 
         @Specialization
-        int doGeneric(VirtualFrame frame, PDeque self, Object value,
+        static int doGeneric(VirtualFrame frame, PDeque self, Object value,
                         @Bind Node inliningTarget,
-                        @Cached PyObjectRichCompareBool richCompare) {
+                        @Cached PyObjectRichCompareBool richCompare,
+                        @Cached PRaiseNode raiseNode) {
             int n = 0;
             int startState = self.getState();
-            Iterator<Object> iterator = self.getIteratorBoundary();
-            Object item;
-            while ((item = PDeque.iteratorNextBoundary(iterator)) != null) {
+            int size = self.getSize();
+            for (int i = 0; i < size; i++) {
+                Object item = self.getItemFast(i);
                 if (richCompare.execute(frame, inliningTarget, item, value, RichCmpOp.Py_EQ)) {
                     n++;
                 }
                 if (startState != self.getState()) {
-                    throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
+                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
                 }
             }
-            LoopNode.reportLoopCount(inliningTarget, self.getSize());
+            LoopNode.reportLoopCount(inliningTarget, size);
             return n;
         }
 
@@ -372,8 +373,8 @@ public final class DequeBuiltins extends PythonBuiltins {
     @SuppressWarnings("truffle-static-method")
     public abstract static class DequeExtendNode extends PythonBinaryBuiltinNode {
 
-        void appendOperation(PDeque self, Object item) {
-            self.append(item);
+        void appendOperation(Node inliningTarget, PDeque self, Object item) {
+            self.append(inliningTarget, item);
         }
 
         String methodName() {
@@ -381,12 +382,13 @@ public final class DequeBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "self == other")
-        @TruffleBoundary
-        PNone doSelf(PDeque self, @SuppressWarnings("unused") PDeque other) {
-            Object[] items = self.data.toArray();
+        PNone doSelf(PDeque self, @SuppressWarnings("unused") PDeque other,
+                        @Bind Node inliningTarget) {
+            Object[] items = self.toArraySnapshot();
             for (Object item : items) {
-                appendOperation(self, item);
+                appendOperation(inliningTarget, self, item);
             }
+            LoopNode.reportLoopCount(inliningTarget, items.length);
             return PNone.NONE;
         }
 
@@ -398,7 +400,7 @@ public final class DequeBuiltins extends PythonBuiltins {
                         @Cached PyObjectGetIter getIter,
                         @Cached PyIterNextNode nextNode) {
             if (selfIsOtherProfile.profile(inliningTarget, self == other)) {
-                return doSelf(self, self);
+                return doSelf(self, self, inliningTarget);
             }
 
             Object it = getIter.execute(frame, inliningTarget, other);
@@ -410,7 +412,7 @@ public final class DequeBuiltins extends PythonBuiltins {
             while (true) {
                 try {
                     Object next = nextNode.execute(frame, inliningTarget, it);
-                    appendOperation(self, next);
+                    appendOperation(inliningTarget, self, next);
                 } catch (IteratorExhausted e) {
                     break;
                 }
@@ -442,8 +444,8 @@ public final class DequeBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class DequeExtendLeftNode extends DequeExtendNode {
         @Override
-        void appendOperation(PDeque self, Object item) {
-            self.appendLeft(item);
+        void appendOperation(Node inliningTarget, PDeque self, Object item) {
+            self.appendLeft(inliningTarget, item);
         }
 
         @Override
@@ -479,23 +481,17 @@ public final class DequeBuiltins extends PythonBuiltins {
             if (normStart > normStop) {
                 normStart = normStop;
             }
-            Iterator<Object> iterator = self.iterator();
-            for (int idx = 0; idx < normStop; idx++) {
-                /*
-                 * Note: A 'ConcurrentModificationException' should not be possible because we
-                 * manually check for modifications during iteration.
-                 */
-                Object item = next(iterator);
-                if (normStart <= idx) {
-                    if (eqNode.execute(frame, inliningTarget, item, value, RichCmpOp.Py_EQ)) {
-                        LoopNode.reportLoopCount(inliningTarget, idx + 1);
-                        return idx;
-                    }
-                    if (startState != self.getState()) {
-                        throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
-                    }
+            for (int idx = normStart; idx < normStop; idx++) {
+                Object item = self.getItemFast(idx);
+                if (eqNode.execute(frame, inliningTarget, item, value, RichCmpOp.Py_EQ)) {
+                    LoopNode.reportLoopCount(inliningTarget, idx - normStart + 1);
+                    return idx;
+                }
+                if (startState != self.getState()) {
+                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
                 }
             }
+            LoopNode.reportLoopCount(inliningTarget, normStop - normStart);
             throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.S_IS_NOT_DEQUE, value);
         }
 
@@ -535,11 +531,6 @@ public final class DequeBuiltins extends PythonBuiltins {
                 res += size;
             }
             return Math.max(res, 0);
-        }
-
-        @TruffleBoundary
-        private static Object next(Iterator<?> it) {
-            return it.next();
         }
     }
 
@@ -690,15 +681,8 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeReverseNode extends PythonUnaryBuiltinNode {
 
         @Specialization
-        @TruffleBoundary
-        PNone doGeneric(PDeque self) {
-            Object[] items = new Object[self.getSize()];
-            for (int i = 0; i < items.length; i++) {
-                items[i] = self.data.pollLast();
-            }
-            for (int i = 0; i < items.length; i++) {
-                self.data.addLast(items[i]);
-            }
+        static PNone doGeneric(PDeque self) {
+            self.reverse();
             return PNone.NONE;
         }
 
@@ -721,14 +705,12 @@ public final class DequeBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "self.getSize() <= 1")
-        @TruffleBoundary
         @SuppressWarnings("unused")
         static PNone doEmptyOrSingleElement(PDeque self, int n) {
             return PNone.NONE;
         }
 
         @Specialization(guards = "n >= 0")
-        @TruffleBoundary
         static PNone doRight(PDeque self, int n) {
             if (self.getSize() > 1) {
                 int effectiveRot = n % self.getSize();
@@ -740,7 +722,6 @@ public final class DequeBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "n < 0")
-        @TruffleBoundary
         static PNone doLeft(PDeque self, int n) {
             if (self.getSize() > 1) {
                 int effectiveRot = -n % self.getSize();
@@ -786,13 +767,13 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeInplaceAddNode extends PythonBinaryBuiltinNode {
 
         @Specialization
-        @TruffleBoundary
-        static PDeque doDeque(PDeque self, PDeque other) {
+        static PDeque doDeque(PDeque self, PDeque other,
+                        @Bind Node inliningTarget) {
             if (self == other) {
                 // we need to create a snapshot of 'self'
-                self.addAll(self.data.toArray());
+                self.addAll(inliningTarget, self.toArraySnapshot());
             } else {
-                self.addAll(other);
+                self.addAll(inliningTarget, other);
             }
             return self;
         }
@@ -803,7 +784,7 @@ public final class DequeBuiltins extends PythonBuiltins {
                         @Cached PyObjectGetIter getIter,
                         @Cached PyIterNextNode nextNode) {
             if (other instanceof PDeque) {
-                return doDeque(self, (PDeque) other);
+                return doDeque(self, (PDeque) other, inliningTarget);
             }
             assert self != other;
             /*
@@ -814,7 +795,7 @@ public final class DequeBuiltins extends PythonBuiltins {
             while (true) {
                 try {
                     Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    self.append(next);
+                    self.append(inliningTarget, next);
                 } catch (IteratorExhausted e) {
                     break;
                 }
@@ -828,23 +809,25 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeAddNode extends SqConcatBuiltinNode {
 
         @Specialization
-        @TruffleBoundary
-        static PDeque doDeque(PDeque self, PDeque other) {
-            PDeque newDeque = PFactory.createDeque(PythonLanguage.get(null));
+        static PDeque doDeque(PDeque self, PDeque other,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language) {
+            PDeque newDeque = PFactory.createDeque(language);
             newDeque.setMaxLength(self.getMaxLength());
-            newDeque.addAll(self);
-            newDeque.addAll(other);
+            newDeque.addAll(inliningTarget, self);
+            newDeque.addAll(inliningTarget, other);
             return newDeque;
         }
 
         @Specialization(replaces = "doDeque")
         static PDeque doGeneric(PDeque self, Object other,
                         @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
                         @Cached PRaiseNode raiseNode) {
             if (!(other instanceof PDeque)) {
                 throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CAN_ONLY_CONCATENATE_DEQUE_NOT_P_TO_DEQUE, other);
             }
-            return doDeque(self, (PDeque) other);
+            return doDeque(self, (PDeque) other, inliningTarget, language);
         }
     }
 
@@ -879,9 +862,9 @@ public final class DequeBuiltins extends PythonBuiltins {
                 repetitions = (self.getMaxLength() + size - 1) / size;
             }
 
-            Object[] items = self.data.toArray();
+            Object[] items = self.toArraySnapshot();
             for (int i = 0; i < repetitions - 1; i++) {
-                self.addAll(items);
+                self.addAll(node, items);
             }
             return self;
         }
@@ -896,7 +879,7 @@ public final class DequeBuiltins extends PythonBuiltins {
         PDeque doGeneric(PDeque self, int n) {
             PDeque newDeque = PFactory.createDeque(PythonLanguage.get(null));
             newDeque.setMaxLength(self.getMaxLength());
-            newDeque.addAll(self);
+            newDeque.addAll(this, self);
             return DequeInplaceMulNode.doGeneric(this, newDeque, n);
         }
     }
@@ -906,20 +889,23 @@ public final class DequeBuiltins extends PythonBuiltins {
     public abstract static class DequeContainsNode extends SqContainsBuiltinNode {
 
         @Specialization
-        boolean doGeneric(VirtualFrame frame, PDeque self, Object value,
+        static boolean doGeneric(VirtualFrame frame, PDeque self, Object value,
                         @Bind Node inliningTarget,
-                        @Cached PyObjectRichCompareBool compareBool) {
+                        @Cached PyObjectRichCompareBool compareBool,
+                        @Cached PRaiseNode raiseNode) {
             int startState = self.getState();
-            Iterator<Object> iterator = self.getIteratorBoundary();
-            Object item;
-            while ((item = PDeque.iteratorNextBoundary(iterator)) != null) {
+            int size = self.getSize();
+            for (int i = 0; i < size; i++) {
+                Object item = self.getItemFast(i);
                 if (compareBool.execute(frame, inliningTarget, item, value, RichCmpOp.Py_EQ)) {
+                    LoopNode.reportLoopCount(inliningTarget, i + 1);
                     return true;
                 }
                 if (startState != self.getState()) {
-                    throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
+                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.DEQUE_MUTATED_DURING_ITERATION);
                 }
             }
+            LoopNode.reportLoopCount(inliningTarget, size);
             return false;
         }
     }
@@ -928,23 +914,13 @@ public final class DequeBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class DequeGetItemNode extends SqItemBuiltinNode {
         @Specialization
-        @TruffleBoundary
-        Object doGeneric(PDeque self, int idx,
-                        @Bind Node inliningTarget) {
+        static Object doGeneric(PDeque self, int idx,
+                        @Bind Node inliningTarget,
+                        @Cached PRaiseNode raiseNode) {
             if (idx < 0 || idx >= self.getSize()) {
-                throw PRaiseNode.raiseStatic(inliningTarget, IndexError, ErrorMessages.DEQUE_INDEX_OUT_OF_RANGE);
+                throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.DEQUE_INDEX_OUT_OF_RANGE);
             }
-            return doGetItem(self, idx);
-        }
-
-        @TruffleBoundary
-        Object doGetItem(PDeque self, int idx) {
-            assert 0 <= idx && idx < self.getSize();
-            Iterator<Object> it = self.data.iterator();
-            for (int i = 0; i < idx; i++) {
-                it.next();
-            }
-            return it.next();
+            return self.getItemFast(idx);
         }
     }
 
@@ -952,14 +928,18 @@ public final class DequeBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     public abstract static class DequeSetItemNode extends SqAssItemBuiltinNode {
 
-        @TruffleBoundary
         @Specialization
         static void setOrDel(PDeque self, int idx, Object value,
-                        @Bind Node inliningTarget) {
+                        @Bind Node inliningTarget,
+                        @Cached PRaiseNode raiseNode) {
             if (idx < 0 || idx >= self.getSize()) {
-                throw PRaiseNode.raiseStatic(inliningTarget, IndexError, ErrorMessages.DEQUE_INDEX_OUT_OF_RANGE);
+                throw raiseNode.raise(inliningTarget, IndexError, ErrorMessages.DEQUE_INDEX_OUT_OF_RANGE);
             }
-            self.setItem(idx, value != PNone.NO_VALUE ? value : null);
+            if (value != PNone.NO_VALUE) {
+                self.setItemFast(idx, value);
+            } else {
+                self.delItem(idx);
+            }
         }
     }
 
@@ -1015,7 +995,7 @@ public final class DequeBuiltins extends PythonBuiltins {
 
         @TruffleBoundary
         private static TruffleString reprBoundary(PDeque self) {
-            Object[] items = self.data.toArray();
+            Object[] items = self.toArraySnapshot();
             PList asList = PFactory.createList(PythonLanguage.get(null), items);
             int maxLength = self.getMaxLength();
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32();

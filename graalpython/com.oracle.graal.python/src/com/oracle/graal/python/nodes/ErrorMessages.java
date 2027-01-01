@@ -773,6 +773,9 @@ public abstract class ErrorMessages {
                     "%s() takes from %d to %d positional argument%s but %d positional argument%s (and %d keyword-only argument%s) were given%s");
     public static final TruffleString TAKES_FROM_D_TO_D_POS_ARG_S_BUT_D_S_GIVEN_S = tsLiteral("%s() takes from %d to %d positional argument%s but %d %s given%s");
     public static final TruffleString TAKES_EXACTLY_D_ARGUMENTS_D_GIVEN = tsLiteral("%s() takes exactly %d arguments (%d given)");
+    public static final TruffleString TAKES_EXACTLY_ONE_ARGUMENT_D_GIVEN = tsLiteral("%s() takes exactly one argument (%d given)");
+    public static final TruffleString TAKES_NO_ARGUMENTS_D_GIVEN = tsLiteral("%s() takes no arguments (%d given)");
+    public static final TruffleString S_PAREN_TAKES_NO_KEYWORD_ARGS = tsLiteral("%s() takes no keyword arguments");
     public static final TruffleString S_TAKES_NO_KEYWORD_ARGS = tsLiteral("%s takes no keyword arguments");
     public static final TruffleString P_TAKES_NO_KEYWORD_ARGS = tsLiteral("%p takes no keyword arguments");
     public static final TruffleString STEPS_MUST_BE_A_NON_NEGATIVE_INTEGER = tsLiteral("steps must be a non-negative integer");

@@ -275,6 +275,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             }
             boolean forgotSelf = methodcall && avail + 1 == co_argcount && (signature.getParameterIds().length == 0 || !equalNode.execute(signature.getParameterIds()[0], T_SELF, TS_ENCODING));
             TruffleString name = getName(callable, signature);
+            if (signature.isHidden() && !signature.takesVarKeywordArgs() && !signature.takesVarArgs()) {
+                throw raiseNativeTooManyArguments(inliningTarget, name, co_argcount, avail, raise);
+            }
             throw raiseTooManyArguments(inliningTarget, name, co_argcount - adjustCount, ndefaults, avail - adjustCount, forgotSelf, kwonly_given, raise);
         }
 
@@ -292,7 +295,20 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             LoopNode.reportLoopCount(inliningTarget, co_kwonlyargcount);
             boolean forgotSelf = methodcall && avail + 1 == co_argcount && (signature.getParameterIds().length == 0 || !equalNode.execute(signature.getParameterIds()[0], T_SELF, TS_ENCODING));
             TruffleString name = getName(callable, signature);
+            if (signature.isHidden() && !signature.takesVarKeywordArgs() && !signature.takesVarArgs()) {
+                throw raiseNativeTooManyArguments(inliningTarget, name, co_argcount, avail, raise);
+            }
             throw raiseTooManyArguments(inliningTarget, name, co_argcount - adjustCount, ndefaults, avail - adjustCount, forgotSelf, kwonly_given, raise);
+        }
+
+        private static PException raiseNativeTooManyArguments(Node inliningTarget, TruffleString name, int co_argcount, int avail, PRaiseNode raise) {
+            int given = avail - 1;
+            if (co_argcount == 1) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_NO_ARGUMENTS_D_GIVEN, name, given);
+            } else if (co_argcount == 2) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_ONE_ARGUMENT_D_GIVEN, name, given);
+            }
+            throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_D_ARGUMENTS_D_GIVEN, name, co_argcount - 1, given);
         }
 
         private static PException raiseTooManyArguments(Node inliningTarget, TruffleString name, int co_argcount, int ndefaults, int avail, boolean forgotSelf, int kwonly_given, PRaiseNode raise) {
@@ -541,6 +557,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
         private static void storeKeywordsOrRaise(Object callee, Object[] pArguments, int kwargsIndex, PKeyword[] unusedKeywords, int unusedKeywordCount, int tooManyKeywords,
                         TruffleString lastWrongKeyword, List<TruffleString> posArgOnlyPassedAsKeywordNames, Node inliningTarget, InlinedBranchProfile posArgOnlyPassedAsKeywordProfile,
                         PRaiseNode raise, Signature signature) {
+            if (signature.isHidden() && !signature.takesVarKeywordArgs() && (tooManyKeywords > 0 || posArgOnlyPassedAsKeywordNames != null)) {
+                throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.S_PAREN_TAKES_NO_KEYWORD_ARGS, getName(callee, signature));
+            }
             if (tooManyKeywords == 1) {
                 throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.GOT_UNEXPECTED_KEYWORD_ARG, getName(callee, signature), lastWrongKeyword);
             } else if (tooManyKeywords > 1) {
@@ -685,6 +704,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 }
             }
             if (missingProfile.profile(inliningTarget, missingCnt > 0)) {
+                if (signature.isHidden() && !signature.takesVarKeywordArgs() && !signature.takesVarArgs() && cachedArgcount == 2 && cachedInputArgcount == 1) {
+                    throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_ONE_ARGUMENT_D_GIVEN, getName(callable, signature), 0);
+                }
                 throw raiseMissing(inliningTarget, callable, missingNames, missingCnt, toTruffleStringUncached("positional"), raise, signature);
             }
         }
@@ -713,6 +735,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             }
             LoopNode.reportLoopCount(inliningTarget, co_argcount - input_argcount);
             if (missingProfile.profile(inliningTarget, missingCnt > 0)) {
+                if (signature.isHidden() && !signature.takesVarKeywordArgs() && !signature.takesVarArgs() && co_argcount == 2 && input_argcount == 1) {
+                    throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.TAKES_EXACTLY_ONE_ARGUMENT_D_GIVEN, getName(callable, signature), 0);
+                }
                 throw raiseMissing(inliningTarget, callable, missingNames, missingCnt, toTruffleStringUncached("positional"), raise, signature);
             }
         }

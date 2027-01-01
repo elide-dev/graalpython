@@ -88,7 +88,7 @@ public class PythonUTF32CharsetWrapper extends Charset {
         private boolean bomChecked;
 
         private DecoderWrapper(Charset charset, ByteOrder byteOrder, boolean skipBom) {
-            super(charset, 0.25f, 0.5f);
+            super(charset, 0.25f, 1.0f);
             this.defaultByteOrder = byteOrder;
             this.skipBom = skipBom;
             this.currentByteOrder = byteOrder;
