@@ -45,6 +45,7 @@ import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyOb
 import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTypeObject__tp_flags;
 import static com.oracle.graal.python.builtins.objects.cext.structs.CFields.PyTypeObject__tp_vectorcall_offset;
 import static com.oracle.graal.python.builtins.objects.type.TypeFlags.HAVE_VECTORCALL;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___INIT__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___NEW__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___CALL__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___INIT__;
@@ -83,6 +84,8 @@ import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.method.PDecoratedMethod;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
+import com.oracle.graal.python.builtins.objects.type.PythonBuiltinClass;
+import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotBuiltin;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotCExtNative;
@@ -149,6 +152,7 @@ public final class TpSlotVarargs {
         final int callTargetIndex = TpSlotBuiltinCallTargetRegistry.getNextCallTargetIndex();
         private final String name;
         private final TruffleString tsName;
+        private final boolean tpInit;
         protected final boolean directInvocation;
         protected final Signature signature;
         protected final Object[] defaults;
@@ -162,6 +166,7 @@ public final class TpSlotVarargs {
             super(nodeFactory);
             this.name = name;
             this.tsName = PythonUtils.toInternedTruffleStringUncached(name);
+            this.tpInit = J___INIT__.equals(name);
             Class<T> nodeClass = nodeFactory.getNodeClass();
             SlotSignature slotSignature = nodeClass.getAnnotation(SlotSignature.class);
             Slot2Builtin builtin = new Slot2Builtin(slotSignature, name, null);
@@ -191,6 +196,10 @@ public final class TpSlotVarargs {
 
         public TruffleString getName() {
             return tsName;
+        }
+
+        final boolean isTpInit() {
+            return tpInit;
         }
 
         @Override
@@ -240,43 +249,69 @@ public final class TpSlotVarargs {
         static Object callCachedBuiltin(VirtualFrame frame, Node inliningTarget, @SuppressWarnings("unused") TpSlotVarargsBuiltin<?> slot, Object self, Object[] args, PKeyword[] keywords,
                         @SuppressWarnings("unused") @Cached("slot") TpSlotVarargsBuiltin<?> cachedSlot,
                         @Cached("cachedSlot.createSlotNodeIfDirect()") PythonBuiltinBaseNode slotNode,
+                        @Exclusive @Cached GetObjectSlotsNode getObjectSlotsNode,
+                        @Exclusive @Cached GetCachedTpSlotsNode getTypeSlotsNode,
                         @Cached DispatchVarargsBuiltinFullDirectNode dispatchFullNode) {
+            PKeyword[] effectiveKeywords = filterSubclassKeywords(inliningTarget, cachedSlot, self, keywords, getObjectSlotsNode, getTypeSlotsNode);
             if (slotNode != null) {
                 if (slotNode instanceof PythonUnaryBuiltinNode unaryBuiltinNode) {
-                    if (keywords.length == 0 && args.length == 0) {
+                    if (effectiveKeywords.length == 0 && args.length == 0) {
                         return unaryBuiltinNode.execute(frame, self);
                     }
                 } else if (slotNode instanceof PythonBinaryBuiltinNode binaryBuiltinNode) {
-                    if (keywords.length == 0 && (args.length == 1 || args.length + cachedSlot.getDefaults().length >= 1 && args.length <= 1)) {
+                    if (effectiveKeywords.length == 0 && (args.length == 1 || args.length + cachedSlot.getDefaults().length >= 1 && args.length <= 1)) {
                         return binaryBuiltinNode.execute(frame, self, args.length == 1 ? args[0] : PNone.NO_VALUE);
                     }
                 } else if (slotNode instanceof PythonTernaryBuiltinNode ternaryBuiltinNode) {
-                    if (keywords.length == 0 && (args.length == 2 || args.length + cachedSlot.getDefaults().length >= 2 && args.length <= 2)) {
+                    if (effectiveKeywords.length == 0 && (args.length == 2 || args.length + cachedSlot.getDefaults().length >= 2 && args.length <= 2)) {
                         return ternaryBuiltinNode.execute(frame, self, args.length >= 1 ? args[0] : PNone.NO_VALUE, args.length == 2 ? args[1] : PNone.NO_VALUE);
                     }
                 } else if (slotNode instanceof PythonQuaternaryBuiltinNode quaternaryBuiltinNode) {
-                    if (keywords.length == 0 && (args.length == 3 || args.length + cachedSlot.getDefaults().length >= 3 && args.length <= 3)) {
+                    if (effectiveKeywords.length == 0 && (args.length == 3 || args.length + cachedSlot.getDefaults().length >= 3 && args.length <= 3)) {
                         return quaternaryBuiltinNode.execute(frame, self,
                                         args.length >= 1 ? args[0] : PNone.NO_VALUE,
                                         args.length >= 2 ? args[1] : PNone.NO_VALUE,
                                         args.length == 3 ? args[2] : PNone.NO_VALUE);
                     }
                 } else if (slotNode instanceof PythonVarargsBuiltinNode varargsBuiltinNode) {
-                    return varargsBuiltinNode.execute(frame, self, args, keywords);
+                    return varargsBuiltinNode.execute(frame, self, args, effectiveKeywords);
                 }
             }
-            return dispatchFullNode.execute(frame, inliningTarget, cachedSlot, self, args, keywords);
+            return dispatchFullNode.execute(frame, inliningTarget, cachedSlot, self, args, effectiveKeywords);
         }
 
         @Specialization(replaces = "callCachedBuiltin")
         @InliningCutoff
         static Object callGenericBuiltin(VirtualFrame frame, Node inliningTarget, TpSlotVarargsBuiltin<?> slot, Object self, Object[] args, PKeyword[] keywords,
+                        @Exclusive @Cached GetObjectSlotsNode getObjectSlotsNode,
+                        @Exclusive @Cached GetCachedTpSlotsNode getTypeSlotsNode,
                         @Cached CreateArgumentsNode createArgumentsNode,
                         @Cached CallDispatchers.SimpleIndirectInvokeNode invoke) {
-            Object[] arguments = createArgumentsNode.execute(inliningTarget, slot.getName(), args, keywords, slot.getSignature(), self, null, slot.getDefaults(), slot.getKwDefaults(),
+            PKeyword[] effectiveKeywords = filterSubclassKeywords(inliningTarget, slot, self, keywords, getObjectSlotsNode, getTypeSlotsNode);
+            Object[] arguments = createArgumentsNode.execute(inliningTarget, slot.getName(), args, effectiveKeywords, slot.getSignature(), self, null, slot.getDefaults(), slot.getKwDefaults(),
                             false);
             BuiltinFunctionRootNode rootNode = PythonLanguage.get(inliningTarget).getBuiltinSlotRootNode(slot.callTargetIndex);
             return invoke.executeBuiltin(frame, inliningTarget, rootNode, arguments);
+        }
+
+        private static PKeyword[] filterSubclassKeywords(Node inliningTarget, TpSlotVarargsBuiltin<?> slot, Object self, PKeyword[] keywords,
+                        GetObjectSlotsNode getObjectSlotsNode, GetCachedTpSlotsNode getTypeSlotsNode) {
+            if (keywords.length > 0 && !slot.getSignature().takesKeywordArgs()) {
+                if (slot instanceof TpSlotNewBuiltin<?>) {
+                    if (!(self instanceof PythonBuiltinClassType) && !(self instanceof PythonBuiltinClass)) {
+                        TpSlot initSlot = getTypeSlotsNode.execute(inliningTarget, self).tp_init();
+                        if (initSlot != null && !(initSlot instanceof TpSlotBuiltin<?>)) {
+                            return PKeyword.EMPTY_KEYWORDS;
+                        }
+                    }
+                } else if (slot.isTpInit()) {
+                    TpSlot newSlot = getObjectSlotsNode.execute(inliningTarget, self).tp_new();
+                    if (newSlot != null && !(newSlot instanceof TpSlotBuiltin<?>)) {
+                        return PKeyword.EMPTY_KEYWORDS;
+                    }
+                }
+            }
+            return keywords;
         }
     }
 

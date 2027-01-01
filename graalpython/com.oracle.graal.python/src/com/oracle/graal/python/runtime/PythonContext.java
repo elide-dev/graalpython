@@ -1898,6 +1898,9 @@ public final class PythonContext extends Python3Core {
         }
         patchPackagePaths(T_STD_LIB_PLACEHOLDER, getStdlibHome());
         repairFrozenPackagePaths();
+        cachedCoreModulesHome = null;
+        cachedStdlibStat = null;
+        cachedCoreModulesStat = null;
         isInitialized = true;
     }
 
@@ -2279,6 +2282,40 @@ public final class PythonContext extends Python3Core {
             coreHome = T_LIB_GRAALPYTHON;
         }
         return coreHome;
+    }
+
+    private transient TruffleString cachedCoreModulesHome;
+    private transient long[] cachedStdlibStat;
+    private transient long[] cachedCoreModulesStat;
+
+    @TruffleBoundary
+    public long[] statHomeDirCached(int dirFd, Object posixPath, TruffleString originalPath) throws PosixSupport.PosixException {
+        if (!env.isPreInitialization() && !stdLibHome.isEmpty()) {
+            if (originalPath == stdLibHome || originalPath.equalsUncached(stdLibHome, TS_ENCODING)) {
+                long[] stat = cachedStdlibStat;
+                if (stat == null) {
+                    stat = getPosixSupport().fstatat(dirFd, posixPath, true);
+                    cachedStdlibStat = stat;
+                }
+                return stat;
+            }
+        }
+        if (!env.isPreInitialization() && !coreHome.isEmpty()) {
+            TruffleString modulesHome = cachedCoreModulesHome;
+            if (modulesHome == null) {
+                modulesHome = toTruffleStringUncached(coreHome + env.getFileNameSeparator() + "modules");
+                cachedCoreModulesHome = modulesHome;
+            }
+            if (originalPath == modulesHome || originalPath.equalsUncached(modulesHome, TS_ENCODING)) {
+                long[] stat = cachedCoreModulesStat;
+                if (stat == null) {
+                    stat = getPosixSupport().fstatat(dirFd, posixPath, true);
+                    cachedCoreModulesStat = stat;
+                }
+                return stat;
+            }
+        }
+        return getPosixSupport().fstatat(dirFd, posixPath, true);
     }
 
     @TruffleBoundary

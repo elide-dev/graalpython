@@ -141,6 +141,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -1505,7 +1506,12 @@ public final class PosixModuleBuiltins extends PythonBuiltins {
                         @Shared("positive") @Cached InlinedConditionProfile positiveLongProfile,
                         @Shared @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             try {
-                long[] out = context.getPosixSupport().fstatat(dirFd, path.value, followSymlinks);
+                long[] out;
+                if (TruffleOptions.AOT && isDefault(dirFd) && followSymlinks && path.originalObject instanceof TruffleString ts) {
+                    out = context.statHomeDirCached(dirFd, path.value, ts);
+                } else {
+                    out = context.getPosixSupport().fstatat(dirFd, path.value, followSymlinks);
+                }
                 return createStatResult(inliningTarget, context.getLanguage(inliningTarget), positiveLongProfile, out);
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e, path.originalObject);

@@ -113,8 +113,11 @@ import static com.oracle.graal.python.nodes.ErrorMessages.S_EXPECTED_GOT_P;
 import static com.oracle.graal.python.nodes.ErrorMessages.WARN_DEPRECTATED_SYS_CHECKINTERVAL;
 import static com.oracle.graal.python.nodes.ErrorMessages.WARN_IGNORE_UNIMPORTABLE_BREAKPOINT_S;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___FILE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___NAME__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___PATH__;
+import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___SPEC__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___SIZEOF__;
 import static com.oracle.graal.python.nodes.StringLiterals.J_NEWLINE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_BACKSLASHREPLACE;
@@ -184,6 +187,11 @@ import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransi
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.PythonToNativeInternalNode;
 import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingCollectionNodes.GetItemStringKeyNode;
+import com.oracle.graal.python.builtins.objects.common.HashingStorage;
+import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageGetIterator;
+import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIterator;
+import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorNext;
+import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageIteratorValue;
 import com.oracle.graal.python.builtins.objects.common.ObjectHashMap;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.exception.ExceptionNodes;
@@ -220,6 +228,7 @@ import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
 import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.lib.PyObjectIsInstanceNode;
+import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyObjectReprAsObjectNode;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
@@ -273,6 +282,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
 import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
@@ -787,6 +797,106 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         }
         PList sysPaths = PFactory.createList(language, path);
         sys.setAttribute(tsInternedLiteral("path"), sysPaths);
+        repairFrozenModuleSpecs(core, stdlibHome);
+    }
+
+    /**
+     * Frozen stdlib modules imported before {@code sys._stdlib_dir} is finalized (such as
+     * {@code zipimport} during bootstrap or frozen modules captured in a pre-initialized image)
+     * have {@code loader_state.filename == None} and missing {@code __file__}/{@code __path__}.
+     * Synchronize their spec and module file attributes with {@code FrozenImporter._resolve_filename}
+     * once the runtime {@code _stdlib_dir} is known and accessible.
+     */
+    @TruffleBoundary
+    private static void repairFrozenModuleSpecs(Python3Core core, TruffleString stdlibHome) {
+        PythonContext context = core.getContext();
+        Env env = context.getEnv();
+        if (env.isPreInitialization() || stdlibHome.isEmpty()) {
+            return;
+        }
+        TruffleFile stdlibDir = env.getPublicTruffleFile(stdlibHome.toJavaStringUncached());
+        try {
+            if (!stdlibDir.isDirectory()) {
+                return;
+            }
+        } catch (SecurityException e) {
+            return;
+        }
+        PDict sysModules = core.getSysModules();
+        if (sysModules == null) {
+            return;
+        }
+        Object bootstrap = sysModules.getItem(tsLiteral("_frozen_importlib"));
+        if (bootstrap == null) {
+            return;
+        }
+        Object frozenImporter = PyObjectLookupAttr.executeUncached(bootstrap, tsLiteral("FrozenImporter"));
+        if (frozenImporter == PNone.NO_VALUE) {
+            return;
+        }
+        PythonLanguage language = core.getLanguage();
+        TruffleString tsLoader = tsLiteral("loader");
+        TruffleString tsLoaderState = tsLiteral("loader_state");
+        TruffleString tsOrigname = tsLiteral("origname");
+        TruffleString tsFilename = tsLiteral("filename");
+        TruffleString tsName = tsLiteral("name");
+        TruffleString tsSmsl = tsLiteral("submodule_search_locations");
+        TruffleString tsResolveFilename = tsLiteral("_resolve_filename");
+
+        HashingStorage modulesStorage = sysModules.getDictStorage();
+        HashingStorageIterator it = HashingStorageGetIterator.executeUncached(modulesStorage);
+        while (HashingStorageIteratorNext.executeUncached(modulesStorage, it)) {
+            Object v = HashingStorageIteratorValue.executeUncached(modulesStorage, it);
+            if (!(v instanceof PythonModule module)) {
+                continue;
+            }
+            Object spec = PyObjectLookupAttr.executeUncached(module, T___SPEC__);
+            if (spec == PNone.NO_VALUE || spec == PNone.NONE) {
+                continue;
+            }
+            if (PyObjectLookupAttr.executeUncached(spec, tsLoader) != frozenImporter) {
+                continue;
+            }
+            Object state = PyObjectLookupAttr.executeUncached(spec, tsLoaderState);
+            if (state == PNone.NO_VALUE || state == PNone.NONE) {
+                continue;
+            }
+            Object origname = PyObjectLookupAttr.executeUncached(state, tsOrigname);
+            if (origname == PNone.NO_VALUE || origname == PNone.NONE || !PyObjectIsTrueNode.executeUncached(origname)) {
+                continue;
+            }
+            Object specName = PyObjectLookupAttr.executeUncached(spec, tsName);
+            Object smsl = PyObjectLookupAttr.executeUncached(spec, tsSmsl);
+            boolean isPkg = smsl != PNone.NO_VALUE && smsl != PNone.NONE;
+            if (isPkg) {
+                try {
+                    TruffleString nameTs = CastToTruffleStringNode.executeUncached(specName);
+                    TruffleFile pkgDir = stdlibDir;
+                    for (String segment : nameTs.toJavaStringUncached().split("\\.")) {
+                        pkgDir = pkgDir.resolve(segment);
+                    }
+                    if (!pkgDir.isDirectory()) {
+                        continue;
+                    }
+                } catch (CannotCastException | SecurityException e) {
+                    continue;
+                }
+            }
+            Object resolvedObj = PyObjectCallMethodObjArgs.executeUncached(frozenImporter, tsResolveFilename, origname, specName, isPkg);
+            if (resolvedObj instanceof PTuple resolved) {
+                Object filename = PyTupleGetItem.executeUncached(resolved, 0);
+                Object pkgdir = PyTupleGetItem.executeUncached(resolved, 1);
+                PyObjectSetAttr.executeUncached(state, tsFilename, filename);
+                if (filename != PNone.NONE) {
+                    PyObjectSetAttr.executeUncached(module, T___FILE__, filename);
+                }
+                if (isPkg) {
+                    PList newPath = pkgdir != PNone.NONE ? PFactory.createList(language, new Object[]{pkgdir}) : PFactory.createList(language);
+                    PyObjectSetAttr.executeUncached(spec, tsSmsl, newPath);
+                    PyObjectSetAttr.executeUncached(module, T___PATH__, newPath);
+                }
+            }
+        }
     }
 
     private static PFrozenSet createStdLibModulesSet(PythonLanguage language) {

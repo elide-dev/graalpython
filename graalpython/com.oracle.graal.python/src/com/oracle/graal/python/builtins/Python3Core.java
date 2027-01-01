@@ -434,7 +434,7 @@ import com.oracle.truffle.api.strings.TruffleString;
  */
 public abstract class Python3Core {
     private static final int REC_LIM = 1000;
-    private static final int NATIVE_REC_LIM = 8000;
+    private static final int NATIVE_REC_LIM = 1000;
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(Python3Core.class);
     private static final TruffleString T___ANONYMOUS__ = tsLiteral("__anonymous__");
     private static final TruffleString T_IMPORTLIB = tsLiteral("importlib");

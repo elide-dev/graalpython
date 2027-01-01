@@ -40,20 +40,19 @@
  */
 package com.oracle.graal.python.builtins.modules.codecs;
 
-import static com.oracle.graal.python.builtins.PythonBuiltinClassType.NotImplementedError;
 import static com.oracle.graal.python.nodes.ErrorMessages.CHARACTER_MAPPING_MUST_BE_IN_RANGE_256;
 import static com.oracle.graal.python.nodes.ErrorMessages.CHARACTER_MAPPING_MUST_RETURN_INT_BYTES_OR_NONE_NOT_P;
 import static com.oracle.graal.python.nodes.ErrorMessages.CHARACTER_MAPS_TO_UNDEFINED;
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.TypeError;
 import static com.oracle.graal.python.util.PythonUtils.EMPTY_BYTE_ARRAY;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
-import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.util.Arrays;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
+import com.oracle.graal.python.builtins.modules.CodecsModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlers.CallDecodingErrorHandlerNode;
 import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlers.CallEncodingErrorHandlerNode;
 import com.oracle.graal.python.builtins.modules.codecs.ErrorHandlers.DecodingErrorHandlerResult;
@@ -103,6 +102,7 @@ import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 public final class CharmapNodes {
 
     private static final TruffleString T_CHARMAP = tsLiteral("charmap");
+    private static final TruffleString T_LATIN_1 = tsLiteral("latin-1");
 
     private CharmapNodes() {
     }
@@ -195,10 +195,9 @@ public final class CharmapNodes {
         public abstract byte[] execute(VirtualFrame frame, Node inliningTarget, TruffleString src, TruffleString errors, Object mapping);
 
         @Specialization
-        static byte[] doLatin1(TruffleString src, TruffleString errors, PNone mapping,
-                        @Bind Node inliningTarget) {
-            // TODO latin1
-            throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError, toTruffleStringUncached("latin1"));
+        static byte[] doLatin1(VirtualFrame frame, @SuppressWarnings("unused") Node inliningTarget, TruffleString src, TruffleString errors, @SuppressWarnings("unused") PNone mapping,
+                        @Cached(inline = false) CodecsModuleBuiltins.CodecsEncodeToJavaBytesNode encodeNode) {
+            return encodeNode.execute(frame, src, T_LATIN_1, errors);
         }
 
         @Fallback

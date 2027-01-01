@@ -51,12 +51,16 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___QUALNAME__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J_DECODE;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___CALL__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___EQ__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___HASH__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.J___INIT__;
+import static com.oracle.graal.python.nodes.SpecialMethodNames.J___REDUCE__;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T_DECODE;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
-import java.util.ArrayList;
 import java.util.List;
+
+import org.graalvm.collections.EconomicMap;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.Builtin;
@@ -65,14 +69,23 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.modules.CodecsModuleBuiltins.CodecsDecodeNode;
 import com.oracle.graal.python.builtins.modules.CodecsModuleBuiltins.CodecsEncodeNode;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ApplyEqNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ApplyHashNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ApplyInitNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.ApplyReduceNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CallApplyNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecDecodeNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecEqNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecHashNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.CodecInitNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.EncodeNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.IncrementalDecodeNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.IncrementalEncodeNodeFactory;
 import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.StreamDecodeNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.TruffleCodecInitNodeFactory;
+import com.oracle.graal.python.builtins.modules.CodecsTruffleModuleBuiltinsFactory.TruffleCodecReduceNodeFactory;
 import com.oracle.graal.python.builtins.objects.PNone;
+import com.oracle.graal.python.builtins.objects.PNotImplemented;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
@@ -85,20 +98,26 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.GetBaseClassNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotVarargs;
 import com.oracle.graal.python.lib.PyObjectCallMethodObjArgs;
 import com.oracle.graal.python.lib.PyObjectGetAttr;
+import com.oracle.graal.python.lib.PyObjectHashNode;
 import com.oracle.graal.python.lib.PyObjectIsTrueNode;
 import com.oracle.graal.python.lib.PyObjectLookupAttr;
+import com.oracle.graal.python.lib.PyObjectRichCompareBool;
 import com.oracle.graal.python.lib.PyObjectSetAttr;
 import com.oracle.graal.python.lib.PyObjectStrAsTruffleStringNode;
 import com.oracle.graal.python.lib.PyTupleGetItem;
+import com.oracle.graal.python.lib.RichCmpOp;
 import com.oracle.graal.python.nodes.BuiltinNames;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonQuaternaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonTernaryBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
+import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.nodes.statement.AbstractImportNode;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
@@ -149,16 +168,19 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
     private static final TruffleString T_STREAMWRITER = tsLiteral("streamwriter");
     private static final TruffleString T_CODECS = tsLiteral("codecs");
 
+    private static final TruffleString T_GET_TRUFFLE_CODEC = tsLiteral("_get_truffle_codec");
+
     private PythonClass truffleCodecClass;
     private PythonClass truffleIncrementalEncoderClass;
     private PythonClass truffleIncrementalDecoderClass;
     private PythonClass truffleStreamReaderClass;
     private PythonClass truffleStreamWriterClass;
     private PythonClass applyEncodingClass;
+    private final EconomicMap<TruffleString, PythonObject> truffleCodecs = EconomicMap.create();
 
     @Override
     protected List<? extends NodeFactory<? extends PythonBuiltinBaseNode>> getNodeFactories() {
-        return new ArrayList<>();
+        return CodecsTruffleModuleBuiltinsFactory.getFactories();
     }
 
     private static PythonClass initClass(TruffleString className, TruffleString superClassName, BuiltinDescr[] descrs, PythonModule codecsTruffleModule, PythonModule codecsModule,
@@ -170,15 +192,31 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
     private static PythonClass initClass(TruffleString className, PythonAbstractClass superClass, BuiltinDescr[] descrs, PythonModule codecsTruffleModule, PythonLanguage language) {
         PythonClass clazz = PFactory.createPythonClassAndFixupSlots(null, language, className, superClass, new PythonAbstractClass[]{superClass});
         for (BuiltinDescr d : descrs) {
-            PythonUtils.createMethod(language, clazz, d.nodeFactory(), d.enclosingType ? clazz : null, 1);
+            PythonUtils.createMethod(language, clazz, d.nodeFactory(), d.enclosingType ? clazz : null, d.numDefaults());
         }
         clazz.setAttribute(T___MODULE__, T__CODECS_TRUFFLE);
-        clazz.setAttribute(T___QUALNAME__, T__CODECS_TRUFFLE);
+        clazz.setAttribute(T___QUALNAME__, className);
         codecsTruffleModule.setAttribute(className, clazz);
         return clazz;
     }
 
-    private record BuiltinDescr(NodeFactory<? extends PythonBuiltinBaseNode> nodeFactory, boolean enclosingType) {
+    private record BuiltinDescr(NodeFactory<? extends PythonBuiltinBaseNode> nodeFactory, boolean enclosingType, int numDefaults) {
+    }
+
+    @TruffleBoundary
+    static PythonObject getOrCreateTruffleCodec(PythonModule self, TruffleString encoding, PythonContext context) {
+        CodecsTruffleModuleBuiltins codecsTruffleBuiltins = (CodecsTruffleModuleBuiltins) self.getBuiltins();
+        if (self.getAttribute(T_TRUFFLE_CODEC) instanceof PNone) {
+            PythonModule codecsModule = AbstractImportNode.importModule(T_CODECS);
+            initCodecClasses(self, codecsModule, context);
+        }
+        PythonObject codec = codecsTruffleBuiltins.truffleCodecs.get(encoding);
+        if (codec == null) {
+            codec = createPythonObject(codecsTruffleBuiltins.truffleCodecClass);
+            codec.setAttribute(T_ATTR_ENCODING, encoding);
+            codecsTruffleBuiltins.truffleCodecs.put(encoding, codec);
+        }
+        return codec;
     }
 
     @TruffleBoundary
@@ -190,8 +228,7 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         }
 
         // encode/decode methods for codecs.CodecInfo
-        PythonObject truffleCodec = createPythonObject(codecsTruffleBuiltins.truffleCodecClass);
-        truffleCodec.setAttribute(T_ATTR_ENCODING, encoding);
+        PythonObject truffleCodec = getOrCreateTruffleCodec(self, encoding, context);
         Object encodeMethod = PyObjectGetAttr.executeUncached(truffleCodec, T_ENCODE);
         Object decodeMethod = PyObjectGetAttr.executeUncached(truffleCodec, T_DECODE);
 
@@ -254,8 +291,12 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //         return _codecs.__truffle_decode__(input, self.encoding, errors, True)
         codecsTruffleBuiltins.truffleCodecClass = initClass(T_TRUFFLE_CODEC, (PythonClass) codecsModule.getAttribute(T_CODEC),
                         new BuiltinDescr[]{
-                                        new BuiltinDescr(EncodeNodeFactory.getInstance(), false),
-                                        new BuiltinDescr(CodecDecodeNodeFactory.getInstance(), true)},
+                                        new BuiltinDescr(TruffleCodecInitNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(EncodeNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(CodecDecodeNodeFactory.getInstance(), true, 1),
+                                        new BuiltinDescr(TruffleCodecReduceNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(CodecEqNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(CodecHashNodeFactory.getInstance(), false, 0)},
                         codecsTruffleModule, language);
 
         // class TruffleIncrementalEncoder(codecs.IncrementalEncoder):
@@ -266,8 +307,8 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //         return _codecs.__truffle_encode__(input, self.encoding, self.errors)[0]
         codecsTruffleBuiltins.truffleIncrementalEncoderClass = initClass(T_TRUFFLE_INCREMENTAL_ENCODER, T_INCREMENTAL_ENCODER,
                         new BuiltinDescr[]{
-                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false),
-                                        new BuiltinDescr(IncrementalEncodeNodeFactory.getInstance(), true)},
+                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(IncrementalEncodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
 
         // class TruffleIncrementalDecoder(codecs.BufferedIncrementalDecoder):
@@ -278,8 +319,8 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //         return _codecs.__truffle_decode__(input, self.encoding, errors, final)
         codecsTruffleBuiltins.truffleIncrementalDecoderClass = initClass(T_TRUFFLE_INCREMENTAL_DECODER, T_BUFFERED_INCREMENTAL_DECODER,
                         new BuiltinDescr[]{
-                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false),
-                                        new BuiltinDescr(IncrementalDecodeNodeFactory.getInstance(), true)},
+                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(IncrementalDecodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
 
         // class TruffleStreamWriter(codecs.StreamWriter):
@@ -290,8 +331,8 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //         return _codecs.__truffle_encode__(input, self.encoding, errors)
         codecsTruffleBuiltins.truffleStreamWriterClass = initClass(T_TRUFFLE_STREAM_WRITER, T_STREAM_WRITER,
                         new BuiltinDescr[]{
-                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false),
-                                        new BuiltinDescr(EncodeNodeFactory.getInstance(), true)},
+                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(EncodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
 
         // class TruffleStreamReader(codecs.StreamReader):
@@ -302,8 +343,8 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //         return _codecs.__truffle_decode__(input, self.encoding, errors)
         codecsTruffleBuiltins.truffleStreamReaderClass = initClass(T_TRUFFLE_STREAM_READER, T_STREAM_READER,
                         new BuiltinDescr[]{
-                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false),
-                                        new BuiltinDescr(StreamDecodeNodeFactory.getInstance(), true)},
+                                        new BuiltinDescr(CodecInitNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(StreamDecodeNodeFactory.getInstance(), true, 1)},
                         codecsTruffleModule, codecsModule, language);
 
         // serves as factory function for CodecInfo-s incrementalencoder/decode and streamwriter/reader
@@ -311,7 +352,12 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
         //     def __call__(self, *args, **kwargs):
         //         return self.fn(self.encoding, *args, **kwargs)
         codecsTruffleBuiltins.applyEncodingClass = initClass(T_APPLY_ENCODING, context.lookupType(PythonBuiltinClassType.PythonObject),
-                        new BuiltinDescr[]{new BuiltinDescr(CallApplyNodeFactory.getInstance(), false)},
+                        new BuiltinDescr[]{
+                                        new BuiltinDescr(ApplyInitNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(CallApplyNodeFactory.getInstance(), false, 1),
+                                        new BuiltinDescr(ApplyReduceNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(ApplyEqNodeFactory.getInstance(), false, 0),
+                                        new BuiltinDescr(ApplyHashNodeFactory.getInstance(), false, 0)},
                         codecsTruffleModule, language);
     }
     // @formatter:on
@@ -333,6 +379,149 @@ public final class CodecsTruffleModuleBuiltins extends PythonBuiltins {
             callInit.execute(frame, inliningTarget, baseSlots.tp_init(), self, PythonUtils.arrayCopyOfRange(args, 1, args.length), kw);
             setAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING, args[0]);
             return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = "_get_truffle_codec", minNumOfPositionalArgs = 2, declaresExplicitSelf = true)
+    @GenerateNodeFactory
+    protected abstract static class GetTruffleCodecNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object get(VirtualFrame frame, PythonModule self, Object encodingObj,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Cached PyObjectStrAsTruffleStringNode strNode) {
+            TruffleString encoding = strNode.execute(frame, inliningTarget, encodingObj);
+            return getOrCreateTruffleCodec(self, encoding, context);
+        }
+    }
+
+    @Builtin(name = J___INIT__, autoRegister = false, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    protected abstract static class TruffleCodecInitNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object init(VirtualFrame frame, PythonObject self, Object encoding,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectSetAttr setAttrNode) {
+            setAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING, encoding);
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = J___REDUCE__, autoRegister = false, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    protected abstract static class TruffleCodecReduceNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object reduce(VirtualFrame frame, PythonObject self,
+                        @Bind Node inliningTarget,
+                        @Bind PythonContext context,
+                        @Bind PythonLanguage language,
+                        @Cached PyObjectGetAttr getAttrNode) {
+            PythonModule codecsTruffle = context.lookupBuiltinModule(T__CODECS_TRUFFLE);
+            Object getter = getAttrNode.execute(frame, inliningTarget, codecsTruffle, T_GET_TRUFFLE_CODEC);
+            Object enc = getAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING);
+            return PFactory.createTuple(language, new Object[]{getter, PFactory.createTuple(language, new Object[]{enc})});
+        }
+    }
+
+    @Builtin(name = J___INIT__, autoRegister = false, minNumOfPositionalArgs = 3)
+    @GenerateNodeFactory
+    protected abstract static class ApplyInitNode extends PythonTernaryBuiltinNode {
+        @Specialization
+        static Object init(VirtualFrame frame, PythonObject self, Object fn, Object encoding,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectSetAttr setAttrNode) {
+            setAttrNode.execute(frame, inliningTarget, self, T_ATTR_FN, fn);
+            setAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING, encoding);
+            return PNone.NONE;
+        }
+    }
+
+    @Builtin(name = J___REDUCE__, autoRegister = false, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    protected abstract static class ApplyReduceNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static Object reduce(VirtualFrame frame, PythonObject self,
+                        @Bind Node inliningTarget,
+                        @Bind PythonLanguage language,
+                        @Cached GetPythonObjectClassNode getSelfClass,
+                        @Cached PyObjectGetAttr getAttrNode) {
+            Object cls = getSelfClass.execute(inliningTarget, self);
+            Object fn = getAttrNode.execute(frame, inliningTarget, self, T_ATTR_FN);
+            Object enc = getAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING);
+            return PFactory.createTuple(language, new Object[]{cls, PFactory.createTuple(language, new Object[]{fn, enc})});
+        }
+    }
+
+    @Builtin(name = J___EQ__, autoRegister = false, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    protected abstract static class CodecEqNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object eq(VirtualFrame frame, PythonObject self, Object other,
+                        @Bind Node inliningTarget,
+                        @Cached GetPythonObjectClassNode getSelfClass,
+                        @Cached GetClassNode getOtherClass,
+                        @Cached PyObjectLookupAttr lookupAttrNode,
+                        @Cached PyObjectRichCompareBool eqNode) {
+            if (getSelfClass.execute(inliningTarget, self) != getOtherClass.execute(inliningTarget, other)) {
+                return PNotImplemented.NOT_IMPLEMENTED;
+            }
+            Object selfEnc = lookupAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING);
+            Object otherEnc = lookupAttrNode.execute(frame, inliningTarget, other, T_ATTR_ENCODING);
+            if (selfEnc == PNone.NO_VALUE || otherEnc == PNone.NO_VALUE) {
+                return selfEnc == otherEnc;
+            }
+            return eqNode.execute(frame, inliningTarget, selfEnc, otherEnc, RichCmpOp.Py_EQ);
+        }
+    }
+
+    @Builtin(name = J___HASH__, autoRegister = false, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    protected abstract static class CodecHashNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static long hash(VirtualFrame frame, PythonObject self,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetAttr getAttrNode,
+                        @Cached PyObjectHashNode hashNode) {
+            return hashNode.execute(frame, inliningTarget, getAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING));
+        }
+    }
+
+    @Builtin(name = J___EQ__, autoRegister = false, minNumOfPositionalArgs = 2)
+    @GenerateNodeFactory
+    protected abstract static class ApplyEqNode extends PythonBinaryBuiltinNode {
+        @Specialization
+        static Object eq(VirtualFrame frame, PythonObject self, Object other,
+                        @Bind Node inliningTarget,
+                        @Cached GetPythonObjectClassNode getSelfClass,
+                        @Cached GetClassNode getOtherClass,
+                        @Cached PyObjectLookupAttr lookupAttrNode,
+                        @Cached PyObjectRichCompareBool eqNode) {
+            if (getSelfClass.execute(inliningTarget, self) != getOtherClass.execute(inliningTarget, other)) {
+                return PNotImplemented.NOT_IMPLEMENTED;
+            }
+            Object selfFn = lookupAttrNode.execute(frame, inliningTarget, self, T_ATTR_FN);
+            Object otherFn = lookupAttrNode.execute(frame, inliningTarget, other, T_ATTR_FN);
+            Object selfEnc = lookupAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING);
+            Object otherEnc = lookupAttrNode.execute(frame, inliningTarget, other, T_ATTR_ENCODING);
+            if (selfFn == PNone.NO_VALUE || otherFn == PNone.NO_VALUE || selfEnc == PNone.NO_VALUE || otherEnc == PNone.NO_VALUE) {
+                return selfFn == otherFn && selfEnc == otherEnc;
+            }
+            return eqNode.execute(frame, inliningTarget, selfFn, otherFn, RichCmpOp.Py_EQ) &&
+                            eqNode.execute(frame, inliningTarget, selfEnc, otherEnc, RichCmpOp.Py_EQ);
+        }
+    }
+
+    @Builtin(name = J___HASH__, autoRegister = false, minNumOfPositionalArgs = 1)
+    @GenerateNodeFactory
+    protected abstract static class ApplyHashNode extends PythonUnaryBuiltinNode {
+        @Specialization
+        static long hash(VirtualFrame frame, PythonObject self,
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetAttr getAttrNode,
+                        @Cached PyObjectHashNode hashNode) {
+            long h1 = hashNode.execute(frame, inliningTarget, getAttrNode.execute(frame, inliningTarget, self, T_ATTR_FN));
+            long h2 = hashNode.execute(frame, inliningTarget, getAttrNode.execute(frame, inliningTarget, self, T_ATTR_ENCODING));
+            return h1 ^ h2;
         }
     }
 

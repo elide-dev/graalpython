@@ -40,6 +40,8 @@
  */
 package com.oracle.graal.python.lib;
 
+import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
+
 import java.math.BigInteger;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
@@ -53,6 +55,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
@@ -97,7 +100,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
          * For other bases, we would have to pre-process the possible 0? prefix. That applies even
          * to decimal literals with base 0 as they have to reject leading zeros.
          */
-        if (base == 10) {
+        if (base == 10 && string.byteLength(TS_ENCODING) <= (SysModuleBuiltins.INT_MAX_STR_DIGITS_THRESHOLD << 2)) {
             try {
                 long result = parseLongNode.execute(string, 10);
                 if (intOrLongResult.profile(inliningTarget, PInt.isIntRange(result))) {
@@ -119,6 +122,23 @@ public abstract class PyLongFromUnicodeObject extends Node {
     @GenerateInline(false) // Slow path
     @GenerateUncached
     abstract static class GenericIntParserNode extends Node {
+        private static final int[] LEAF_DIGITS = new int[Character.MAX_RADIX + 1];
+        private static final long[] RADIX_POW = new long[Character.MAX_RADIX + 1];
+
+        static {
+            for (int r = Character.MIN_RADIX; r <= Character.MAX_RADIX; r++) {
+                long limit = Long.MAX_VALUE / r;
+                long pow = r;
+                int digits = 1;
+                while (pow <= limit) {
+                    pow *= r;
+                    digits++;
+                }
+                LEAF_DIGITS[r] = digits;
+                RADIX_POW[r] = pow;
+            }
+        }
+
         public abstract Object execute(TruffleString number, int base, byte[] originalBytes, int originalBytesLen);
 
         @Specialization
@@ -153,24 +173,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
         }
 
         @TruffleBoundary
-        private static Object stringToIntInternal(Node inliningTarget, String num, int base, PythonContext context) {
-            try {
-                BigInteger bi = asciiToBigInteger(inliningTarget, num, base, context);
-                if (bi == null) {
-                    return null;
-                }
-                if (bi.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0 || bi.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) < 0) {
-                    return PFactory.createInt(context.getLanguage(), bi);
-                } else {
-                    return bi.intValue();
-                }
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-
-        @TruffleBoundary
-        private static BigInteger asciiToBigInteger(Node inliningTarget, String str, int possibleBase, PythonContext context) throws NumberFormatException {
+        private static Object stringToIntInternal(Node inliningTarget, String str, int possibleBase, PythonContext context) {
             int base = possibleBase;
             int b = 0;
             int e = str.length();
@@ -217,43 +220,180 @@ public abstract class PyLongFromUnicodeObject extends Node {
                 base = 10;
             }
 
-            // reject invalid characters without going to BigInteger
+            int leafDigits = LEAF_DIGITS[base];
+            int totalDigits = 0;
+            int nonZeroDigits = 0;
+            int firstNonZeroPos = -1;
+            int firstNonZeroDigit = 0;
+            long smallAcc = 0;
+
             for (int i = b; i < e; i++) {
                 char c = str.charAt(i);
                 if (c == '_') {
                     if (!acceptUnderscore || i == e - 1) {
-                        throw new NumberFormatException("Illegal underscore in int literal");
-                    } else {
-                        acceptUnderscore = false;
+                        return null;
                     }
+                    acceptUnderscore = false;
                 } else {
                     acceptUnderscore = true;
-                    if (Character.digit(c, base) == -1) {
-                        // invalid char
+                    int d = Character.digit(c, base);
+                    if (d == -1) {
                         return null;
+                    }
+                    totalDigits++;
+                    if (firstNonZeroPos < 0) {
+                        if (d != 0) {
+                            firstNonZeroPos = i;
+                            firstNonZeroDigit = d;
+                            nonZeroDigits = 1;
+                            smallAcc = d;
+                        }
+                    } else {
+                        nonZeroDigits++;
+                        if (nonZeroDigits <= leafDigits) {
+                            smallAcc = smallAcc * base + d;
+                        }
                     }
                 }
             }
 
-            String s = str;
-            if (b > 0 || e < str.length()) {
-                s = str.substring(b, e);
+            if (totalDigits == 0) {
+                return null;
             }
-            s = s.replace("_", "");
 
-            checkMaxDigits(inliningTarget, context, s.length(), base);
+            checkMaxDigits(inliningTarget, context, totalDigits, base);
+
+            if (nonZeroDigits == 0) {
+                return 0;
+            }
+            if (raiseIfNotZero) {
+                return null;
+            }
+
+            boolean negative = sign == '-';
+            if (nonZeroDigits <= leafDigits) {
+                long signed = negative ? -smallAcc : smallAcc;
+                if (PInt.isIntRange(signed)) {
+                    return (int) signed;
+                }
+                return signed;
+            }
 
             BigInteger bi;
-            if (sign == '-') {
-                bi = new BigInteger("-" + s, base);
+            if ((base & (base - 1)) == 0) {
+                bi = parsePowerOfTwo(inliningTarget, str, firstNonZeroPos, e, nonZeroDigits, firstNonZeroDigit, base, negative);
             } else {
-                bi = new BigInteger(s, base);
+                bi = parseDivideAndConquer(inliningTarget, str, firstNonZeroPos, e, nonZeroDigits, base, negative);
             }
 
-            if (raiseIfNotZero && !bi.equals(BigInteger.ZERO)) {
-                throw new NumberFormatException("Obsolete octal int literal");
+            if (bi.bitLength() < 63 || (bi.bitLength() == 63 && negative && bi.equals(BigInteger.valueOf(Long.MIN_VALUE)))) {
+                long signed = bi.longValue();
+                if (PInt.isIntRange(signed)) {
+                    return (int) signed;
+                }
+                return signed;
             }
-            return bi;
+            return PFactory.createInt(context.getLanguage(), bi);
+        }
+
+        private static BigInteger parsePowerOfTwo(Node inliningTarget, String str, int firstNonZeroPos, int end, int nonZeroDigits, int firstNonZeroDigit, int base, boolean negative) {
+            int bitsPerDigit = Integer.numberOfTrailingZeros(base);
+            int topBits = Integer.SIZE - Integer.numberOfLeadingZeros(firstNonZeroDigit);
+            long totalBits = (long) (nonZeroDigits - 1) * bitsPerDigit + topBits;
+            long byteLenLong = (totalBits + 7) >>> 3;
+            if (byteLenLong > PythonUtils.MAX_ARRAY_SIZE || !PythonUtils.canAllocateArrayBytes(byteLenLong)) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+            }
+            int byteLen = (int) byteLenLong;
+            byte[] mag;
+            try {
+                mag = new byte[byteLen];
+            } catch (OutOfMemoryError oom) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+            }
+            int bitBuf = 0;
+            int bitCount = 0;
+            int byteIdx = byteLen - 1;
+            for (int i = end - 1; i >= firstNonZeroPos; i--) {
+                char c = str.charAt(i);
+                if (c == '_') {
+                    continue;
+                }
+                int d = Character.digit(c, base);
+                bitBuf |= d << bitCount;
+                bitCount += bitsPerDigit;
+                if (bitCount >= Byte.SIZE) {
+                    mag[byteIdx--] = (byte) bitBuf;
+                    bitBuf >>>= Byte.SIZE;
+                    bitCount -= Byte.SIZE;
+                }
+            }
+            if (byteIdx >= 0) {
+                assert byteIdx == 0 && bitBuf > 0;
+                mag[0] = (byte) bitBuf;
+            } else {
+                assert byteIdx == -1 && bitBuf == 0;
+            }
+            return new BigInteger(negative ? -1 : 1, mag);
+        }
+
+        private static BigInteger parseDivideAndConquer(Node inliningTarget, String str, int firstNonZeroPos, int end, int nonZeroDigits, int base, boolean negative) {
+            if (!PythonUtils.canAllocateArrayBytes(nonZeroDigits)) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+            }
+            byte[] digits;
+            try {
+                digits = new byte[nonZeroDigits];
+            } catch (OutOfMemoryError oom) {
+                throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
+            }
+            int idx = 0;
+            for (int i = firstNonZeroPos; i < end; i++) {
+                char c = str.charAt(i);
+                if (c != '_') {
+                    digits[idx++] = (byte) Character.digit(c, base);
+                }
+            }
+            assert idx == nonZeroDigits;
+
+            int leafDigits = LEAF_DIGITS[base];
+            int maxLevels = 0;
+            while ((leafDigits << maxLevels) < nonZeroDigits && (leafDigits << maxLevels) > 0) {
+                maxLevels++;
+            }
+            BigInteger[] powers = new BigInteger[maxLevels];
+            if (maxLevels > 0) {
+                powers[0] = BigInteger.valueOf(RADIX_POW[base]);
+                for (int k = 1; k < maxLevels; k++) {
+                    powers[k] = powers[k - 1].multiply(powers[k - 1]);
+                }
+            }
+            BigInteger mag = parseRange(digits, 0, nonZeroDigits, base, leafDigits, powers, maxLevels - 1);
+            return negative ? mag.negate() : mag;
+        }
+
+        private static BigInteger parseRange(byte[] digits, int lo, int hi, int base, int leafDigits, BigInteger[] powers, int maxLevel) {
+            int len = hi - lo;
+            if (len <= leafDigits) {
+                long val = 0;
+                for (int i = lo; i < hi; i++) {
+                    val = val * base + digits[i];
+                }
+                return val == 0 ? BigInteger.ZERO : BigInteger.valueOf(val);
+            }
+            int k = maxLevel;
+            while ((leafDigits << k) >= len) {
+                k--;
+            }
+            int splitRight = leafDigits << k;
+            int mid = hi - splitRight;
+            BigInteger high = parseRange(digits, lo, mid, base, leafDigits, powers, k);
+            BigInteger low = parseRange(digits, mid, hi, base, leafDigits, powers, k - 1);
+            if (high.signum() == 0) {
+                return low;
+            }
+            BigInteger shifted = high.multiply(powers[k]);
+            return low.signum() == 0 ? shifted : shifted.add(low);
         }
 
         private static void checkMaxDigits(Node inliningTarget, PythonContext context, int digits, int base) {
