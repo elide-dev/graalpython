@@ -63,6 +63,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -108,6 +109,7 @@ public abstract class CallNode extends PNodeWithContext {
         return executeInternal(null, callableObject, null, arguments, keywords);
     }
 
+    @TruffleBoundary
     public static Object executeUncached(Object callableObject, Object[] arguments, PKeyword[] keywords) {
         return getUncached().executeInternal(null, callableObject, null, arguments, keywords);
     }
@@ -121,6 +123,7 @@ public abstract class CallNode extends PNodeWithContext {
         return executeInternal(null, callableObject, null, arguments, PKeyword.EMPTY_KEYWORDS);
     }
 
+    @TruffleBoundary
     public static Object executeUncached(Object callableObject, Object... arguments) {
         return getUncached().executeInternal(null, callableObject, null, arguments, PKeyword.EMPTY_KEYWORDS);
     }
