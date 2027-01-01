@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.expression.BinaryOp;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsAnyBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -260,6 +261,7 @@ public abstract class IsNode extends Node implements BinaryOp {
         return IsNodeGen.create();
     }
 
+    @TruffleBoundary
     public static IsNode getUncached() {
         return IsNodeGen.getUncached();
     }

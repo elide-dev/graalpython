@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.NumericSupport;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -191,6 +192,7 @@ public final class IntNodes {
             return execute(this, data, offset, length, littleEndian, signed);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(byte[] data, boolean littleEndian, boolean signed) {
             return IntNodesFactory.PyLongFromByteArrayNodeGen.getUncached().execute(null, data, littleEndian, signed);
         }

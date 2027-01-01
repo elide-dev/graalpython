@@ -55,6 +55,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.IsNode;
 import com.oracle.graal.python.nodes.truffle.PythonIntegerAndFloatTypes;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -77,6 +78,7 @@ import com.oracle.truffle.api.strings.TruffleString.EqualNode;
 public abstract class PyObjectRichCompare extends Node {
     public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object a, Object b, RichCmpOp op);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object a, Object b, RichCmpOp op) {
         return PyObjectRichCompareNodeGen.getUncached().execute(null, null, a, b, op);
     }

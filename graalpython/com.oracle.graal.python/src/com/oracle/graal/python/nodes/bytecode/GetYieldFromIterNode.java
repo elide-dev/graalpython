@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.generator.PGenerator;
 import com.oracle.graal.python.lib.PyObjectGetIter;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectExactProfile;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -83,6 +84,7 @@ public abstract class GetYieldFromIterNode extends Node {
         return GetYieldFromIterNodeGen.create();
     }
 
+    @TruffleBoundary
     public static GetYieldFromIterNode getUncached() {
         return GetYieldFromIterNodeGen.getUncached();
     }

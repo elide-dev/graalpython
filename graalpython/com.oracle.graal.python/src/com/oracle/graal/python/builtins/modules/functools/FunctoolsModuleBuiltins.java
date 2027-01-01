@@ -68,6 +68,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -137,26 +138,30 @@ public final class FunctoolsModuleBuiltins extends PythonBuiltins {
             Object[] args = new Object[2];
 
             int loopCount = 0;
-            while (true) {
-                Object op2;
-                try {
-                    op2 = nextNode.execute(frame, inliningTarget, seqIterator);
-                } catch (IteratorExhausted e) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object op2;
+                    try {
+                        op2 = nextNode.execute(frame, inliningTarget, seqIterator);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (result == null) {
+                        result = op2;
+                    } else {
+                        // Update the args tuple in-place
+                        args[0] = result;
+                        args[1] = op2;
+                        result = callNode.execute(frame, function, args);
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
                 }
-                if (result == null) {
-                    result = op2;
-                } else {
-                    // Update the args tuple in-place
-                    args[0] = result;
-                    args[1] = op2;
-                    result = callNode.execute(frame, function, args);
-                }
-                if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                    loopCount++;
-                }
+            } finally {
+                LoopNode.reportLoopCount(this, loopCount);
             }
-            LoopNode.reportLoopCount(this, loopCount);
 
             if (result == null) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, REDUCE_EMPTY_SEQ);

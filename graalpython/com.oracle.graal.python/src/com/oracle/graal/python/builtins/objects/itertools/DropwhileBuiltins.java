@@ -80,12 +80,15 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToJavaBooleanNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
@@ -155,16 +158,25 @@ public final class DropwhileBuiltins extends PythonBuiltins {
             Object iterable = self.getIterable();
             TpSlot iterNext = getSlots.execute(inliningTarget, iterable).tp_iternext();
             Object result = null;
-            do {
-                Object item = callIterNext.execute(frame, inliningTarget, iterNext, iterable);
-                if (self.isDoneDropping()) {
-                    result = item;
-                } else if (!isTrue.execute(frame, callNode.execute(frame, self.getPredicate(), item))) {
-                    doneDroppingProfile.enter(inliningTarget);
-                    self.setDoneDropping(true);
-                    result = item;
-                }
-            } while (loopProfile.profile(inliningTarget, result == null));
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object item = callIterNext.execute(frame, inliningTarget, iterNext, iterable);
+                    if (self.isDoneDropping()) {
+                        result = item;
+                    } else if (!isTrue.execute(frame, callNode.execute(frame, self.getPredicate(), item))) {
+                        doneDroppingProfile.enter(inliningTarget);
+                        self.setDoneDropping(true);
+                        result = item;
+                    }
+                } while (loopProfile.profile(inliningTarget, result == null));
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             return result;
         }
     }

@@ -48,6 +48,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.expression.UnaryOpNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -93,6 +94,7 @@ public abstract class PyNumberPositiveNode extends UnaryOpNode {
         return PyNumberPositiveNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberPositiveNode getUncached() {
         return PyNumberPositiveNodeGen.getUncached();
     }

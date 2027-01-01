@@ -51,6 +51,7 @@ import com.oracle.graal.python.lib.PyAIterCheckNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy.Proxyable;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -68,6 +69,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class GetAIterNode extends PNodeWithContext {
     public abstract Object execute(Frame frame, Object receiver);
 
+    @TruffleBoundary
     public static GetAIterNode getUncached() {
         return GetAIterNodeGen.getUncached();
     }

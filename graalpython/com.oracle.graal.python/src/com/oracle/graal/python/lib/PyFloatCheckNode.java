@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.builtins.objects.floats.PFloat;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -59,6 +60,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyFloatCheckNode extends Node {
     public abstract boolean execute(Node inliningTarget, Object obj);
 
+    @TruffleBoundary
     public static boolean executeUncached(Object obj) {
         return PyFloatCheckNodeGen.getUncached().execute(null, obj);
     }

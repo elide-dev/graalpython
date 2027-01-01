@@ -214,6 +214,7 @@ public final class CycleBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = "!hasIterable(self)")
+        @TruffleBoundary(transferToInterpreterOnException = false)
         static Object reduceNoIterable(PCycle self) {
             PythonLanguage language = PythonLanguage.get(null);
             Object type = GetClassNode.executeUncached(self);

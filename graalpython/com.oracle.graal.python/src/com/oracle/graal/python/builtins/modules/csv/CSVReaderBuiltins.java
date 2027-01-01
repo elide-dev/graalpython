@@ -82,6 +82,7 @@ import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -89,6 +90,7 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleStringBuilder;
@@ -140,43 +142,56 @@ public final class CSVReaderBuiltins extends PythonBuiltins {
             PList fields = PFactory.createList(language);
             CSVModuleBuiltins csvModuleBuiltins = (CSVModuleBuiltins) PythonContext.get(inliningTarget).lookupBuiltinModule(T__CSV).getBuiltins();
             self.parseReset();
-            do {
-                Object lineObj;
-                try {
-                    lineObj = nextNode.execute(frame, inliningTarget, self.inputIter);
-                } catch (IteratorExhausted e) {
-                    self.fieldLimit = csvModuleBuiltins.fieldLimit;
-                    if (!self.field.isEmpty() || self.state == IN_QUOTED_FIELD) {
-                        if (self.dialect.strict) {
-                            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.UNEXPECTED_END_OF_DATA);
-                        } else {
-                            try {
-                                parseSaveField(inliningTarget, self, fields, toStringNode, pyNumberFloatNode, appendNode);
-                            } catch (AbstractTruffleException ignored) {
-                            }
-                            break;
-                        }
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    throw iteratorExhausted();
-                }
-                self.fieldLimit = csvModuleBuiltins.fieldLimit;
+                    Object lineObj;
+                    try {
+                        lineObj = nextNode.execute(frame, inliningTarget, self.inputIter);
+                    } catch (IteratorExhausted e) {
+                        self.fieldLimit = csvModuleBuiltins.fieldLimit;
+                        if (!self.field.isEmpty() || self.state == IN_QUOTED_FIELD) {
+                            if (self.dialect.strict) {
+                                throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.UNEXPECTED_END_OF_DATA);
+                            } else {
+                                try {
+                                    parseSaveField(inliningTarget, self, fields, toStringNode, pyNumberFloatNode, appendNode);
+                                } catch (AbstractTruffleException ignored) {
+                                }
+                                break;
+                            }
+                        }
+                        throw iteratorExhausted();
+                    }
+                    self.fieldLimit = csvModuleBuiltins.fieldLimit;
 
-                TruffleString line;
-                try {
-                    line = castToStringNode.execute(inliningTarget, lineObj);
-                } catch (CannotCastException e) {
-                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.WRONG_ITERATOR_RETURN_TYPE, getClassNode.execute(inliningTarget, lineObj));
-                }
+                    TruffleString line;
+                    try {
+                        line = castToStringNode.execute(inliningTarget, lineObj);
+                    } catch (CannotCastException e) {
+                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.CSVError, ErrorMessages.WRONG_ITERATOR_RETURN_TYPE, getClassNode.execute(inliningTarget, lineObj));
+                    }
 
-                self.lineNum++;
-                TruffleStringIterator tsi = createCodePointIteratorNode.execute(line, TS_ENCODING);
-                while (tsi.hasNext()) {
-                    final int codepoint = stringNextNode.execute(tsi, TS_ENCODING);
-                    parseProcessCodePoint(inliningTarget, self, fields, codepoint, appendCodePointNode, toStringNode, pyNumberFloatNode, appendNode, raiseNode);
-                }
-                parseProcessCodePoint(inliningTarget, self, fields, EOL, appendCodePointNode, toStringNode, pyNumberFloatNode, appendNode, raiseNode);
+                    self.lineNum++;
+                    TruffleStringIterator tsi = createCodePointIteratorNode.execute(line, TS_ENCODING);
+                    while (tsi.hasNext()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        final int codepoint = stringNextNode.execute(tsi, TS_ENCODING);
+                        parseProcessCodePoint(inliningTarget, self, fields, codepoint, appendCodePointNode, toStringNode, pyNumberFloatNode, appendNode, raiseNode);
+                    }
+                    parseProcessCodePoint(inliningTarget, self, fields, EOL, appendCodePointNode, toStringNode, pyNumberFloatNode, appendNode, raiseNode);
 
-            } while (self.state != START_RECORD);
+                } while (self.state != START_RECORD);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             return fields;
         }
 

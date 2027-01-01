@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsSameTypeNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -60,6 +61,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyObjectTypeCheck extends PNodeWithContext {
     public abstract boolean execute(Node inliningTarget, Object object, Object type);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static boolean executeUncached(Object object, Object type) {
         return PyObjectTypeCheckNodeGen.getUncached().execute(null, object, type);
     }

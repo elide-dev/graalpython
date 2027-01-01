@@ -75,9 +75,11 @@ import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.nativeaccess.NativeFunctionPointer;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ContinuationRootNode;
@@ -91,6 +93,7 @@ import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
@@ -366,13 +369,22 @@ public final class GcModuleBuiltins extends PythonBuiltins {
                                 new PKeyword(COLLECTED, 0),
                                 new PKeyword(UNCOLLECTABLE, 0),
                 });
-                while (true) {
-                    try {
-                        call.executeObject(frame, cb, phase, info);
-                        cb = next.execute(frame, inliningTarget, iter);
-                    } catch (IteratorExhausted e) {
-                        break;
+                int startLoopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && startLoopCount < Integer.MAX_VALUE) {
+                            startLoopCount++;
+                        }
+                        try {
+                            call.executeObject(frame, cb, phase, info);
+                            cb = next.execute(frame, inliningTarget, iter);
+                        } catch (IteratorExhausted e) {
+                            break;
+                        }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, startLoopCount);
                 }
             } catch (IteratorExhausted e) {
                 // fallthrough
@@ -397,13 +409,22 @@ public final class GcModuleBuiltins extends PythonBuiltins {
                                 new PKeyword(UNCOLLECTABLE, 0),
                 });
                 iter = getIter.execute(frame, inliningTarget, callbacks);
-                while (true) {
-                    try {
-                        cb = next.execute(frame, inliningTarget, iter);
-                        call.executeObject(frame, cb, phase, info);
-                    } catch (IteratorExhausted e) {
-                        break;
+                int stopLoopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && stopLoopCount < Integer.MAX_VALUE) {
+                            stopLoopCount++;
+                        }
+                        try {
+                            cb = next.execute(frame, inliningTarget, iter);
+                            call.executeObject(frame, cb, phase, info);
+                        } catch (IteratorExhausted e) {
+                            break;
+                        }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, stopLoopCount);
                 }
             }
             if (res > 0 || phase != null) {

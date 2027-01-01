@@ -50,6 +50,7 @@ import com.oracle.graal.python.nodes.HiddenAttr;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -96,6 +97,7 @@ public abstract class DeleteDictNode extends PNodeWithContext {
         return DeleteDictNodeGen.create();
     }
 
+    @TruffleBoundary
     public static DeleteDictNode getUncached() {
         return DeleteDictNodeGen.getUncached();
     }

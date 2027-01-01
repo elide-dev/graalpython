@@ -120,7 +120,9 @@ import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -189,13 +191,22 @@ public final class DequeBuiltins extends PythonBuiltins {
                 self.clear();
             }
             Object iterator = getIter.execute(frame, inliningTarget, iterable);
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    self.append(inliningTarget, next);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        Object next = nextNode.execute(frame, inliningTarget, iterator);
+                        self.append(inliningTarget, next);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PNone.NONE;
         }
@@ -409,13 +420,22 @@ public final class DequeBuiltins extends PythonBuiltins {
                 return PNone.NONE;
             }
 
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, it);
-                    appendOperation(inliningTarget, self, next);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        Object next = nextNode.execute(frame, inliningTarget, it);
+                        appendOperation(inliningTarget, self, next);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             consumeIterator(frame, it, nextNode, inliningTarget);
             return PNone.NONE;
@@ -429,12 +449,21 @@ public final class DequeBuiltins extends PythonBuiltins {
         }
 
         private static void consumeIterator(VirtualFrame frame, Object it, PyIterNextNode getNextNode, Node inliningTarget) {
-            while (true) {
-                try {
-                    getNextNode.execute(frame, inliningTarget, it);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        getNextNode.execute(frame, inliningTarget, it);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }
@@ -792,13 +821,22 @@ public final class DequeBuiltins extends PythonBuiltins {
              * non-deque objects (whereas 'deque_concat' just accepts deque objects).
              */
             Object iterator = getIter.execute(frame, inliningTarget, other);
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, iterator);
-                    self.append(inliningTarget, next);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        Object next = nextNode.execute(frame, inliningTarget, iterator);
+                        self.append(inliningTarget, next);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return self;
         }
@@ -1073,17 +1111,26 @@ public final class DequeBuiltins extends PythonBuiltins {
                         @Cached PyObjectRichCompareBool cmpNode) {
             Object ait = getIterSelf.execute(frame, inliningTarget, self);
             Object bit = getIterOther.execute(frame, inliningTarget, other);
-            while (true) {
-                Object selfItem, otherItem;
-                try {
-                    selfItem = selfItNextNode.execute(frame, inliningTarget, ait);
-                    otherItem = otherItNextNode.execute(frame, inliningTarget, bit);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object selfItem, otherItem;
+                    try {
+                        selfItem = selfItNextNode.execute(frame, inliningTarget, ait);
+                        otherItem = otherItNextNode.execute(frame, inliningTarget, bit);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (!eqNode.execute(frame, inliningTarget, selfItem, otherItem, RichCmpOp.Py_EQ)) {
+                        return cmpNode.execute(frame, inliningTarget, selfItem, otherItem, op);
+                    }
                 }
-                if (!eqNode.execute(frame, inliningTarget, selfItem, otherItem, RichCmpOp.Py_EQ)) {
-                    return cmpNode.execute(frame, inliningTarget, selfItem, otherItem, op);
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return cmpNode.execute(frame, inliningTarget, self.getSize(), other.getSize(), op);
         }

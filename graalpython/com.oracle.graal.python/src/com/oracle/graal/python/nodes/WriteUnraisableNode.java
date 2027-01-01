@@ -58,6 +58,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -129,6 +130,7 @@ public abstract class WriteUnraisableNode extends Node {
         }
     }
 
+    @TruffleBoundary
     public static WriteUnraisableNode getUncached() {
         return WriteUnraisableNodeGen.getUncached();
     }

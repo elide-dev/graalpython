@@ -58,6 +58,7 @@ import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinClassExactProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.truffle.api.Assumption;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -86,6 +87,7 @@ public abstract class PyObjectIsInstanceNode extends PyObjectRecursiveBinaryChec
     }
 
     @Override
+    @TruffleBoundary
     PyObjectRecursiveBinaryCheckNode getUncachedRecursive() {
         return getUncached();
     }
@@ -95,6 +97,7 @@ public abstract class PyObjectIsInstanceNode extends PyObjectRecursiveBinaryChec
         return PyObjectIsInstanceNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectIsInstanceNode getUncached() {
         return PyObjectIsInstanceNodeGen.getUncached();
     }
@@ -159,6 +162,7 @@ public abstract class PyObjectIsInstanceNode extends PyObjectRecursiveBinaryChec
         return PGuards.isBuiltinClass(cls.getPythonClass(), PythonBuiltinClassType.PythonClass);
     }
 
+    @TruffleBoundary
     static boolean isSubtype(PythonClass derived, PythonManagedClass cls) {
         return IsSubtypeNode.getUncached().execute(derived, cls);
     }

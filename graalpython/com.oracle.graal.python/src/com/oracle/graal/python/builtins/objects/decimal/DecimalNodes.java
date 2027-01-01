@@ -86,6 +86,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -96,6 +97,7 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -473,55 +475,64 @@ public final class DecimalNodes {
             int digits = 0;
             int fractionalDigits = 0;
             boolean point = false;
-            while (coefficientLoopProfile.profile(inliningTarget, pos < length)) {
-                ch = read.execute(text, pos);
-                if (ch >= '0' && ch <= '9') {
-                    coefficient = coefficient * 10 + ch - '0';
-                    digits++;
-                    if (point) {
-                        fractionalDigits++;
-                    }
-                } else if (ch == '.' && !point) {
-                    point = true;
-                } else {
-                    break;
-                }
-                pos++;
-            }
-            if (digits == 0) {
-                return null;
-            }
-            long exponent = 0;
-            if (pos < length && (ch == 'e' || ch == 'E')) {
-                pos++;
-                boolean negativeExponent = false;
-                if (pos < length) {
+            int loopCount = 0;
+            try {
+                while (coefficientLoopProfile.profile(inliningTarget, pos < length)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
                     ch = read.execute(text, pos);
-                    negativeExponent = ch == '-';
-                    if (negativeExponent || ch == '+') {
-                        pos++;
+                    if (ch >= '0' && ch <= '9') {
+                        coefficient = coefficient * 10 + ch - '0';
+                        digits++;
+                        if (point) {
+                            fractionalDigits++;
+                        }
+                    } else if (ch == '.' && !point) {
+                        point = true;
+                    } else {
+                        break;
                     }
-                }
-                int exponentStart = pos;
-                while (exponentLoopProfile.profile(inliningTarget, pos < length)) {
-                    ch = read.execute(text, pos);
-                    if (ch < '0' || ch > '9') {
-                        return null;
-                    }
-                    exponent = exponent * 10 + ch - '0';
                     pos++;
                 }
-                if (pos == exponentStart) {
+                if (digits == 0) {
                     return null;
                 }
-                if (negativeExponent) {
-                    exponent = -exponent;
+                long exponent = 0;
+                if (pos < length && (ch == 'e' || ch == 'E')) {
+                    pos++;
+                    boolean negativeExponent = false;
+                    if (pos < length) {
+                        ch = read.execute(text, pos);
+                        negativeExponent = ch == '-';
+                        if (negativeExponent || ch == '+') {
+                            pos++;
+                        }
+                    }
+                    int exponentStart = pos;
+                    while (exponentLoopProfile.profile(inliningTarget, pos < length)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        loopCount++;
+                        ch = read.execute(text, pos);
+                        if (ch < '0' || ch > '9') {
+                            return null;
+                        }
+                        exponent = exponent * 10 + ch - '0';
+                        pos++;
+                    }
+                    if (pos == exponentStart) {
+                        return null;
+                    }
+                    if (negativeExponent) {
+                        exponent = -exponent;
+                    }
                 }
+                if (pos != length) {
+                    return null;
+                }
+                return PFactory.createDecimal(cls, getShape.execute(cls), negative, coefficient, exponent - fractionalDigits, Kind.FINITE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
-            if (pos != length) {
-                return null;
-            }
-            return PFactory.createDecimal(cls, getShape.execute(cls), negative, coefficient, exponent - fractionalDigits, Kind.FINITE);
         }
 
         private static PDecimal fromDouble(Node inliningTarget, Object cls, double value, TypeNodes.GetInstanceShape getShape, InlinedBranchProfile nonCompactProfile) {

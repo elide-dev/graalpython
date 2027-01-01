@@ -77,6 +77,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @GenerateCached(false)
 public abstract class CastToJavaUnsignedLongNode extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static long executeUncached(Object arg) {
         return CastToJavaUnsignedLongNodeGen.getUncached().execute(null, arg);
     }

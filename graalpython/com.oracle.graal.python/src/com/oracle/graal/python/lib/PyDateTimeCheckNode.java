@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.modules.datetime.PDateTime;
 import com.oracle.graal.python.builtins.objects.cext.PythonAbstractNativeObject;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -59,6 +60,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyDateTimeCheckNode extends Node {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyDateTimeCheckNodeGen.getUncached().execute(null, object);
     }

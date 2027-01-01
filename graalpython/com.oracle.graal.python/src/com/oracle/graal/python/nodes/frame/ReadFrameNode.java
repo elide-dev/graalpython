@@ -83,6 +83,7 @@ import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstance.FrameAccess;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
@@ -144,6 +145,7 @@ public abstract class ReadFrameNode extends Node {
         return ReadFrameNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ReadFrameNode getUncached() {
         return ReadFrameNodeGen.getUncached();
     }
@@ -198,37 +200,46 @@ public abstract class ReadFrameNode extends Node {
             executingFrameInfo = startFrameInfo;
         }
         int i = 0;
+        int loopCount = 0;
         PFrame.Reference curFrameInfo = startFrameInfo;
-        while (curFrameInfo != null) {
-            if (curFrameInfo == PFrame.Reference.EMPTY) {
-                // We reached the top of the stack
-                return null;
-            }
-            PFrame.Reference backref = curFrameInfo.getCallerInfo();
-            if (!selector.skip(curFrameInfo.getRootNode())) {
-                if (i == level) {
-                    // We found the right reference
-                    // Maybe it's for the frame we're in?
-                    if (curFrameInfo == executingFrameInfo && frame != null) {
-                        return materializeFrameNode.execute(this, false, callerFlags, frame);
-                    }
-                    if (curFrameInfo.getPyFrame() != null && !curFrameInfo.getPyFrame().needsRefresh(null, callerFlags)) {
-                        return curFrameInfo.getPyFrame();
-                    }
-                    // We don't have the frame for the reference, fall back to the stack walk
-                    break;
+        try {
+            while (curFrameInfo != null) {
+                TruffleSafepoint.poll(inliningTarget);
+                if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                    loopCount++;
                 }
-                // Nowhere to continue, break now so that the stackwalk can continue from the
-                // correct index
+                if (curFrameInfo == PFrame.Reference.EMPTY) {
+                    // We reached the top of the stack
+                    return null;
+                }
+                PFrame.Reference backref = curFrameInfo.getCallerInfo();
+                if (!selector.skip(curFrameInfo.getRootNode())) {
+                    if (i == level) {
+                        // We found the right reference
+                        // Maybe it's for the frame we're in?
+                        if (curFrameInfo == executingFrameInfo && frame != null) {
+                            return materializeFrameNode.execute(this, false, callerFlags, frame);
+                        }
+                        if (curFrameInfo.getPyFrame() != null && !curFrameInfo.getPyFrame().needsRefresh(null, callerFlags)) {
+                            return curFrameInfo.getPyFrame();
+                        }
+                        // We don't have the frame for the reference, fall back to the stack walk
+                        break;
+                    }
+                    // Nowhere to continue, break now so that the stackwalk can continue from the
+                    // correct index
+                    if (backref == null) {
+                        break;
+                    }
+                    i++;
+                }
                 if (backref == null) {
                     break;
                 }
-                i++;
+                curFrameInfo = backref;
             }
-            if (backref == null) {
-                break;
-            }
-            curFrameInfo = backref;
+        } finally {
+            LoopNode.reportLoopCount(inliningTarget, loopCount);
         }
         /*
          * The chain is broken here, we must continue using slow Truffle stack walk. Profile twice

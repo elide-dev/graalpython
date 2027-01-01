@@ -51,6 +51,7 @@ import com.oracle.graal.python.builtins.objects.str.StringNodes;
 import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -74,6 +75,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateCached()
 public abstract class PyObjectSizeNode extends PNodeWithContext {
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(Object object) {
         return PyObjectSizeNodeGen.getUncached().execute(null, null, object);
     }
@@ -140,6 +142,7 @@ public abstract class PyObjectSizeNode extends PNodeWithContext {
         return PyObjectSizeNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectSizeNode getUncached() {
         return PyObjectSizeNodeGen.getUncached();
     }

@@ -147,8 +147,10 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.ByteSequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.ThreadLocalAction.Access;
 import com.oracle.truffle.api.TruffleLanguage;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -856,24 +858,33 @@ public final class MMapBuiltins extends PythonBuiltins {
             ByteSequenceStorage res = new ByteSequenceStorage(16);
             byte[] buffer = new byte[BUFFER_SIZE];
             int nread;
-            outer: while (self.getPos() < self.getLength()) {
-                try {
-                    nread = context.getPosixSupport().mmapReadBytes(self.getPosixSupportHandle(), self.getPos(), buffer, (int) Math.min(self.getRemaining(), buffer.length));
-                } catch (PosixException e) {
-                    throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
-                }
-                if (nread <= 0) {
-                    break;
-                }
-                for (int i = 0; i < nread; i++) {
-                    byte b = buffer[i];
-                    appendNode.execute(inliningTarget, res, b, BytesNodes.BytesLikeNoGeneralizationNode.SUPPLIER);
-                    if (b == '\n') {
-                        self.setPos(self.getPos() + i + 1);
-                        break outer;
+            int loopCount = 0;
+            try {
+                outer: while (self.getPos() < self.getLength()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
+                    try {
+                        nread = context.getPosixSupport().mmapReadBytes(self.getPosixSupportHandle(), self.getPos(), buffer, (int) Math.min(self.getRemaining(), buffer.length));
+                    } catch (PosixException e) {
+                        throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
+                    }
+                    if (nread <= 0) {
+                        break;
+                    }
+                    for (int i = 0; i < nread; i++) {
+                        byte b = buffer[i];
+                        appendNode.execute(inliningTarget, res, b, BytesNodes.BytesLikeNoGeneralizationNode.SUPPLIER);
+                        if (b == '\n') {
+                            self.setPos(self.getPos() + i + 1);
+                            break outer;
+                        }
+                    }
+                    self.setPos(self.getPos() + nread);
                 }
-                self.setPos(self.getPos() + nread);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PFactory.createBytes(context.getLanguage(inliningTarget), res);
         }

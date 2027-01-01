@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.InplaceSlot;
 import com.oracle.graal.python.nodes.expression.BinaryOpNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
 import com.oracle.truffle.api.dsl.Bind;
@@ -70,6 +71,7 @@ public abstract class PyNumberInPlaceMatrixMultiplyNode extends BinaryOpNode {
         return PyNumberInPlaceMatrixMultiplyNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberInPlaceMatrixMultiplyNode getUncached() {
         return PyNumberInPlaceMatrixMultiplyNodeGen.getUncached();
     }

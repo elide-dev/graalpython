@@ -49,6 +49,8 @@ import com.oracle.graal.python.builtins.objects.type.TpSlots.GetObjectSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotDescrGet.CallSlotDescrGet;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.call.BoundDescriptor;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -70,7 +72,16 @@ public abstract class MaybeBindDescriptorNode extends PNodeWithContext {
     public abstract Object execute(Frame frame, Node inliningTarget, Object descriptor, Object receiver, Object receiverType);
 
     public static Object executeUncached(Frame frame, Object descriptor, Object receiver, Object receiverType) {
+        if (frame == null) {
+            return executeUncached(descriptor, receiver, receiverType);
+        }
+        CompilerDirectives.transferToInterpreter();
         return MaybeBindDescriptorNodeGen.getUncached().execute(frame, null, descriptor, receiver, receiverType);
+    }
+
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static Object executeUncached(Object descriptor, Object receiver, Object receiverType) {
+        return MaybeBindDescriptorNodeGen.getUncached().execute(null, null, descriptor, receiver, receiverType);
     }
 
     @Specialization(guards = "isNoValue(descriptor)")

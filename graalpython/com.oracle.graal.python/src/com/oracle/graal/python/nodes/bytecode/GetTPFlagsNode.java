@@ -43,6 +43,7 @@ package com.oracle.graal.python.nodes.bytecode;
 import com.oracle.graal.python.builtins.objects.type.TypeNodes;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -69,6 +70,7 @@ public abstract class GetTPFlagsNode extends PNodeWithContext {
         return GetTPFlagsNodeGen.create();
     }
 
+    @TruffleBoundary
     public static GetTPFlagsNode getUncached() {
         return GetTPFlagsNodeGen.getUncached();
     }

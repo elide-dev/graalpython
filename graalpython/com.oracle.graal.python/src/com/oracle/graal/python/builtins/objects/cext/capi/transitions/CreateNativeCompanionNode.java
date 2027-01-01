@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.cext.capi.transitions;
 import static com.oracle.graal.python.builtins.objects.cext.capi.CApiContext.USE_PINNED_NATIVE_COMPANIONS;
 
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.nodes.Node;
 
@@ -61,6 +62,7 @@ public abstract class CreateNativeCompanionNode extends Node {
                         : HandleTableNativeCompanionsFactory.CreateHandleTableNativeCompanionNodeGen.create();
     }
 
+    @TruffleBoundary
     public static CreateNativeCompanionNode getUncached() {
         return USE_PINNED_NATIVE_COMPANIONS ? PinnedNativeCompanionsFactory.CreatePinnedNativeCompanionNodeGen.getUncached()
                         : HandleTableNativeCompanionsFactory.CreateHandleTableNativeCompanionNodeGen.getUncached();

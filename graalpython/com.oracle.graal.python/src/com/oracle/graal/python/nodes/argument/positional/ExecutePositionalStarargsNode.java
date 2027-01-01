@@ -155,6 +155,7 @@ public abstract class ExecutePositionalStarargsNode extends Node {
         return ExecutePositionalStarargsNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ExecutePositionalStarargsNode getUncached() {
         return ExecutePositionalStarargsNodeGen.getUncached();
     }

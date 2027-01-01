@@ -43,6 +43,7 @@ package com.oracle.graal.python.lib;
 import com.oracle.graal.python.builtins.objects.exception.BaseExceptionAttrNode;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
 import com.oracle.graal.python.builtins.objects.exception.StopIterationBuiltins;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -56,6 +57,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyGenFetchStopIterationValue extends Node {
     public abstract Object execute(Node inliningTarget, PBaseException self);
 
+    @TruffleBoundary
     public static Object executeUncached(PBaseException self) {
         return PyGenFetchStopIterationValueNodeGen.getUncached().execute(null, self);
     }

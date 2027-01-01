@@ -48,6 +48,7 @@ import com.oracle.graal.python.lib.PyObjectGetItem;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -105,6 +106,7 @@ public abstract class ReadFromLocalsNode extends PNodeWithContext implements Acc
         return ReadFromLocalsNodeGen.create();
     }
 
+    @TruffleBoundary
     @NeverDefault
     public static ReadFromLocalsNode getUncached() {
         return ReadFromLocalsNodeGen.getUncached();

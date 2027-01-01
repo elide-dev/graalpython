@@ -164,7 +164,8 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language,
                         @Cached CApiTransitions.PythonToNativeInternalNode toNativeNode,
                         @Cached CApiTransitions.NativeToPythonInternalNode toPythonNode,
-                        @Cached PyObjectCheckFunctionResultNode checkFunctionResultNode) {
+                        @Cached PyObjectCheckFunctionResultNode checkFunctionResultNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             Object argsTuple = args.length > 0 ? PFactory.createTuple(language, args) : PFactory.createEmptyTuple(language);
             assert EnsurePythonObjectNode.doesNotNeedPromotion(cls);
             assert EnsurePythonObjectNode.doesNotNeedPromotion(argsTuple);
@@ -174,7 +175,7 @@ public final class BaseExceptionBuiltins extends PythonBuiltins {
                 PythonContext context = PythonContext.get(inliningTarget);
                 var callable = CApiContext.getNativeSymbol(inliningTarget, NativeCAPISymbol.FUN_EXCEPTION_SUBTYPE_NEW);
                 long nativeResult = ExternalFunctionInvoker.invokeEXCEPTION_SUBTYPE_NEW(null, C_API_TIMING, context.ensureNativeContext(),
-                                BoundaryCallData.getUncached(), context.getThreadState(PythonLanguage.get(inliningTarget)), callable, clsPointer, argsTuplePointer);
+                                boundaryCallData, context.getThreadState(PythonLanguage.get(inliningTarget)), callable, clsPointer, argsTuplePointer);
                 return checkFunctionResultNode.execute(context, NativeCAPISymbol.FUN_EXCEPTION_SUBTYPE_NEW.getTsName(), toPythonNode.executeTransfer(inliningTarget, nativeResult));
             } finally {
                 Reference.reachabilityFence(cls);

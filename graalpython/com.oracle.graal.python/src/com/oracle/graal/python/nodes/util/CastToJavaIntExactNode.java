@@ -49,6 +49,7 @@ import com.oracle.graal.python.builtins.objects.ints.PInt;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -79,10 +80,12 @@ public abstract class CastToJavaIntExactNode extends CastToJavaIntNode {
         }
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(long x) {
         return CastToJavaIntExactNodeGen.getUncached().execute(null, x);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(Object x) {
         return CastToJavaIntExactNodeGen.getUncached().execute(null, x);
     }
@@ -101,6 +104,7 @@ public abstract class CastToJavaIntExactNode extends CastToJavaIntNode {
     }
 
     @NeverDefault
+    @TruffleBoundary
     public static CastToJavaIntExactNode getUncached() {
         return CastToJavaIntExactNodeGen.getUncached();
     }

@@ -84,6 +84,7 @@ import com.oracle.graal.python.runtime.PosixSupport.Buffer;
 import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -107,6 +108,7 @@ public final class WindowsConsoleIOBuiltins extends PythonBuiltins {
         return PFactory.createFileIO(PWindowsConsoleIO, PWindowsConsoleIO.getInstanceShape(language));
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static void internalInit(PFileIO self, Object name, int fd, IONodes.IOMode mode, int consoleType) {
         if (mode.reading == mode.writing || mode.text || mode.universal || mode.isInvalid) {
             throw PRaiseNode.raiseStatic(null, ValueError, MUST_HAVE_EXACTLY_ONE_OF_READ_WRITE_MODE);

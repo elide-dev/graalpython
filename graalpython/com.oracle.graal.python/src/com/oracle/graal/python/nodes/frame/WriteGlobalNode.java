@@ -46,6 +46,7 @@ import com.oracle.graal.python.builtins.objects.function.PArguments;
 import com.oracle.graal.python.lib.PyObjectSetItem;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -65,6 +66,7 @@ public abstract class WriteGlobalNode extends PNodeWithContext {
         return globals instanceof PDict dict ? dict : null;
     }
 
+    @TruffleBoundary
     public static WriteGlobalNode getUncached() {
         return WriteGlobalNodeGen.getUncached();
     }

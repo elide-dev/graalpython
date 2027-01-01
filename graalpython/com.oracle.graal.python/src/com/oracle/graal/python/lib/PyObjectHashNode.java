@@ -91,6 +91,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 public abstract class PyObjectHashNode extends PNodeWithContext {
     private static final CApiTiming C_API_TIMING = CApiTiming.create(true, NativeCAPISymbol.FUN_PY_TYPE_READY);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static long executeUncached(Object value) {
         return PyObjectHashNodeGen.getUncached().execute(null, null, value);
     }

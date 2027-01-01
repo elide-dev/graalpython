@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.generator.ThrowData;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -75,6 +76,7 @@ public abstract class GetSendValueNode extends PNodeWithContext {
         return GetSendValueNodeGen.create();
     }
 
+    @TruffleBoundary
     public static GetSendValueNode getUncached() {
         return GetSendValueNodeGen.getUncached();
     }

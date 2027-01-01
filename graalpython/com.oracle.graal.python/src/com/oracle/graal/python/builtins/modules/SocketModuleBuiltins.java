@@ -122,6 +122,7 @@ import com.oracle.graal.python.runtime.sequence.storage.ObjectSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.TimeUtils;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -391,11 +392,12 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                     }
                     try {
                         do {
+                            TruffleSafepoint.poll(inliningTarget);
                             UniversalSockAddr forwardAddr = cursor.getSockAddr();
                             storage = appendNode.execute(inliningTarget, storage, makeIpAddrNode.execute(frame, inliningTarget, forwardAddr), SequenceStorageNodes.ListGeneralizationNode.SUPPLIER);
                         } while (cursor.next());
-                        LoopNode.reportLoopCount(inliningTarget, storage.length());
                     } finally {
+                        LoopNode.reportLoopCount(inliningTarget, storage.length());
                         cursor.release();
                     }
                 } catch (GetAddrInfoException e1) {
@@ -810,9 +812,10 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
             } catch (PosixException e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSErrorFromPosixException(frame, e);
             }
+            SequenceStorage storage = new ObjectSequenceStorage(5);
             try {
-                SequenceStorage storage = new ObjectSequenceStorage(5);
                 do {
+                    TruffleSafepoint.poll(inliningTarget);
                     Object addr = makeSockAddrNode.execute(frame, inliningTarget, cursor.getSockAddr());
                     TruffleString canonName = T_EMPTY_STRING;
                     if (cursor.getCanonName() != null) {
@@ -822,9 +825,9 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
                                     new Object[]{cursor.getFamily(), cursor.getSockType(), cursor.getProtocol(), canonName, addr});
                     storage = appendNode.execute(inliningTarget, storage, tuple, SequenceStorageNodes.ListGeneralizationNode.SUPPLIER);
                 } while (cursor.next());
-                LoopNode.reportLoopCount(inliningTarget, storage.length());
                 return PFactory.createList(context.getLanguage(inliningTarget), storage);
             } finally {
+                LoopNode.reportLoopCount(inliningTarget, storage.length());
                 cursor.release();
             }
         }

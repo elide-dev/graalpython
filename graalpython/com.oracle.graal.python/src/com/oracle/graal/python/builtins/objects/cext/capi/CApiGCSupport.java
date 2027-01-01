@@ -189,10 +189,12 @@ public abstract class CApiGCSupport {
     @GenerateCached(false)
     public abstract static class GCListRemoveNode extends Node {
 
+        @TruffleBoundary
         public static long executeUncached(long opUntagged) {
             return GCListRemoveNodeGen.getUncached().execute(null, opUntagged);
         }
 
+        @TruffleBoundary
         public static void executeOpUncached(long op) {
             GCListRemoveNodeGen.getUncached().executeOp(null, op);
         }
@@ -282,6 +284,7 @@ public abstract class CApiGCSupport {
     @GenerateCached(false)
     public abstract static class PyObjectGCDelNode extends Node {
 
+        @TruffleBoundary
         public static void executeUncached(long op) {
             PyObjectGCDelNodeGen.getUncached().execute(null, op);
         }

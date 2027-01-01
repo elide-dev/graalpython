@@ -62,6 +62,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.IntSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeObjectSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -147,6 +148,7 @@ public abstract class TupleNodes {
             return TupleNodesFactory.ConstructTupleNodeGen.create();
         }
 
+        @TruffleBoundary
         public static ConstructTupleNode getUncached() {
             return TupleNodesFactory.ConstructTupleNodeGen.getUncached();
         }
@@ -158,6 +160,7 @@ public abstract class TupleNodes {
     public abstract static class GetTupleStorage extends Node {
         public abstract SequenceStorage execute(Node inliningTarget, Object tuple);
 
+        @TruffleBoundary
         public static SequenceStorage executeUncached(Object tuple) {
             return TupleNodesFactory.GetTupleStorageNodeGen.getUncached().execute(null, tuple);
         }

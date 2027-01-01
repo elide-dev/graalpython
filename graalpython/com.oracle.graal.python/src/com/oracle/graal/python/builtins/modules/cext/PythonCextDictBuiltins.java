@@ -130,8 +130,10 @@ import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLogger;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -820,22 +822,31 @@ public final class PythonCextDictBuiltins {
             HashingStorage bStorage = b.getDictStorage();
             int initialSize = lenNode.execute(inliningTarget, bStorage);
             HashingStorageIterator bIt = getBIter.execute(inliningTarget, bStorage);
-            while (loopProfile.profile(inliningTarget, itBNext.execute(inliningTarget, bStorage, bIt))) {
-                Object key = itBKey.execute(inliningTarget, bStorage, bIt);
-                long hash = itBKeyHash.execute(null, inliningTarget, bStorage, bIt);
-                Object value = itBValue.execute(inliningTarget, bStorage, bIt);
-                if (getAItem.execute(null, inliningTarget, a, key, hash) == null) {
-                    setAItem.execute(null, inliningTarget, a, key, hash, value);
+            int loopCount = 0;
+            try {
+                while (loopProfile.profile(inliningTarget, itBNext.execute(inliningTarget, bStorage, bIt))) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object key = itBKey.execute(inliningTarget, bStorage, bIt);
+                    long hash = itBKeyHash.execute(null, inliningTarget, bStorage, bIt);
+                    Object value = itBValue.execute(inliningTarget, bStorage, bIt);
+                    if (getAItem.execute(null, inliningTarget, a, key, hash) == null) {
+                        setAItem.execute(null, inliningTarget, a, key, hash, value);
+                    }
+                    HashingStorage current = b.getDictStorage();
+                    if (initialSize != lenNode.execute(inliningTarget, current)) {
+                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, MUTATED_DURING_UPDATE, "dict");
+                    }
+                    if (current != bStorage) {
+                        storageChangedProfile.enter(inliningTarget);
+                        bIt.checkStorageTransition(bStorage, current);
+                        bStorage = current;
+                    }
                 }
-                HashingStorage current = b.getDictStorage();
-                if (initialSize != lenNode.execute(inliningTarget, current)) {
-                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, MUTATED_DURING_UPDATE, "dict");
-                }
-                if (current != bStorage) {
-                    storageChangedProfile.enter(inliningTarget);
-                    bIt.checkStorageTransition(bStorage, current);
-                    bStorage = current;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return 0;
         }
@@ -956,11 +967,20 @@ public final class PythonCextDictBuiltins {
                 return 1;
             }
             HashingStorageIterator it = getIter.execute(inliningTarget, storage);
-            while (loopConditionProfile.profile(inliningTarget, getIterNext.execute(inliningTarget, storage, it))) {
-                Object key = getIterKey.execute(inliningTarget, storage, it);
-                if (!check.execute(inliningTarget, key)) {
-                    return 0;
+            int loopCount = 0;
+            try {
+                while (loopConditionProfile.profile(inliningTarget, getIterNext.execute(inliningTarget, storage, it))) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object key = getIterKey.execute(inliningTarget, storage, it);
+                    if (!check.execute(inliningTarget, key)) {
+                        return 0;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return 1;
         }

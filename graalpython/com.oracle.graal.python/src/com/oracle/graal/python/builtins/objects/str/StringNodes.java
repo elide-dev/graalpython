@@ -92,7 +92,9 @@ import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -241,14 +243,15 @@ public abstract class StringNodes {
                         @Cached GetClassNode getClassNode,
                         @Cached IsSubtypeNode isSubtypeNode,
                         @Cached PythonToNativeInternalNode toNativeNode,
-                        @Cached PRaiseNode raiseNode) {
+                        @Cached PRaiseNode raiseNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (isSubtypeNode.execute(getClassNode.execute(inliningTarget, x), PythonBuiltinClassType.PString)) {
                 // read the native data
                 assert EnsurePythonObjectNode.doesNotNeedPromotion(x);
                 PythonContext context = PythonContext.get(inliningTarget);
                 var callable = CApiContext.getNativeSymbol(inliningTarget, NativeCAPISymbol.FUN_PY_UNICODE_GET_LENGTH);
                 long lresult = ExternalFunctionInvoker.invokePY_UNICODE_GET_LENGTH(null, C_API_TIMING, context.ensureNativeContext(),
-                                BoundaryCallData.getUncached(),
+                                boundaryCallData,
                                 context.getThreadState(context.getLanguage(inliningTarget)), callable,
                                 toNativeNode.execute(inliningTarget, x));
                 try {
@@ -305,6 +308,7 @@ public abstract class StringNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class CastToTruffleStringChecked0Node extends PNodeWithContext {
+        @TruffleBoundary
         public static CastToTruffleStringChecked0Node getUncached() {
             return CastToTruffleStringChecked0NodeGen.getUncached();
         }
@@ -457,6 +461,7 @@ public abstract class StringNodes {
 
         @Specialization
         static TruffleString doString(TruffleString self, TruffleString arg,
+                        @Bind Node inliningTarget,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode,
                         @Shared @Cached TruffleStringBuilder.AppendStringNode appendStringNode,
@@ -469,9 +474,18 @@ public abstract class StringNodes {
             TruffleStringIterator it = createCodePointIteratorNode.execute(arg, TS_ENCODING);
             assert it.hasNext();
             appendCodePointNode.execute(sb, nextNode.execute(it, TS_ENCODING), 1, true);
-            while (it.hasNext()) {
-                appendStringNode.execute(sb, self);
-                appendCodePointNode.execute(sb, nextNode.execute(it, TS_ENCODING), 1, true);
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    appendStringNode.execute(sb, self);
+                    appendCodePointNode.execute(sb, nextNode.execute(it, TS_ENCODING), 1, true);
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return toStringNode.execute(sb);
         }
@@ -553,15 +567,20 @@ public abstract class StringNodes {
                 }
                 appendStringNode.execute(sb, checkItem(inliningTarget, next, 0, castToStringNode, raise));
                 int i = 1;
-                while (true) {
-                    Object value;
-                    try {
-                        value = nextNode.execute(frame, inliningTarget, iterator);
-                    } catch (IteratorExhausted e) {
-                        return toStringNode.execute(sb);
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        Object value;
+                        try {
+                            value = nextNode.execute(frame, inliningTarget, iterator);
+                        } catch (IteratorExhausted e) {
+                            return toStringNode.execute(sb);
+                        }
+                        appendStringNode.execute(sb, string);
+                        appendStringNode.execute(sb, checkItem(inliningTarget, value, i++, castToStringNode, raise));
                     }
-                    appendStringNode.execute(sb, string);
-                    appendStringNode.execute(sb, checkItem(inliningTarget, value, i++, castToStringNode, raise));
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, i - 1);
                 }
             } catch (OutOfMemoryError e) {
                 throw raise.raise(inliningTarget, MemoryError);
@@ -662,6 +681,7 @@ public abstract class StringNodes {
     public abstract static class InternStringNode extends Node {
         public abstract Object execute(Node inliningTarget, Object string);
 
+        @TruffleBoundary
         public static Object executeUncached(Object string) {
             return StringNodesFactory.InternStringNodeGen.getUncached().execute(null, string);
         }
@@ -693,6 +713,7 @@ public abstract class StringNodes {
     public abstract static class IsInternedStringNode extends Node {
         public abstract boolean execute(Node inliningTarget, Object string);
 
+        @TruffleBoundary
         public static boolean executeUncached(Object string) {
             return IsInternedStringNodeGen.getUncached().execute(null, string);
         }
@@ -746,6 +767,7 @@ public abstract class StringNodes {
                 int i = 0;
                 try {
                     while (it.hasNext()) {
+                        TruffleSafepoint.poll(inliningTarget);
                         if (replacements++ >= maxCount) {
                             TruffleString rest = substringNode.execute(self, i, selfCpLen - i, TS_ENCODING, true);
                             appendStringNode.execute(sb, rest);
@@ -773,17 +795,21 @@ public abstract class StringNodes {
                     TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32();
                     int start = 0;
                     int replacements = 0;
-                    do {
-                        TruffleString substr = substringNode.execute(self, start, idx - start, TS_ENCODING, true);
-                        appendStringNode.execute(sb, substr);
-                        appendStringNode.execute(sb, with);
-                        start = idx + oldCpLen;
-                        if (++replacements >= maxCount || start >= selfCpLen) {
-                            break;
-                        }
-                        idx = StringUtils.indexOf(self, old, start, selfCpLen, oldCpLen, indexOfStringNode);
-                    } while (idx >= 0);
-                    LoopNode.reportLoopCount(inliningTarget, replacements);
+                    try {
+                        do {
+                            TruffleSafepoint.poll(inliningTarget);
+                            TruffleString substr = substringNode.execute(self, start, idx - start, TS_ENCODING, true);
+                            appendStringNode.execute(sb, substr);
+                            appendStringNode.execute(sb, with);
+                            start = idx + oldCpLen;
+                            if (++replacements >= maxCount || start >= selfCpLen) {
+                                break;
+                            }
+                            idx = StringUtils.indexOf(self, old, start, selfCpLen, oldCpLen, indexOfStringNode);
+                        } while (idx >= 0);
+                    } finally {
+                        LoopNode.reportLoopCount(inliningTarget, replacements);
+                    }
                     TruffleString rest = substringNode.execute(self, start, selfCpLen - start, TS_ENCODING, true);
                     appendStringNode.execute(sb, rest);
                     return toStringNode.execute(sb);
@@ -791,6 +817,7 @@ public abstract class StringNodes {
             }
         }
 
+        @TruffleBoundary
         public static StringReplaceNode getUncached() {
             return StringNodesFactory.StringReplaceNodeGen.getUncached();
         }
@@ -819,42 +846,47 @@ public abstract class StringNodes {
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
             byte[] buffer = new byte[12];
             appendCodePointNode.execute(sb, useDoubleQuotes ? '"' : '\'', 1, true);
-            while (it.hasNext()) {
-                int codepoint = nextNode.execute(it, TS_ENCODING);
-                switch (codepoint) {
-                    case '"':
-                        if (useDoubleQuotes) {
-                            appendCodePointNode.execute(sb, '\\', 1, true);
-                        }
-                        appendCodePointNode.execute(sb, '"', 1, true);
-                        break;
-                    case '\'':
-                        if (!useDoubleQuotes) {
-                            appendCodePointNode.execute(sb, '\\', 1, true);
-                        }
-                        appendCodePointNode.execute(sb, '\'', 1, true);
-                        break;
-                    case '\\':
-                        appendCodePointNode.execute(sb, '\\', 1, true);
-                        appendCodePointNode.execute(sb, '\\', 1, true);
-                        break;
-                    default:
-                        if (StringUtils.isPrintable(codepoint)) {
-                            appendCodePointNode.execute(sb, codepoint, 1, true);
-                        } else {
-                            int len = BytesUtils.unicodeEscape(codepoint, 0, buffer);
-                            for (int i = 0; i < len; i++) {
-                                appendCodePointNode.execute(sb, buffer[i], 1, true);
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    int codepoint = nextNode.execute(it, TS_ENCODING);
+                    switch (codepoint) {
+                        case '"':
+                            if (useDoubleQuotes) {
+                                appendCodePointNode.execute(sb, '\\', 1, true);
                             }
-                        }
-                        break;
+                            appendCodePointNode.execute(sb, '"', 1, true);
+                            break;
+                        case '\'':
+                            if (!useDoubleQuotes) {
+                                appendCodePointNode.execute(sb, '\\', 1, true);
+                            }
+                            appendCodePointNode.execute(sb, '\'', 1, true);
+                            break;
+                        case '\\':
+                            appendCodePointNode.execute(sb, '\\', 1, true);
+                            appendCodePointNode.execute(sb, '\\', 1, true);
+                            break;
+                        default:
+                            if (StringUtils.isPrintable(codepoint)) {
+                                appendCodePointNode.execute(sb, codepoint, 1, true);
+                            } else {
+                                int len = BytesUtils.unicodeEscape(codepoint, 0, buffer);
+                                for (int i = 0; i < len; i++) {
+                                    appendCodePointNode.execute(sb, buffer[i], 1, true);
+                                }
+                            }
+                            break;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, selfLen);
             }
-            LoopNode.reportLoopCount(inliningTarget, selfLen);
             appendCodePointNode.execute(sb, (byte) (useDoubleQuotes ? '"' : '\''), 1, true);
             return toStringNode.execute(sb);
         }
 
+        @TruffleBoundary
         public static StringReprNode getUncached() {
             return StringNodesFactory.StringReprNodeGen.getUncached();
         }

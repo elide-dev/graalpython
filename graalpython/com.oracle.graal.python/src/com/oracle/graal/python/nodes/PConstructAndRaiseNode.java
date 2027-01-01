@@ -306,18 +306,22 @@ public abstract class PConstructAndRaiseNode extends Node {
         }
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PException raiseUncachedSSLError(TruffleString message) {
         return getUncached().raiseSSLError(null, message);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PException raiseUncachedSSLError(TruffleString message, Object... formatArgs) {
         return getUncached().raiseSSLError(null, message, formatArgs);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PException raiseUncachedSSLError(SSLErrorCode errorCode, Exception ex) {
         return getUncached().raiseSSLError(null, errorCode, ex);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static PException raiseUncachedSSLError(SSLErrorCode errorCode, TruffleString format, Object... formatArgs) {
         return getUncached().raiseSSLError(null, errorCode, format, formatArgs);
     }
@@ -346,6 +350,7 @@ public abstract class PConstructAndRaiseNode extends Node {
         return PConstructAndRaiseNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PConstructAndRaiseNode getUncached() {
         return PConstructAndRaiseNodeGen.getUncached();
     }
@@ -354,6 +359,7 @@ public abstract class PConstructAndRaiseNode extends Node {
     @GenerateUncached
     @GenerateCached(false)
     public abstract static class Lazy extends Node {
+        @TruffleBoundary
         public static Lazy getUncached() {
             return LazyNodeGen.getUncached();
         }

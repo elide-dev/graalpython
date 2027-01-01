@@ -50,6 +50,7 @@ import com.oracle.graal.python.builtins.objects.type.slots.TpSlotGetAttr.CallSlo
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -67,6 +68,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyObjectLookupAttrO extends Node {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object type, Object name) {
         return PyObjectLookupAttrONodeGen.getUncached().execute(null, null, type, name);
     }

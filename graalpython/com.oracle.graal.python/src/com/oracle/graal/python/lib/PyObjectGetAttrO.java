@@ -49,6 +49,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -66,6 +67,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyObjectGetAttrO extends Node {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object receiver, Object name) {
         return PyObjectGetAttrONodeGen.getUncached().execute(null, null, receiver, name);
     }

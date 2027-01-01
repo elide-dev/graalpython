@@ -43,6 +43,7 @@ import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
@@ -51,6 +52,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -160,35 +162,44 @@ public final class JSONEncoderBuiltins extends PythonBuiltins {
                         @Cached ListSortNode sortList) {
             JSONWriter writer = new JSONWriter(self, Math.max(indent, 0), this);
             int request = writer.start(obj);
-            while (request != JSONWriter.DONE) {
-                Object value;
-                switch (request) {
-                    case JSONWriter.CALL_DEFAULT:
-                        defaultProfile.enter(inliningTarget);
-                        value = interop.isNull(writer.argument) ? PNone.NONE : callDefault.executeObject(frame, self.defaultFn, writer.argument);
-                        break;
-                    case JSONWriter.CALL_ENCODER:
-                        encoderProfile.enter(inliningTarget);
-                        value = callEncoder.executeObject(frame, self.encoder, writer.argument);
-                        break;
-                    case JSONWriter.GET_ITEMS: {
-                        itemsProfile.enter(inliningTarget);
-                        PList items = constructItems.execute(frame, callGetItems.executeObject(frame, writer.argument));
-                        if (self.sortKeys) {
-                            sortList.execute(frame, items);
-                        }
-                        value = items;
-                        break;
+            int loopCount = 0;
+            try {
+                while (request != JSONWriter.DONE) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    case JSONWriter.GET_ELEMENTS:
-                        elementsProfile.enter(inliningTarget);
-                        value = constructElements.execute(frame, writer.argument);
-                        break;
-                    default:
-                        CompilerDirectives.transferToInterpreter();
-                        throw JSONScannerBuiltins.recursionError(this, language);
+                    Object value;
+                    switch (request) {
+                        case JSONWriter.CALL_DEFAULT:
+                            defaultProfile.enter(inliningTarget);
+                            value = interop.isNull(writer.argument) ? PNone.NONE : callDefault.executeObject(frame, self.defaultFn, writer.argument);
+                            break;
+                        case JSONWriter.CALL_ENCODER:
+                            encoderProfile.enter(inliningTarget);
+                            value = callEncoder.executeObject(frame, self.encoder, writer.argument);
+                            break;
+                        case JSONWriter.GET_ITEMS: {
+                            itemsProfile.enter(inliningTarget);
+                            PList items = constructItems.execute(frame, callGetItems.executeObject(frame, writer.argument));
+                            if (self.sortKeys) {
+                                sortList.execute(frame, items);
+                            }
+                            value = items;
+                            break;
+                        }
+                        case JSONWriter.GET_ELEMENTS:
+                            elementsProfile.enter(inliningTarget);
+                            value = constructElements.execute(frame, writer.argument);
+                            break;
+                        default:
+                            CompilerDirectives.transferToInterpreter();
+                            throw JSONScannerBuiltins.recursionError(this, language);
+                    }
+                    request = writer.resume(value);
                 }
-                request = writer.resume(value);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PFactory.createTuple(language, new Object[]{writer.getResult()});
         }

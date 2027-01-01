@@ -84,6 +84,9 @@ import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -321,29 +324,33 @@ public final class SetBuiltins extends PythonBuiltins {
             // Avoid Python iterator dispatch, but preserve its size checks and hashing behavior.
             // Iterating a dict view or proxy still calls user-defined __hash__ methods, which may
             // mutate the source.
-            while (true) {
-                HashingStorage current = dict.getDictStorage();
-                if (lenNode.execute(inliningTarget, current) != size) {
-                    mutationDetected.enter(inliningTarget);
-                    throw raiseNode.raise(inliningTarget, PythonErrorType.RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, "dictionary");
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    HashingStorage current = dict.getDictStorage();
+                    if (lenNode.execute(inliningTarget, current) != size) {
+                        mutationDetected.enter(inliningTarget);
+                        throw raiseNode.raise(inliningTarget, PythonErrorType.RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, "dictionary");
+                    }
+                    if (current != source) {
+                        storageChanged.enter(inliningTarget);
+                        iterator.checkStorageTransition(source, current);
+                        source = current;
+                    }
+                    if (!storageIterNext.execute(inliningTarget, source, iterator)) {
+                        break;
+                    }
+                    if (seen == size) {
+                        mutationDetected.enter(inliningTarget);
+                        throw raiseNode.raise(inliningTarget, PythonErrorType.RuntimeError, ErrorMessages.DICTIONARY_KEYS_CHANGED_DURING_ITERATION);
+                    }
+                    seen++;
+                    Object key = storageIterKey.execute(inliningTarget, source, iterator);
+                    setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
                 }
-                if (current != source) {
-                    storageChanged.enter(inliningTarget);
-                    iterator.checkStorageTransition(source, current);
-                    source = current;
-                }
-                if (!storageIterNext.execute(inliningTarget, source, iterator)) {
-                    break;
-                }
-                if (seen == size) {
-                    mutationDetected.enter(inliningTarget);
-                    throw raiseNode.raise(inliningTarget, PythonErrorType.RuntimeError, ErrorMessages.DICTIONARY_KEYS_CHANGED_DURING_ITERATION);
-                }
-                seen++;
-                Object key = storageIterKey.execute(inliningTarget, source, iterator);
-                setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, seen);
             }
-            LoopNode.reportLoopCount(inliningTarget, seen);
         }
 
         @Idempotent
@@ -359,17 +366,21 @@ public final class SetBuiltins extends PythonBuiltins {
                         @Cached SequenceStorageNodes.GetItemScalarNode getItemScalarNode,
                         @Exclusive @Cached HashingCollectionNodes.SetItemNode setStorageItem) {
             int i = 0;
-            while (true) {
-                // Hashing or comparing a key can resize the source list or replace its storage.
-                SequenceStorage sequenceStorage = getSequenceStorageNode.execute(inliningTarget, other);
-                if (i >= sequenceStorage.length()) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    // Hashing or comparing a key can resize the source list or replace its storage.
+                    SequenceStorage sequenceStorage = getSequenceStorageNode.execute(inliningTarget, other);
+                    if (i >= sequenceStorage.length()) {
+                        break;
+                    }
+                    Object key = getItemScalarNode.execute(inliningTarget, sequenceStorage, i);
+                    setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
+                    i++;
                 }
-                Object key = getItemScalarNode.execute(inliningTarget, sequenceStorage, i);
-                setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
-                i++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, i);
             }
-            LoopNode.reportLoopCount(inliningTarget, i);
         }
 
         @Specialization(guards = {"!isPHashingCollection(other)", "!isDictKeysView(other)", "!isBuiltinDictMappingproxy(other)",
@@ -381,14 +392,23 @@ public final class SetBuiltins extends PythonBuiltins {
                         @Cached PyIterNextNode nextNode,
                         @Exclusive @Cached HashingCollectionNodes.SetItemNode setStorageItem) {
             Object iterator = getIter.execute(frame, inliningTarget, other);
-            while (true) {
-                Object key;
-                try {
-                    key = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    return;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object key;
+                    try {
+                        key = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return;
+                    }
+                    setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
                 }
-                setStorageItem.execute(frame, inliningTarget, collection, key, PNone.NONE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -397,6 +417,7 @@ public final class SetBuiltins extends PythonBuiltins {
             return SetBuiltinsFactory.UpdateSingleNodeGen.create();
         }
 
+        @TruffleBoundary
         public static UpdateSingleNode getUncached() {
             return SetBuiltinsFactory.UpdateSingleNodeGen.getUncached();
         }

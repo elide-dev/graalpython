@@ -219,6 +219,7 @@ public class TimeNodes {
 
         public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object cls, Object hour, Object minute, Object second, Object microsecond, Object tzInfo, Object fold);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Object cls, Object hour, Object minute, Object second, Object microsecond, Object tzInfo, Object fold) {
             return TimeNodesFactory.SubclassNewNodeGen.getUncached().execute(null, null, cls, hour, minute, second, microsecond, tzInfo, fold);
         }
@@ -290,6 +291,7 @@ public class TimeNodes {
     abstract static class TzInfoNode extends Node {
         public abstract Object execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static Object executeUncached(Node inliningTarget, Object obj) {
             return TimeNodesFactory.TzInfoNodeGen.getUncached().execute(inliningTarget, obj);
         }

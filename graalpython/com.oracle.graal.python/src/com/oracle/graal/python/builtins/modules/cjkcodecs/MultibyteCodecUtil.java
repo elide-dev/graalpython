@@ -90,12 +90,15 @@ import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -451,34 +454,47 @@ public class MultibyteCodecUtil {
                 throw raiseNode.raise(inliningTarget, MemoryError);
             }
 
-            while (!buf.isFull()) {
-                /*
-                 * we don't reuse inleft and outleft here. error callbacks can relocate the cursor
-                 * anywhere on buffer
-                 */
-
-                // data, buf.inpos, buf.inlen, buf.outbuf, (buf.outbuf.length - buf.outbufIdx)
-                int r = codec.encode(state, buf, flags);
-                if ((r == 0) || (r == MBERR_TOOFEW && (flags & MBENC_FLUSH) == 0)) {
-                    break;
-                } else {
-                    encodeErrorNode.execute(frame, codec, state, buf, errors, r);
-                    if (r == MBERR_TOOFEW) {
-                        break;
+            int loopCount = 0;
+            try {
+                while (!buf.isFull()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                }
-            }
+                    /*
+                     * we don't reuse inleft and outleft here. error callbacks can relocate the cursor
+                     * anywhere on buffer
+                     */
 
-            if (codec.canEncreset() && (flags & MBENC_RESET) != 0) {
-                while (true) {
-                    // buf.outbuf, (buf.outbuf.length - buf.outbufIdx)
-                    int r = codec.encreset(state, buf);
-                    if (r == 0) {
+                    // data, buf.inpos, buf.inlen, buf.outbuf, (buf.outbuf.length - buf.outbufIdx)
+                    int r = codec.encode(state, buf, flags);
+                    if ((r == 0) || (r == MBERR_TOOFEW && (flags & MBENC_FLUSH) == 0)) {
                         break;
                     } else {
                         encodeErrorNode.execute(frame, codec, state, buf, errors, r);
+                        if (r == MBERR_TOOFEW) {
+                            break;
+                        }
                     }
                 }
+
+                if (codec.canEncreset() && (flags & MBENC_RESET) != 0) {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        // buf.outbuf, (buf.outbuf.length - buf.outbufIdx)
+                        int r = codec.encreset(state, buf);
+                        if (r == 0) {
+                            break;
+                        } else {
+                            encodeErrorNode.execute(frame, codec, state, buf, errors, r);
+                        }
+                    }
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return buf.createPBytes();

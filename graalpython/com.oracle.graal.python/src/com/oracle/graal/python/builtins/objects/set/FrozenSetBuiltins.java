@@ -63,6 +63,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -339,13 +340,17 @@ public final class FrozenSetBuiltins extends PythonBuiltins {
 
             int len = 0;
             HashingStorageIterator it = getIter.execute(inliningTarget, storage);
-            while (iterNext.execute(inliningTarget, storage, it)) {
-                len++;
-                Object key = iterKey.execute(inliningTarget, storage, it);
-                long tmp = hashNode.execute(frame, inliningTarget, key);
-                hash ^= shuffleBits(tmp);
+            try {
+                while (iterNext.execute(inliningTarget, storage, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    len++;
+                    Object key = iterKey.execute(inliningTarget, storage, it);
+                    long tmp = hashNode.execute(frame, inliningTarget, key);
+                    hash ^= shuffleBits(tmp);
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, len);
             }
-            LoopNode.reportLoopCount(inliningTarget, len);
 
             // TODO:
             // Remove the effect of an odd number of NULL entries

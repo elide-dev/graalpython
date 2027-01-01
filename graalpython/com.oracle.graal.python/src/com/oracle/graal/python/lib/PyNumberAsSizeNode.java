@@ -52,6 +52,7 @@ import com.oracle.graal.python.nodes.util.CastToJavaIntExactNode;
 import com.oracle.graal.python.nodes.util.CastToJavaIntLossyNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -99,6 +100,7 @@ public abstract class PyNumberAsSizeNode extends PNodeWithContext {
         return execute(frame, inliningTarget, object, OverflowError);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeExactUncached(Object object) {
         return getUncached().executeExact(null, null, object);
     }
@@ -188,6 +190,7 @@ public abstract class PyNumberAsSizeNode extends PNodeWithContext {
         return PyNumberAsSizeNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberAsSizeNode getUncached() {
         return PyNumberAsSizeNodeGen.getUncached();
     }

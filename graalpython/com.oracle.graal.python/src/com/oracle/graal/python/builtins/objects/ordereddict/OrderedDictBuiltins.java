@@ -262,15 +262,24 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                         @Cached PyObjectSetItem setItem) {
             Object keys = callKeys.execute(frame, keysMethod);
             Object iterator = getIter.execute(frame, inliningTarget, keys);
-            while (true) {
-                Object key;
-                try {
-                    key = next.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key;
+                    try {
+                        key = next.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object value = getItem.execute(frame, inliningTarget, mapping, key);
+                    setItem.execute(frame, inliningTarget, target, key, value);
                 }
-                Object value = getItem.execute(frame, inliningTarget, mapping, key);
-                setItem.execute(frame, inliningTarget, target, key, value);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }
@@ -286,14 +295,23 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                         @Cached PyIterNextNode next,
                         @Cached SetItemFromSequenceNode setItemFromSequence) {
             Object iterator = getIter.execute(frame, inliningTarget, iterable);
-            while (true) {
-                Object element;
-                try {
-                    element = next.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object element;
+                    try {
+                        element = next.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    setItemFromSequence.execute(frame, inliningTarget, target, element);
                 }
-                setItemFromSequence.execute(frame, inliningTarget, target, element);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }
@@ -384,15 +402,23 @@ public class OrderedDictBuiltins extends PythonBuiltins {
                     HashingStorage storage = dict.getDictStorage();
                     int initialSize = lenNode.execute(inliningTarget, storage);
                     HashingStorageNodes.HashingStorageIterator iterator = getIterator.execute(inliningTarget, storage);
-                    while (iteratorNext.execute(inliningTarget, storage, iterator)) {
-                        Object key = iteratorKey.execute(inliningTarget, storage, iterator);
-                        Object value = iteratorValue.execute(inliningTarget, storage, iterator);
-                        setItem.execute(frame, inliningTarget, self, key, value);
-                        if (initialSize != lenNode.execute(inliningTarget, storage)) {
-                            throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
+                    int loopCount = 0;
+                    try {
+                        while (iteratorNext.execute(inliningTarget, storage, iterator)) {
+                            TruffleSafepoint.poll(inliningTarget);
+                            if (loopCount < Integer.MAX_VALUE) {
+                                loopCount++;
+                            }
+                            Object key = iteratorKey.execute(inliningTarget, storage, iterator);
+                            Object value = iteratorValue.execute(inliningTarget, storage, iterator);
+                            setItem.execute(frame, inliningTarget, self, key, value);
+                            if (initialSize != lenNode.execute(inliningTarget, storage)) {
+                                throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
+                            }
                         }
+                    } finally {
+                        LoopNode.reportLoopCount(inliningTarget, loopCount);
                     }
-                    LoopNode.reportLoopCount(inliningTarget, initialSize);
                 } else {
                     Object keysAttribute = lookupKeys.execute(frame, inliningTarget, mapping, T_KEYS);
                     if (keysAttribute != PNone.NO_VALUE) {

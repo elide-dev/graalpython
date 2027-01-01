@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectExactProfile;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -58,6 +59,7 @@ import com.oracle.truffle.api.nodes.Node;
 public abstract class PyComplexCheckExactNode extends Node {
     public abstract boolean execute(Node inliningTarget, Object object);
 
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyComplexCheckExactNodeGen.getUncached().execute(null, object);
     }

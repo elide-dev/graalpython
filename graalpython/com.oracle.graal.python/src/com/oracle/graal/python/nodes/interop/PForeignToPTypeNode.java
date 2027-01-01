@@ -45,6 +45,7 @@ import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 import com.oracle.graal.python.PythonLanguage.ForeignLanguageView;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -124,6 +125,7 @@ public abstract class PForeignToPTypeNode extends Node {
         return PForeignToPTypeNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PForeignToPTypeNode getUncached() {
         return PForeignToPTypeNodeGen.getUncached();
     }

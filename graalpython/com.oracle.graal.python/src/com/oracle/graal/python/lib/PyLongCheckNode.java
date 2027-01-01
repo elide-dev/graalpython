@@ -56,6 +56,7 @@ import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObject
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.object.IsForeignObjectNode;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -75,6 +76,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @GenerateCached(false)
 public abstract class PyLongCheckNode extends PNodeWithContext {
+    @TruffleBoundary
     public static boolean executeUncached(Object o) {
         return PyLongCheckNodeGen.getUncached().execute(null, o);
     }
@@ -125,6 +127,7 @@ public abstract class PyLongCheckNode extends PNodeWithContext {
         return false;
     }
 
+    @TruffleBoundary
     public static PyLongCheckNode getUncached() {
         return PyLongCheckNodeGen.getUncached();
     }

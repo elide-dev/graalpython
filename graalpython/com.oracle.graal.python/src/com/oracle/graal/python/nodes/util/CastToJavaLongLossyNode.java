@@ -59,6 +59,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 @GenerateCached(false)
 public abstract class CastToJavaLongLossyNode extends CastToJavaLongNode {
 
+    @TruffleBoundary
     public static long executeUncached(Object x) throws CannotCastException {
         return CastToJavaLongLossyNodeGen.getUncached().execute(null, x);
     }

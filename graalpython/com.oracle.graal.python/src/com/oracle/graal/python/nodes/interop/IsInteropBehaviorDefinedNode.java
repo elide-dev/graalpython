@@ -43,6 +43,7 @@ package com.oracle.graal.python.nodes.interop;
 import com.oracle.graal.python.builtins.objects.PythonAbstractObject;
 import com.oracle.graal.python.nodes.HiddenAttr;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -71,6 +72,7 @@ public abstract class IsInteropBehaviorDefinedNode extends Node {
         return IsInteropBehaviorDefinedNodeGen.create();
     }
 
+    @TruffleBoundary
     public static IsInteropBehaviorDefinedNode getUncached() {
         return IsInteropBehaviorDefinedNodeGen.getUncached();
     }

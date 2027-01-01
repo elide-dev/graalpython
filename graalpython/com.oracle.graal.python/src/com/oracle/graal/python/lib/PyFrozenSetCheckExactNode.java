@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.set.PFrozenSet;
 import com.oracle.graal.python.nodes.PGuards;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -58,6 +59,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateInline
 @ImportStatic(PGuards.class)
 public abstract class PyFrozenSetCheckExactNode extends Node {
+    @TruffleBoundary
     public static boolean executeUncached(Object object) {
         return PyFrozenSetCheckExactNodeGen.getUncached().execute(null, object);
     }

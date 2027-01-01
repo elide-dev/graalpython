@@ -199,6 +199,7 @@ import com.oracle.graal.python.util.NumericSupport;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -1723,15 +1724,24 @@ public class PUnpickler extends PythonBuiltinObject {
                 HashingStorageIteratorNext nextNode = ensureHashingStorageIteratorNext();
                 HashingStorageIteratorKey getKeyNode = ensureHashingStorageIteratorKey();
                 HashingStorageIteratorValue getValueNode = ensureHashingStorageIteratorValue();
-                while (nextNode.executeCached(storage, it)) {
-                    Object key = getKeyNode.executeCached(storage, it);
-                    if (key instanceof TruffleString ts) {
-                        key = PythonUtils.internString(ts);
-                    } else if (key instanceof PString ps && PGuards.isBuiltinPString(ps)) {
-                        ps.intern();
-                        key = ps.getMaterialized();
+                int loopCount = 0;
+                try {
+                    while (nextNode.executeCached(storage, it)) {
+                        TruffleSafepoint.poll(this);
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object key = getKeyNode.executeCached(storage, it);
+                        if (key instanceof TruffleString ts) {
+                            key = PythonUtils.internString(ts);
+                        } else if (key instanceof PString ps && PGuards.isBuiltinPString(ps)) {
+                            ps.intern();
+                            key = ps.getMaterialized();
+                        }
+                        pyObjectSetItem(frame, dict, key, getValueNode.executeCached(storage, it));
                     }
-                    pyObjectSetItem(frame, dict, key, getValueNode.executeCached(storage, it));
+                } finally {
+                    LoopNode.reportLoopCount(this, loopCount);
                 }
             }
 
@@ -1745,9 +1755,18 @@ public class PUnpickler extends PythonBuiltinObject {
                 HashingStorageIteratorNext nextNode = ensureHashingStorageIteratorNext();
                 HashingStorageIteratorKey getKeyNode = ensureHashingStorageIteratorKey();
                 HashingStorageIteratorValue getValueNode = ensureHashingStorageIteratorValue();
-                while (nextNode.executeCached(storage, it)) {
-                    // Note: in CPython they write into the object dict using PyObject_SetItem
-                    setAttribute(frame, inst, getKeyNode.executeCached(storage, it), getValueNode.executeCached(storage, it));
+                int loopCount = 0;
+                try {
+                    while (nextNode.executeCached(storage, it)) {
+                        TruffleSafepoint.poll(this);
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        // Note: in CPython they write into the object dict using PyObject_SetItem
+                        setAttribute(frame, inst, getKeyNode.executeCached(storage, it), getValueNode.executeCached(storage, it));
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(this, loopCount);
                 }
             }
         }

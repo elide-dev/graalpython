@@ -43,6 +43,7 @@ package com.oracle.graal.python.lib;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -62,6 +63,7 @@ import com.oracle.truffle.api.strings.TruffleStringIterator;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class PyObjectAsciiAsTruffleStringNode extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static TruffleString executeUncached(Object object) {
         return PyObjectAsciiAsTruffleStringNodeGen.getUncached().execute(null, null, object);
     }
@@ -92,6 +94,7 @@ public abstract class PyObjectAsciiAsTruffleStringNode extends PNodeWithContext 
         return PyObjectAsciiAsTruffleStringNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectAsciiAsTruffleStringNode getUncached() {
         return PyObjectAsciiAsTruffleStringNodeGen.getUncached();
     }

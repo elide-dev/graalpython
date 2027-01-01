@@ -48,6 +48,8 @@ import com.oracle.graal.python.nodes.call.special.CallQuaternaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.CallTernaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -69,11 +71,13 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline(inlineByDefault = true)
 public abstract class PyObjectCallMethodObjArgs extends Node {
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object receiver, TruffleString name, Object... arguments) {
         return PyObjectCallMethodObjArgsNodeGen.getUncached().executeInternal(null, null, receiver, name, arguments);
     }
 
     public static Object executeUncached(Frame frame, Object receiver, TruffleString name, Object... arguments) {
+        CompilerAsserts.neverPartOfCompilation();
         return PyObjectCallMethodObjArgsNodeGen.getUncached().executeInternal(frame, null, receiver, name, arguments);
     }
 
@@ -141,6 +145,7 @@ public abstract class PyObjectCallMethodObjArgs extends Node {
         return PyObjectCallMethodObjArgsNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectCallMethodObjArgs getUncached() {
         return PyObjectCallMethodObjArgsNodeGen.getUncached();
     }

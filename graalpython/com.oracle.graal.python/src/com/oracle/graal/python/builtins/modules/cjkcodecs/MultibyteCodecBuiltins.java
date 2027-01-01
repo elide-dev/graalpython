@@ -67,6 +67,8 @@ import com.oracle.graal.python.nodes.function.builtins.PythonTernaryClinicBuilti
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -75,6 +77,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -184,7 +187,8 @@ public final class MultibyteCodecBuiltins extends PythonBuiltins {
 
         // _multibytecodec_MultibyteCodec_decode_impl
         @Specialization
-        Object decode(VirtualFrame frame, MultibyteCodecObject self, Object inputObj, TruffleString errors,
+        static Object decode(VirtualFrame frame, MultibyteCodecObject self, Object inputObj, TruffleString errors,
+                        @Bind Node inliningTarget,
                         @Cached BytesNodes.ToBytesNode toBytesNode,
                         @Cached MultibyteCodecUtil.DecodeErrorNode decodeErrorNode,
                         @Cached TruffleString.EqualNode isEqual,
@@ -199,13 +203,22 @@ public final class MultibyteCodecBuiltins extends PythonBuiltins {
             }
             MultibyteDecodeBuffer buf = new MultibyteDecodeBuffer(input);
             MultibyteCodecState state = self.codec.decinit(errorcb);
-            while (!buf.isFull()) {
-                int r = self.codec.decode(state, buf, this);
-                if (r == 0) {
-                    break;
-                } else {
-                    decodeErrorNode.execute(frame, self.codec, buf, errorcb, r);
+            int loopCount = 0;
+            try {
+                while (!buf.isFull()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int r = self.codec.decode(state, buf, inliningTarget);
+                    if (r == 0) {
+                        break;
+                    } else {
+                        decodeErrorNode.execute(frame, self.codec, buf, errorcb, r);
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return PFactory.createTuple(language, new Object[]{buf.toTString(), datalen});

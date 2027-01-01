@@ -47,6 +47,7 @@ import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.builtins.TupleNodes.ConstructTupleNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -63,6 +64,7 @@ public abstract class AbstractObjectGetBasesNode extends PNodeWithContext {
 
     public abstract PTuple execute(Frame frame, Node inliningTarget, Object cls);
 
+    @TruffleBoundary
     public static AbstractObjectGetBasesNode getUncached() {
         return AbstractObjectGetBasesNodeGen.getUncached();
     }

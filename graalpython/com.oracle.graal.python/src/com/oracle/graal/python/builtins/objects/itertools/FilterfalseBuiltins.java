@@ -74,12 +74,14 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
@@ -152,14 +154,23 @@ public final class FilterfalseBuiltins extends PythonBuiltins {
             boolean hasFunc = hasFuncProfile.profile(inliningTarget, func != null);
             Object result;
             boolean cont;
-            do {
-                result = callIterNext.execute(frame, inliningTarget, iterNext, sequence);
-                Object good = result;
-                if (hasFunc) {
-                    good = callNode.execute(frame, func, result);
-                }
-                cont = isTrue.execute(frame, good);
-            } while (loopConditionProfile.profile(inliningTarget, cont));
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    result = callIterNext.execute(frame, inliningTarget, iterNext, sequence);
+                    Object good = result;
+                    if (hasFunc) {
+                        good = callNode.execute(frame, func, result);
+                    }
+                    cont = isTrue.execute(frame, good);
+                } while (loopConditionProfile.profile(inliningTarget, cont));
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             return result;
         }
     }

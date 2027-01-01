@@ -85,6 +85,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
         return execute(null, string, base);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object string, int base) {
         return PyLongFromUnicodeObjectNodeGen.getUncached().execute(null, string, base);
     }

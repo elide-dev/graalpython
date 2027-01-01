@@ -103,6 +103,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -166,16 +167,34 @@ public final class SimpleNamespaceBuiltins extends PythonBuiltins {
                 }
                 HashingStorage storage = dict.getDictStorage();
                 HashingStorageIterator iterator = getIterator.execute(inliningTarget, storage);
-                while (iteratorNext.execute(inliningTarget, storage, iterator)) {
-                    Object key = iteratorKey.execute(inliningTarget, storage, iterator);
-                    if (!PGuards.isString(key)) {
-                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.KEYWORDS_S_MUST_BE_STRINGS);
+                int checkLoopCount = 0;
+                try {
+                    while (iteratorNext.execute(inliningTarget, storage, iterator)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && checkLoopCount < Integer.MAX_VALUE) {
+                            checkLoopCount++;
+                        }
+                        Object key = iteratorKey.execute(inliningTarget, storage, iterator);
+                        if (!PGuards.isString(key)) {
+                            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.KEYWORDS_S_MUST_BE_STRINGS);
+                        }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, checkLoopCount);
                 }
                 iterator = getIterator.execute(inliningTarget, storage);
-                while (iteratorNext.execute(inliningTarget, storage, iterator)) {
-                    Object key = iteratorKey.execute(inliningTarget, storage, iterator);
-                    writeAttrNode.execute(self, castString.execute(inliningTarget, key), iteratorValue.execute(inliningTarget, storage, iterator));
+                int writeLoopCount = 0;
+                try {
+                    while (iteratorNext.execute(inliningTarget, storage, iterator)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && writeLoopCount < Integer.MAX_VALUE) {
+                            writeLoopCount++;
+                        }
+                        Object key = iteratorKey.execute(inliningTarget, storage, iterator);
+                        writeAttrNode.execute(self, castString.execute(inliningTarget, key), iteratorValue.execute(inliningTarget, storage, iterator));
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, writeLoopCount);
                 }
             }
             for (PKeyword keyword : kwargs) {

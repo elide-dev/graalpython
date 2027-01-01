@@ -79,6 +79,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonBinaryClinicBuiltin
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -87,6 +88,7 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedCountingConditionProfile;
@@ -160,24 +162,33 @@ public final class RawIOBaseBuiltins extends PythonBuiltins {
                         @CachedLibrary(limit = "1") PythonBufferAccessLibrary bufferLib,
                         @Cached PRaiseNode raiseNode) {
             ByteArrayOutputStream chunks = createOutputStream();
-            while (true) {
-                Object data = callMethodRead.execute(frame, inliningTarget, self, T_READ, DEFAULT_BUFFER_SIZE);
-                // TODO _PyIO_trap_eintr [GR-23297]
-                if (dataNoneProfile.profile(inliningTarget, data == PNone.NONE)) {
-                    if (chunksSize0Profile.profile(inliningTarget, chunks.size() == 0)) {
-                        return data;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    break;
+                    Object data = callMethodRead.execute(frame, inliningTarget, self, T_READ, DEFAULT_BUFFER_SIZE);
+                    // TODO _PyIO_trap_eintr [GR-23297]
+                    if (dataNoneProfile.profile(inliningTarget, data == PNone.NONE)) {
+                        if (chunksSize0Profile.profile(inliningTarget, chunks.size() == 0)) {
+                            return data;
+                        }
+                        break;
+                    }
+                    if (!(data instanceof PBytes)) {
+                        throw raiseNode.raise(inliningTarget, TypeError, S_SHOULD_RETURN_BYTES, "read()");
+                    }
+                    byte[] bytes = bufferLib.getInternalOrCopiedByteArray(data);
+                    int bytesLen = bufferLib.getBufferLength(data);
+                    if (bytesLen0Profile.profile(inliningTarget, bytesLen == 0)) {
+                        break;
+                    }
+                    append(chunks, bytes, bytesLen);
                 }
-                if (!(data instanceof PBytes)) {
-                    throw raiseNode.raise(inliningTarget, TypeError, S_SHOULD_RETURN_BYTES, "read()");
-                }
-                byte[] bytes = bufferLib.getInternalOrCopiedByteArray(data);
-                int bytesLen = bufferLib.getBufferLength(data);
-                if (bytesLen0Profile.profile(inliningTarget, bytesLen == 0)) {
-                    break;
-                }
-                append(chunks, bytes, bytesLen);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return PFactory.createBytes(PythonLanguage.get(inliningTarget), toByteArray(chunks));

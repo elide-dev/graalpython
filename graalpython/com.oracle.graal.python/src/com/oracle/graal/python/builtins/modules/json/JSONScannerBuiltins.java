@@ -51,12 +51,14 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -147,19 +149,28 @@ public final class JSONScannerBuiltins extends PythonBuiltins {
             }
             JSONReader reader = new JSONReader(language, self, string);
             int request = reader.start(idx);
-            while (request != JSONReader.DONE) {
-                Object value;
-                if (request == JSONReader.CALL) {
-                    hookProfile.enter(inliningTarget);
-                    value = callHook.executeObject(frame, reader.callable, reader.argument);
-                } else if (request == JSONReader.CONVERT_INT) {
-                    convertIntProfile.enter(inliningTarget);
-                    value = pyLongFromUnicodeObject.execute(inliningTarget, (TruffleString) reader.argument, 10);
-                } else {
-                    errorProfile.enter(inliningTarget);
-                    throw raiseError(frame, boundaryCallData, inliningTarget, language, reader, request, string);
+            int loopCount = 0;
+            try {
+                while (request != JSONReader.DONE) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object value;
+                    if (request == JSONReader.CALL) {
+                        hookProfile.enter(inliningTarget);
+                        value = callHook.executeObject(frame, reader.callable, reader.argument);
+                    } else if (request == JSONReader.CONVERT_INT) {
+                        convertIntProfile.enter(inliningTarget);
+                        value = pyLongFromUnicodeObject.execute(inliningTarget, (TruffleString) reader.argument, 10);
+                    } else {
+                        errorProfile.enter(inliningTarget);
+                        throw raiseError(frame, boundaryCallData, inliningTarget, language, reader, request, string);
+                    }
+                    request = reader.resume(value);
                 }
-                request = reader.resume(value);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             self.expectedValues = reader.getUsedCapacity();
             return PFactory.createTuple(language, new Object[]{reader.getResult(), reader.position});

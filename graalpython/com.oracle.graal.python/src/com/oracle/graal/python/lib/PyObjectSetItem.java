@@ -53,6 +53,8 @@ import com.oracle.graal.python.lib.PySequenceGetItemNode.IndexForSqSlot;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -77,9 +79,11 @@ import com.oracle.truffle.api.nodes.Node;
 @ImportStatic(PGuards.class)
 public abstract class PyObjectSetItem extends Node {
     public static void executeUncached(Frame frame, Object container, Object index, Object value) {
+        CompilerAsserts.neverPartOfCompilation();
         PyObjectSetItemNodeGen.getUncached().execute(frame, null, container, index, value);
     }
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static void executeUncached(Object container, Object index, Object value) {
         PyObjectSetItemNodeGen.getUncached().execute(null, null, container, index, value);
     }
@@ -157,6 +161,7 @@ public abstract class PyObjectSetItem extends Node {
         return PyObjectSetItemNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectSetItem getUncached() {
         return PyObjectSetItemNodeGen.getUncached();
     }

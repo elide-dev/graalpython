@@ -347,6 +347,7 @@ public final class CSVDialectBuiltins extends PythonBuiltins {
                             skipInitialSpace, strict);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private static void checkChar(Node raisingNode, TruffleString name, int codePoint, TruffleString lineTerminator, boolean allowSpace) {
             if (codePoint == '\r' || codePoint == '\n' || (codePoint == ' ' && !allowSpace)) {
                 throw PRaiseNode.raiseStatic(raisingNode, ValueError, ErrorMessages.BAD_S_VALUE, name);

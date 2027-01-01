@@ -83,6 +83,7 @@ public final class PySequenceArrayWrapper {
 
         public abstract NativeSequenceStorage execute(Node inliningTarget, SequenceStorage object, boolean isBytesLike);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static NativeSequenceStorage executeUncached(SequenceStorage object, boolean isBytesLike) {
             return ToNativeStorageNodeGen.getUncached().execute(null, object, isBytesLike);
         }

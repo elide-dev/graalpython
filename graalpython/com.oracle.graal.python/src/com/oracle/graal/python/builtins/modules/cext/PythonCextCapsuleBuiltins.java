@@ -143,6 +143,7 @@ public final class PythonCextCapsuleBuiltins {
 
         public abstract long execute(Node inliningTarget, Object capsule, long name);
 
+        @TruffleBoundary
         public static PyCapsuleGetPointerNode getUncached() {
             return PythonCextCapsuleBuiltinsFactory.PyCapsuleGetPointerNodeGen.getUncached();
         }

@@ -97,6 +97,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -132,13 +133,22 @@ public final class BaseSetBuiltins extends PythonBuiltins {
             boolean first = true;
             appendStringNode.execute(sb, T_LBRACE);
             HashingStorageIterator it = getIter.execute(inliningTarget, storage);
-            while (iterNext.execute(inliningTarget, storage, it)) {
-                if (first) {
-                    first = false;
-                } else {
-                    appendStringNode.execute(sb, T_COMMA_SPACE);
+            int loopCount = 0;
+            try {
+                while (iterNext.execute(inliningTarget, storage, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (first) {
+                        first = false;
+                    } else {
+                        appendStringNode.execute(sb, T_COMMA_SPACE);
+                    }
+                    appendStringNode.execute(sb, repr.execute(frame, inliningTarget, iterKey.execute(inliningTarget, storage, it)));
                 }
-                appendStringNode.execute(sb, repr.execute(frame, inliningTarget, iterKey.execute(inliningTarget, storage, it)));
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             appendStringNode.execute(sb, T_RBRACE);
         }
@@ -461,16 +471,25 @@ public final class BaseSetBuiltins extends PythonBuiltins {
                         @Cached PyObjectGetIter getIter,
                         @Cached PyIterNextNode nextNode) {
             Object iterator = getIter.execute(frame, inliningTarget, other);
-            while (true) {
-                Object nextValue;
-                try {
-                    nextValue = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    return true;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object nextValue;
+                    try {
+                        nextValue = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return true;
+                    }
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (getHashingStorageItem.hasKey(frame, inliningTarget, self, nextValue)) {
+                        return false;
+                    }
                 }
-                if (getHashingStorageItem.hasKey(frame, inliningTarget, self, nextValue)) {
-                    return false;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 

@@ -46,6 +46,8 @@ import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
 import com.oracle.graal.python.nodes.frame.ReadFrameNode;
 import com.oracle.graal.python.nodes.object.GetOrCreateDictNode;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -68,7 +70,16 @@ public abstract class PyEvalGetGlobals extends Node {
     public abstract PythonObject execute(VirtualFrame frame, Node inliningTarget);
 
     public static PythonObject executeUncached(VirtualFrame frame) {
+        if (frame == null) {
+            return executeUncached();
+        }
+        CompilerDirectives.transferToInterpreter();
         return PyEvalGetGlobalsNodeGen.getUncached().execute(frame, null);
+    }
+
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static PythonObject executeUncached() {
+        return PyEvalGetGlobalsNodeGen.getUncached().execute(null, null);
     }
 
     @Specialization(guards = {"frame != null", "globals != null"})

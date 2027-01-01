@@ -93,6 +93,8 @@ import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -101,6 +103,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -285,23 +288,32 @@ public class UnpicklerBuiltins extends PythonBuiltins {
                 int newMemoLen = 0;
                 final HashingStorage dictStorage = dict.getDictStorage();
                 HashingStorageIterator it = getStorageIter.execute(inliningTarget, dictStorage);
-                while (storageIterNext.execute(inliningTarget, dictStorage, it)) {
-                    Object key = storageIterKey.execute(inliningTarget, dictStorage, it);
-                    Object value = storageIterValue.execute(inliningTarget, dictStorage, it);
-                    if (!PGuards.canBeInteger(key)) {
-                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.MEMO_KEY_MUST_BE_INT);
+                int loopCount = 0;
+                try {
+                    while (storageIterNext.execute(inliningTarget, dictStorage, it)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object key = storageIterKey.execute(inliningTarget, dictStorage, it);
+                        Object value = storageIterValue.execute(inliningTarget, dictStorage, it);
+                        if (!PGuards.canBeInteger(key)) {
+                            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.MEMO_KEY_MUST_BE_INT);
+                        }
+                        final int idx = asSizeNode.executeExact(frame, inliningTarget, key);
+                        if (idx < 0) {
+                            throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.MEMO_KEY_MUST_BE_POS_INT);
+                        }
+                        if (idx >= newMemo.length) {
+                            newMemo = PythonUtils.arrayCopyOf(newMemo, Math.max(newMemo.length * 2, idx + 1));
+                        }
+                        if (newMemo[idx] == null) {
+                            newMemoLen++;
+                        }
+                        newMemo[idx] = value;
                     }
-                    final int idx = asSizeNode.executeExact(frame, inliningTarget, key);
-                    if (idx < 0) {
-                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.MEMO_KEY_MUST_BE_POS_INT);
-                    }
-                    if (idx >= newMemo.length) {
-                        newMemo = PythonUtils.arrayCopyOf(newMemo, Math.max(newMemo.length * 2, idx + 1));
-                    }
-                    if (newMemo[idx] == null) {
-                        newMemoLen++;
-                    }
-                    newMemo[idx] = value;
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
                 self.setMemo(newMemo, newMemoLen);
             } else {

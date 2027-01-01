@@ -205,6 +205,7 @@ public abstract class AbstractImportNode extends PNodeWithContext {
             return importModuleLevel.execute(frame, context, name, globals, fromList, level);
         }
 
+        @TruffleBoundary
         public static ImportName getUncached() {
             return ImportNameNodeGen.getUncached();
         }
@@ -411,6 +412,7 @@ public abstract class AbstractImportNode extends PNodeWithContext {
             }
         }
 
+        @TruffleBoundary
         public static PyModuleIsInitializing getUncached() {
             return AbstractImportNodeFactory.PyModuleIsInitializingNodeGen.getUncached();
         }
@@ -572,7 +574,7 @@ public abstract class AbstractImportNode extends PNodeWithContext {
             for (int levelUp = 1; levelUp < level; levelUp += 1) {
                 lastDotIdx = lastIndexOfCodePointNode.execute(pkgString, '.', lastDotIdx, 0, TS_ENCODING);
                 if (lastDotIdx < 0) {
-                    throw PConstructAndRaiseNode.getUncached().raiseImportError(frame, ATTEMPTED_RELATIVE_IMPORT_BEYOND_TOPLEVEL);
+                    throw noParentError(frame, constructAndRaiseNode);
                 }
             }
 

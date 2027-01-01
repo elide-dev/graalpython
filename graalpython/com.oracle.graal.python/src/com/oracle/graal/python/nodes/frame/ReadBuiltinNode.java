@@ -53,6 +53,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -151,6 +152,7 @@ public abstract class ReadBuiltinNode extends PNodeWithContext {
         return ReadBuiltinNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ReadBuiltinNode getUncached() {
         return ReadBuiltinNodeGen.getUncached();
     }

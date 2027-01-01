@@ -101,6 +101,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -112,6 +113,7 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -595,14 +597,23 @@ public final class DictBuiltins extends PythonBuiltins {
             Object dict = callCtor.execute(frame, cls);
             Object val = value == PNone.NO_VALUE ? PNone.NONE : value;
             Object it = getIter.execute(frame, inliningTarget, iterable);
-            while (true) {
-                Object key;
-                try {
-                    key = nextNode.execute(frame, inliningTarget, it);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object key;
+                    try {
+                        key = nextNode.execute(frame, inliningTarget, it);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    setItem.execute(frame, inliningTarget, dict, key, val);
                 }
-                setItem.execute(frame, inliningTarget, dict, key, val);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return dict;
         }

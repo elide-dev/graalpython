@@ -102,6 +102,8 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.ArrayUtils;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -113,6 +115,7 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -317,62 +320,75 @@ public final class BufferedReaderMixinBuiltins extends AbstractBufferedIOBuiltin
                     flushAndRewindUnlockedNode.execute(frame, inliningTarget, self);
                 }
                 self.resetRead(); // _bufferedreader_reset_buf
-                while (remaining > 0) {
-                    /*- We want to read a whole block at the end into buffer.
-                    If we had readv() we could do this in one pass. */
-                    int r = minusLastBlock(self, remaining);
-                    if (r == 0) {
-                        break;
-                    }
-                    byte[] fill = rawReadNode.execute(frame, inliningTarget, self, r);
-                    if (fill == BLOCKED) {
-                        r = -2;
-                    } else {
-                        r = fill.length;
-                        PythonUtils.arraycopy(fill, 0, res, written, r);
-                    }
-                    if (r == 0 || r == -2) {
-                        /* EOF occurred */
-                        if (r == 0 || written > 0) {
-                            return PFactory.createBytes(language, PythonUtils.arrayCopyOf(res, written));
+                int loopCount = 0;
+                try {
+                    while (remaining > 0) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
                         }
-                        return PNone.NONE;
-                    }
-                    remaining -= r;
-                    written += r;
-                }
-                assert remaining <= self.getBufferSize();
-                self.setPos(0);
-                self.setRawPos(0);
-                self.setReadEnd(0);
-                /*- NOTE: when the read is satisfied, we avoid issuing any additional
-                   reads, which could block indefinitely (e.g. on a socket).
-                   See issue #9550. */
-                while (remaining > 0 && self.getReadEnd() < self.getBufferSize()) {
-                    int r = fillBufferNode.execute(frame, inliningTarget, self);
-                    if (r == 0 || r == -2) {
-                        /* EOF occurred */
-                        if (r == 0 || written > 0) {
-                            return PFactory.createBytes(language, PythonUtils.arrayCopyOf(res, written));
+                        /*- We want to read a whole block at the end into buffer.
+                        If we had readv() we could do this in one pass. */
+                        int r = minusLastBlock(self, remaining);
+                        if (r == 0) {
+                            break;
                         }
-                        return PNone.NONE;
-                    }
-                    if (remaining > r) {
-                        // memcpy(out + written, self.buffer + self.pos, r);
-                        PythonUtils.arraycopy(self.getBuffer(), self.getPos(), res, written, r);
-                        written += r;
-                        self.incPos(r);
+                        byte[] fill = rawReadNode.execute(frame, inliningTarget, self, r);
+                        if (fill == BLOCKED) {
+                            r = -2;
+                        } else {
+                            r = fill.length;
+                            PythonUtils.arraycopy(fill, 0, res, written, r);
+                        }
+                        if (r == 0 || r == -2) {
+                            /* EOF occurred */
+                            if (r == 0 || written > 0) {
+                                return PFactory.createBytes(language, PythonUtils.arrayCopyOf(res, written));
+                            }
+                            return PNone.NONE;
+                        }
                         remaining -= r;
-                    } else { // (mq) `if (remaining > 0)` always true
-                        // memcpy(out + written, self.buffer + self.pos, remaining);
-                        PythonUtils.arraycopy(self.getBuffer(), self.getPos(), res, written, remaining);
-                        written += remaining;
-                        self.incPos(remaining);
-                        remaining = 0;
+                        written += r;
                     }
-                    if (remaining == 0) {
-                        break;
+                    assert remaining <= self.getBufferSize();
+                    self.setPos(0);
+                    self.setRawPos(0);
+                    self.setReadEnd(0);
+                    /*- NOTE: when the read is satisfied, we avoid issuing any additional
+                       reads, which could block indefinitely (e.g. on a socket).
+                       See issue #9550. */
+                    while (remaining > 0 && self.getReadEnd() < self.getBufferSize()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        int r = fillBufferNode.execute(frame, inliningTarget, self);
+                        if (r == 0 || r == -2) {
+                            /* EOF occurred */
+                            if (r == 0 || written > 0) {
+                                return PFactory.createBytes(language, PythonUtils.arrayCopyOf(res, written));
+                            }
+                            return PNone.NONE;
+                        }
+                        if (remaining > r) {
+                            // memcpy(out + written, self.buffer + self.pos, r);
+                            PythonUtils.arraycopy(self.getBuffer(), self.getPos(), res, written, r);
+                            written += r;
+                            self.incPos(r);
+                            remaining -= r;
+                        } else { // (mq) `if (remaining > 0)` always true
+                            // memcpy(out + written, self.buffer + self.pos, remaining);
+                            PythonUtils.arraycopy(self.getBuffer(), self.getPos(), res, written, remaining);
+                            written += remaining;
+                            self.incPos(remaining);
+                            remaining = 0;
+                        }
+                        if (remaining == 0) {
+                            break;
+                        }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
 
                 return PFactory.createBytes(language, res);
@@ -443,32 +459,41 @@ public final class BufferedReaderMixinBuiltins extends AbstractBufferedIOBuiltin
                 ByteArrayOutputStream chunks = createOutputStream();
 
                 int dataLen = data.length;
-                while (true) {
-                    if (dataLen != 0) {
-                        append(chunks, data, dataLen);
-                        dataLen = 0;
-                    }
+                int loopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        if (dataLen != 0) {
+                            append(chunks, data, dataLen);
+                            dataLen = 0;
+                        }
 
-                    /* Read until EOF or until read() would block. */
-                    Object r = callMethod.execute(frame, inliningTarget, self.getRaw(), T_READ);
-                    if (r != PNone.NONE && !(r instanceof PBytes)) {
-                        throw raiseNode.raise(inliningTarget, TypeError, IO_S_SHOULD_RETURN_BYTES, "read()");
-                    }
-                    if (r != PNone.NONE) {
-                        dataLen = bufferLib.getBufferLength(r);
-                        data = bufferLib.getInternalOrCopiedByteArray(r);
-                    }
-                    if (dataLen == 0) {
-                        if (currentSize == 0) {
-                            return r;
-                        } else {
-                            return PFactory.createBytes(language, toByteArray(chunks));
+                        /* Read until EOF or until read() would block. */
+                        Object r = callMethod.execute(frame, inliningTarget, self.getRaw(), T_READ);
+                        if (r != PNone.NONE && !(r instanceof PBytes)) {
+                            throw raiseNode.raise(inliningTarget, TypeError, IO_S_SHOULD_RETURN_BYTES, "read()");
+                        }
+                        if (r != PNone.NONE) {
+                            dataLen = bufferLib.getBufferLength(r);
+                            data = bufferLib.getInternalOrCopiedByteArray(r);
+                        }
+                        if (dataLen == 0) {
+                            if (currentSize == 0) {
+                                return r;
+                            } else {
+                                return PFactory.createBytes(language, toByteArray(chunks));
+                            }
+                        }
+                        currentSize += dataLen;
+                        if (self.getAbsPos() != -1) {
+                            self.incAbsPos(dataLen);
                         }
                     }
-                    currentSize += dataLen;
-                    if (self.getAbsPos() != -1) {
-                        self.incAbsPos(dataLen);
-                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             } finally {
                 EnterBufferedNode.leave(self);
@@ -706,33 +731,42 @@ public final class BufferedReaderMixinBuiltins extends AbstractBufferedIOBuiltin
                     flushAndRewindUnlockedNode.execute(frame, inliningTarget, self);
                 }
 
-                while (true) {
-                    self.resetRead(); // _bufferedreader_reset_buf
-                    n = fillBufferNode.execute(frame, inliningTarget, self);
-                    if (n <= 0) {
-                        break;
-                    }
-                    if (limit >= 0 && n > limit) {
-                        n = limit;
-                    }
-                    int end = n;
-                    int s = 0;
-                    while (s < end) {
-                        if (self.getBuffer()[s++] == '\n') {
-                            append(chunks, self.getBuffer(), 0, s);
-                            self.setPos(s);
+                int loopCount = 0;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        self.resetRead(); // _bufferedreader_reset_buf
+                        n = fillBufferNode.execute(frame, inliningTarget, self);
+                        if (n <= 0) {
+                            break;
+                        }
+                        if (limit >= 0 && n > limit) {
+                            n = limit;
+                        }
+                        int end = n;
+                        int s = 0;
+                        while (s < end) {
+                            if (self.getBuffer()[s++] == '\n') {
+                                append(chunks, self.getBuffer(), 0, s);
+                                self.setPos(s);
+                                return toByteArray(chunks);
+                            }
+                        }
+                        if (n == limit) {
+                            append(chunks, self.getBuffer(), 0, n);
+                            self.setPos(n);
                             return toByteArray(chunks);
                         }
-                    }
-                    if (n == limit) {
                         append(chunks, self.getBuffer(), 0, n);
-                        self.setPos(n);
-                        return toByteArray(chunks);
+                        if (limit >= 0) {
+                            limit -= n;
+                        }
                     }
-                    append(chunks, self.getBuffer(), 0, n);
-                    if (limit >= 0) {
-                        limit -= n;
-                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
                 return toByteArray(chunks);
             } finally {

@@ -81,12 +81,14 @@ import com.oracle.graal.python.nodes.function.builtins.PythonVarargsBuiltinNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
@@ -147,32 +149,43 @@ public final class ChainBuiltins extends PythonBuiltins {
                         @Cached PyIterNextNode nextNode,
                         @Cached InlinedBranchProfile nextExceptionProfile,
                         @Cached InlinedLoopConditionProfile loopProfile) {
-            while (loopProfile.profile(inliningTarget, self.getSource() != PNone.NONE)) {
-                if (self.getActive() == PNone.NONE) {
-                    try {
-                        Object next;
+            int loopCount = 0;
+            try {
+                while (loopProfile.profile(inliningTarget, self.getSource() != PNone.NONE)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (self.getActive() == PNone.NONE) {
                         try {
-                            next = nextNode.execute(frame, inliningTarget, self.getSource());
-                        } catch (IteratorExhausted e) {
-                            self.setSource(PNone.NONE);
-                            throw e;
+                            Object next;
+                            try {
+                                next = nextNode.execute(frame, inliningTarget, self.getSource());
+                            } catch (IteratorExhausted e) {
+                                self.setSource(PNone.NONE);
+                                throw e;
+                            } catch (PException e) {
+                                nextExceptionProfile.enter(inliningTarget);
+                                self.setSource(PNone.NONE);
+                                throw e;
+                            }
+                            Object iter = getIter.execute(frame, inliningTarget, next);
+                            self.setActive(iter);
                         } catch (PException e) {
                             nextExceptionProfile.enter(inliningTarget);
                             self.setSource(PNone.NONE);
                             throw e;
                         }
-                        Object iter = getIter.execute(frame, inliningTarget, next);
-                        self.setActive(iter);
-                    } catch (PException e) {
-                        nextExceptionProfile.enter(inliningTarget);
-                        self.setSource(PNone.NONE);
-                        throw e;
+                    }
+                    try {
+                        return nextNode.execute(frame, inliningTarget, self.getActive());
+                    } catch (IteratorExhausted e) {
+                        self.setActive(PNone.NONE);
                     }
                 }
-                try {
-                    return nextNode.execute(frame, inliningTarget, self.getActive());
-                } catch (IteratorExhausted e) {
-                    self.setActive(PNone.NONE);
+            } finally {
+                if (loopCount != 0) {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
             throw iteratorExhausted();

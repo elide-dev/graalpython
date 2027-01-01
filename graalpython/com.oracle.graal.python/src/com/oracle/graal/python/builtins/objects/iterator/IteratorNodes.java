@@ -93,6 +93,7 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -233,6 +234,7 @@ public abstract class IteratorNodes {
     @GenerateCached(false)
     @GenerateUncached
     public abstract static class GetInternalIteratorSequenceStorage extends Node {
+        @TruffleBoundary
         public static SequenceStorage executeUncached(PBuiltinIterator iterator) {
             return GetInternalIteratorSequenceStorageNodeGen.getUncached().execute(null, iterator);
         }
@@ -361,6 +363,7 @@ public abstract class IteratorNodes {
             TruffleStringIterator it = createCodePointIteratorNode.execute(iterable, TS_ENCODING);
             int i = 0;
             while (loopProfile.inject(inliningTarget, it.hasNext())) {
+                TruffleSafepoint.poll(inliningTarget);
                 // TODO: GR-37219: use SubstringNode with lazy=true?
                 result[i++] = fromCodePointNode.execute(nextNode.execute(it, TS_ENCODING), TS_ENCODING, true);
             }
@@ -385,13 +388,18 @@ public abstract class IteratorNodes {
                         @Cached PyIterNextNode nextNode) {
             Object it = getIter.execute(frame, inliningTarget, iterable);
             ArrayList<Object> result = new ArrayList<>();
-            while (true) {
-                try {
-                    Object next = nextNode.execute(frame, inliningTarget, it);
-                    result.add(next);
-                } catch (IteratorExhausted e) {
-                    break;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    try {
+                        Object next = nextNode.execute(frame, inliningTarget, it);
+                        result.add(next);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, result.size());
             }
             return PythonUtils.toArray(result);
         }

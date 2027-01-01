@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.special.CallBinaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.LookupSpecialMethodNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -86,6 +87,7 @@ public abstract class PyObjectFormat extends PNodeWithContext {
         return PyObjectFormatNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectFormat getUncached() {
         return PyObjectFormatNodeGen.getUncached();
     }

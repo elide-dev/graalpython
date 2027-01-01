@@ -52,6 +52,7 @@ import com.oracle.graal.python.builtins.objects.type.PythonClass;
 import com.oracle.graal.python.builtins.objects.typing.PNoDefault;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -69,6 +70,7 @@ import com.oracle.truffle.api.strings.TruffleString;
 @GenerateInline(inlineByDefault = true)
 public abstract class GetClassNode extends PNodeWithContext {
 
+    @TruffleBoundary
     public static GetClassNode getUncached() {
         return GetClassNodeGen.getUncached();
     }
@@ -84,6 +86,7 @@ public abstract class GetClassNode extends PNodeWithContext {
         return execute(this, object);
     }
 
+    @TruffleBoundary
     public static Object executeUncached(Object object) {
         return GetClassNodeGen.getUncached().execute(null, object);
     }
@@ -141,6 +144,7 @@ public abstract class GetClassNode extends PNodeWithContext {
     @GenerateCached(false)
     @ImportStatic(PythonObject.class)
     public abstract static class GetPythonObjectClassNode extends PNodeWithContext {
+        @TruffleBoundary
         public static Object executeUncached(PythonObject object) {
             return GetClassNodeGen.getUncached().execute(null, object);
         }

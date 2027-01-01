@@ -144,6 +144,7 @@ public final class HiddenAttr {
             return execute(this, self, attr, defaultValue);
         }
 
+        @TruffleBoundary
         public static Object executeUncached(PythonAbstractObject self, HiddenAttr attr, Object defaultValue) {
             return ReadNodeGen.getUncached().execute(null, self, attr, defaultValue);
         }
@@ -161,6 +162,7 @@ public final class HiddenAttr {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static ReadNode getUncached() {
             return ReadNodeGen.getUncached();
         }
@@ -177,6 +179,7 @@ public final class HiddenAttr {
             execute(this, self, attr, value);
         }
 
+        @TruffleBoundary
         public static void executeUncached(PythonAbstractObject self, HiddenAttr attr, Object value) {
             WriteNodeGen.getUncached().execute(null, self, attr, value);
         }
@@ -214,6 +217,7 @@ public final class HiddenAttr {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static WriteNode getUncached() {
             return WriteNodeGen.getUncached();
         }
@@ -229,6 +233,7 @@ public final class HiddenAttr {
             return execute(this, self, attr, defaultValue);
         }
 
+        @TruffleBoundary
         public static long executeUncached(PythonAbstractObject self, HiddenAttr attr, long defaultValue) {
             return ReadLongNodeGen.getUncached().execute(null, self, attr, defaultValue);
         }
@@ -250,6 +255,7 @@ public final class HiddenAttr {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static ReadLongNode getUncached() {
             return ReadLongNodeGen.getUncached();
         }
@@ -284,6 +290,7 @@ public final class HiddenAttr {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static WriteLongNode getUncached() {
             return WriteLongNodeGen.getUncached();
         }

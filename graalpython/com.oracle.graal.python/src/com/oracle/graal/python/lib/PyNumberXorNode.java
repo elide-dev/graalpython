@@ -42,6 +42,7 @@ package com.oracle.graal.python.lib;
 
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotBinaryOp.ReversibleSlot;
 import com.oracle.graal.python.lib.fastpath.PyNumberXorFastPathsBase;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.bytecode.StoreBytecodeIndex;
@@ -73,6 +74,7 @@ public abstract class PyNumberXorNode extends PyNumberXorFastPathsBase {
         return PyNumberXorNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyNumberXorNode getUncached() {
         return PyNumberXorNodeGen.getUncached();
     }

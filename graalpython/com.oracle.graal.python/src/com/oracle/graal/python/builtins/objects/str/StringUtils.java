@@ -55,7 +55,9 @@ import org.graalvm.shadowed.com.ibm.icu.util.ValueIterator;
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.TwoWaySearch;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -290,7 +292,7 @@ public final class StringUtils {
         public abstract boolean execute(Node inliningTarget, TruffleString str);
 
         @Specialization
-        static boolean doString(TruffleString str,
+        static boolean doString(Node inliningTarget, TruffleString str,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode) {
             if (str.isEmpty()) {
@@ -301,11 +303,20 @@ public final class StringUtils {
             if (c != '_' && !isIdentifierStart(c)) {
                 return false;
             }
-            while (it.hasNext()) {
-                c = nextNode.execute(it, TS_ENCODING);
-                if (!isIdentifierPart(c)) {
-                    return false;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    c = nextNode.execute(it, TS_ENCODING);
+                    if (!isIdentifierPart(c)) {
+                        return false;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return true;
         }
@@ -442,35 +453,44 @@ public final class StringUtils {
             int i = 0;
             int len = format.byteLength(TS_ENCODING);
             int nextArg = 0;
-            while (i < len) {
-                int j = byteIndexOfCodePointNode.execute(format, '%', i, len, TS_ENCODING);
-                if (j < 0) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (i < len) {
+                    TruffleSafepoint.poll(this);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int j = byteIndexOfCodePointNode.execute(format, '%', i, len, TS_ENCODING);
+                    if (j < 0) {
+                        break;
+                    }
+                    appendSubstringByteIndexNode.execute(sb, format, i, j - i);
+                    i = j;
+                    i += byteLengthOfCodePointNode.execute(format, i, TS_ENCODING);
+                    if (i >= len) {
+                        throw shouldNotReachHere("Truncated format directive");
+                    }
+                    int c = codePointAtByteIndexNode.execute(format, i, TS_ENCODING);
+                    i += byteLengthOfCodePointNode.execute(format, i, TS_ENCODING);
+                    switch (c) {
+                        case '%':
+                            appendCodePointNode.execute(sb, '%', 1, true);
+                            break;
+                        case 's':
+                            appendStringNode.execute(sb, asString(fetchArg(args, nextArg++), fromJavaStringNode));
+                            break;
+                        case 'c':
+                            appendCodePointNode.execute(sb, asCodePoint(fetchArg(args, nextArg++)), 1, true);
+                            break;
+                        case 'd':
+                            appendLongNumberNode.execute(sb, asLong(fetchArg(args, nextArg++)));
+                            break;
+                        default:
+                            throw shouldNotReachHere("Invalid format directive");
+                    }
                 }
-                appendSubstringByteIndexNode.execute(sb, format, i, j - i);
-                i = j;
-                i += byteLengthOfCodePointNode.execute(format, i, TS_ENCODING);
-                if (i >= len) {
-                    throw shouldNotReachHere("Truncated format directive");
-                }
-                int c = codePointAtByteIndexNode.execute(format, i, TS_ENCODING);
-                i += byteLengthOfCodePointNode.execute(format, i, TS_ENCODING);
-                switch (c) {
-                    case '%':
-                        appendCodePointNode.execute(sb, '%', 1, true);
-                        break;
-                    case 's':
-                        appendStringNode.execute(sb, asString(fetchArg(args, nextArg++), fromJavaStringNode));
-                        break;
-                    case 'c':
-                        appendCodePointNode.execute(sb, asCodePoint(fetchArg(args, nextArg++)), 1, true);
-                        break;
-                    case 'd':
-                        appendLongNumberNode.execute(sb, asLong(fetchArg(args, nextArg++)));
-                        break;
-                    default:
-                        throw shouldNotReachHere("Invalid format directive");
-                }
+            } finally {
+                LoopNode.reportLoopCount(this, loopCount);
             }
             if (nextArg != args.length) {
                 throw shouldNotReachHere("Extra unprocessed arguments");
@@ -533,6 +553,7 @@ public final class StringUtils {
             throw shouldNotReachHere("Expected an int or char argument");
         }
 
+        @TruffleBoundary
         public static SimpleTruffleStringFormatNode getUncached() {
             return StringUtilsFactory.SimpleTruffleStringFormatNodeGen.getUncached();
         }

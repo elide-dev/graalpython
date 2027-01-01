@@ -107,6 +107,7 @@ public abstract class RangeNodes {
     public abstract static class CreateWideRangeIteratorNode extends Node {
         public abstract PBuiltinIterator execute(Node inliningTarget, PythonLanguage language, PInt start, PInt stop, PInt step, PInt length);
 
+        @TruffleBoundary
         public static PBuiltinIterator executeUncached(PythonLanguage language, PInt start, PInt stop, PInt step, PInt length) {
             return RangeNodesFactory.CreateWideRangeIteratorNodeGen.getUncached().execute(null, language, start, stop, step, length);
         }

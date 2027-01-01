@@ -266,6 +266,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
          * minutes, seconds, microseconds 1st byte, microseconds 2nd byte, microseconds 3d byte),
          * <optional tzInfo> ) fold is encoded into the 1st bit of the 3d byte.
          */
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private static Object deserializeDateTime(byte[] bytes, Object tzInfo, Node inliningTarget, Object cls) {
             int year = Byte.toUnsignedInt(bytes[0]) * 256 + Byte.toUnsignedInt(bytes[1]);
             int month = Byte.toUnsignedInt(bytes[2]) & 0x7F;
@@ -2014,6 +2015,7 @@ public final class DateTimeBuiltins extends PythonBuiltins {
         }
 
         // Resolve the local offset at the UTC instant, including either side of a fold.
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private static PTimeZone getSystemTimeZoneForTimestamp(long timestamp, Node inliningTarget) {
             TimeZone timeZone = PythonContext.get(inliningTarget).getGlobalTimeZone();
             long timestampMillis = timestamp * 1_000;

@@ -44,6 +44,7 @@ import com.oracle.graal.python.builtins.objects.memoryview.MemoryViewNodes.Relea
 import com.oracle.graal.python.builtins.objects.memoryview.PMemoryView;
 import com.oracle.graal.python.builtins.objects.mmap.PMMap;
 import com.oracle.graal.python.nodes.PNodeWithContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -91,6 +92,7 @@ public abstract class PyBufferRelease extends PNodeWithContext {
         return PyBufferReleaseNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyBufferRelease getUncached() {
         return PyBufferReleaseNodeGen.getUncached();
     }

@@ -145,6 +145,7 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -346,21 +347,25 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 PArray array = PFactory.createArray(cls, getInstanceShape.execute(cls), typeCode, format);
 
                 int length = 0;
-                while (true) {
-                    try {
-                        Object nextValue = nextNode.execute(frame, inliningTarget, iter);
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
                         try {
-                            length = PythonUtils.addExact(length, 1);
-                            ensureCapacityNode.execute(inliningTarget, array, length);
-                        } catch (OverflowException e) {
-                            throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+                            Object nextValue = nextNode.execute(frame, inliningTarget, iter);
+                            try {
+                                length = PythonUtils.addExact(length, 1);
+                                ensureCapacityNode.execute(inliningTarget, array, length);
+                            } catch (OverflowException e) {
+                                throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+                            }
+                            putValueNode.execute(frame, inliningTarget, array, length - 1, nextValue);
+                        } catch (IteratorExhausted e) {
+                            break;
                         }
-                        putValueNode.execute(frame, inliningTarget, array, length - 1, nextValue);
-                    } catch (IteratorExhausted e) {
-                        break;
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, length);
                 }
-                LoopNode.reportLoopCount(inliningTarget, length);
 
                 setLengthNode.execute(inliningTarget, array, length);
                 return array;
@@ -1110,24 +1115,33 @@ public final class ArrayBuiltins extends PythonBuiltins {
                         @Exclusive @Cached PRaiseNode raiseNode) {
             Object iter = getIter.execute(frame, inliningTarget, value);
             int length = self.getLength();
-            while (true) {
-                Object nextValue;
-                try {
-                    nextValue = nextNode.execute(frame, inliningTarget, iter);
-                } catch (IteratorExhausted e) {
-                    break;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object nextValue;
+                    try {
+                        nextValue = nextNode.execute(frame, inliningTarget, iter);
+                    } catch (IteratorExhausted e) {
+                        break;
+                    }
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    // The whole extend is not atomic, just individual inserts are. That's the same as
+                    // in CPython
+                    try {
+                        length = PythonUtils.addExact(length, 1);
+                        self.checkCanResize(inliningTarget, raiseNode);
+                        ensureCapacityNode.execute(inliningTarget, self, length);
+                    } catch (OverflowException e) {
+                        throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+                    }
+                    putValueNode.execute(frame, inliningTarget, self, length - 1, nextValue);
+                    setLengthNode.execute(inliningTarget, self, length);
                 }
-                // The whole extend is not atomic, just individual inserts are. That's the same as
-                // in CPython
-                try {
-                    length = PythonUtils.addExact(length, 1);
-                    self.checkCanResize(inliningTarget, raiseNode);
-                    ensureCapacityNode.execute(inliningTarget, self, length);
-                } catch (OverflowException e) {
-                    throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
-                }
-                putValueNode.execute(frame, inliningTarget, self, length - 1, nextValue);
-                setLengthNode.execute(inliningTarget, self, length);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PNone.NONE;
         }
@@ -1369,11 +1383,15 @@ public final class ArrayBuiltins extends PythonBuiltins {
                 ensureCapacityNode.execute(inliningTarget, self, newLength);
                 TruffleStringIterator it = createCodePointIteratorNode.execute(str, TS_ENCODING);
                 int codePointIndex = 0;
-                while (it.hasNext()) {
-                    TruffleString value = fromCodePointNode.execute(nextNode.execute(it, TS_ENCODING), TS_ENCODING, true);
-                    putValueNode.execute(frame, inliningTarget, self, self.getLength() + codePointIndex++, value);
+                try {
+                    while (it.hasNext()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        TruffleString value = fromCodePointNode.execute(nextNode.execute(it, TS_ENCODING), TS_ENCODING, true);
+                        putValueNode.execute(frame, inliningTarget, self, self.getLength() + codePointIndex++, value);
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, codePointIndex);
                 }
-                LoopNode.reportLoopCount(inliningTarget, length);
                 setLengthNode.execute(inliningTarget, self, newLength);
                 return PNone.NONE;
             } catch (OverflowException | OutOfMemoryError e) {

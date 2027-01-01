@@ -203,7 +203,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
                         @Cached WriteAttributeToObjectNode writePackage,
                         @Cached WriteAttributeToObjectNode writeLoader,
                         @Cached WriteAttributeToObjectNode writeSpec) {
-            assert GetDictIfExistsNode.getUncached().execute(self) != null : "PythonModule always have a dict";
+            assert hasDict(self) : "PythonModule always have a dict";
 
             // init
             writeName.execute(self, T___NAME__, name);
@@ -216,6 +216,11 @@ public final class ModuleBuiltins extends PythonBuiltins {
             writeLoader.execute(self, T___LOADER__, PNone.NONE);
             writeSpec.execute(self, T___SPEC__, PNone.NONE);
             return PNone.NONE;
+        }
+
+        @TruffleBoundary
+        private static boolean hasDict(PythonModule self) {
+            return GetDictIfExistsNode.getUncached().execute(self) != null;
         }
     }
 

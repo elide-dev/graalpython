@@ -46,6 +46,7 @@ import com.oracle.graal.python.lib.PyObjectLookupAttr;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -87,6 +88,7 @@ public abstract class ImportFromNode extends PNodeWithContext {
         return ImportFromNodeGen.create();
     }
 
+    @TruffleBoundary
     public static ImportFromNode getUncached() {
         return ImportFromNodeGen.getUncached();
     }

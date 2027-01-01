@@ -53,6 +53,7 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.util.CannotCastException;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -71,6 +72,7 @@ public class TimeZoneNodes {
 
         public abstract PTimeZone execute(Node inliningTarget, PythonContext context, Object cls, Object offset, Object name);
 
+        @TruffleBoundary
         public static NewNode getUncached() {
             return TimeZoneNodesFactory.NewNodeGen.getUncached();
         }

@@ -114,7 +114,8 @@ public final class TzInfoBuiltins extends PythonBuiltins {
         static Object newTzInfo(Object cls, Object[] arguments, PKeyword[] keywords,
                         @Bind Node inliningTarget,
                         @Cached GetInstanceShape getInstanceShape,
-                        @Cached TypeNodes.NeedsNativeAllocationNode needsNativeAllocationNode) {
+                        @Cached TypeNodes.NeedsNativeAllocationNode needsNativeAllocationNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (!needsNativeAllocationNode.execute(inliningTarget, cls)) {
                 return new PTzInfo(cls, getInstanceShape.execute(cls));
             } else {
@@ -123,7 +124,7 @@ public final class TzInfoBuiltins extends PythonBuiltins {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, NativeCAPISymbol.FUN_PY_TYPE_GENERIC_NEW);
                     long nativeResult = ExternalFunctionInvoker.invokePY_TYPE_GENERIC_NEW(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(),
+                                    context.ensureNativeContext(), boundaryCallData,
                                     context.getThreadState(context.getLanguage(inliningTarget)), callable, clsPointer, NULLPTR, NULLPTR);
                     return PyObjectCheckFunctionResultNode.executeUncached(NativeCAPISymbol.FUN_PY_TYPE_GENERIC_NEW.getTsName(), NativeToPythonInternalNode.executeUncached(nativeResult, true));
                 } finally {

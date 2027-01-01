@@ -92,6 +92,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -100,6 +101,7 @@ import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -251,50 +253,62 @@ public final class IncrementalNewlineDecoderBuiltins extends PythonBuiltins {
                 }
 
                 int i = 0;
-                while (i < len && seenNewline != SEEN_ALL) {
-                    while (i < len && codePointAtIndexNode.execute(output, i) > '\r') {
-                        i++;
-                    }
-                    int c = i < len ? codePointAtIndexNode.execute(output, i++) : '\0';
-                    if (c == '\n') {
-                        seenNewline |= SEEN_LF;
-                    } else if (c == '\r') {
-                        assert i < len || isFinal;
-                        if (i < len && codePointAtIndexNode.execute(output, i) == '\n') {
-                            seenNewline |= SEEN_CRLF;
+                try {
+                    while (i < len && seenNewline != SEEN_ALL) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        while (i < len && codePointAtIndexNode.execute(output, i) > '\r') {
+                            TruffleSafepoint.poll(inliningTarget);
                             i++;
-                        } else {
-                            seenNewline |= SEEN_CR;
+                        }
+                        int c = i < len ? codePointAtIndexNode.execute(output, i++) : '\0';
+                        if (c == '\n') {
+                            seenNewline |= SEEN_LF;
+                        } else if (c == '\r') {
+                            assert i < len || isFinal;
+                            if (i < len && codePointAtIndexNode.execute(output, i) == '\n') {
+                                seenNewline |= SEEN_CRLF;
+                                i++;
+                            } else {
+                                seenNewline |= SEEN_CR;
+                            }
                         }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, i);
                 }
             } else {
                 TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(output.byteLength(TS_ENCODING));
                 int in = 0;
-                while (true) {
-                    int c = '\0';
-                    while (in < len && (c = codePointAtIndexNode.execute(output, in++)) > '\r') {
-                        appendCodePointNode.execute(sb, c, 1, true);
-                    }
-                    if (c == '\n') {
-                        appendCodePointNode.execute(sb, c, 1, true);
-                        seenNewline |= SEEN_LF;
-                        continue;
-                    }
-                    if (c == '\r') {
-                        if (in < len && codePointAtIndexNode.execute(output, in) == '\n') {
-                            in++;
-                            seenNewline |= SEEN_CRLF;
-                        } else {
-                            seenNewline |= SEEN_CR;
+                try {
+                    while (true) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        int c = '\0';
+                        while (in < len && (c = codePointAtIndexNode.execute(output, in++)) > '\r') {
+                            TruffleSafepoint.poll(inliningTarget);
+                            appendCodePointNode.execute(sb, c, 1, true);
                         }
-                        appendCodePointNode.execute(sb, '\n', 1, true);
-                        continue;
+                        if (c == '\n') {
+                            appendCodePointNode.execute(sb, c, 1, true);
+                            seenNewline |= SEEN_LF;
+                            continue;
+                        }
+                        if (c == '\r') {
+                            if (in < len && codePointAtIndexNode.execute(output, in) == '\n') {
+                                in++;
+                                seenNewline |= SEEN_CRLF;
+                            } else {
+                                seenNewline |= SEEN_CR;
+                            }
+                            appendCodePointNode.execute(sb, '\n', 1, true);
+                            continue;
+                        }
+                        if (in >= len) {
+                            break;
+                        }
+                        appendCodePointNode.execute(sb, c, 1, true);
                     }
-                    if (in >= len) {
-                        break;
-                    }
-                    appendCodePointNode.execute(sb, c, 1, true);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, in);
                 }
                 output = toStringNode.execute(sb);
             }

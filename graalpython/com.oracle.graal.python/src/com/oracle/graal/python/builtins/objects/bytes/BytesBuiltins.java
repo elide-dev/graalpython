@@ -198,14 +198,15 @@ public class BytesBuiltins extends PythonBuiltins {
                             @SuppressWarnings("unused") @Exclusive @Cached TypeNodes.NeedsNativeAllocationNode needsNativeAllocationNode,
                             @Cached AsCharPointerNode asCharPointerNode,
                             @Cached CApiTransitions.PythonToNativeInternalNode toNative,
-                            @Cached CApiTransitions.NativeToPythonInternalNode toPython) {
+                            @Cached CApiTransitions.NativeToPythonInternalNode toPython,
+                            @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
                 long dataPointer = asCharPointerNode.execute(bytes);
                 long clsPointer = toNative.execute(inliningTarget, cls);
                 try {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, FUN_BYTES_SUBTYPE_NEW);
                     long result = ExternalFunctionInvoker.invokeBYTES_SUBTYPE_NEW(null, C_API_TIMING,
-                                    context.ensureNativeContext(), BoundaryCallData.getUncached(),
+                                    context.ensureNativeContext(), boundaryCallData,
                                     context.getThreadState(context.getLanguage(inliningTarget)), callable, clsPointer, dataPointer, bytes.length);
                     return toPython.executeTransfer(inliningTarget, result);
                 } finally {

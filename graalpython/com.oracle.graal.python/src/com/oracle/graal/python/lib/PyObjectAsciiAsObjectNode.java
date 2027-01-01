@@ -45,6 +45,8 @@ import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -53,6 +55,7 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleStringIterator;
@@ -64,6 +67,7 @@ import com.oracle.truffle.api.strings.TruffleStringIterator;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class PyObjectAsciiAsObjectNode extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static Object executeUncached(Object object) {
         return PyObjectAsciiAsObjectNodeGen.getUncached().execute(null, null, object);
     }
@@ -88,18 +92,30 @@ public abstract class PyObjectAsciiAsObjectNode extends PNodeWithContext {
         if (getCodeRangeNode.execute(repr, TS_ENCODING) == TruffleString.CodeRange.ASCII) {
             return reprObj;
         }
-        return convertToAscii(repr, createCodePointIteratorNode, nextNode, codePointLengthNode, fromByteArrayNode);
+        return convertToAscii(inliningTarget, repr, createCodePointIteratorNode, nextNode, codePointLengthNode, fromByteArrayNode);
     }
 
     public static TruffleString convertToAscii(TruffleString repr, TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode, TruffleStringIterator.NextNode nextNode,
+                    TruffleString.CodePointLengthNode codePointLengthNode, TruffleString.FromByteArrayWithCompactionUTF32Node fromByteArrayNode) {
+        return convertToAscii(null, repr, createCodePointIteratorNode, nextNode, codePointLengthNode, fromByteArrayNode);
+    }
+
+    public static TruffleString convertToAscii(Node inliningTarget, TruffleString repr, TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode, TruffleStringIterator.NextNode nextNode,
                     TruffleString.CodePointLengthNode codePointLengthNode, TruffleString.FromByteArrayWithCompactionUTF32Node fromByteArrayNode) {
         // TODO GR-37220: rewrite using TruffleStringBuilder?
         byte[] bytes = new byte[codePointLengthNode.execute(repr, TS_ENCODING) * 10];
         TruffleStringIterator it = createCodePointIteratorNode.execute(repr, TS_ENCODING);
         int j = 0;
-        while (it.hasNext()) {
-            int ch = nextNode.execute(it, TS_ENCODING);
-            j = unicodeNonAsciiEscape(ch, j, bytes);
+        int loopCount = 0;
+        try {
+            while (it.hasNext()) {
+                TruffleSafepoint.poll(inliningTarget);
+                loopCount++;
+                int ch = nextNode.execute(it, TS_ENCODING);
+                j = unicodeNonAsciiEscape(ch, j, bytes);
+            }
+        } finally {
+            LoopNode.reportLoopCount(inliningTarget, loopCount);
         }
         return fromByteArrayNode.execute(bytes, 0, j, TruffleString.CompactionLevel.S1, true);
     }
@@ -109,6 +125,7 @@ public abstract class PyObjectAsciiAsObjectNode extends PNodeWithContext {
         return PyObjectAsciiAsObjectNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PyObjectAsciiAsObjectNode getUncached() {
         return PyObjectAsciiAsObjectNodeGen.getUncached();
     }

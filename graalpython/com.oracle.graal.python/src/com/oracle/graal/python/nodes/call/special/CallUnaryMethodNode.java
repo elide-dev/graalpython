@@ -55,6 +55,7 @@ import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
 import com.oracle.truffle.api.bytecode.OperationProxy.Proxyable;
@@ -84,6 +85,7 @@ public abstract class CallUnaryMethodNode extends AbstractCallMethodNode {
         return CallUnaryMethodNodeGen.create();
     }
 
+    @TruffleBoundary
     public static CallUnaryMethodNode getUncached() {
         return CallUnaryMethodNodeGen.getUncached();
     }

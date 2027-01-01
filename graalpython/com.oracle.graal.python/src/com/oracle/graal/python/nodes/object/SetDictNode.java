@@ -58,6 +58,7 @@ import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsTypeNode;
 import com.oracle.graal.python.nodes.HiddenAttr;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -75,6 +76,7 @@ public abstract class SetDictNode extends Node {
 
     public abstract void execute(Node inliningTarget, Object object, PDict dict);
 
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static void executeUncached(Object object, PDict dict) {
         SetDictNodeGen.getUncached().execute(null, object, dict);
     }
@@ -96,14 +98,15 @@ public abstract class SetDictNode extends Node {
     static void doNativeObject(Node inliningTarget, PythonAbstractNativeObject object, PDict dict,
                     @Cached PythonToNativeInternalNode objectToNative,
                     @Cached PythonToNativeInternalNode dictToNative,
-                    @Cached CheckPrimitiveFunctionResultNode checkResult) {
+                    @Cached CheckPrimitiveFunctionResultNode checkResult,
+                    @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
         assert !IsTypeNode.executeUncached(object);
         long objectPointer = objectToNative.execute(inliningTarget, object);
         long dictPointer = dictToNative.execute(inliningTarget, dict);
         PythonContext context = PythonContext.get(inliningTarget);
         var callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_OBJECT_GENERIC_SET_DICT);
         int result = ExternalFunctionInvoker.invokePY_OBJECT_GENERIC_SET_DICT(null, C_API_TIMING, context.ensureNativeContext(),
-                        BoundaryCallData.getUncached(),
+                        boundaryCallData,
                         context.getThreadState(context.getLanguage(inliningTarget)), callable, objectPointer, dictPointer, NULLPTR);
         checkResult.executeLong(inliningTarget, context.getThreadState(context.getLanguage(inliningTarget)), FUN_PY_OBJECT_GENERIC_SET_DICT.getTsName(), result);
         Reference.reachabilityFence(object);

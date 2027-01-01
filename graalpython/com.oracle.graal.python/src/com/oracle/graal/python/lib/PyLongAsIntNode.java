@@ -47,6 +47,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -66,6 +67,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached(false)
 @GenerateInline
 public abstract class PyLongAsIntNode extends PNodeWithContext {
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static int executeUncached(Object o) {
         return PyLongAsIntNodeGen.getUncached().execute(null, null, o);
     }

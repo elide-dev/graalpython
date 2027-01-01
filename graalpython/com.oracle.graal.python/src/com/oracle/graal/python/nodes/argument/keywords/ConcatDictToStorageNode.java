@@ -67,6 +67,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNod
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -77,6 +78,7 @@ import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -119,24 +121,33 @@ public abstract class ConcatDictToStorageNode extends PNodeWithContext {
         HashingStorage otherStorage = other.getDictStorage();
         int initialSize = lenNode.execute(inliningTarget, otherStorage);
         HashingStorageNodes.HashingStorageIterator it = getIterator.execute(inliningTarget, otherStorage);
-        while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, otherStorage, it))) {
-            Object key = iterKey.execute(inliningTarget, otherStorage, it);
-            Object value = iterValue.execute(inliningTarget, otherStorage, it);
-            if (resultHasKey.execute(frame, inliningTarget, result, key)) {
-                sameKeyProfile.enter(inliningTarget);
-                TruffleString keyName = castToStringNode.cast(inliningTarget, key, ErrorMessages.KEYWORDS_S_MUST_BE_STRINGS);
-                throw new SameDictKeyException(keyName);
+        int loopCount = 0;
+        try {
+            while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, otherStorage, it))) {
+                TruffleSafepoint.poll(inliningTarget);
+                if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                    loopCount++;
+                }
+                Object key = iterKey.execute(inliningTarget, otherStorage, it);
+                Object value = iterValue.execute(inliningTarget, otherStorage, it);
+                if (resultHasKey.execute(frame, inliningTarget, result, key)) {
+                    sameKeyProfile.enter(inliningTarget);
+                    TruffleString keyName = castToStringNode.cast(inliningTarget, key, ErrorMessages.KEYWORDS_S_MUST_BE_STRINGS);
+                    throw new SameDictKeyException(keyName);
+                }
+                result = resultSetItem.execute(frame, inliningTarget, result, key, value);
+                HashingStorage current = other.getDictStorage();
+                if (initialSize != lenNode.execute(inliningTarget, current)) {
+                    throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
+                }
+                if (current != otherStorage) {
+                    storageChangedProfile.enter(inliningTarget);
+                    it.checkStorageTransition(otherStorage, current);
+                    otherStorage = current;
+                }
             }
-            result = resultSetItem.execute(frame, inliningTarget, result, key, value);
-            HashingStorage current = other.getDictStorage();
-            if (initialSize != lenNode.execute(inliningTarget, current)) {
-                throw raiseNode.raise(inliningTarget, RuntimeError, ErrorMessages.MUTATED_DURING_UPDATE, "dict");
-            }
-            if (current != otherStorage) {
-                storageChangedProfile.enter(inliningTarget);
-                it.checkStorageTransition(otherStorage, current);
-                otherStorage = current;
-            }
+        } finally {
+            LoopNode.reportLoopCount(inliningTarget, loopCount);
         }
         return result;
     }

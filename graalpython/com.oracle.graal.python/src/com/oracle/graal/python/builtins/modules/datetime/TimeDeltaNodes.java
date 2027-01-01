@@ -110,6 +110,7 @@ public class TimeDeltaNodes {
             return executeBuiltin(null, inliningTarget, days, seconds, microseconds, milliseconds, minutes, hours, weeks);
         }
 
+        @TruffleBoundary
         public static TimeDeltaNodes.NewNode getUncached() {
             return TimeDeltaNodesFactory.NewNodeGen.getUncached();
         }

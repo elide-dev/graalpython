@@ -75,6 +75,7 @@ import com.oracle.graal.python.runtime.sequence.storage.NativeObjectSequenceStor
 import com.oracle.graal.python.runtime.sequence.storage.NativeSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
@@ -105,6 +106,7 @@ public abstract class ListNodes {
 
         public abstract SequenceStorage execute(Node inliningTarget, Object seq);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static SequenceStorage executeUncached(Object seq) {
             return ListNodesFactory.GetListStorageNodeGen.getUncached().execute(null, seq);
         }
@@ -228,6 +230,7 @@ public abstract class ListNodes {
             return ConstructListNodeGen.create();
         }
 
+        @TruffleBoundary
         public static ConstructListNode getUncached() {
             return ConstructListNodeGen.getUncached();
         }
@@ -281,6 +284,7 @@ public abstract class ListNodes {
             return AppendNodeGen.create();
         }
 
+        @TruffleBoundary
         public static AppendNode getUncached() {
             return AppendNodeGen.getUncached();
         }
@@ -300,6 +304,7 @@ public abstract class ListNodes {
     public abstract static class PListAppendNode extends PNodeWithContext {
         private static final BranchProfile[] DISABLED = new BranchProfile[]{BranchProfile.getUncached()};
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void executeUncached(PList list, Object value) {
             PListAppendNodeGen.getUncached().execute(list, value);
         }
@@ -351,12 +356,17 @@ public abstract class ListNodes {
 
         @Specialization
         static NativeSequenceStorage getNative(PythonAbstractNativeObject list) {
-            assert !PythonOptions.detailedAssertionsEnabled() || IsSubtypeNode.getUncached().execute(GetClassNode.executeUncached(list), PythonBuiltinClassType.PList);
+            assert !PythonOptions.detailedAssertionsEnabled() || isNativeList(list);
             long listRawPtr = list.getPtr();
             long array = readPtrField(listRawPtr, PyListObject__ob_item);
             int size = (int) readLongField(listRawPtr, PyVarObject__ob_size);
             int allocated = (int) readLongField(listRawPtr, PyListObject__allocated);
             return NativeObjectSequenceStorage.create(array, size, allocated, list);
+        }
+
+        @TruffleBoundary
+        private static boolean isNativeList(PythonAbstractNativeObject list) {
+            return IsSubtypeNode.getUncached().execute(GetClassNode.executeUncached(list), PythonBuiltinClassType.PList);
         }
     }
 }

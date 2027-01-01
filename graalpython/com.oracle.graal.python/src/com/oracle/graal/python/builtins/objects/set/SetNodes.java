@@ -75,6 +75,8 @@ import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.bytecode.OperationProxy;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -115,14 +117,23 @@ public abstract class SetNodes {
                         @Cached PyIterNextNode nextNode) {
             PSet set = PFactory.createSet(language);
             Object iterator = getIter.execute(frame, inliningTarget, iterable);
-            while (true) {
-                Object next;
-                try {
-                    next = nextNode.execute(frame, inliningTarget, iterator);
-                } catch (IteratorExhausted e) {
-                    return set;
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object next;
+                    try {
+                        next = nextNode.execute(frame, inliningTarget, iterator);
+                    } catch (IteratorExhausted e) {
+                        return set;
+                    }
+                    setItemNode.execute(frame, inliningTarget, set, next, PNone.NONE);
                 }
-                setItemNode.execute(frame, inliningTarget, set, next, PNone.NONE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -137,6 +148,7 @@ public abstract class SetNodes {
             return SetNodesFactory.ConstructSetNodeGen.create();
         }
 
+        @TruffleBoundary
         public static ConstructSetNode getUncached() {
             return SetNodesFactory.ConstructSetNodeGen.getUncached();
         }
@@ -160,6 +172,7 @@ public abstract class SetNodes {
             return SetNodesFactory.AddNodeGen.create();
         }
 
+        @TruffleBoundary
         public static AddNode getUncached() {
             return SetNodesFactory.AddNodeGen.getUncached();
         }
@@ -319,21 +332,25 @@ public abstract class SetNodes {
             } else {
                 HashingStorageIterator it = getIter.execute(inliningTarget, source);
                 int loopCount = 0;
-                while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, source, it))) {
-                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
-                        loopCount++;
+                try {
+                    while (loopProfile.profile(inliningTarget, iterNext.execute(inliningTarget, source, it))) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        removeOtherItem.execute(frame, inliningTarget, source, it, dest);
+                        // Equality can replace the operand's storage. Continue from the cursor in
+                        // the live operand, as CPython's set_next does.
+                        HashingStorage current = other.getDictStorage();
+                        if (current != source) {
+                            storageChangedProfile.enter(inliningTarget);
+                            it.checkStorageTransition(source, current);
+                            source = current;
+                        }
                     }
-                    removeOtherItem.execute(frame, inliningTarget, source, it, dest);
-                    // Equality can replace the operand's storage. Continue from the cursor in
-                    // the live operand, as CPython's set_next does.
-                    HashingStorage current = other.getDictStorage();
-                    if (current != source) {
-                        storageChangedProfile.enter(inliningTarget);
-                        it.checkStorageTransition(source, current);
-                        source = current;
-                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
-                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             if (dest.getDictStorage() instanceof EconomicMapStorage remaining) {
                 dest.setDictStorage(remaining.compactAfterBulkRemoval());
