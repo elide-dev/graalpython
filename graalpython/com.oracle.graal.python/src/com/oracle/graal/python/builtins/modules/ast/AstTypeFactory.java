@@ -50,15 +50,19 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MATCH_ARGS
 import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___MODULE__;
 import static com.oracle.graal.python.util.PythonUtils.convertToObjectArray;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
-import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
+import com.oracle.graal.python.builtins.objects.common.EconomicMapStorage;
+import com.oracle.graal.python.builtins.objects.common.EmptyStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
-import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes.HashingStorageSetItem;
 import com.oracle.graal.python.builtins.objects.dict.PDict;
 import com.oracle.graal.python.builtins.objects.module.PythonModule;
 import com.oracle.graal.python.builtins.objects.object.PythonObject;
+import com.oracle.graal.python.builtins.objects.tuple.PTuple;
 import com.oracle.graal.python.builtins.objects.type.PythonAbstractClass;
 import com.oracle.graal.python.builtins.objects.type.PythonClass;
 import com.oracle.graal.python.runtime.object.PFactory;
@@ -69,22 +73,32 @@ import com.oracle.truffle.api.strings.TruffleString;
  */
 final class AstTypeFactory {
 
+    private record FieldTypeKey(Object type, boolean sequence, boolean optional) {
+    }
+
     private final PythonLanguage language;
     private final PythonModule astModule;
+    private final PTuple emptyTuple;
+    private final Map<FieldTypeKey, Object> fieldTypeCache = new HashMap<>(32);
+    private final TruffleString.HashCodeNode hashCodeNode = TruffleString.HashCodeNode.getUncached();
+    private final TruffleString.EqualNode equalNode = TruffleString.EqualNode.getUncached();
 
     AstTypeFactory(PythonLanguage language, PythonModule astModule) {
         this.language = language;
         this.astModule = astModule;
+        this.emptyTuple = PFactory.createEmptyTuple(language);
     }
 
     PythonClass makeType(TruffleString name, PythonAbstractClass base, TruffleString[] fields, TruffleString[] attributes, TruffleString[] optional, TruffleString docString) {
         PythonClass newType = PFactory.createPythonClassAndFixupSlots(null, language, name, base, new PythonAbstractClass[]{base});
         newType.setAttribute(T___MODULE__, T_AST);
         newType.setAttribute(T___DOC__, docString);
-        newType.setAttribute(T__FIELDS, PFactory.createTuple(language, convertToObjectArray(fields)));
-        newType.setAttribute(T___MATCH_ARGS__, PFactory.createTuple(language, convertToObjectArray(fields)));
+        PTuple fieldsTuple = fields.length == 0 ? emptyTuple : PFactory.createTuple(language, convertToObjectArray(fields));
+        newType.setAttribute(T__FIELDS, fieldsTuple);
+        newType.setAttribute(T___MATCH_ARGS__, fieldsTuple);
         if (attributes != null) {
-            newType.setAttribute(T__ATTRIBUTES, PFactory.createTuple(language, convertToObjectArray(attributes)));
+            PTuple attrsTuple = attributes.length == 0 ? emptyTuple : PFactory.createTuple(language, convertToObjectArray(attributes));
+            newType.setAttribute(T__ATTRIBUTES, attrsTuple);
         }
         for (TruffleString n : optional) {
             newType.setAttribute(n, PNone.NONE);
@@ -95,9 +109,16 @@ final class AstTypeFactory {
 
     void setFieldTypes(PythonClass cls, TruffleString[] fields, Object... types) {
         assert fields.length == types.length;
-        HashingStorage storage = new DynamicObjectStorage(language);
-        for (int i = 0; i < fields.length; i++) {
-            storage = HashingStorageSetItem.executeUncached(storage, fields[i], types[i]);
+        HashingStorage storage;
+        if (fields.length == 0) {
+            storage = EmptyStorage.INSTANCE;
+        } else {
+            Object[] entries = new Object[fields.length * 2];
+            for (int i = 0; i < fields.length; i++) {
+                entries[i * 2] = fields[i];
+                entries[i * 2 + 1] = types[i];
+            }
+            storage = EconomicMapStorage.fromStringEntries(entries, fields.length, hashCodeNode, equalNode);
         }
         PDict fieldTypes = PFactory.createDict(language, storage);
         cls.setAttribute(T__FIELD_TYPES, fieldTypes);
@@ -105,13 +126,23 @@ final class AstTypeFactory {
     }
 
     Object makeFieldType(Object type, boolean sequence, boolean optional) {
+        if (!sequence && !optional) {
+            return type;
+        }
+        FieldTypeKey key = new FieldTypeKey(type, sequence, optional);
+        Object cached = fieldTypeCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Object resolved = type;
         if (sequence) {
-            type = PFactory.createGenericAlias(language, PythonBuiltinClassType.PList, type);
+            resolved = PFactory.createGenericAlias(language, PythonBuiltinClassType.PList, resolved);
         }
         if (optional) {
-            type = PFactory.createUnionType(language, new Object[]{type, PythonBuiltinClassType.PNone});
+            resolved = PFactory.createUnionType(language, new Object[]{resolved, PythonBuiltinClassType.PNone});
         }
-        return type;
+        fieldTypeCache.put(key, resolved);
+        return resolved;
     }
 
     static PythonObject createSingleton(PythonClass cls) {

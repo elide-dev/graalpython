@@ -56,9 +56,12 @@ public final class PythonFrozenModule {
     private final String symbol;
     private final TruffleString originalName;
     private final boolean isPackage;
-    private BytecodeDSLCodeUnit code;
+    private volatile BytecodeDSLCodeUnit code;
 
-    private void initCode() {
+    private synchronized void initCode() {
+        if (code != null) {
+            return;
+        }
         try {
             InputStream resourceAsStream = PythonFrozenModule.class.getResourceAsStream("Frozen" + symbol + "." + getSuffix());
             if (resourceAsStream != null) {

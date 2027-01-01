@@ -163,13 +163,15 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
         final boolean isPackage;
         final TruffleString origName;
         final boolean isAlias;
+        final boolean cacheable;
 
-        FrozenInfo(TruffleString name, BytecodeDSLCodeUnit code, boolean isPackage, TruffleString origName, boolean isAlias) {
+        FrozenInfo(TruffleString name, BytecodeDSLCodeUnit code, boolean isPackage, TruffleString origName, boolean isAlias, boolean cacheable) {
             this.name = name;
             this.code = code;
             this.isPackage = isPackage;
             this.origName = origName;
             this.isAlias = isAlias;
+            this.cacheable = cacheable;
         }
     }
 
@@ -485,7 +487,7 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
                 }
 
                 if (code instanceof BytecodeDSLCodeUnit codeUnit) {
-                    return createCode(context, new FrozenInfo(name, codeUnit, false, null, false));
+                    return createCode(context, new FrozenInfo(name, codeUnit, false, null, false, false));
                 }
                 if (!(code instanceof PCode)) {
                     TruffleString reprName = PyObjectReprAsTruffleStringNode.executeUncached(name);
@@ -649,53 +651,60 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
     }
 
     private static PCode createCode(PythonContext context, FrozenInfo info) {
-        String moduleName = info.name.toJavaStringUncached();
-        String origModuleName = moduleName;
-        boolean origStartedWithLAngle = false;
-        if (info.origName != null) {
-            origModuleName = info.origName.toJavaStringUncached();
-            if (origModuleName.startsWith("<")) {
-                origStartedWithLAngle = true;
-                origModuleName = origModuleName.substring(1);
-            }
-        }
-        String codeName = PythonLanguage.FROZEN_FILENAME_PREFIX + origModuleName + PythonLanguage.FROZEN_FILENAME_SUFFIX;
-        TruffleFile file = null;
-        String filename = codeName;
-        if (info.origName != null) {
-            try {
-                String fs = context.getEnv().getFileNameSeparator();
-                String basename = context.getStdlibHome() + fs + origModuleName.replace(".", fs);
-                boolean origIsPkg = origStartedWithLAngle || (info.isPackage && !info.isAlias);
-                String path = origIsPkg ? basename + fs + "__init__.py" : basename + J_PY_EXTENSION;
-                file = context.getEnv().getInternalTruffleFile(path);
-                if (file.isReadable()) {
-                    filename = path;
-                }
-            } catch (UnsupportedOperationException | IllegalArgumentException | SecurityException e) {
-                // Fallthrough
-            }
-        }
-        TruffleFile originalFile = file;
+        PythonLanguage language = context.getLanguage();
         boolean isInternal = PythonLanguage.shouldMarkSourceInternal(context);
-        Source source = context.getLanguage().getOrCreateSource((ignored -> {
-            Source newSource = Source.newBuilder(PythonLanguage.ID, "", codeName) //
-                            .content(Source.CONTENT_NONE) //
-                            .internal(isInternal) //
-                            .mimeType(PythonLanguage.MIME_TYPE).build();
-            PythonLanguage language = context.getLanguage();
-            if (originalFile != null) {
-                language.registerOriginalFile(newSource, originalFile);
+        TruffleString stdlibHome = info.origName != null ? context.getStdlibHome() : null;
+        boolean skipCache = !info.cacheable || context.getEnv().isPreInitialization();
+        PythonLanguage.FrozenCodeCacheKey cacheKey = skipCache ? null : new PythonLanguage.FrozenCodeCacheKey(
+                        info.code, stdlibHome, info.name, info.origName, info.isPackage, info.isAlias, isInternal);
+        PythonLanguage.FrozenCodeCacheEntry entry = language.cacheFrozenCodeEntry(skipCache, cacheKey, () -> {
+            String origModuleName;
+            boolean origStartedWithLAngle = false;
+            if (info.origName != null) {
+                origModuleName = info.origName.toJavaStringUncached();
+                if (origModuleName.startsWith("<")) {
+                    origStartedWithLAngle = true;
+                    origModuleName = origModuleName.substring(1);
+                }
+            } else {
+                origModuleName = info.name.toJavaStringUncached();
             }
-            return newSource;
-        }), codeName);
-        RootCallTarget callTarget = (RootCallTarget) context.getLanguage().cacheFrozenTarget(info.code,
-                        () -> context.getLanguage().callTargetFromBytecode(source, info.code, isInternal));
-        /*
-         * Setting the original filename as the co_filename is a deviance from CPython, but it's
-         * more user friendly and lets us freeze more modules without it being too visible.
-         */
-        return PFactory.createCode(context.getLanguage(), callTarget, internString(toTruffleStringUncached(filename)));
+            String codeName = PythonLanguage.FROZEN_FILENAME_PREFIX + origModuleName + PythonLanguage.FROZEN_FILENAME_SUFFIX;
+            TruffleFile file = null;
+            String filename = codeName;
+            if (info.origName != null) {
+                try {
+                    String fs = context.getEnv().getFileNameSeparator();
+                    String basename = stdlibHome.toJavaStringUncached() + fs + origModuleName.replace(".", fs);
+                    boolean origIsPkg = origStartedWithLAngle || (info.isPackage && !info.isAlias);
+                    String path = origIsPkg ? basename + fs + "__init__.py" : basename + J_PY_EXTENSION;
+                    file = context.getEnv().getInternalTruffleFile(path);
+                    if (file.isReadable()) {
+                        filename = path;
+                    }
+                } catch (UnsupportedOperationException | IllegalArgumentException | SecurityException e) {
+                    // Fallthrough
+                }
+            }
+            TruffleFile originalFile = file;
+            Source source = language.getOrCreateSource((ignored -> {
+                Source newSource = Source.newBuilder(PythonLanguage.ID, "", codeName) //
+                                .content(Source.CONTENT_NONE) //
+                                .internal(isInternal) //
+                                .mimeType(PythonLanguage.MIME_TYPE).build();
+                if (originalFile != null) {
+                    language.registerOriginalFile(newSource, originalFile);
+                }
+                return newSource;
+            }), codeName);
+            RootCallTarget callTarget = language.callTargetFromBytecode(source, info.code, isInternal);
+            /*
+             * Setting the original filename as the co_filename is a deviance from CPython, but it's
+             * more user friendly and lets us freeze more modules without it being too visible.
+             */
+            return new PythonLanguage.FrozenCodeCacheEntry(callTarget, internString(toTruffleStringUncached(filename)));
+        });
+        return PFactory.createCode(language, entry.callTarget(), entry.coFilename());
     }
 
     /*
@@ -733,7 +742,8 @@ public final class ImpModuleBuiltins extends PythonBuiltins {
                         module.getCode(),
                         module.isPackage(),
                         module.getOriginalName(),
-                        isAlias);
+                        isAlias,
+                        true);
 
         if (info.code == null) {
             return disabled ? new FrozenResult(FROZEN_DISABLED) : new FrozenResult(FROZEN_INVALID, info);
