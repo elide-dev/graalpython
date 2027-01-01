@@ -115,6 +115,7 @@ import com.oracle.graal.python.runtime.sequence.storage.EmptySequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.IntSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.LongSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
+import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
@@ -260,7 +261,17 @@ public final class ListBuiltins extends PythonBuiltins {
             int start = range.getIntStart();
             int step = range.getIntStep();
             int len = range.getIntLength();
-            int[] array = new int[len];
+            if (len > PythonUtils.MAX_ARRAY_SIZE || !PythonUtils.canAllocateArrayBytes((long) len * Integer.BYTES)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+            }
+            int[] array;
+            try {
+                array = new int[len];
+            } catch (OutOfMemoryError e) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+            }
             int value = start;
             for (int i = 0; i < len; i++) {
                 array[i] = value;

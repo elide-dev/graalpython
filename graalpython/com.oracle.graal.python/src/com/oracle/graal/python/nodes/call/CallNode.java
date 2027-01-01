@@ -46,6 +46,7 @@ import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
+import com.oracle.graal.python.builtins.objects.method.PMethod;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.TypeBuiltins;
@@ -96,7 +97,7 @@ public abstract class CallNode extends PNodeWithContext {
         return CallNodeGen.getUncached();
     }
 
-    protected abstract Object executeInternal(Frame frame, Object callableObject, Object[] arguments, PKeyword[] keywords);
+    protected abstract Object executeInternal(Frame frame, Object callableObject, Object self, Object[] arguments, PKeyword[] keywords);
 
     /**
      * To be used when this node is called uncached or when no frame is available. Note that the
@@ -104,11 +105,11 @@ public abstract class CallNode extends PNodeWithContext {
      * potentially slower than if a frame is available.
      */
     public final Object executeWithoutFrame(Object callableObject, Object[] arguments, PKeyword[] keywords) {
-        return executeInternal(null, callableObject, arguments, keywords);
+        return executeInternal(null, callableObject, null, arguments, keywords);
     }
 
     public static Object executeUncached(Object callableObject, Object[] arguments, PKeyword[] keywords) {
-        return getUncached().executeInternal(null, callableObject, arguments, keywords);
+        return getUncached().executeInternal(null, callableObject, null, arguments, keywords);
     }
 
     /**
@@ -117,44 +118,65 @@ public abstract class CallNode extends PNodeWithContext {
      * potentially slower than if a frame is available.
      */
     public final Object executeWithoutFrame(Object callableObject, Object... arguments) {
-        return executeInternal(null, callableObject, arguments, PKeyword.EMPTY_KEYWORDS);
+        return executeInternal(null, callableObject, null, arguments, PKeyword.EMPTY_KEYWORDS);
     }
 
     public static Object executeUncached(Object callableObject, Object... arguments) {
-        return getUncached().executeInternal(null, callableObject, arguments, PKeyword.EMPTY_KEYWORDS);
+        return getUncached().executeInternal(null, callableObject, null, arguments, PKeyword.EMPTY_KEYWORDS);
     }
 
     public final Object execute(Frame frame, Object callableObject, Object[] arguments, PKeyword[] keywords) {
-        return executeInternal(frame, callableObject, arguments, keywords);
+        return executeInternal(frame, callableObject, null, arguments, keywords);
+    }
+
+    public final Object executeWithSelf(Frame frame, Object callableObject, Object self, Object[] arguments, PKeyword[] keywords) {
+        return executeInternal(frame, callableObject, self, arguments, keywords);
     }
 
     public final Object execute(Frame frame, Object callableObject, Object... arguments) {
-        return executeInternal(frame, callableObject, arguments, PKeyword.EMPTY_KEYWORDS);
+        return executeInternal(frame, callableObject, null, arguments, PKeyword.EMPTY_KEYWORDS);
     }
 
-    @Specialization
-    static Object boundDescriptor(VirtualFrame frame, BoundDescriptor descriptor, Object[] arguments, PKeyword[] keywords,
+    @Specialization(guards = "self == null")
+    static Object boundDescriptor(VirtualFrame frame, BoundDescriptor descriptor, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
                     @Cached CallNode subNode) {
-        return subNode.executeInternal(frame, descriptor.descriptor, PythonUtils.arrayCopyOfRange(arguments, 1, arguments.length), keywords);
+        return subNode.executeInternal(frame, descriptor.descriptor, null, PythonUtils.arrayCopyOfRange(arguments, 1, arguments.length), keywords);
     }
 
     @Specialization
-    static Object functionCall(VirtualFrame frame, PFunction callable, Object[] arguments, PKeyword[] keywords,
+    static Object functionCall(VirtualFrame frame, PFunction callable, Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached CallDispatchers.FunctionCachedCallNode callNode) {
-        return callNode.execute(frame, inliningTarget, callable, arguments, keywords);
+        return callNode.executeWithSelf(frame, inliningTarget, callable, self, arguments, keywords);
     }
 
-    @Specialization
-    static Object builtinFunctionCall(VirtualFrame frame, PBuiltinFunction callable, Object[] arguments, PKeyword[] keywords,
+    @Specialization(guards = {"self == null", "isPFunctionMethod(callable)"})
+    static Object methodFunctionCall(VirtualFrame frame, PMethod callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
+                    @Bind Node inliningTarget,
+                    @Cached CallDispatchers.FunctionCachedCallNode callNode) {
+        return callNode.executeWithSelf(frame, inliningTarget, (PFunction) callable.getFunction(), callable.getSelf(), arguments, keywords);
+    }
+
+    @Specialization(guards = {"self == null", "!isPFunctionMethod(callable)"})
+    static Object methodGenericCall(VirtualFrame frame, PMethod callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
+                    @Cached CallNode subNode) {
+        return subNode.executeInternal(frame, callable.getFunction(), callable.getSelf(), arguments, keywords);
+    }
+
+    static boolean isPFunctionMethod(PMethod method) {
+        return method.getFunction() instanceof PFunction;
+    }
+
+    @Specialization(guards = "self == null")
+    static Object builtinFunctionCall(VirtualFrame frame, PBuiltinFunction callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached CallDispatchers.BuiltinFunctionCachedCallNode callNode) {
         return callNode.execute(frame, inliningTarget, callable, arguments, keywords);
     }
 
-    @Specialization
+    @Specialization(guards = "self == null")
     @InliningCutoff
-    protected static Object doForeignMethod(ForeignMethod callable, Object[] arguments, PKeyword[] keywords,
+    protected static Object doForeignMethod(ForeignMethod callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached PForeignToPTypeNode fromForeign,
                     @Cached InlinedBranchProfile keywordsError,
@@ -180,8 +202,8 @@ public abstract class CallNode extends PNodeWithContext {
         }
     }
 
-    @Specialization
-    static Object builtinMethodCall(VirtualFrame frame, PBuiltinMethod callable, Object[] arguments, PKeyword[] keywords,
+    @Specialization(guards = "self == null")
+    static Object builtinMethodCall(VirtualFrame frame, PBuiltinMethod callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached CallDispatchers.BuiltinMethodCachedCallNode callNode) {
         return callNode.execute(frame, inliningTarget, callable, arguments, keywords);
@@ -189,12 +211,18 @@ public abstract class CallNode extends PNodeWithContext {
 
     @Fallback
     @SuppressWarnings("truffle-static-method")
-    Object doGeneric(VirtualFrame frame, Object callableObject, Object[] arguments, PKeyword[] keywords,
+    Object doGeneric(VirtualFrame frame, Object callableObject, Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached PRaiseNode raise,
                     @Cached GetClassNode getClassNode,
                     @Cached GetCachedTpSlotsNode getSlots,
                     @Cached CallSlotTpCallNode callSlot) {
+        Object[] effectiveArgs = self == null ? arguments : PythonUtils.prependArgument(self, arguments);
+        if (self != null && !(callableObject instanceof BoundDescriptor)) {
+            if (callableObject instanceof PBuiltinFunction || callableObject instanceof PMethod || callableObject instanceof PBuiltinMethod || callableObject instanceof ForeignMethod) {
+                return executeInternal(frame, callableObject, null, effectiveArgs, keywords);
+            }
+        }
         Object type = getClassNode.execute(inliningTarget, callableObject);
         TpSlots slots = getSlots.execute(inliningTarget, type);
         if (slots.tp_call() != null) {
@@ -212,9 +240,9 @@ public abstract class CallNode extends PNodeWithContext {
                  * frame despite being uncached. Passing it avoids stack walk when calling
                  * super.__init__
                  */
-                return TypeBuiltins.CallNode.executeUncached(frame, callableObject, arguments, keywords);
+                return TypeBuiltins.CallNode.executeUncached(frame, callableObject, effectiveArgs, keywords);
             }
-            return callSlot.execute(frame, inliningTarget, slots.tp_call(), callableObject, arguments, keywords);
+            return callSlot.execute(frame, inliningTarget, slots.tp_call(), callableObject, effectiveArgs, keywords);
         }
         throw raise.raise(inliningTarget, TypeError, ErrorMessages.OBJ_ISNT_CALLABLE, callableObject);
     }

@@ -453,6 +453,7 @@ public abstract class ExecutionContext {
              * deal with explicitly escaped frames.
              */
             PFrame.Reference info = PArguments.getFrameInfo(frame);
+            info.setExecuting(false);
             CompilerAsserts.partialEvaluationConstant(node);
             if (node.getFrameEscapedProfile().profile(info.isEscaped())) {
                 exitEscaped(frame, location, info);

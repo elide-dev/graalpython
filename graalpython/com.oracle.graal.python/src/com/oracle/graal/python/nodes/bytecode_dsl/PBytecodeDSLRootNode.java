@@ -1787,7 +1787,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
             PythonLanguage language = PythonLanguage.get(inliningTarget);
             // The first resume will supply its own caller's exception state.
             PArguments.setException(arguments, null);
-            PArguments.setFrameInfo(continuationFrame, new PFrame.Reference(innerRoot, PFrame.Reference.EMPTY));
+            PArguments.setFrameInfo(continuationFrame, new PFrame.Reference(innerRoot, PFrame.Reference.EMPTY, false));
             if (innerRoot.getCodeUnit().isGenerator()) {
                 return PFactory.createGenerator(language, generatorFunction, innerRoot, continuationRootNode, continuationFrame);
             } else if (innerRoot.getCodeUnit().isCoroutine()) {
@@ -4939,13 +4939,59 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Bind Node inliningTarget,
                         @Cached(value = "asPFunctionOrNull(func)", weak = true) PFunction cachedFunc,
                         @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
-                        @Cached FunctionDirectInvokeNode invokeNode) {
+                        @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
             return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, PArguments.create(0));
         }
 
-        @Specialization(replaces = "callPFunction")
+        @Specialization(guards = {"func.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                        limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPFunction")
+        public static Object callPFunctionCt(VirtualFrame frame, PFunction func,
+                        @Bind Node inliningTarget,
+                        @SuppressWarnings("unused") @Cached(value = "func.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                        @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 0)") boolean simpleSignature,
+                        @Cached("createDirectCallNodeFor(func)") DirectCallNode callNode,
+                        @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+            return invokeNode.execute(frame, inliningTarget, callNode, func, PArguments.create(0));
+        }
+
+        @Specialization(guards = {"cachedFunc != null", "isSingleContext()", "isSameObject(getPFunctionNoCast(func), cachedFunc)", "hasSimpleSignature(cachedFunc, 1)"}, excludeForUncached = true, //
+                        assumptions = "cachedFunc.getCodeStableAssumption()", limit = "getCallSiteInlineCacheMaxDepth()")
+        public static Object callPMethod(VirtualFrame frame, PMethod func,
+                        @Bind Node inliningTarget,
+                        @Cached(value = "getPFunction(func)", weak = true) PFunction cachedFunc,
+                        @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                        @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+            Object[] args = PArguments.create(1);
+            PArguments.setArgument(args, 0, func.getSelf());
+            return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
+        }
+
+        @Specialization(guards = {"cachedFunc != null", "cachedFunc.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                        limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPMethod")
+        public static Object callPMethodCt(VirtualFrame frame, PMethod func,
+                        @Bind Node inliningTarget,
+                        @Bind("getPFunction(func)") PFunction cachedFunc,
+                        @SuppressWarnings("unused") @Cached(value = "cachedFunc.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                        @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 1)") boolean simpleSignature,
+                        @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                        @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+            Object[] args = PArguments.create(1);
+            PArguments.setArgument(args, 0, func.getSelf());
+            return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
+        }
+
+        @Specialization(replaces = {"callPFunction", "callPFunctionCt", "callPMethod", "callPMethodCt"})
         public static Object doCall(VirtualFrame frame, Object callable,
+                        @Bind Node inliningTarget,
+                        @Exclusive @Cached FunctionIndirectInvokeNode indirectInvoke,
                         @Cached CallNode node) {
+            if (callable instanceof PFunction fn && AbstractCallMethodNode.hasSimpleSignature(fn, 0)) {
+                return indirectInvoke.execute(frame, inliningTarget, fn, PArguments.create(0));
+            } else if (callable instanceof PMethod method && method.getFunction() instanceof PFunction fn && AbstractCallMethodNode.hasSimpleSignature(fn, 1)) {
+                Object[] pArgs = PArguments.create(1);
+                PArguments.setArgument(pArgs, 0, method.getSelf());
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            }
             return node.execute(frame, callable, PythonUtils.EMPTY_OBJECT_ARRAY, PKeyword.EMPTY_KEYWORDS);
         }
     }

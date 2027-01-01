@@ -46,9 +46,11 @@ import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.method.PMethod;
+import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.call.BoundDescriptor;
 import com.oracle.graal.python.nodes.call.CallDispatchers;
 import com.oracle.graal.python.nodes.call.CallDispatchers.FunctionDirectInvokeNode;
+import com.oracle.graal.python.nodes.call.CallDispatchers.FunctionIndirectInvokeNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -134,6 +136,22 @@ public abstract class CallQuaternaryMethodNode extends AbstractCallMethodNode {
         return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
     }
 
+    @Specialization(guards = {"func.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPFunction")
+    public static Object callPFunctionCt(VirtualFrame frame, PFunction func, Object arg1, Object arg2, Object arg3, Object arg4,
+                    @Bind Node inliningTarget,
+                    @SuppressWarnings("unused") @Cached(value = "func.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 4)") boolean simpleSignature,
+                    @Cached("createDirectCallNodeFor(func)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        Object[] args = PArguments.create(4);
+        PArguments.setArgument(args, 0, arg1);
+        PArguments.setArgument(args, 1, arg2);
+        PArguments.setArgument(args, 2, arg3);
+        PArguments.setArgument(args, 3, arg4);
+        return invokeNode.execute(frame, inliningTarget, callNode, func, args);
+    }
+
     @Specialization(guards = {"cachedFunc != null", "isSingleContext()", "isSameObject(getPFunctionNoCast(func), cachedFunc)", "hasSimpleSignature(cachedFunc, 5)"}, excludeForUncached = true, //
                     assumptions = "cachedFunc.getCodeStableAssumption()", limit = "getCallSiteInlineCacheMaxDepth()")
     public static Object callPMethod(VirtualFrame frame, PMethod func, Object arg1, Object arg2, Object arg3, Object arg4,
@@ -150,15 +168,58 @@ public abstract class CallQuaternaryMethodNode extends AbstractCallMethodNode {
         return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
     }
 
-    @Specialization(replaces = {"callSingle", "call", "callMethodSingle", "callMethod", "callPFunction", "callPMethod"})
+    @Specialization(guards = {"cachedFunc != null", "cachedFunc.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPMethod")
+    public static Object callPMethodCt(VirtualFrame frame, PMethod func, Object arg1, Object arg2, Object arg3, Object arg4,
+                    @Bind Node inliningTarget,
+                    @Bind("getPFunction(func)") PFunction cachedFunc,
+                    @SuppressWarnings("unused") @Cached(value = "cachedFunc.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 5)") boolean simpleSignature,
+                    @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        Object[] args = PArguments.create(5);
+        PArguments.setArgument(args, 0, func.getSelf());
+        PArguments.setArgument(args, 1, arg1);
+        PArguments.setArgument(args, 2, arg2);
+        PArguments.setArgument(args, 3, arg3);
+        PArguments.setArgument(args, 4, arg4);
+        return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
+    }
+
+    @Specialization
+    public static Object doBoundDescriptor(VirtualFrame frame, BoundDescriptor func, @SuppressWarnings("unused") Object arg1, Object arg2, Object arg3, Object arg4,
+                    @Exclusive @Cached CallTernaryMethodNode callTernary) {
+        return callTernary.execute(frame, func.descriptor, arg2, arg3, arg4);
+    }
+
+    @Specialization(replaces = {"callSingle", "call", "callMethodSingle", "callMethod", //
+                    "callPFunction", "callPFunctionCt", "callPMethod", "callPMethodCt", "doBoundDescriptor"})
     @InliningCutoff
     public static Object generic(VirtualFrame frame, Object func, Object arg1, Object arg2, Object arg3, Object arg4,
                     @Bind Node inliningTarget,
+                    @Exclusive @Cached CallTernaryMethodNode callTernary,
+                    @Exclusive @Cached FunctionIndirectInvokeNode indirectInvoke,
                     @Cached CallNode callNode,
                     @Exclusive @Cached InlinedConditionProfile isBoundProfile) {
         if (isBoundProfile.profile(inliningTarget, func instanceof BoundDescriptor)) {
-            return callNode.execute(frame, ((BoundDescriptor) func).descriptor, new Object[]{arg2, arg3, arg4}, PKeyword.EMPTY_KEYWORDS);
+            return callTernary.execute(frame, ((BoundDescriptor) func).descriptor, arg2, arg3, arg4);
         } else {
+            if (func instanceof PFunction fn && hasSimpleSignature(fn, 4)) {
+                Object[] pArgs = PArguments.create(4);
+                PArguments.setArgument(pArgs, 0, arg1);
+                PArguments.setArgument(pArgs, 1, arg2);
+                PArguments.setArgument(pArgs, 2, arg3);
+                PArguments.setArgument(pArgs, 3, arg4);
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            } else if (func instanceof PMethod method && method.getFunction() instanceof PFunction fn && hasSimpleSignature(fn, 5)) {
+                Object[] pArgs = PArguments.create(5);
+                PArguments.setArgument(pArgs, 0, method.getSelf());
+                PArguments.setArgument(pArgs, 1, arg1);
+                PArguments.setArgument(pArgs, 2, arg2);
+                PArguments.setArgument(pArgs, 3, arg3);
+                PArguments.setArgument(pArgs, 4, arg4);
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            }
             return callNode.execute(frame, func, new Object[]{arg1, arg2, arg3, arg4}, PKeyword.EMPTY_KEYWORDS);
         }
     }

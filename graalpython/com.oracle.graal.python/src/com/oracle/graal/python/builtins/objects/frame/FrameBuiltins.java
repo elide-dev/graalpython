@@ -362,7 +362,8 @@ public final class FrameBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Bind PythonLanguage language,
                         @Cached PRaiseNode raise) {
-            if (isFrameExecuting(self)) {
+            PFrame.Reference targetRef = self.getRef();
+            if (targetRef != null && targetRef.isExecuting() && isFrameExecuting(self, targetRef)) {
                 throw raise.raise(inliningTarget, PythonBuiltinClassType.RuntimeError, ERR_CANNOT_CLEAR_EXECUTING_FRAME);
             }
             if (isSuspendedFrame(self)) {
@@ -373,9 +374,8 @@ public final class FrameBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static boolean isFrameExecuting(PFrame self) {
-            PFrame.Reference targetRef = self.getRef();
-            if (targetRef == null || targetRef == PFrame.Reference.EMPTY) {
+        private static boolean isFrameExecuting(PFrame self, PFrame.Reference targetRef) {
+            if (targetRef == PFrame.Reference.EMPTY) {
                 return false;
             }
             Thread frameThread = self.getThread();
@@ -395,7 +395,11 @@ public final class FrameBuiltins extends PythonBuiltins {
                 }
                 return null;
             });
-            return Boolean.TRUE.equals(found);
+            if (!Boolean.TRUE.equals(found)) {
+                targetRef.setExecuting(false);
+                return false;
+            }
+            return true;
         }
 
         @TruffleBoundary

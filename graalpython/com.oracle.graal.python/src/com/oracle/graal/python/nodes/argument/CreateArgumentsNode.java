@@ -214,7 +214,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
 
         if (tooManyArgs) {
             // the node acts as a profile
-            int adjustCount = self instanceof PythonModule ? 1 : 0;
+            int adjustCount = self instanceof PythonModule && !(callableOrName instanceof PFunction) ? 1 : 0;
             throw handleTooManyArgumentsNode.get(inliningTarget).execute(pArguments, callableOrName, signature, cachedMaxPos, cachedNumKwds, defaults.length, avail, methodcall, adjustCount);
         }
 
@@ -408,7 +408,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
         @Specialization(guards = "upfront >= co_argcount")
         @SuppressWarnings("unused")
         static int doNothing(Object[] args_w, Object[] pArguments, int upfront, int co_argcount, int num_args) {
-            return 0;
+            return co_argcount;
         }
 
         protected static ApplyPositionalArguments getUncached() {
@@ -667,7 +667,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Cached("input_argcount") int cachedInputArgcount,
                         @Cached("co_argcount") int cachedArgcount,
                         @Shared @Cached InlinedConditionProfile missingProfile) {
-            TruffleString[] missingNames = new TruffleString[cachedArgcount - cachedInputArgcount];
+            TruffleString[] missingNames = null;
             int firstDefaultArgIdx = cachedArgcount - defaults.length;
             int missingCnt = 0;
             for (int i = cachedInputArgcount; i < cachedArgcount; i++) {
@@ -678,6 +678,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 if (defnum >= 0) {
                     PArguments.setArgument(pArguments, i, defaults[defnum]);
                 } else {
+                    if (missingNames == null) {
+                        missingNames = new TruffleString[cachedArgcount - cachedInputArgcount];
+                    }
                     missingNames[missingCnt++] = signature.getParameterIds()[i];
                 }
             }
@@ -691,7 +694,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raise,
                         @Shared @Cached InlinedConditionProfile missingProfile) {
-            TruffleString[] missingNames = new TruffleString[co_argcount - input_argcount];
+            TruffleString[] missingNames = null;
             int firstDefaultArgIdx = co_argcount - defaults.length;
             int missingCnt = 0;
             for (int i = input_argcount; i < co_argcount; i++) {
@@ -702,10 +705,13 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 if (defnum >= 0) {
                     PArguments.setArgument(pArguments, i, defaults[defnum]);
                 } else {
+                    if (missingNames == null) {
+                        missingNames = new TruffleString[co_argcount - input_argcount];
+                    }
                     missingNames[missingCnt++] = signature.getParameterIds()[i];
                 }
             }
-            LoopNode.reportLoopCount(inliningTarget, missingNames.length);
+            LoopNode.reportLoopCount(inliningTarget, co_argcount - input_argcount);
             if (missingProfile.profile(inliningTarget, missingCnt > 0)) {
                 throw raiseMissing(inliningTarget, callable, missingNames, missingCnt, toTruffleStringUncached("positional"), raise, signature);
             }
@@ -743,7 +749,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Cached("co_argcount") int cachedArgcount,
                         @Cached("co_kwonlyargcount") int cachedKwOnlyArgcount,
                         @Exclusive @Cached InlinedConditionProfile missingProfile) {
-            TruffleString[] missingNames = new TruffleString[cachedKwOnlyArgcount];
+            TruffleString[] missingNames = null;
             int missingCnt = 0;
             for (int i = cachedArgcount; i < cachedArgcount + cachedKwOnlyArgcount; i++) {
                 if (PArguments.getArgument(pArguments, i) != null) {
@@ -755,6 +761,9 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 if (kwdefault != null) {
                     PArguments.setArgument(pArguments, i, kwdefault.getValue());
                 } else {
+                    if (missingNames == null) {
+                        missingNames = new TruffleString[cachedKwOnlyArgcount];
+                    }
                     missingNames[missingCnt++] = kwname;
                 }
             }
@@ -769,7 +778,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Exclusive @Cached PRaiseNode raise,
                         @Exclusive @Cached FindKwDefaultNode findKwDefaultNode,
                         @Exclusive @Cached InlinedConditionProfile missingProfile) {
-            TruffleString[] missingNames = new TruffleString[co_kwonlyargcount];
+            TruffleString[] missingNames = null;
             int missingCnt = 0;
             for (int i = co_argcount; i < co_argcount + co_kwonlyargcount; i++) {
                 if (PArguments.getArgument(pArguments, i) != null) {
@@ -781,10 +790,13 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 if (kwdefault != null) {
                     PArguments.setArgument(pArguments, i, kwdefault.getValue());
                 } else {
+                    if (missingNames == null) {
+                        missingNames = new TruffleString[co_kwonlyargcount];
+                    }
                     missingNames[missingCnt++] = kwname;
                 }
             }
-            LoopNode.reportLoopCount(inliningTarget, missingNames.length);
+            LoopNode.reportLoopCount(inliningTarget, co_kwonlyargcount);
             if (missingProfile.profile(inliningTarget, missingCnt > 0)) {
                 throw raiseMissing(inliningTarget, callable, missingNames, missingCnt, toTruffleStringUncached("keyword-only"), raise, signature);
             }

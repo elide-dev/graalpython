@@ -51,6 +51,7 @@ import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.method.PMethod;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlot.TpSlotBuiltin;
 import com.oracle.graal.python.nodes.PGuards;
+import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonQuaternaryBuiltinNode;
@@ -158,6 +159,12 @@ public abstract class AbstractCallMethodNode extends Node {
         // TODO: GR-78023 make LoadVariableArguments and LoadKeywordArguments check argument array bounds,
         // so that we can omit passing varargs array and PKeyword arrays if the callee passed only pos args
         Signature signature = fun.getCode().getSignature();
+        return signature.takesPositionalOnly() && signature.getMaxNumOfPositionalArgs() == positionalArgCount;
+    }
+
+    @Idempotent
+    public static boolean hasSimpleSignature(PBytecodeDSLRootNode rootNode, int positionalArgCount) {
+        Signature signature = rootNode.getSignature();
         return signature.takesPositionalOnly() && signature.getMaxNumOfPositionalArgs() == positionalArgCount;
     }
 

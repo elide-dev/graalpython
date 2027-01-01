@@ -151,6 +151,26 @@ public final class PythonUtils {
     }
 
     public static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - Long.BYTES;
+    private static final long LARGE_ARRAY_HEADROOM_CHECK_BYTES = 16L * 1024 * 1024;
+
+    public static boolean canAllocateArrayBytes(long requestedBytes) {
+        if (requestedBytes < LARGE_ARRAY_HEADROOM_CHECK_BYTES) {
+            return true;
+        }
+        return canAllocateArrayBytesBoundary(requestedBytes);
+    }
+
+    @TruffleBoundary
+    private static boolean canAllocateArrayBytesBoundary(long requestedBytes) {
+        Runtime runtime = Runtime.getRuntime();
+        long maxMemory = runtime.maxMemory();
+        if (maxMemory <= 0 || maxMemory == Long.MAX_VALUE) {
+            return true;
+        }
+        long usedMemory = Math.max(0L, runtime.totalMemory() - runtime.freeMemory());
+        long headroom = maxMemory - (usedMemory >>> 2);
+        return requestedBytes <= headroom;
+    }
 
     public static final String[] EMPTY_STRING_ARRAY = new String[0];
     public static final TruffleString[] EMPTY_TRUFFLESTRING_ARRAY = new TruffleString[0];

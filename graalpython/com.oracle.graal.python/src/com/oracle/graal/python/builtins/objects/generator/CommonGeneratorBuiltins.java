@@ -206,6 +206,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                 MaterializedFrame generatorFrame = self.getGeneratorFrame();
                 Object[] callArguments = new Object[]{generatorFrame, sendValue};
                 PFrame.Reference ref = PArguments.getFrameInfo(generatorArguments);
+                ref.setExecuting(true);
                 if (frame == null) {
                     PythonContext context = PythonContext.get(inliningTarget);
                     PythonThreadState threadState = context.getThreadState(context.getLanguage(inliningTarget));
@@ -214,6 +215,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                         generatorResult = callNode.call(callArguments);
                     } finally {
                         IndirectCalleeContext.exit(threadState, state);
+                        ref.setExecuting(false);
                         ref.setCallerInfo(PFrame.Reference.EMPTY);
                     }
                 } else {
@@ -221,6 +223,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                     try {
                         generatorResult = callNode.call(callArguments);
                     } finally {
+                        ref.setExecuting(false);
                         ref.setCallerInfo(PFrame.Reference.EMPTY);
                     }
                 }
@@ -257,6 +260,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                 MaterializedFrame generatorFrame = self.getGeneratorFrame();
                 Object[] callArguments = new Object[]{generatorFrame, sendValue};
                 PFrame.Reference ref = PArguments.getFrameInfo(generatorArguments);
+                ref.setExecuting(true);
                 if (frame == null) {
                     PythonContext context = PythonContext.get(inliningTarget);
                     PythonThreadState threadState = context.getThreadState(context.getLanguage(inliningTarget));
@@ -265,6 +269,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                         generatorResult = callNode.call(callTarget, callArguments);
                     } finally {
                         IndirectCalleeContext.exit(threadState, state);
+                        ref.setExecuting(false);
                         ref.setCallerInfo(PFrame.Reference.EMPTY);
                     }
                 } else {
@@ -272,6 +277,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                     try {
                         generatorResult = callNode.call(callTarget, callArguments);
                     } finally {
+                        ref.setExecuting(false);
                         ref.setCallerInfo(PFrame.Reference.EMPTY);
                     }
                 }
@@ -401,7 +407,7 @@ public final class CommonGeneratorBuiltins extends PythonBuiltins {
                 RootNode rootNode = self.getCurrentCallTarget().getRootNode();
                 BytecodeNode bytecodeNode = ((PBytecodeDSLRootNode) self.getRootNode()).getBytecodeNode();
                 MaterializedFrame generatorFrame = self.getGeneratorFrame();
-                PFrame.Reference ref = new PFrame.Reference(rootNode, PFrame.Reference.EMPTY);
+                PFrame.Reference ref = new PFrame.Reference(rootNode, PFrame.Reference.EMPTY, false);
                 PFrame pFrame = MaterializeFrameNode.materializeGeneratorFrame(PythonLanguage.get(inliningTarget), bytecodeNode, generatorFrame, self.getGeneratorFunction(), self.getGlobals(), ref);
                 BytecodeDSLFrameInfo info = (BytecodeDSLFrameInfo) generatorFrame.getFrameDescriptor().getInfo();
                 pFrame.setLine(info.getFirstLineNumber());

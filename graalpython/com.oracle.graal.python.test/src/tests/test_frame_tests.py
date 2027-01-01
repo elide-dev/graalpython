@@ -547,6 +547,61 @@ def test_sort_comparisons_have_the_same_caller_frame():
         assert [item.value for item in items] == [1, 2, 3]
 
 
+def test_frame_clear_lifecycle():
+    # Unwound exception traceback frames clear cleanly
+    def raise_inner():
+        marker = object()
+        raise ValueError(marker)
+
+    try:
+        raise_inner()
+    except ValueError as exc:
+        inner_frame = exc.__traceback__.tb_next.tb_frame
+        inner_frame.clear()
+        assert inner_frame.f_locals == {}
+
+    # Active frame cannot be cleared
+    active = sys._getframe()
+    try:
+        active.clear()
+    except RuntimeError as exc:
+        assert "executing frame" in str(exc), str(exc)
+    else:
+        assert False, "expected RuntimeError on active frame"
+
+    # Unstarted, active, suspended, and exhausted generator frames
+    def gen_fn():
+        local_val = [1, 2]
+        try:
+            sys._getframe().clear()
+        except RuntimeError as exc:
+            assert "executing frame" in str(exc), str(exc)
+        else:
+            assert False, "expected RuntimeError on active generator frame"
+        yield local_val[0]
+
+    unstarted = gen_fn()
+    unstarted.gi_frame.clear()
+    assert unstarted.gi_frame.f_locals == {}
+
+    g = gen_fn()
+    captured_frame = g.gi_frame
+    assert next(g) == 1
+    try:
+        captured_frame.clear()
+    except RuntimeError as exc:
+        assert "suspended frame" in str(exc), str(exc)
+    else:
+        assert False, "expected RuntimeError on suspended generator frame"
+
+    try:
+        next(g)
+    except StopIteration:
+        pass
+    captured_frame.clear()
+    assert captured_frame.f_locals == {}
+
+
 # this must be the last test!
 def test_clearing_globals():
     global foo, junk
