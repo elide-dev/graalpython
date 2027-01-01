@@ -296,6 +296,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
             return PFactory.createInt(context.getLanguage(), bi);
         }
 
+        @TruffleBoundary
         private static BigInteger parsePowerOfTwo(Node inliningTarget, String str, int firstNonZeroPos, int end, int nonZeroDigits, int firstNonZeroDigit, int base, boolean negative) {
             int bitsPerDigit = Integer.numberOfTrailingZeros(base);
             int topBits = Integer.SIZE - Integer.numberOfLeadingZeros(firstNonZeroDigit);
@@ -337,6 +338,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
             return new BigInteger(negative ? -1 : 1, mag);
         }
 
+        @TruffleBoundary
         private static BigInteger parseDivideAndConquer(Node inliningTarget, String str, int firstNonZeroPos, int end, int nonZeroDigits, int base, boolean negative) {
             if (!PythonUtils.canAllocateArrayBytes(nonZeroDigits)) {
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.MemoryError);
@@ -372,6 +374,7 @@ public abstract class PyLongFromUnicodeObject extends Node {
             return negative ? mag.negate() : mag;
         }
 
+        @TruffleBoundary
         private static BigInteger parseRange(byte[] digits, int lo, int hi, int base, int leafDigits, BigInteger[] powers, int maxLevel) {
             int len = hi - lo;
             if (len <= leafDigits) {

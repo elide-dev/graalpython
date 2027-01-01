@@ -320,8 +320,6 @@ TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/HashingStorageN
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/common/SequenceStorageNodes.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/decimal/DecimalNodes.java	while (coefficientLoopProfile.profile(inliningTarget, pos < length)) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/decimal/DecimalNodes.java	while (exponentLoopProfile.profile(inliningTarget, pos < length)) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while ((item = PDeque.iteratorNextBoundary(iterator)) != null) {
-TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while ((item = PDeque.iteratorNextBoundary(iterator)) != null) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while (true) {
 TruffleGuestLoop	com/oracle/graal/python/builtins/objects/deque/DequeBuiltins.java	while (true) {
