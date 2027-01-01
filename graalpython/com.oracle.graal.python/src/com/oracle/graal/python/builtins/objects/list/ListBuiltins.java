@@ -256,21 +256,20 @@ public final class ListBuiltins extends PythonBuiltins {
         @Specialization
         static PNone listRange(PList list, PIntRange range,
                         @Bind Node inliningTarget,
-                        @Shared @Cached ClearListStorageNode clearStorageNode) {
+                        @Shared @Cached ClearListStorageNode clearStorageNode,
+                        @Cached PRaiseNode raiseNode) {
             clearStorageNode.execute(inliningTarget, list);
             int start = range.getIntStart();
             int step = range.getIntStep();
             int len = range.getIntLength();
             if (len > PythonUtils.MAX_ARRAY_SIZE || !PythonUtils.canAllocateArrayBytes((long) len * Integer.BYTES)) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+                throw raiseNode.raise(inliningTarget, MemoryError);
             }
             int[] array;
             try {
                 array = new int[len];
             } catch (OutOfMemoryError e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw PRaiseNode.raiseStatic(inliningTarget, MemoryError);
+                throw raiseNode.raise(inliningTarget, MemoryError);
             }
             int value = start;
             for (int i = 0; i < len; i++) {

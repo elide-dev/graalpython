@@ -972,8 +972,6 @@ TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.jav
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return CallDispatchersFactory.SimpleIndirectInvokeNodeGen.getUncached().executePFunction(null, null, rootNode, arguments);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallDispatchers.java	return FunctionIndirectInvokeNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallNode.java	return CallNodeGen.getUncached();
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallNode.java	return getUncached().executeInternal(null, callableObject, arguments, PKeyword.EMPTY_KEYWORDS);
-TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/CallNode.java	return getUncached().executeInternal(null, callableObject, arguments, keywords);
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallBinaryMethodNode.java	return CallBinaryMethodNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallQuaternaryMethodNode.java	return CallQuaternaryMethodNodeGen.getUncached();
 TruffleUncachedOnFastPath	com/oracle/graal/python/nodes/call/special/CallTernaryMethodNode.java	return CallTernaryMethodNodeGen.getUncached();
