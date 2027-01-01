@@ -7,6 +7,7 @@
 package com.oracle.graal.python.runtime.formatting;
 
 import static com.oracle.graal.python.runtime.exception.PythonErrorType.OverflowError;
+import static com.oracle.graal.python.runtime.exception.PythonErrorType.ValueError;
 import static com.oracle.graal.python.runtime.formatting.InternalFormat.Spec.specified;
 
 import java.math.BigInteger;
@@ -14,6 +15,7 @@ import java.text.NumberFormat;
 
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.formatting.FormattingBuffer.StringFormattingBuffer;
 import com.oracle.graal.python.runtime.formatting.InternalFormat.Spec;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -158,15 +160,24 @@ public class IntegerFormatter extends InternalFormat.Formatter {
      * @param value to convert
      */
     void format_d(BigInteger value) {
-        String number;
+        PythonContext context = PythonContext.get(null);
+        int intMaxStrDigits = context != null ? context.getIntMaxStrDigits() : 0;
+        BigInteger magnitude;
         if (value.signum() < 0) {
             // Negative value: deal with sign and base, and convert magnitude.
             negativeSign(null);
-            number = value.negate().toString();
+            magnitude = value.negate();
         } else {
             // Positive value: deal with sign, base and magnitude.
             positiveSign(null);
-            number = value.toString();
+            magnitude = value;
+        }
+        if (intMaxStrDigits > 0 && magnitude.bitLength() > context.getMinIntBitLengthOverLimit()) {
+            throw PRaiseNode.raiseStatic(raisingNode, ValueError, ErrorMessages.EXCEEDS_THE_LIMIT_FOR_INTEGER_STRING_CONVERSION, intMaxStrDigits);
+        }
+        String number = magnitude.toString();
+        if (intMaxStrDigits > 0 && number.length() > intMaxStrDigits) {
+            throw PRaiseNode.raiseStatic(raisingNode, ValueError, ErrorMessages.EXCEEDS_THE_LIMIT_FOR_INTEGER_STRING_CONVERSION, intMaxStrDigits);
         }
         appendNumber(number);
     }

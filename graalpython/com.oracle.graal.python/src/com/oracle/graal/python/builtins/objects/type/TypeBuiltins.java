@@ -104,6 +104,7 @@ import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.getsetdescriptor.DescriptorDeleteMarker;
 import com.oracle.graal.python.builtins.objects.list.PList;
 import com.oracle.graal.python.builtins.objects.mappingproxy.PMappingproxy;
+import com.oracle.graal.python.builtins.objects.object.ObjectBuiltins;
 import com.oracle.graal.python.builtins.objects.object.ObjectNodes;
 import com.oracle.graal.python.builtins.objects.set.SetBuiltins.UpdateSingleNode;
 import com.oracle.graal.python.builtins.objects.str.PString;
@@ -532,13 +533,16 @@ public final class TypeBuiltins extends PythonBuiltins {
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
-    protected abstract static class CreateInstanceNode extends PNodeWithContext {
+    public abstract static class CreateInstanceNode extends PNodeWithContext {
 
-        abstract Object execute(VirtualFrame frame, Node inliningTarget, Object self, Object[] args, PKeyword[] keywords);
+        public abstract Object execute(VirtualFrame frame, Node inliningTarget, Object self, Object[] args, PKeyword[] keywords);
 
         @Specialization
         static Object doGeneric(VirtualFrame frame, Node inliningTarget, Object type, Object[] arguments, PKeyword[] keywords,
                         @Cached InlinedConditionProfile builtinProfile,
+                        @Cached InlinedConditionProfile fastManagedNewProfile,
+                        @Cached InlinedConditionProfile objectInitProfile,
+                        @Cached(inline = false) TypeNodes.GetInstanceShape getInstanceShape,
                         @Cached GetCachedTpSlotsNode getTypeSlots,
                         @Cached GetCachedTpSlotsNode getInstanceSlots,
                         @Cached GetClassNode getInstanceClassNode,
@@ -551,15 +555,35 @@ public final class TypeBuiltins extends PythonBuiltins {
                 type = ((PythonBuiltinClass) type).getType();
             }
             TpSlots typeSlots = getTypeSlots.execute(inliningTarget, type);
-            if (typeSlots.tp_new() == null) {
+            TpSlot tpNew = typeSlots.tp_new();
+            if (tpNew == null) {
                 throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.CANNOT_CREATE_N_INSTANCES, type);
             }
-            Object newInstance = callNew.execute(frame, inliningTarget, typeSlots.tp_new(), type, arguments, keywords);
+            if (fastManagedNewProfile.profile(inliningTarget,
+                            tpNew == ObjectBuiltins.SLOTS.tp_new() &&
+                                            ((type instanceof PythonClass managedClass && !managedClass.needsNativeAllocation() && !managedClass.isAbstractClass()) ||
+                                                            type == PythonBuiltinClassType.PythonObject) &&
+                                            ((arguments.length == 0 && keywords.length == 0) || typeSlots.tp_init() != ObjectBuiltins.SLOTS.tp_init()))) {
+                Object newInstance = PFactory.createPythonObject(type, getInstanceShape.execute(type));
+                TpSlot tpInit = typeSlots.tp_init();
+                if (tpInit != null && tpInit != ObjectBuiltins.SLOTS.tp_init()) {
+                    callInit.execute(frame, inliningTarget, tpInit, newInstance, arguments, keywords);
+                }
+                return newInstance;
+            }
+            Object newInstance = callNew.execute(frame, inliningTarget, tpNew, type, arguments, keywords);
             Object newInstanceKlass = getInstanceClassNode.execute(inliningTarget, newInstance);
             if (isSubtypeNode.execute(newInstanceKlass, type)) {
                 TpSlots instanceSlots = getInstanceSlots.execute(inliningTarget, newInstanceKlass);
-                if (instanceSlots.tp_init() != null) {
-                    callInit.execute(frame, inliningTarget, instanceSlots.tp_init(), newInstance, arguments, keywords);
+                TpSlot tpInit = instanceSlots.tp_init();
+                if (tpInit != null) {
+                    if (objectInitProfile.profile(inliningTarget, tpInit == ObjectBuiltins.SLOTS.tp_init())) {
+                        if ((arguments.length != 0 || keywords.length != 0) && instanceSlots.tp_new() == ObjectBuiltins.SLOTS.tp_new()) {
+                            throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.INIT_TAKES_ONE_ARG, newInstanceKlass);
+                        }
+                    } else {
+                        callInit.execute(frame, inliningTarget, tpInit, newInstance, arguments, keywords);
+                    }
                 }
             }
             return newInstance;

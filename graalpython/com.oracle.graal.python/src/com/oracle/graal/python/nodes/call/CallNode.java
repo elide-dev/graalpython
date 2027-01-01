@@ -42,6 +42,7 @@ package com.oracle.graal.python.nodes.call;
 
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 
+import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.function.PBuiltinFunction;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
@@ -50,6 +51,7 @@ import com.oracle.graal.python.builtins.objects.method.PMethod;
 import com.oracle.graal.python.builtins.objects.type.TpSlots;
 import com.oracle.graal.python.builtins.objects.type.TpSlots.GetCachedTpSlotsNode;
 import com.oracle.graal.python.builtins.objects.type.TypeBuiltins;
+import com.oracle.graal.python.builtins.objects.type.TypeNodes.IsSameTypeNode;
 import com.oracle.graal.python.builtins.objects.type.slots.TpSlotVarargs.CallSlotTpCallNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
@@ -170,11 +172,12 @@ public abstract class CallNode extends PNodeWithContext {
         return method.getFunction() instanceof PFunction;
     }
 
-    @Specialization(guards = "self == null")
-    static Object builtinFunctionCall(VirtualFrame frame, PBuiltinFunction callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
+    @Specialization
+    static Object builtinFunctionCall(VirtualFrame frame, PBuiltinFunction callable, Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached CallDispatchers.BuiltinFunctionCachedCallNode callNode) {
-        return callNode.execute(frame, inliningTarget, callable, arguments, keywords);
+        Object[] effectiveArgs = self == null ? arguments : PythonUtils.prependArgument(self, arguments);
+        return callNode.execute(frame, inliningTarget, callable, effectiveArgs, keywords);
     }
 
     @Specialization(guards = "self == null")
@@ -205,11 +208,12 @@ public abstract class CallNode extends PNodeWithContext {
         }
     }
 
-    @Specialization(guards = "self == null")
-    static Object builtinMethodCall(VirtualFrame frame, PBuiltinMethod callable, @SuppressWarnings("unused") Object self, Object[] arguments, PKeyword[] keywords,
+    @Specialization
+    static Object builtinMethodCall(VirtualFrame frame, PBuiltinMethod callable, Object self, Object[] arguments, PKeyword[] keywords,
                     @Bind Node inliningTarget,
                     @Cached CallDispatchers.BuiltinMethodCachedCallNode callNode) {
-        return callNode.execute(frame, inliningTarget, callable, arguments, keywords);
+        Object[] effectiveArgs = self == null ? arguments : PythonUtils.prependArgument(self, arguments);
+        return callNode.execute(frame, inliningTarget, callable, effectiveArgs, keywords);
     }
 
     @Fallback
@@ -219,31 +223,27 @@ public abstract class CallNode extends PNodeWithContext {
                     @Cached PRaiseNode raise,
                     @Cached GetClassNode getClassNode,
                     @Cached GetCachedTpSlotsNode getSlots,
+                    @Cached IsSameTypeNode isSameTypeNode,
+                    @Cached TypeBuiltins.CreateInstanceNode createInstanceNode,
                     @Cached CallSlotTpCallNode callSlot) {
         Object[] effectiveArgs = self == null ? arguments : PythonUtils.prependArgument(self, arguments);
         if (self != null && !(callableObject instanceof BoundDescriptor)) {
-            if (callableObject instanceof PBuiltinFunction || callableObject instanceof PMethod || callableObject instanceof PBuiltinMethod || callableObject instanceof ForeignMethod) {
+            if (callableObject instanceof PMethod || callableObject instanceof ForeignMethod) {
                 return executeInternal(frame, callableObject, null, effectiveArgs, keywords);
             }
         }
         Object type = getClassNode.execute(inliningTarget, callableObject);
         TpSlots slots = getSlots.execute(inliningTarget, type);
         if (slots.tp_call() != null) {
-            /*
-             * Uncached fast-path for type.__call__. This is not just for performance, but has
-             * "side-channel" effects. Without it, type.__call__'s needsCallerFrame assumption tends
-             * to get invalidated, which then causes frame sync at every subsequent uncached
-             * type.__call__ call. Frame syncs create new strong references to local variables (in
-             * CPython as well) and these spurious frame syncs cause failures in weakref-using
-             * tests.
-             */
-            if (CompilerDirectives.inInterpreter() && !isAdoptable() && slots.tp_call() == TypeBuiltins.SLOTS.tp_call()) {
-                /*
-                 * This node is often called from first-uncached bytecode execution, so it has the
-                 * frame despite being uncached. Passing it avoids stack walk when calling
-                 * super.__init__
-                 */
-                return TypeBuiltins.CallNode.executeUncached(frame, callableObject, effectiveArgs, keywords);
+            if (slots.tp_call() == TypeBuiltins.SLOTS.tp_call()) {
+                if (isSameTypeNode.execute(inliningTarget, PythonBuiltinClassType.PythonClass, callableObject)) {
+                    if (effectiveArgs.length == 1 && keywords.length == 0) {
+                        return getClassNode.execute(inliningTarget, effectiveArgs[0]);
+                    } else if (effectiveArgs.length != 3) {
+                        throw raise.raise(inliningTarget, TypeError, ErrorMessages.TAKES_D_OR_D_ARGS, "type()", 1, 3);
+                    }
+                }
+                return createInstanceNode.execute(frame, inliningTarget, callableObject, effectiveArgs, keywords);
             }
             return callSlot.execute(frame, inliningTarget, slots.tp_call(), callableObject, effectiveArgs, keywords);
         }

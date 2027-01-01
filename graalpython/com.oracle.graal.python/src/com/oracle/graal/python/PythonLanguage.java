@@ -1000,8 +1000,14 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     private record BytecodeTargetCacheEntry(long sourceHash, CallTarget callTarget) {
     }
 
+    public record FrozenCodeCacheKey(BytecodeDSLCodeUnit code, TruffleString stdlibHome, TruffleString name, TruffleString origName, boolean isPackage, boolean isAlias, boolean isInternal) {
+    }
+
+    public record FrozenCodeCacheEntry(RootCallTarget callTarget, TruffleString coFilename) {
+    }
+
     private final ConcurrentHashMap<TruffleString, BytecodeTargetCacheEntry> cachedBytecodeTargets = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<BytecodeDSLCodeUnit, CallTarget> cachedFrozenTargets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<FrozenCodeCacheKey, FrozenCodeCacheEntry> cachedFrozenCodeEntries = new ConcurrentHashMap<>();
 
     private record SourceTargetCacheKey(TruffleString filename, InputType inputType, int optimize, int flags) {
     }
@@ -1051,13 +1057,13 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     }
 
     @TruffleBoundary
-    public CallTarget cacheFrozenTarget(BytecodeDSLCodeUnit code, Supplier<CallTarget> createTarget) {
-        if (singleContext) {
-            return createTarget.get();
+    public FrozenCodeCacheEntry cacheFrozenCodeEntry(boolean skipCache, FrozenCodeCacheKey key, Supplier<FrozenCodeCacheEntry> createEntry) {
+        if (skipCache) {
+            return createEntry.get();
         }
-        return cachedFrozenTargets.computeIfAbsent(code, k -> {
-            LOGGER.log(Level.FINEST, () -> "Caching CallTarget for frozen code " + code.qualname);
-            return createTarget.get();
+        return cachedFrozenCodeEntries.computeIfAbsent(key, k -> {
+            LOGGER.log(Level.FINEST, () -> "Caching CallTarget for frozen code " + k.code().qualname);
+            return createEntry.get();
         });
     }
 
