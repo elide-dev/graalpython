@@ -20,6 +20,8 @@ class TruffleCheckTest(unittest.TestCase):
         self.assertEqual(list(tc.findings("Node.java:12: warning: Unsafe is internal\n")), [])
         with contextlib.redirect_stdout(io.StringIO()):
             tc.check(self.scan(line=42), [self.scan()[0][0]])
+            tc.check(self.scan(line=19, rule="NullAway", source="return x.trim();"),
+                     [self.scan(rule="NullAway", source="return x.trim();")[0][0]])
 
     def test_new_changed_repeated_and_removed_findings(self):
         initial = self.scan()
@@ -31,8 +33,9 @@ class TruffleCheckTest(unittest.TestCase):
                     tc.check(current, baseline)
 
     def test_malformed_diagnostic(self):
-        with self.assertRaises(SystemExit):
-            list(tc.findings("unexpected: warning: [TruffleGuestLoop] error"))
+        for bad in ("unexpected: warning: [TruffleGuestLoop] error", "unexpected: warning: [NullAway] error"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                list(tc.findings(bad))
 
     def test_bad_cached_artifact(self):
         with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, TRUFFLECHECK_CACHE=cache):

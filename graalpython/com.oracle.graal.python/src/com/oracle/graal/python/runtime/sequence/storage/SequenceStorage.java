@@ -25,6 +25,8 @@
  */
 package com.oracle.graal.python.runtime.sequence.storage;
 
+import com.oracle.graal.python.annotations.Nullable;
+
 public abstract class SequenceStorage {
 
     public enum StorageType {
@@ -80,5 +82,5 @@ public abstract class SequenceStorage {
 
     public abstract StorageType getElementType();
 
-    public abstract Object getIndicativeValue();
+    public abstract @Nullable Object getIndicativeValue();
 }

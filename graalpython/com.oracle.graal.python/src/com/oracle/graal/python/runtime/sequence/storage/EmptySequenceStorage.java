@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2025, Oracle and/or its affiliates.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates.
  * Copyright (c) 2013, Regents of the University of California
  *
  * All rights reserved.
@@ -25,6 +25,7 @@
  */
 package com.oracle.graal.python.runtime.sequence.storage;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerAsserts;
 
@@ -53,7 +54,7 @@ public final class EmptySequenceStorage extends SequenceStorage {
     }
 
     @Override
-    public Object getIndicativeValue() {
+    public @Nullable Object getIndicativeValue() {
         return null;
     }
 

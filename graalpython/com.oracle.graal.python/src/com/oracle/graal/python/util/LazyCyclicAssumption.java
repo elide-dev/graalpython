@@ -41,6 +41,7 @@
 package com.oracle.graal.python.util;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -63,7 +64,7 @@ public final class LazyCyclicAssumption {
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(LazyCyclicAssumption.class);
 
     private final String name;
-    private Assumption assumption;
+    private @Nullable Assumption assumption;
     private int invalidationCount;
 
     public LazyCyclicAssumption(String name) {

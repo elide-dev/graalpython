@@ -40,6 +40,7 @@ import java.util.List;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
@@ -61,12 +62,14 @@ import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonBinaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.PythonClinicBuiltinNode;
+import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProvider;
 import com.oracle.graal.python.runtime.CallerFlags;
 import com.oracle.graal.python.runtime.exception.ExceptionUtils;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleStackTrace;
 import com.oracle.truffle.api.TruffleStackTraceElement;
@@ -182,14 +185,21 @@ public final class TracebackBuiltins extends PythonBuiltins {
              */
             PTraceback next = null;
             LazyTraceback lazyTraceback = tb.getLazyTraceback();
-            if (lazyTraceback.getNextChain() != null) {
-                next = materializeLazyTracebackNode.execute(inliningTarget, lazyTraceback.getNextChain());
+            if (lazyTraceback == null) {
+                return;
+            }
+            LazyTraceback nextChain = lazyTraceback.getNextChain();
+            if (nextChain != null) {
+                next = materializeLazyTracebackNode.execute(inliningTarget, nextChain);
             }
             /*
              * The logic of skipping and cutting off frames here and in MaterializeLazyTracebackNode
              * must be the same.
              */
             PException pException = lazyTraceback.getException();
+            if (pException == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
             int frameCount = pException.getTracebackFrameCount();
             if (frameCount > 0) {
                 boolean canUseUnwoundFrames = true;
@@ -202,7 +212,11 @@ public final class TracebackBuiltins extends PythonBuiltins {
                 }
                 if (canUseUnwoundFrames) {
                     for (int i = 0; i < frameCount; i++) {
-                        PFrame pFrame = pException.getUnwoundFrame(i).getPyFrame();
+                        Reference ref = pException.getUnwoundFrame(i);
+                        PFrame pFrame = ref != null ? ref.getPyFrame() : null;
+                        if (pFrame == null) {
+                            throw CompilerDirectives.shouldNotReachHere();
+                        }
                         next = PFactory.createTraceback(language, pFrame, pFrame.getLine(), next);
                         next.setLocation(pFrame.getBci(), pFrame.getBytecodeNode());
                     }
@@ -224,8 +238,9 @@ public final class TracebackBuiltins extends PythonBuiltins {
             if (lazyTraceback.catchingFrameWantedForTraceback()) {
                 tb.setLocation(pException.getCatchBci(), pException.getBytecodeNode());
                 PFrame catchingFrame = tb.getFrame();
-                if (catchingFrame == null && tb.getFrameInfo() != null) {
-                    catchingFrame = tb.getFrameInfo().getPyFrame();
+                Reference frameInfo = tb.getFrameInfo();
+                if (catchingFrame == null && frameInfo != null) {
+                    catchingFrame = frameInfo.getPyFrame();
                 }
                 if (catchingFrame != null && catchingFrame.getCode() != null && catchingFrame.getCode().hasCustomLinetable()) {
                     tb.setLineno(catchingFrame.getCode().lastiToLine(PFrame.bciToLasti(pException.getCatchBci(), pException.getBytecodeNode())));
@@ -234,7 +249,9 @@ public final class TracebackBuiltins extends PythonBuiltins {
                 }
                 tb.setNext(next);
             } else {
-                assert next != null;
+                if (next == null) {
+                    throw CompilerDirectives.shouldNotReachHere();
+                }
                 tb.copyFrom(next);
             }
             tb.markMaterialized(); // Marks the Truffle stacktrace part as materialized
@@ -262,17 +279,22 @@ public final class TracebackBuiltins extends PythonBuiltins {
 
     @Builtin(name = J_TB_FRAME, minNumOfPositionalArgs = 1, isGetter = true)
     @GenerateNodeFactory
-    public abstract static class GetTracebackFrameNode extends PythonBuiltinNode {
-        public abstract PFrame execute(VirtualFrame frame, Object traceback);
+    public abstract static class GetTracebackFrameNode extends PythonUnaryBuiltinNode {
+        @Override
+        public abstract PFrame execute(@Nullable VirtualFrame frame, Object traceback);
 
         @NeverDefault
         public static GetTracebackFrameNode create() {
-            return TracebackBuiltinsFactory.GetTracebackFrameNodeFactory.create(null);
+            return TracebackBuiltinsFactory.GetTracebackFrameNodeFactory.create();
         }
 
         @Specialization(guards = "hasPFrame(tb)")
         static PFrame getExisting(PTraceback tb) {
-            return tb.getFrame();
+            PFrame frame = tb.getFrame();
+            if (frame == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
+            return frame;
         }
 
         // case 1: not on stack: there is already a PFrame (so the frame of this frame info is
@@ -281,9 +303,14 @@ public final class TracebackBuiltins extends PythonBuiltins {
         @Specialization(guards = {"!hasPFrame(tb)", "hasFrameInfo(tb)", "isMaterialized(tb.getFrameInfo())", "hasVisibleFrame(tb)"})
         static PFrame doMaterializedFrame(PTraceback tb) {
             Reference frameInfo = tb.getFrameInfo();
+            if (frameInfo == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
             assert frameInfo.isEscaped() : "cannot create traceback for non-escaped frame";
             PFrame escapedFrame = frameInfo.getPyFrame();
-            assert escapedFrame != null;
+            if (escapedFrame == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
 
             tb.setFrame(escapedFrame);
             return escapedFrame;
@@ -292,19 +319,24 @@ public final class TracebackBuiltins extends PythonBuiltins {
         // case 2: on stack: the PFrame is not yet available so the frame must still be on the
         // stack
         @Specialization(guards = {"!hasPFrame(tb)", "hasFrameInfo(tb)", "!isMaterialized(tb.getFrameInfo())", "hasVisibleFrame(tb)"})
-        static PFrame doOnStack(VirtualFrame frame, PTraceback tb,
+        static PFrame doOnStack(@Nullable VirtualFrame frame, PTraceback tb,
                         @Cached ReadFrameNode readCallerFrame) {
             Reference frameInfo = tb.getFrameInfo();
+            if (frameInfo == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
             assert frameInfo.isEscaped() : createAssertionMessage("Cannot create traceback for non-escaped frame", frameInfo);
 
             PFrame escapedFrame = readCallerFrame.getFrameForReference(frame, frameInfo, ReadFrameNode.AllPythonFramesSelector.INSTANCE, 0, 0, getEscapedFrameThread(tb));
-            assert escapedFrame != null : createAssertionMessage("Failed to find escaped frame on stack", frameInfo);
+            if (escapedFrame == null) {
+                throw CompilerDirectives.shouldNotReachHere(createAssertionMessage("Failed to find escaped frame on stack", frameInfo));
+            }
 
             tb.setFrame(escapedFrame);
             return escapedFrame;
         }
 
-        private static Thread getEscapedFrameThread(PTraceback tb) {
+        private static @Nullable Thread getEscapedFrameThread(PTraceback tb) {
             LazyTraceback lazyTraceback = tb.getLazyTraceback();
             PException exception = lazyTraceback != null ? lazyTraceback.getException() : null;
             return exception != null ? exception.getEscapedFrameThread() : null;
@@ -337,7 +369,11 @@ public final class TracebackBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Cached MaterializeTruffleStacktraceNode materializeTruffleStacktraceNode) {
             materializeTruffleStacktraceNode.execute(inliningTarget, tb);
-            return tb.getFrame();
+            PFrame frame = tb.getFrame();
+            if (frame == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
+            return frame;
         }
 
         protected static boolean hasPFrame(PTraceback tb) {
@@ -349,11 +385,12 @@ public final class TracebackBuiltins extends PythonBuiltins {
         }
 
         protected static boolean hasVisibleFrame(PTraceback tb) {
-            return tb.getLazyTraceback() == null || tb.getLazyTraceback().catchingFrameWantedForTraceback();
+            LazyTraceback lazyTraceback = tb.getLazyTraceback();
+            return lazyTraceback == null || lazyTraceback.catchingFrameWantedForTraceback();
         }
 
-        protected static boolean isMaterialized(PFrame.Reference frameInfo) {
-            return frameInfo.getPyFrame() != null;
+        protected static boolean isMaterialized(PFrame.@Nullable Reference frameInfo) {
+            return frameInfo != null && frameInfo.getPyFrame() != null;
         }
     }
 
@@ -365,7 +402,8 @@ public final class TracebackBuiltins extends PythonBuiltins {
                         @Bind Node inliningTarget,
                         @Shared @Cached MaterializeTruffleStacktraceNode materializeTruffleStacktraceNode) {
             materializeTruffleStacktraceNode.execute(inliningTarget, self);
-            return (self.getNext() != null) ? self.getNext() : PNone.NONE;
+            PTraceback next = self.getNext();
+            return (next != null) ? next : PNone.NONE;
         }
 
         @Specialization(guards = "!isNoValue(next)")
@@ -376,7 +414,7 @@ public final class TracebackBuiltins extends PythonBuiltins {
                         @Cached PRaiseNode raiseNode) {
             // Check for loops
             PTraceback tb = next;
-            while (loopProfile.profile(inliningTarget, tb != null)) {
+            while (loopProfile.profile(inliningTarget, tb != null) && tb != null) {
                 if (tb == self) {
                     throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.TRACEBACK_LOOP_DETECTED);
                 }

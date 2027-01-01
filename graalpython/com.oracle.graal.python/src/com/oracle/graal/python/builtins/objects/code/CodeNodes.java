@@ -40,9 +40,8 @@
  */
 package com.oracle.graal.python.builtins.objects.code;
 
-import java.util.Arrays;
-
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.Signature;
@@ -78,10 +77,10 @@ public abstract class CodeNodes {
         public static PCode executeUncached(int argcount,
                         int posonlyargcount, int kwonlyargcount,
                         int nlocals, int stacksize, int flags,
-                        byte[] codedata, Object[] constants, TruffleString[] names,
-                        TruffleString[] varnames, TruffleString[] freevars, TruffleString[] cellvars,
+                        byte[] codedata, Object @Nullable [] constants, TruffleString @Nullable [] names,
+                        TruffleString @Nullable [] varnames, TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
                         TruffleString filename, TruffleString name, TruffleString qualname, int firstlineno,
-                        byte[] linetable) {
+                        byte @Nullable [] linetable) {
             return executeInternal(null, null, BoundaryCallData.getUncached(),
                             argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codedata,
                             constants, names, varnames, freevars, cellvars,
@@ -91,23 +90,23 @@ public abstract class CodeNodes {
         public PCode execute(VirtualFrame frame, int argcount,
                         int posonlyargcount, int kwonlyargcount,
                         int nlocals, int stacksize, int flags,
-                        byte[] codedata, Object[] constants, TruffleString[] names,
-                        TruffleString[] varnames, TruffleString[] freevars, TruffleString[] cellvars,
+                        byte[] codedata, Object @Nullable [] constants, TruffleString @Nullable [] names,
+                        TruffleString @Nullable [] varnames, TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
                         TruffleString filename, TruffleString name, TruffleString qualname, int firstlineno,
-                        byte[] linetable) {
+                        byte @Nullable [] linetable) {
             return executeInternal(frame, this, boundaryCallData,
                             argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codedata,
                             constants, names, varnames, freevars, cellvars,
                             filename, name, qualname, firstlineno, linetable);
         }
 
-        private static PCode executeInternal(VirtualFrame frame, Node node, BoundaryCallData boundaryCallData,
+        private static PCode executeInternal(@Nullable VirtualFrame frame, @Nullable Node node, BoundaryCallData boundaryCallData,
                         int argcount, int posonlyargcount, int kwonlyargcount,
                         int nlocals, int stacksize, int flags,
-                        byte[] codedata, Object[] constants, TruffleString[] names,
-                        TruffleString[] varnames, TruffleString[] freevars, TruffleString[] cellvars,
+                        byte[] codedata, Object @Nullable [] constants, TruffleString @Nullable [] names,
+                        TruffleString @Nullable [] varnames, TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
                         TruffleString filename, TruffleString name, TruffleString qualname, int firstlineno,
-                        byte[] linetable) {
+                        byte @Nullable [] linetable) {
             PythonContext context = PythonContext.get(node);
             PythonLanguage language = context.getLanguage(node);
             Object state = BoundaryCallContext.enter(frame, language, context, boundaryCallData);
@@ -125,10 +124,10 @@ public abstract class CodeNodes {
         private static PCode createCode(PythonLanguage language, int argCount,
                         int positionalOnlyArgCount, int kwOnlyArgCount,
                         int nlocals, int stacksize, int flags,
-                        byte[] codedata, Object[] constants, TruffleString[] names,
-                        TruffleString[] varnames, TruffleString[] freevars, TruffleString[] cellvars,
+                        byte[] codedata, Object @Nullable [] constants, TruffleString @Nullable [] names,
+                        TruffleString @Nullable [] varnames, TruffleString @Nullable [] freevars, TruffleString @Nullable [] cellvars,
                         TruffleString filename, TruffleString uninternedName, TruffleString qualname, int firstlineno,
-                        byte[] linetable) {
+                        byte @Nullable [] linetable) {
             filename = PythonUtils.internString(filename);
             TruffleString name = PythonUtils.internString(uninternedName);
             qualname = PythonUtils.internString(qualname);
@@ -147,8 +146,20 @@ public abstract class CodeNodes {
                 int posArgCount = argCount;
                 TruffleString[] parameterNames, kwOnlyNames;
                 if (varnames != null) {
-                    parameterNames = Arrays.copyOf(varnames, posArgCount);
-                    kwOnlyNames = Arrays.copyOfRange(varnames, posArgCount, posArgCount + kwOnlyArgCount);
+                    int actualPosArgCount = Math.max(0, Math.min(posArgCount, varnames.length));
+                    if (actualPosArgCount > 0) {
+                        parameterNames = new TruffleString[actualPosArgCount];
+                        PythonUtils.arraycopy(varnames, 0, parameterNames, 0, actualPosArgCount);
+                    } else {
+                        parameterNames = PythonUtils.EMPTY_TRUFFLESTRING_ARRAY;
+                    }
+                    int actualKwOnlyArgCount = Math.max(0, Math.min(kwOnlyArgCount, varnames.length - actualPosArgCount));
+                    if (actualKwOnlyArgCount > 0) {
+                        kwOnlyNames = new TruffleString[actualKwOnlyArgCount];
+                        PythonUtils.arraycopy(varnames, actualPosArgCount, kwOnlyNames, 0, actualKwOnlyArgCount);
+                    } else {
+                        kwOnlyNames = PythonUtils.EMPTY_TRUFFLESTRING_ARRAY;
+                    }
                 } else {
                     parameterNames = kwOnlyNames = PythonUtils.EMPTY_TRUFFLESTRING_ARRAY;
                 }
@@ -166,7 +177,8 @@ public abstract class CodeNodes {
             return PFactory.createCode(language, rootNode, signature, nlocals, stacksize, flags, constants, names, varnames, freevars, cellvars, filename, name, qualname, firstlineno, linetable);
         }
 
-        private static PBytecodeDSLRootNode deserializeForBytecodeInterpreter(PythonLanguage language, byte[] data, TruffleString[] cellvars, TruffleString[] freevars, int flags) {
+        private static PBytecodeDSLRootNode deserializeForBytecodeInterpreter(PythonLanguage language, byte[] data, TruffleString @Nullable [] cellvars, TruffleString @Nullable [] freevars,
+                        int flags) {
             BytecodeDSLCodeUnit code = MarshalModuleBuiltins.deserializeCodeUnit(null, language, data);
             if (code.flags != flags) {
                 code = code.withFlags(flags);
@@ -185,7 +197,7 @@ public abstract class CodeNodes {
     @GenerateCached(false)
     public abstract static class GetCodeRootAndInitCallTargetNode extends PNodeWithContext {
 
-        public abstract PBytecodeDSLRootNode execute(Node inliningTarget, PCode code);
+        public abstract PBytecodeDSLRootNode execute(@Nullable Node inliningTarget, PCode code);
 
         @TruffleBoundary
         public static PBytecodeDSLRootNode executeUncached(PCode code) {
@@ -216,7 +228,7 @@ public abstract class CodeNodes {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class GetCodeSignatureNode extends PNodeWithContext {
-        public abstract Signature execute(Node inliningTarget, PCode code);
+        public abstract Signature execute(@Nullable Node inliningTarget, PCode code);
 
         @TruffleBoundary
         public static Signature executeUncached(PCode code) {
@@ -224,12 +236,12 @@ public abstract class CodeNodes {
         }
 
         @Specialization(guards = {"cachedCode == code", "isSingleContext(inliningTarget)"}, limit = "2")
-        static Signature doCached(Node inliningTarget, @SuppressWarnings("unused") PCode code,
+        static Signature doCached(@Nullable Node inliningTarget, @SuppressWarnings("unused") PCode code,
                         @Cached("code") PCode cachedCode) {
             return getInSingleContextMode(inliningTarget, cachedCode);
         }
 
-        public static Signature getInSingleContextMode(Node inliningTarget, PFunction fun) {
+        public static Signature getInSingleContextMode(@Nullable Node inliningTarget, PFunction fun) {
             assert isSingleContext(inliningTarget);
             CompilerAsserts.partialEvaluationConstant(fun);
             if (CompilerDirectives.inCompiledCode()) {
@@ -240,7 +252,7 @@ public abstract class CodeNodes {
             }
         }
 
-        public static Signature getInSingleContextMode(Node inliningTarget, PCode code) {
+        public static Signature getInSingleContextMode(@Nullable Node inliningTarget, PCode code) {
             assert isSingleContext(inliningTarget);
             CompilerAsserts.partialEvaluationConstant(code);
             return code.getSignature();

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2025, Oracle and/or its affiliates.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates.
  * Copyright (c) 2014, Regents of the University of California
  *
  * All rights reserved.
@@ -63,6 +63,7 @@ import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -122,7 +123,11 @@ public final class BuiltinFunctionBuiltins extends PythonBuiltins {
 
         @Specialization(guards = "self.getEnclosingType() != null")
         static Object objclass(PBuiltinFunction self) {
-            return self.getEnclosingType();
+            Object enclosingType = self.getEnclosingType();
+            if (enclosingType == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
+            return enclosingType;
         }
     }
 
@@ -136,7 +141,8 @@ public final class BuiltinFunctionBuiltins extends PythonBuiltins {
                         @Bind PythonLanguage language) {
             PythonModule builtins = getContext().getBuiltins();
             Object getattr = getAttr.execute(frame, inliningTarget, builtins, T_GETATTR);
-            PTuple args = PFactory.createTuple(language, new Object[]{func.getEnclosingType(), func.getName()});
+            Object enclosingType = func.getEnclosingType();
+            PTuple args = PFactory.createTuple(language, new Object[]{enclosingType != null ? enclosingType : PNone.NONE, func.getName()});
             return PFactory.createTuple(language, new Object[]{getattr, args});
         }
     }
@@ -219,7 +225,7 @@ public final class BuiltinFunctionBuiltins extends PythonBuiltins {
                 parameters.add(callNode.executeWithoutFrame(inspectParameter, StringLiterals.T_KWARGS, ParameterKinds.VAR_KEYWORD.get(parameterKinds, inspectParameter)));
             }
 
-            return callNode.executeWithoutFrame(inspectSignature, PFactory.createTuple(PythonLanguage.get(null), parameters.toArray()));
+            return callNode.executeWithoutFrame(inspectSignature, PFactory.createTuple(PythonLanguage.get(null), parameters.toArray(PythonUtils.EMPTY_OBJECT_ARRAY)));
         }
     }
 }

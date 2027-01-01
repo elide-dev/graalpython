@@ -46,6 +46,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.nodes.Node;
@@ -76,7 +77,7 @@ public class LRUCache<K, V> {
     }
 
     @TruffleBoundary
-    public V get(Node location, K key) {
+    public @Nullable V get(Node location, K key) {
         try {
             TruffleSafepoint.setBlockedThreadInterruptible(location, Lock::lockInterruptibly, read);
             return lruHashMap.get(key);
@@ -86,7 +87,7 @@ public class LRUCache<K, V> {
     }
 
     @TruffleBoundary
-    public V put(Node location, K key, V value) {
+    public @Nullable V put(Node location, K key, V value) {
         try {
             TruffleSafepoint.setBlockedThreadInterruptible(location, Lock::lockInterruptibly, write);
             return lruHashMap.putIfAbsent(key, value);

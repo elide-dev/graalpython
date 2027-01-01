@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.dict;
 import static com.oracle.truffle.api.CompilerDirectives.SLOWPATH_PROBABILITY;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.common.DynamicObjectStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorage;
 import com.oracle.graal.python.builtins.objects.common.HashingStorageNodes;
@@ -57,16 +58,16 @@ import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 public abstract class PHashingStorageIterator extends PBuiltinIterator {
 
     private int size;
-    private HashingStorageNodes.HashingStorageIterator iterator;
+    private HashingStorageNodes.@Nullable HashingStorageIterator iterator;
     /*
      * Only dynamic-object cursors need their previous storage to translate a property index.
      * Holding an old economic map here would keep cleared entries alive until the next advance.
      * Foreign iterators have no owner and always need the actual storage.
      */
-    private PHashingCollection owner;
-    private HashingStorage storage;
+    private @Nullable PHashingCollection owner;
+    private @Nullable HashingStorage storage;
 
-    public PHashingStorageIterator(Object clazz, Shape instanceShape, HashingStorage storage, HashingStorageNodes.HashingStorageIterator iterator, int size, Object owner) {
+    public PHashingStorageIterator(Object clazz, Shape instanceShape, HashingStorage storage, HashingStorageNodes.HashingStorageIterator iterator, int size, @Nullable Object owner) {
         super(clazz, instanceShape);
         this.iterator = iterator;
         this.size = size;
@@ -74,7 +75,7 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
         this.storage = cursorStorage(storage);
     }
 
-    private HashingStorage cursorStorage(HashingStorage current) {
+    private @Nullable HashingStorage cursorStorage(HashingStorage current) {
         return owner == null || current instanceof DynamicObjectStorage ? current : null;
     }
 
@@ -86,11 +87,11 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
         this.storage = original.storage;
     }
 
-    public final HashingStorageNodes.HashingStorageIterator getIterator() {
+    public final HashingStorageNodes.@Nullable HashingStorageIterator getIterator() {
         return iterator;
     }
 
-    public final HashingStorage getCurrentStorage() {
+    public final @Nullable HashingStorage getCurrentStorage() {
         if (owner != null) {
             return owner.getDictStorage();
         }
@@ -101,13 +102,20 @@ public abstract class PHashingStorageIterator extends PBuiltinIterator {
         HashingStorage next = cursorStorage(current);
         if (CompilerDirectives.injectBranchProbability(SLOWPATH_PROBABILITY, next != storage)) {
             storageChanged.enter(inliningTarget);
+            if (iterator == null) {
+                throw CompilerDirectives.shouldNotReachHere();
+            }
             iterator.checkStorageTransition(storage, current);
             storage = next;
         }
     }
 
     public final int lengthHint(Node inliningTarget, HashingStorageLen lenNode) {
-        if (size < 0 || lenNode.execute(inliningTarget, getCurrentStorage()) != size || isExhausted()) {
+        if (size < 0 || isExhausted()) {
+            return 0;
+        }
+        HashingStorage currentStorage = getCurrentStorage();
+        if (currentStorage == null || lenNode.execute(inliningTarget, currentStorage) != size) {
             return 0;
         }
         return Math.max(0, size - getIndex());

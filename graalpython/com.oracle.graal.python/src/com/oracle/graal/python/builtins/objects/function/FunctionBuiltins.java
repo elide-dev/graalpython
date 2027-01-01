@@ -457,7 +457,8 @@ public final class FunctionBuiltins extends PythonBuiltins {
         static Object setCode(PFunction self, PCode code,
                         @Bind Node inliningTarget,
                         @Cached PRaiseNode raiseNode) {
-            int closureLength = self.getClosure() == null ? 0 : self.getClosure().length;
+            PCell[] closure = self.getClosure();
+            int closureLength = closure == null ? 0 : closure.length;
             int freeVarsLength = code.getFreeVars().length;
             if (closureLength != freeVarsLength) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, ErrorMessages.REQUIRES_CODE_OBJ, self.getName(), closureLength, freeVarsLength);

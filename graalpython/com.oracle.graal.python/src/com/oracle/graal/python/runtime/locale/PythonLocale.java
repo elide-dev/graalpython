@@ -47,6 +47,7 @@ import java.util.Locale.Category;
 import org.graalvm.polyglot.SandboxPolicy;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.truffle.api.CompilerAsserts;
@@ -127,7 +128,7 @@ public final class PythonLocale {
         };
     }
 
-    public String toPosix(int category) {
+    public @Nullable String toPosix(int category) {
         return switch (category) {
             case LC_CTYPE, LC_ALL -> LocaleUtils.toPosix(category(category), ctypeCharset);
             default -> LocaleUtils.toPosix(category(category));

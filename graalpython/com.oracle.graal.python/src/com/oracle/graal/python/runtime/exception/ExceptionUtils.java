@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.ListIterator;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.exception.ExceptionNodes;
 import com.oracle.graal.python.builtins.objects.exception.PBaseException;
@@ -146,7 +147,7 @@ public final class ExceptionUtils {
         return stack;
     }
 
-    private static int getLineno(Frame frame, Node location, FrameInstance frameInstance) {
+    private static int getLineno(@Nullable Frame frame, @Nullable Node location, @Nullable FrameInstance frameInstance) {
         if (frame != null && frame.getFrameDescriptor().getInfo() instanceof BytecodeDSLFrameInfo frameInfo) {
             BytecodeNode bytecodeNode;
             if (frameInstance != null) {
@@ -225,7 +226,7 @@ public final class ExceptionUtils {
         }
     }
 
-    private static void appendStackLine(ArrayList<String> stack, Node location, RootNode rootNode, boolean evenWithoutSource, int lineno) {
+    private static void appendStackLine(ArrayList<String> stack, @Nullable Node location, RootNode rootNode, boolean evenWithoutSource, int lineno) {
         if (rootNode instanceof TopLevelExceptionHandler) {
             return;
         }
@@ -363,11 +364,11 @@ public final class ExceptionUtils {
         }
     }
 
-    public static PException wrapJavaException(Throwable e, Node node, PBaseException pythonException) {
+    public static PException wrapJavaException(Throwable e, @Nullable Node node, PBaseException pythonException) {
         return PException.fromObject(pythonException, node, e);
     }
 
-    public static PException wrapJavaExceptionIfApplicable(Node location, Throwable e) {
+    public static @Nullable PException wrapJavaExceptionIfApplicable(@Nullable Node location, Throwable e) {
         if (e instanceof StackOverflowError) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             PythonContext context = PythonContext.get(null);

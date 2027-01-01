@@ -1,4 +1,4 @@
-"""Run the TruffleCheck JVM rules on GraalPy after mx python-jvm."""
+"""Run the TruffleCheck JVM rules and NullAway on GraalPy after mx python-jvm."""
 
 import argparse
 from collections import Counter
@@ -27,9 +27,26 @@ ERROR_PRONE = (
     "error_prone_core-2.51.0-with-dependencies.jar",
     "9a6aee2aa413500ac9314bfb22a30b6a4992aeb1156ddfd5f8d5c3dc280f1af1",
 )
+NULLAWAY = (
+    "https://repo.maven.apache.org/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar",
+    "98c2efffc689fe6061b62da5390f6bbd53ddd88445b22d46e8946665669044ed",
+)
+DATAFLOW_NULLAWAY = (
+    "https://repo.maven.apache.org/maven2/org/checkerframework/dataflow-nullaway/4.3.1/"
+    "dataflow-nullaway-4.3.1.jar",
+    "dc7b9ceddc9a68a1ffa9d66b5d62967ca3843712a671127c5a6c184f23a4f940",
+)
+CHECKER_QUAL = (
+    "https://repo.maven.apache.org/maven2/org/checkerframework/checker-qual/4.3.1/checker-qual-4.3.1.jar",
+    "66c061a19e20fb005c173169534aba7bf78e904a8a6da6fe8c6e97d277f6d347",
+)
+JSPECIFY = (
+    "https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar",
+    "070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66",
+)
 # These are opt-in in the v0.2.0 JVM profile.
 OPT_IN = {"TruffleCallWithoutLocation", "TruffleMutableNodeField"}
-WARNING = re.compile(r"^(.+\.java):(\d+): warning: \[(Truffle\w+)\] (.*)$")
+WARNING = re.compile(r"^(.+\.java):(\d+): warning: \[(Truffle\w+|NullAway|JSpecify\w+)\] (.*)$")
 
 
 def artifact(url, expected):
@@ -63,15 +80,31 @@ def analyze():
     plugin = " ".join([
         "-Xplugin:ErrorProne -XepDisableAllChecks",
         *(f"-Xep:{name}:WARN" for name in sorted(rules)),
+        "-Xep:NullAway:WARN",
+        "-Xep:JSpecifyUnrecognizedAnnotationLocation:WARN",
+        "-XepOpt:NullAway:OnlyNullMarked=true",
+        "-XepOpt:NullAway:JSpecifyMode=true",
+        "-XepOpt:NullAway:JSpecifyJDKModels=true",
+        "-XepOpt:NullAway:TreatGeneratedAsUnannotated=true",
         f"-XepOpt:Trufflecheck:language.scope={PROJECT}",
         # TruffleProcessBuilder requires the host Redirect enum for pipe and inherit modes.
         "-XepOpt:Trufflecheck:hostinterop.allow+=org.graalvm.polyglot.io.ProcessHandler.Redirect",
         f"-XepOpt:Trufflecheck:classinit.native-image={SRC}",
     ])
-    cp = subprocess.check_output([*MX, "classpath", PROJECT], text=True).strip()
+    cp = os.pathsep.join([
+        subprocess.check_output([*MX, "classpath", PROJECT], text=True).strip(),
+        str(artifact(*JSPECIFY)),
+    ])
+    processors = [
+        artifact(*ERROR_PRONE),
+        checker,
+        artifact(*NULLAWAY),
+        artifact(*DATAFLOW_NULLAWAY),
+        artifact(*CHECKER_QUAL),
+    ]
     jdk = subprocess.check_output([*MX, "get-jdk-path", "labsjdk-ce-latest"], text=True).strip()
     files = sorted(SRC.rglob("*.java"))
-    print(f"Running {len(rules)} TruffleCheck rules on {len(files)} GraalPy sources", flush=True)
+    print(f"Running {len(rules)} TruffleCheck rules + NullAway on {len(files)} GraalPy sources", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         sources = Path(tmp) / "sources"
         sources.write_text("".join(f'"{file.as_posix()}"\n' for file in files))
@@ -82,7 +115,7 @@ def analyze():
             *(f"-J--add-exports=jdk.compiler/com.sun.tools.javac.{p}=ALL-UNNAMED" for p in exports),
             *(f"-J--add-opens=jdk.compiler/com.sun.tools.javac.{p}=ALL-UNNAMED" for p in ("code", "comp")),
             "-d", tmp, "-encoding", "UTF-8", "-classpath", cp, "-proc:none",
-            "-processorpath", os.pathsep.join(map(str, [artifact(*ERROR_PRONE), checker])),
+            "-processorpath", os.pathsep.join(map(str, processors)),
             "-XDcompilePolicy=simple", "--should-stop=ifError=FLOW", "-XDshould-stop.ifNoError=FLOW",
             "-Xmaxwarns", "0", plugin, f"@{sources}",
         ]
@@ -106,8 +139,8 @@ def findings(output):
             relative = Path(path).relative_to(SRC).as_posix()
             key = f"{rule}\t{relative}\t{source}"
             yield key, f"{path}:{number}: [{rule}] {message}\n    {source}"
-        elif "warning: [Truffle" in line:
-            sys.exit(f"Unrecognized TruffleCheck diagnostic: {line}")
+        elif any(tag in line for tag in ("warning: [Truffle", "warning: [NullAway]", "warning: [JSpecify")):
+            sys.exit(f"Unrecognized TruffleCheck/NullAway diagnostic: {line}")
 
 
 def main():

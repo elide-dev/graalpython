@@ -40,6 +40,7 @@ import java.util.List;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
@@ -390,11 +391,11 @@ public final class CodeBuiltins extends PythonBuiltins {
             BytecodeDSLCodeUnit co = self.getCodeUnit();
             if (self.hasCustomLinetable()) {
                 List<PTuple> lines = self.decodeLinetableLines(language);
-                tuple = PFactory.createTuple(language, lines.toArray());
+                tuple = PFactory.createTuple(language, lines.toArray(PythonUtils.EMPTY_OBJECT_ARRAY));
             } else if (co != null) {
                 PBytecodeDSLRootNode rootNode = self.getRootNode();
                 List<PTuple> lines = computeLinesForBytecodeDSLInterpreter(rootNode);
-                tuple = PFactory.createTuple(language, lines.toArray());
+                tuple = PFactory.createTuple(language, lines.toArray(PythonUtils.EMPTY_OBJECT_ARRAY));
             } else {
                 tuple = PFactory.createEmptyTuple(language);
             }
@@ -530,7 +531,7 @@ public final class CodeBuiltins extends PythonBuiltins {
             BytecodeDSLCodeUnit co = self.getCodeUnit();
             if (self.hasCustomLinetable()) {
                 List<PTuple> lines = self.decodeLinetablePositions(language, noDebugRanges);
-                tuple = PFactory.createTuple(language, lines.toArray());
+                tuple = PFactory.createTuple(language, lines.toArray(PythonUtils.EMPTY_OBJECT_ARRAY));
             } else if (co != null) {
                 List<PTuple> lines = new ArrayList<>();
                 PBytecodeDSLRootNode rootNode = self.getRootNode();
@@ -571,7 +572,7 @@ public final class CodeBuiltins extends PythonBuiltins {
                         lines.add(PFactory.createTuple(language, new Object[]{PNone.NONE, PNone.NONE, PNone.NONE, PNone.NONE}));
                     }
                 }
-                tuple = PFactory.createTuple(language, lines.toArray());
+                tuple = PFactory.createTuple(language, lines.toArray(PythonUtils.EMPTY_OBJECT_ARRAY));
             } else {
                 tuple = PFactory.createEmptyTuple(language);
             }
@@ -585,8 +586,10 @@ public final class CodeBuiltins extends PythonBuiltins {
         @Specialization
         static TruffleString repr(PCode self,
                         @Cached SimpleTruffleStringFormatNode simpleTruffleStringFormatNode) {
-            TruffleString codeName = self.getName() == null ? T_NONE : self.getName();
-            TruffleString codeFilename = self.getFilename() == null ? T_NONE : self.getFilename();
+            TruffleString rawName = self.getName();
+            TruffleString codeName = rawName == null ? T_NONE : rawName;
+            TruffleString rawFilename = self.getFilename();
+            TruffleString codeFilename = rawFilename == null ? T_NONE : rawFilename;
             int codeFirstLineNo = self.getFirstLineNo() == 0 ? -1 : self.getFirstLineNo();
             return simpleTruffleStringFormatNode.format("<code object %s, file \"%s\", line %d>", codeName, codeFilename, codeFirstLineNo);
         }
@@ -734,7 +737,7 @@ public final class CodeBuiltins extends PythonBuiltins {
         }
     }
 
-    private static PTuple createStringsTuple(Node inliningTarget, TruffleString[] values) {
+    private static PTuple createStringsTuple(Node inliningTarget, TruffleString @Nullable [] values) {
         PythonLanguage language = PythonLanguage.get(inliningTarget);
         if (values == null) {
             return PFactory.createEmptyTuple(language);

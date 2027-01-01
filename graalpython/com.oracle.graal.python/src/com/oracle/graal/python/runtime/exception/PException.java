@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.runtime.exception;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
 import com.oracle.graal.python.builtins.objects.exception.ExceptionNodes;
@@ -96,22 +97,22 @@ public final class PException extends AbstractTruffleException {
     private static final long serialVersionUID = -6437116280384996361L;
 
     /** A marker object indicating that there is for sure no exception. */
-    public static final PException NO_EXCEPTION = new PException(null, null);
+    public static final PException NO_EXCEPTION = new PException(PNone.NO_VALUE, null);
 
-    private String message = null;
+    private @Nullable String message = null;
     final transient Object pythonException;
-    private transient PFrame.Reference frameInfo;
-    private transient Thread escapedFrameThread;
+    private transient PFrame.@Nullable Reference frameInfo;
+    private transient @Nullable Thread escapedFrameThread;
 
     /**
      * Root node that caught this exception object.
      */
-    private transient PRootNode rootNode;
+    private transient @Nullable PRootNode rootNode;
     /**
      * Present only for Bytecode DSL interpreter. The {@link BytecodeNode} that caught this
      * exception. For Bytecode DSL, only {@link BytecodeNode} can resolve BCI, not the root node.
      */
-    private transient BytecodeNode bytecodeNode;
+    private transient @Nullable BytecodeNode bytecodeNode;
 
     private int catchBci;
     private boolean reified = false;
@@ -120,28 +121,28 @@ public final class PException extends AbstractTruffleException {
 
     // See the docs of MaterializeLazyTracebackNode
     private int tracebackFrameCount;
-    private transient PFrame.Reference[] unwoundFrames;
+    private transient PFrame.Reference @Nullable [] unwoundFrames;
     private boolean shouldTrace;
 
-    private static Node validateLocation(Node location) {
+    private static @Nullable Node validateLocation(@Nullable Node location) {
         // For Bytecode DSL root nodes the location must lead to a BytecodeNode
         assert !PythonOptions.detailedAssertionsEnabled() || location == null || !(location.getRootNode() instanceof PBytecodeDSLRootNode) || BytecodeNode.get(location) != null : String.format(
                         "%s, root: %s", location, location.getRootNode());
         return location;
     }
 
-    private PException(Object pythonException, Node node) {
+    private PException(Object pythonException, @Nullable Node node) {
         super(validateLocation(node));
         this.pythonException = pythonException;
     }
 
-    private PException(Object pythonException, Node node, Throwable wrapped) {
+    private PException(Object pythonException, @Nullable Node node, @Nullable Throwable wrapped) {
         super(null, wrapped, UNLIMITED_STACK_TRACE, validateLocation(node));
         this.pythonException = pythonException;
         assert PyExceptionInstanceCheckNode.executeUncached(pythonException);
     }
 
-    public static PException fromObjectFixUncachedLocation(Object pythonException, Node location, boolean withJavaStacktrace) {
+    public static PException fromObjectFixUncachedLocation(Object pythonException, @Nullable Node location, boolean withJavaStacktrace) {
         Node n = location;
         if (n == null || !n.isAdoptable()) {
             n = EncapsulatingNodeReference.getCurrent().get();
@@ -149,7 +150,7 @@ public final class PException extends AbstractTruffleException {
         return fromObject(pythonException, n, withJavaStacktrace);
     }
 
-    public static PException fromObject(Object pythonException, Node node, boolean withJavaStacktrace) {
+    public static PException fromObject(Object pythonException, @Nullable Node node, boolean withJavaStacktrace) {
         Throwable wrapped = null;
         if (withJavaStacktrace) {
             // Create a carrier for the java stacktrace as PException cannot have one
@@ -169,7 +170,7 @@ public final class PException extends AbstractTruffleException {
      * guarantee on how many. Therefore, it is important that this method is simple. In particular,
      * do not add calls if that can be avoided.
      */
-    public static PException fromObject(Object pythonException, Node node, Throwable wrapped) {
+    public static PException fromObject(Object pythonException, @Nullable Node node, @Nullable Throwable wrapped) {
         PException pException = new PException(pythonException, node, wrapped);
         if (pythonException instanceof PBaseException managedException) {
             managedException.setException(pException);
@@ -239,7 +240,7 @@ public final class PException extends AbstractTruffleException {
         return catchBci;
     }
 
-    public BytecodeNode getBytecodeNode() {
+    public @Nullable BytecodeNode getBytecodeNode() {
         return bytecodeNode;
     }
 
@@ -367,7 +368,7 @@ public final class PException extends AbstractTruffleException {
         }
     }
 
-    private PFrame.Reference markFrameEscaped(Frame frame) {
+    private PFrame.@Nullable Reference markFrameEscaped(@Nullable Frame frame) {
         if (frame != null) {
             PFrame.Reference currentFrameInfo = PArguments.getFrameInfo(frame);
             if (currentFrameInfo != null) {
@@ -381,7 +382,7 @@ public final class PException extends AbstractTruffleException {
         return null;
     }
 
-    public Thread getEscapedFrameThread() {
+    public @Nullable Thread getEscapedFrameThread() {
         return escapedFrameThread;
     }
 
@@ -419,7 +420,7 @@ public final class PException extends AbstractTruffleException {
         return tracebackFrameCount;
     }
 
-    public PFrame.Reference getUnwoundFrame(int index) {
+    public PFrame.@Nullable Reference getUnwoundFrame(int index) {
         return unwoundFrames != null && index >= 0 && index < unwoundFrames.length ? unwoundFrames[index] : null;
     }
 
@@ -457,7 +458,7 @@ public final class PException extends AbstractTruffleException {
      * look like the last catch didn't happen, which is desired in `raise` without arguments, at the
      * end of `finally`, `__exit__`...
      */
-    public PException getExceptionForReraise(Node location, boolean rootNodeVisible) {
+    public PException getExceptionForReraise(@Nullable Node location, boolean rootNodeVisible) {
         ensureReified();
         PException pe = PException.fromObjectFixUncachedLocation(pythonException, location, false);
         pe.reraised = true;
@@ -547,15 +548,17 @@ public final class PException extends AbstractTruffleException {
     @ExportMessage
     String getExceptionMessage(
                     @Shared("gil") @Cached GilNode gil) {
-        if (message == null) {
+        String msg = message;
+        if (msg == null) {
             boolean mustRelease = gil.acquire();
             try {
-                materializeMessage();
+                msg = ExceptionUtils.getExceptionMessage(pythonException);
+                message = msg;
             } finally {
                 gil.release(mustRelease);
             }
         }
-        return message;
+        return msg;
     }
 
     @ExportMessage
@@ -571,7 +574,7 @@ public final class PException extends AbstractTruffleException {
         throw UnsupportedMessageException.create();
     }
 
-    private Object getCause(Node inliningTarget, ExceptionNodes.GetContextNode getContextNode, ExceptionNodes.GetSuppressContextNode getSuppressContextNode, ExceptionNodes.GetCauseNode getCauseNode) {
+    private @Nullable Object getCause(Node inliningTarget, ExceptionNodes.GetContextNode getContextNode, ExceptionNodes.GetSuppressContextNode getSuppressContextNode, ExceptionNodes.GetCauseNode getCauseNode) {
         Object cause = getCauseNode.execute(inliningTarget, pythonException);
         if (cause != PNone.NONE) {
             return cause;

@@ -42,10 +42,11 @@ package com.oracle.graal.python.runtime.sequence.storage;
 
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 
-import java.util.Arrays;
+import java.util.Objects;
 import java.util.logging.Level;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.cext.capi.CApiContext;
 import com.oracle.graal.python.builtins.objects.cext.capi.transitions.CApiTransitions.NativeStorageReference;
 import com.oracle.graal.python.util.PythonUtils;
@@ -58,7 +59,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
 
     /* native pointer object */
     private long ptr;
-    private NativeStorageReference reference;
+    private @Nullable NativeStorageReference reference;
 
     /**
      * State for the two independent lifetime obligations of a native sequence storage:
@@ -104,7 +105,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
      * </ul>
      * </p>
      */
-    private Object nativeReferenceState;
+    private @Nullable Object nativeReferenceState;
 
     NativeSequenceStorage(long ptr, int length, int capacity) {
         super(length, capacity);
@@ -150,7 +151,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
     }
 
     @Override
-    public final Object getIndicativeValue() {
+    public final @Nullable Object getIndicativeValue() {
         return null;
     }
 
@@ -162,7 +163,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
     /**
      * For a description, see {@link #nativeReferenceState}.
      */
-    public void setReplicatedNativeReferences(Object[] replicatedNativeReferences) {
+    public void setReplicatedNativeReferences(Object @Nullable [] replicatedNativeReferences) {
         if (hasBorrowedMemoryOwner()) {
             Object owner = getBorrowedMemoryOwner();
             if (replicatedNativeReferences == null) {
@@ -175,11 +176,11 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
         }
     }
 
-    public Object[] getReplicatedNativeReferences() {
+    public Object @Nullable [] getReplicatedNativeReferences() {
         if (nativeReferenceState instanceof Object[] refs) {
             if (isBorrowedOwnerState(refs)) {
                 assert validateBorrowedOwnerState(refs);
-                return Arrays.copyOfRange(refs, 2, refs.length);
+                return extractBorrowedOwnerReferences(refs);
             }
             return refs;
         }
@@ -202,11 +203,21 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
         if (nativeReferenceState instanceof Object[] refs) {
             if (isBorrowedOwnerState(refs)) {
                 assert validateBorrowedOwnerState(refs);
-                nativeReferenceState = Arrays.copyOfRange(refs, 2, refs.length);
+                nativeReferenceState = extractBorrowedOwnerReferences(refs);
             }
         } else {
             nativeReferenceState = null;
         }
+    }
+
+    private static Object[] extractBorrowedOwnerReferences(Object[] refs) {
+        int len = refs.length - 2;
+        if (len == 0) {
+            return PythonUtils.EMPTY_OBJECT_ARRAY;
+        }
+        Object[] copy = new Object[len];
+        System.arraycopy(refs, 2, copy, 0, len);
+        return copy;
     }
 
     private boolean hasBorrowedMemoryOwner() {
@@ -223,7 +234,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
             return refs[1];
         }
         assert isValidBorrowedMemoryOwner(nativeReferenceState);
-        return nativeReferenceState;
+        return Objects.requireNonNull(nativeReferenceState);
     }
 
     private static Object[] createBorrowedOwnerState(Object owner, Object[] replicatedNativeReferences) {
@@ -246,7 +257,7 @@ public abstract class NativeSequenceStorage extends SequenceStorage {
         return true;
     }
 
-    private static boolean isValidBorrowedMemoryOwner(Object owner) {
+    private static boolean isValidBorrowedMemoryOwner(@Nullable Object owner) {
         return owner != null && !(owner instanceof Object[]);
     }
 

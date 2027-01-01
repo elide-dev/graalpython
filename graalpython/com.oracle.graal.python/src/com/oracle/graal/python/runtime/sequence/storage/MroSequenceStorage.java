@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.type.PythonAbstractClass;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonOptions;
@@ -71,12 +72,12 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
      * These assumptions will be invalidated whenever the value of the given slot changes. All
      * assumptions will be invalidated if the mro changes.
      */
-    private Map<TruffleString, FinalAttributeAssumptionPair> attributesInMROFinalAssumptions;
+    private @Nullable Map<TruffleString, FinalAttributeAssumptionPair> attributesInMROFinalAssumptions;
 
     public static final class FinalAttributeAssumptionPair {
-        @CompilationFinal private Assumption assumption;
-        @CompilationFinal private TruffleWeakReference<Object> value;
-        private Object valueStrongReference;
+        @CompilationFinal private @Nullable Assumption assumption;
+        @CompilationFinal private @Nullable TruffleWeakReference<Object> value;
+        private @Nullable Object valueStrongReference;
 
         public FinalAttributeAssumptionPair() {
             this.assumption = Truffle.getRuntime().createAssumption("attribute in MRO final");
@@ -88,12 +89,13 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
             }
             assumption = null;
             value = null;
+            valueStrongReference = null;
         }
 
         @NonIdempotent
-        public Object getValue() {
+        public @Nullable Object getValue() {
             assert value != null;
-            return value.get();
+            return value != null ? value.get() : null;
         }
 
         public void setValue(Object value) {
@@ -106,7 +108,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
         }
 
         @NonIdempotent
-        public Assumption getAssumption() {
+        public @Nullable Assumption getAssumption() {
             return assumption;
         }
     }
@@ -119,7 +121,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
      * {@code MroSequenceStorage} goes to native, we will create an additional
      * {@link NativeSequenceStorage} and link to it.
      */
-    private NativeSequenceStorage nativeMirror;
+    private @Nullable NativeSequenceStorage nativeMirror;
 
     @TruffleBoundary
     public MroSequenceStorage(TruffleString className, PythonAbstractClass[] elements) {
@@ -159,7 +161,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
     }
 
     @Override
-    public Object getIndicativeValue() {
+    public @Nullable Object getIndicativeValue() {
         return null;
     }
 
@@ -194,7 +196,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
         return lookupStableAssumption.getAssumption();
     }
 
-    public FinalAttributeAssumptionPair getFinalAttributeAssumption(TruffleString name) {
+    public @Nullable FinalAttributeAssumptionPair getFinalAttributeAssumption(TruffleString name) {
         CompilerAsserts.neverPartOfCompilation();
         if (attributesInMROFinalAssumptions != null) {
             return attributesInMROFinalAssumptions.get(name);
@@ -230,7 +232,7 @@ public final class MroSequenceStorage extends ArrayBasedSequenceStorage {
         lookupStableAssumption.invalidate(PythonLanguage.get(null).getEngineOption(PythonOptions.LookupStableInvalidationsMax));
     }
 
-    public NativeSequenceStorage getNativeMirror() {
+    public @Nullable NativeSequenceStorage getNativeMirror() {
         return nativeMirror;
     }
 

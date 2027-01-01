@@ -52,11 +52,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.shadowed.com.ibm.icu.charset.CharsetICU;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.charset.PythonRawUnicodeEscapeCharset;
 import com.oracle.graal.python.charset.PythonUTF16CharsetWrapper;
 import com.oracle.graal.python.charset.PythonUTF32CharsetWrapper;
@@ -114,11 +116,11 @@ public class CharsetMapping {
     private final Map<TruffleString, TruffleString> canonicalNames = new HashMap<>();
     private final Map<String, TruffleString> pythonNames = new HashMap<>();
 
-    public record CharsetWrapper(Charset charset, TruffleString.Encoding tStringEncoding, BOM bom, int stride) {
+    public record CharsetWrapper(Charset charset, TruffleString.@Nullable Encoding tStringEncoding, @Nullable BOM bom, int stride) {
     }
 
     @TruffleBoundary
-    public static CharsetWrapper getCharsetNormalized(TruffleString normalizedEncoding) {
+    public static @Nullable CharsetWrapper getCharsetNormalized(TruffleString normalizedEncoding) {
         String name = NAMES.javaNames.get(normalizedEncoding);
         if (name != null) {
             return getJavaCharset(name);
@@ -127,7 +129,7 @@ public class CharsetMapping {
     }
 
     @TruffleBoundary
-    public static CharsetWrapper getSourceCharsetNormalized(TruffleString normalizedEncoding) {
+    public static @Nullable CharsetWrapper getSourceCharsetNormalized(TruffleString normalizedEncoding) {
         CharsetWrapper wrapper = getCharsetNormalized(normalizedEncoding);
         if (wrapper != null) {
             return wrapper;
@@ -140,7 +142,7 @@ public class CharsetMapping {
     }
 
     @TruffleBoundary
-    public static TruffleString getPythonEncodingNameFromJavaName(String javaEncodingName) {
+    public static @Nullable TruffleString getPythonEncodingNameFromJavaName(String javaEncodingName) {
         return NAMES.pythonNames.get(javaEncodingName.toLowerCase());
     }
 
@@ -153,10 +155,10 @@ public class CharsetMapping {
     @GenerateInline
     @GenerateCached(false)
     public abstract static class NormalizeEncodingNameNode extends Node {
-        public abstract TruffleString execute(Node inliningTarget, TruffleString encoding);
+        public abstract TruffleString execute(@Nullable Node inliningTarget, TruffleString encoding);
 
         @Specialization
-        static TruffleString normalize(Node inliningTarget, TruffleString encoding,
+        static TruffleString normalize(@Nullable Node inliningTarget, TruffleString encoding,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode,
                         @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
@@ -197,19 +199,29 @@ public class CharsetMapping {
     }
 
     @TruffleBoundary
-    public static CharsetWrapper getJavaCharset(String name) {
+    public static @Nullable CharsetWrapper getJavaCharset(String name) {
         CharsetWrapper standard = STANDARD_JAVA_CHARSETS.get(name);
         if (standard != null) {
             return standard;
         }
         try {
-            return PythonLanguage.get(null).getJavaCharsets().computeIfAbsent(name, CharsetMapping::loadJavaCharset);
+            var javaCharsets = PythonLanguage.get(null).getJavaCharsets();
+            CharsetWrapper cached = javaCharsets.get(name);
+            if (cached != null) {
+                return cached;
+            }
+            CharsetWrapper loaded = loadJavaCharset(name);
+            if (loaded != null) {
+                CharsetWrapper existing = javaCharsets.putIfAbsent(name, loaded);
+                return existing != null ? existing : loaded;
+            }
+            return null;
         } catch (IllegalStateException ignored) {
             return loadJavaCharset(name);
         }
     }
 
-    private static CharsetWrapper loadJavaCharset(String name) {
+    private static @Nullable CharsetWrapper loadJavaCharset(String name) {
         // Important: When adding additional ICU4J charset, the implementation class needs to be
         // added to reflect-config.json
         if (name.equals("UTF-7") || name.equals("HZ")) {
@@ -252,11 +264,11 @@ public class CharsetMapping {
         };
     }
 
-    private void addMapping(String pythonName, String javaName) {
+    private void addMapping(String pythonName, @Nullable String javaName) {
         TruffleString normalized = normalizeUncached(toTruffleStringUncached(pythonName));
-        javaNames.put(normalized, javaName);
         canonicalNames.put(normalized, toInternedTruffleStringUncached(toCanonicalCodecName(pythonName)));
         if (javaName != null) {
+            javaNames.put(normalized, javaName);
             pythonNames.put(javaName.toLowerCase(), toTruffleStringUncached(pythonName.replace('_', '-')));
         } else if ("utf_7".equals(pythonName)) {
             pythonNames.put("utf-7", toTruffleStringUncached("utf-7"));
@@ -265,10 +277,13 @@ public class CharsetMapping {
 
     private void addAlias(String alias, String pythonName) {
         TruffleString normalized = normalizeUncached(toInternedTruffleStringUncached(pythonName));
-        assert javaNames.containsKey(normalized) : normalized;
+        assert canonicalNames.containsKey(normalized) : normalized;
         TruffleString normalizedAlias = normalizeUncached(toTruffleStringUncached(alias));
-        javaNames.put(normalizedAlias, javaNames.get(normalized));
-        canonicalNames.put(normalizedAlias, canonicalNames.get(normalized));
+        String javaName = javaNames.get(normalized);
+        if (javaName != null) {
+            javaNames.put(normalizedAlias, javaName);
+        }
+        canonicalNames.put(normalizedAlias, Objects.requireNonNull(canonicalNames.get(normalized)));
     }
 
     private CharsetMapping() {

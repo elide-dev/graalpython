@@ -45,6 +45,7 @@ import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -81,13 +82,13 @@ public enum BufferFormat {
 
     public final int bytesize;
     public final int shift;
-    public final TruffleString baseTypeCode;
+    public final @Nullable TruffleString baseTypeCode;
 
-    BufferFormat(int bytesize, int shift, String baseTypeCode) {
+    BufferFormat(int bytesize, int shift, @Nullable String baseTypeCode) {
         assert bytesize == -1 || bytesize == 1 << shift;
         this.bytesize = bytesize;
         this.shift = shift;
-        this.baseTypeCode = toTruffleStringUncached(baseTypeCode);
+        this.baseTypeCode = baseTypeCode == null ? null : toTruffleStringUncached(baseTypeCode);
     }
 
     public static BufferFormat forMemoryView(TruffleString formatString, TruffleString.CodePointLengthNode lengthNode, TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
@@ -115,7 +116,7 @@ public enum BufferFormat {
         return format != null ? format : OTHER;
     }
 
-    public static BufferFormat forArray(TruffleString formatString, TruffleString.CodePointLengthNode lengthNode, TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
+    public static @Nullable BufferFormat forArray(TruffleString formatString, TruffleString.CodePointLengthNode lengthNode, TruffleString.CodePointAtIndexUTF32Node atIndexNode) {
         int length = lengthNode.execute(formatString, TS_ENCODING);
         if (length == 1) {
             char fmtchar = (char) atIndexNode.execute(formatString, 0);
@@ -130,7 +131,7 @@ public enum BufferFormat {
         return null;
     }
 
-    private static BufferFormat fromCharCommon(char fmtchar) {
+    private static @Nullable BufferFormat fromCharCommon(char fmtchar) {
         // TODO fetch the right byte size from sulong during build
         switch (fmtchar) {
             case 'B':

@@ -40,6 +40,7 @@
  */
 package com.oracle.graal.python.builtins.objects.cell;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.objects.object.PythonBuiltinObject;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.Assumption;
@@ -49,7 +50,7 @@ import com.oracle.truffle.api.object.Shape;
 
 public final class PCell extends PythonBuiltinObject {
     private final Assumption effectivelyFinal;
-    private Object ref;
+    private @Nullable Object ref;
 
     public PCell(Object cls, Shape instanceShape, Assumption effectivelyFinalAssumption) {
         super(cls, instanceShape);
@@ -62,7 +63,7 @@ public final class PCell extends PythonBuiltinObject {
         return cells;
     }
 
-    public Object getRef() {
+    public @Nullable Object getRef() {
         return ref;
     }
 
@@ -75,7 +76,7 @@ public final class PCell extends PythonBuiltinObject {
         assumption.invalidate();
     }
 
-    public void setRef(Object ref) {
+    public void setRef(@Nullable Object ref) {
         if (this.ref != null) {
             invalidateAssumption(effectivelyFinal);
         }
@@ -85,7 +86,7 @@ public final class PCell extends PythonBuiltinObject {
     /**
      * Use this to pass in the effectivelyFinal assumption from a node that made it constant.
      */
-    public void setRef(Object ref, Assumption constantAssumption) {
+    public void setRef(@Nullable Object ref, Assumption constantAssumption) {
         assert constantAssumption == effectivelyFinal;
         if (constantAssumption.isValid()) {
             if (this.ref != null) {
@@ -102,10 +103,11 @@ public final class PCell extends PythonBuiltinObject {
     @Override
     public String toString() {
         CompilerAsserts.neverPartOfCompilation();
-        if (ref == null) {
+        Object currentRef = ref;
+        if (currentRef == null) {
             return String.format("<cell at %s: empty>", hashCode());
         }
-        return String.format("<cell at %s: %s object at %s>", hashCode(), ref.getClass().getSimpleName(), ref.hashCode());
+        return String.format("<cell at %s: %s object at %s>", hashCode(), currentRef.getClass().getSimpleName(), currentRef.hashCode());
     }
 
     @Override

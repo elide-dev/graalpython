@@ -47,6 +47,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.TruffleLogger;
 
@@ -72,7 +73,7 @@ public final class LocaleUtils {
         return format;
     }
 
-    public static Locale fromPosix(String posixLocaleId, Locale defaultLocale) {
+    public static @Nullable Locale fromPosix(@Nullable String posixLocaleId, @Nullable Locale defaultLocale) {
         CompilerAsserts.neverPartOfCompilation();
         if (posixLocaleId == null) {
             return null;
@@ -93,6 +94,9 @@ public final class LocaleUtils {
         }
 
         String language = m.group(1);
+        if (language == null) {
+            return null;
+        }
         String country = m.group(3);
 
         return country == null ? Locale.of(language) : Locale.of(language, country);
@@ -101,22 +105,26 @@ public final class LocaleUtils {
     static Charset codeset(String posixLocaleId) {
         CompilerAsserts.neverPartOfCompilation();
         Matcher m = LOCALE_PATTERN.matcher(posixLocaleId);
-        if (m.matches() && m.group(5) != null) {
+        if (m.matches()) {
             String name = m.group(5);
-            // POSIX also accepts compact ISO 8859 names, such as iso88591.
-            if (name.regionMatches(true, 0, "iso8859", 0, 7) && name.length() > 7 && Character.isDigit(name.charAt(7))) {
-                name = "ISO-8859-" + name.substring(7);
+            if (name != null) {
+                // POSIX also accepts compact ISO 8859 names, such as iso88591.
+                if (name.regionMatches(true, 0, "iso8859", 0, 7) && name.length() > 7 && Character.isDigit(name.charAt(7))) {
+                    name = "ISO-8859-" + name.substring(7);
+                }
+                Charset defaultCharset = Charset.defaultCharset();
+                Charset resolved = Charset.forName(name, defaultCharset);
+                return resolved != null ? resolved : defaultCharset;
             }
-            return Charset.forName(name, Charset.defaultCharset());
         }
         return Charset.defaultCharset();
     }
 
-    public static String toPosix(Locale locale) {
+    public static @Nullable String toPosix(@Nullable Locale locale) {
         return toPosix(locale, Charset.defaultCharset());
     }
 
-    static String toPosix(Locale locale, Charset charset) {
+    static @Nullable String toPosix(@Nullable Locale locale, Charset charset) {
         CompilerAsserts.neverPartOfCompilation();
         if (locale == null) {
             return null;

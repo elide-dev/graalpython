@@ -54,6 +54,7 @@ import java.util.Objects;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
@@ -112,10 +113,10 @@ public class StructSequence {
      */
     public static sealed class Descriptor permits BuiltinTypeDescriptor {
         public final int inSequence;
-        public final TruffleString[] fieldNames;
-        public final TruffleString[] fieldDocStrings;
+        public final @Nullable TruffleString[] fieldNames;
+        public final @Nullable TruffleString @Nullable [] fieldDocStrings;
 
-        public Descriptor(int inSequence, TruffleString[] fieldNames, TruffleString[] fieldDocStrings) {
+        public Descriptor(int inSequence, @Nullable TruffleString[] fieldNames, @Nullable TruffleString @Nullable [] fieldDocStrings) {
             assert fieldDocStrings == null || fieldNames.length == fieldDocStrings.length;
             this.inSequence = inSequence;
             this.fieldNames = fieldNames;
@@ -131,15 +132,15 @@ public class StructSequence {
     public static final class BuiltinTypeDescriptor extends Descriptor {
         public final PythonBuiltinClassType type;
 
-        public BuiltinTypeDescriptor(PythonBuiltinClassType type, int inSequence, String[] fieldNames, String[] fieldDocStrings) {
-            super(inSequence, toTruffleStringArrayUncached(fieldNames), toTruffleStringArrayUncached(fieldDocStrings));
+        public BuiltinTypeDescriptor(PythonBuiltinClassType type, int inSequence, String[] fieldNames, String @Nullable [] fieldDocStrings) {
+            super(inSequence, Objects.requireNonNull(toTruffleStringArrayUncached(fieldNames)), fieldDocStrings != null ? toTruffleStringArrayUncached(fieldDocStrings) : null);
             assert type.getBase() == PythonBuiltinClassType.PTuple;
             assert !type.isAcceptableBase();
             this.type = type;
         }
 
         @Override
-        public boolean equals(Object o) {
+        public boolean equals(@Nullable Object o) {
             if (this == o) {
                 return true;
             }
@@ -233,7 +234,7 @@ public class StructSequence {
         WriteAttributeToObjectNode.getUncached().execute(klass, name, method);
     }
 
-    private static void createMember(PythonLanguage language, Object klass, TruffleString name, TruffleString doc, int idx) {
+    private static void createMember(PythonLanguage language, Object klass, TruffleString name, @Nullable TruffleString doc, int idx) {
         BuiltinFunctionRootNode rootNode = language.createStructSeqIndexedMemberAccessCachedRootNode(
                         l -> new BuiltinFunctionRootNode(l, GetStructMemberNode.BUILTIN, new PrototypeNodeFactory<>(GetStructMemberNodeGen.create(idx)), true), idx);
         int flags = PBuiltinFunction.getFlags(GetStructMemberNode.BUILTIN, rootNode.getSignature());
@@ -247,7 +248,7 @@ public class StructSequence {
 
     @Builtin(name = "structseq_get_member", minNumOfPositionalArgs = 1, parameterNames = "$self")
     abstract static class GetStructMemberNode extends PythonUnaryBuiltinNode {
-        private static final Builtin BUILTIN = GetStructMemberNode.class.getAnnotation(Builtin.class);
+        private static final Builtin BUILTIN = Objects.requireNonNull(GetStructMemberNode.class.getAnnotation(Builtin.class));
         private final int fieldIdx;
 
         GetStructMemberNode(int fieldIdx) {

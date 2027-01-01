@@ -33,6 +33,7 @@ import static com.oracle.graal.python.nodes.SpecialAttributeNames.T___SPEC__;
 import static com.oracle.graal.python.runtime.nativeaccess.NativeMemory.NULLPTR;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.PythonBuiltins;
 import com.oracle.graal.python.builtins.objects.PNone;
@@ -52,10 +53,10 @@ public final class PythonModule extends PythonObject {
     private static final TruffleString[] INITIAL_ATTRIBUTE_KEYS = {T___NAME__, T___DOC__, T___PACKAGE__, T___LOADER__, T___SPEC__};
     private static final PNone[] UNINITIALIZED_ATTRIBUTE_VALUES = {PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE, PNone.NO_VALUE};
 
-    private NativeModuleData nativeModuleData;
+    private @Nullable NativeModuleData nativeModuleData;
 
-    private PythonBuiltins builtins;
-    private Object moduleState;
+    private @Nullable PythonBuiltins builtins;
+    private @Nullable Object moduleState;
 
     @TruffleBoundary
     public PythonModule(Object clazz, Shape instanceShape) {
@@ -85,19 +86,19 @@ public final class PythonModule extends PythonObject {
         return new PythonModule(language, moduleName);
     }
 
-    public PythonBuiltins getBuiltins() {
+    public @Nullable PythonBuiltins getBuiltins() {
         return builtins;
     }
 
-    public void setBuiltins(PythonBuiltins builtins) {
+    public void setBuiltins(@Nullable PythonBuiltins builtins) {
         this.builtins = builtins;
     }
 
-    public <T> T getModuleState(Class<T> clazz) {
-        return clazz.cast(moduleState);
+    public <T> @Nullable T getModuleState(Class<T> clazz) {
+        return moduleState == null ? null : clazz.cast(moduleState);
     }
 
-    public void setModuleState(Object moduleState) {
+    public void setModuleState(@Nullable Object moduleState) {
         this.moduleState = moduleState;
     }
 
@@ -197,11 +198,11 @@ public final class PythonModule extends PythonObject {
     /**
      * For a description, see {@link NativeModuleData#replicatedNativeReferences}.
      */
-    public void setReplicatedNativeReferences(Object[] replicatedNativeReferences) {
+    public void setReplicatedNativeReferences(Object @Nullable [] replicatedNativeReferences) {
         ensureNativeModuleData().replicatedNativeReferences = replicatedNativeReferences;
     }
 
-    public Object[] getReplicatedNativeReferences() {
+    public Object @Nullable [] getReplicatedNativeReferences() {
         return nativeModuleData != null ? nativeModuleData.replicatedNativeReferences : null;
     }
 

@@ -52,6 +52,7 @@ import static com.oracle.graal.python.nodes.StringLiterals.T_RPAREN;
 
 import java.util.List;
 
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.builtins.CoreFunctions;
@@ -151,9 +152,9 @@ public final class DictReprBuiltin extends PythonBuiltins {
             }
 
             @Override
-            public abstract ReprState execute(Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ReprState s);
+            public abstract ReprState execute(@Nullable Frame frame, Node inliningTarget, HashingStorage storage, HashingStorageIterator it, ReprState s);
 
-            protected static TruffleString getReprString(Frame frame, Node inliningTarget, Object obj, ReprState s,
+            protected static TruffleString getReprString(@Nullable Frame frame, Node inliningTarget, Object obj, @Nullable ReprState s,
                             PyObjectReprAsTruffleStringNode reprNode) {
                 if (s != null && obj == s.self) {
                     return s.ellipsisInBraces ? T_ELLIPSIS_IN_BRACES : T_ELLIPSIS;
@@ -174,7 +175,7 @@ public final class DictReprBuiltin extends PythonBuiltins {
             }
 
             @Specialization
-            public static ReprState dict(Frame frame, @SuppressWarnings("unused") Node node, HashingStorage storage, HashingStorageIterator it, ReprState s,
+            public static ReprState dict(@Nullable Frame frame, @SuppressWarnings("unused") Node node, HashingStorage storage, HashingStorageIterator it, ReprState s,
                             @Bind Node inliningTarget,
                             @Cached PyObjectReprAsTruffleStringNode keyReprNode,
                             @Cached PyObjectReprAsTruffleStringNode valueReprNode,

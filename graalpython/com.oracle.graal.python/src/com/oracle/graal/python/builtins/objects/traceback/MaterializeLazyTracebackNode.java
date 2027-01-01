@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.objects.traceback;
 
 import com.oracle.graal.python.PythonLanguage;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -119,24 +120,24 @@ import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 @GenerateInline(inlineByDefault = true)
 @GenerateCached
 public abstract class MaterializeLazyTracebackNode extends Node {
-    public abstract PTraceback execute(Node inliningTarget, LazyTraceback tb);
+    public abstract @Nullable PTraceback execute(@Nullable Node inliningTarget, LazyTraceback tb);
 
-    public final PTraceback executeCached(LazyTraceback tb) {
+    public final @Nullable PTraceback executeCached(LazyTraceback tb) {
         return execute(this, tb);
     }
 
     @TruffleBoundary
-    public static PTraceback executeUncached(LazyTraceback tb) {
+    public static @Nullable PTraceback executeUncached(LazyTraceback tb) {
         return MaterializeLazyTracebackNodeGen.getUncached().execute(null, tb);
     }
 
     @Specialization(guards = "tb.isMaterialized()")
-    static PTraceback getMaterialized(LazyTraceback tb) {
+    static @Nullable PTraceback getMaterialized(LazyTraceback tb) {
         return tb.getTraceback();
     }
 
     @Fallback
-    static PTraceback getTraceback(Node inliningTarget, LazyTraceback tb,
+    static @Nullable PTraceback getTraceback(@Nullable Node inliningTarget, LazyTraceback tb,
                     @Cached InlinedLoopConditionProfile loopConditionProfile) {
         PTraceback newTraceback = null;
         LazyTraceback current = tb;
@@ -150,7 +151,7 @@ public abstract class MaterializeLazyTracebackNode extends Node {
                 break;
             }
             current = current.getNextChain();
-        } while (loopConditionProfile.profile(inliningTarget, current != null));
+        } while (loopConditionProfile.profile(inliningTarget, current != null) && current != null);
         tb.setTraceback(newTraceback);
         return newTraceback;
     }

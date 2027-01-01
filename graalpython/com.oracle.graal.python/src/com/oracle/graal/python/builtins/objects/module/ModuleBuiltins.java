@@ -65,6 +65,7 @@ import java.util.List;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.ArgumentClinic;
 import com.oracle.graal.python.annotations.Builtin;
+import com.oracle.graal.python.annotations.Nullable;
 import com.oracle.graal.python.annotations.Slot;
 import com.oracle.graal.python.annotations.Slot.SlotKind;
 import com.oracle.graal.python.annotations.Slot.SlotSignature;
@@ -343,7 +344,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static Object getModuleSpecFileOriginObject(Object spec) {
+    private static @Nullable Object getModuleSpecFileOriginObject(@Nullable Object spec) {
         if (spec == null) {
             return null;
         }
@@ -359,7 +360,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static boolean isModuleSpecInitializing(Object spec) {
+    private static boolean isModuleSpecInitializing(@Nullable Object spec) {
         if (spec == null) {
             return false;
         }
@@ -371,7 +372,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static boolean isModuleSpecUninitializedSubmodule(Object spec, TruffleString name) {
+    private static boolean isModuleSpecUninitializedSubmodule(@Nullable Object spec, TruffleString name) {
         if (spec == null) {
             return false;
         }
@@ -383,7 +384,7 @@ public final class ModuleBuiltins extends PythonBuiltins {
     }
 
     @TruffleBoundary
-    private static boolean isModulePossiblyShadowing(PythonContext context, Object originObj) {
+    private static boolean isModulePossiblyShadowing(PythonContext context, @Nullable Object originObj) {
         if (originObj == null || Boolean.TRUE.equals(context.getOption(PythonOptions.SafePathFlag))) {
             return false;
         }
