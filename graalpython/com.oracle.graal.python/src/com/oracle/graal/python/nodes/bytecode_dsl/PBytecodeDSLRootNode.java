@@ -1210,6 +1210,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
     private static final TruffleString T_COMPREHENSION_ARGUMENT = tsLiteral(".0");
 
+    @TruffleBoundary
     private boolean isSynchronousComprehension() {
         // The compiler reserves the implicit iterator argument .0 for comprehensions and
         // generator expressions. Generators and coroutines retain their own resumable frames.
@@ -2325,6 +2326,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @ExplodeLoop
         public static void perform(VirtualFrame frame, int count,
                         @Bind BytecodeNode bytecodeNode) {
+            CompilerAsserts.partialEvaluationConstant(count);
             for (int i = 0; i < count; i++) {
                 PArguments.setArgument(frame.getArguments(), i, null);
             }
@@ -3598,10 +3600,10 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
         @InliningCutoff
         @StoreBytecodeIndex
         public static Object doItUncached(VirtualFrame frame, TruffleString key, Object obj,
-                        @Bind Node inliningTargetForDummy,
-                        @Cached PyObjectGetAttr dummyToForceStoreBCI) {
+                        @Bind Node inliningTarget,
+                        @Cached PyObjectGetAttr getAttr) {
             assert !shouldInternConstant(key) || isInterned(key);
-            return PyObjectGetAttr.getUncached().execute(frame, null, obj, key);
+            return getAttr.execute(frame, inliningTarget, obj, key);
         }
     }
 
@@ -5453,10 +5455,12 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
 
         @Specialization(replaces = "doObject")
         @InliningCutoff
-        public static Object doObjectUncached(VirtualFrame frame, PFunction callable, Object arg) {
+        public static Object doObjectUncached(VirtualFrame frame, PFunction callable, Object arg,
+                        @Bind Node inliningTarget,
+                        @Cached FunctionIndirectInvokeNode invoke) {
             Object[] args = PArguments.create(1);
             args[PArguments.USER_ARGUMENTS_OFFSET] = arg;
-            return FunctionIndirectInvokeNode.getUncached().execute(frame, null, callable, args);
+            return invoke.execute(frame, inliningTarget, callable, args);
         }
     }
 
@@ -5607,7 +5611,7 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                         @Shared @Cached GetObjectSlotsNode getResultSlots,
                         @Shared @Cached PRaiseNode raiseNode) {
             // The exception should be set as the current exception already
-            assert exception == PArguments.getException(frame) : String.format("%s != %s", exception, PArguments.getException(frame));
+            assert exception == PArguments.getException(frame) : formatExceptionMismatch(exception, PArguments.getException(frame));
             Object pythonException = exception;
             if (exception instanceof PException) {
                 pythonException = ((PException) exception).getEscapedException();
@@ -5619,6 +5623,11 @@ public abstract class PBytecodeDSLRootNode extends PRootNode implements Bytecode
                 throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.ASYNC_WITH_INVALID_OBJECT_AEXIT, result);
             }
             return result;
+        }
+
+        @TruffleBoundary
+        private static String formatExceptionMismatch(Object exception, Object frameException) {
+            return String.format("%s != %s", exception, frameException);
         }
     }
 

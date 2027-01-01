@@ -76,6 +76,7 @@ import com.oracle.graal.python.nodes.function.builtins.clinic.ArgumentClinicProv
 import com.oracle.graal.python.runtime.NativeZlibSupport;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -134,6 +135,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
             abstract byte[] execute(VirtualFrame frame, Node inliningTarget, Object self, byte[] bytes, int length, int maxLength);
 
             @Specialization
+            @TruffleBoundary
             static byte[] doNative(Node inliningTarget, NativeZlibCompObject self, byte[] bytes, int length, int maxLength,
                             @Cached ZlibNodes.ZlibNativeDecompressObj decompressObj) {
                 synchronized (self) {
@@ -157,6 +159,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
         public abstract Object execute(Node inliningTarget, ZLibCompObject self);
 
         @Specialization(guards = "self.isInitialized()")
+        @TruffleBoundary
         static Object doNative(Node inliningTarget, NativeZlibCompObject self,
                         @Bind PythonContext context,
                         @Cached ZlibNodes.ZlibNativeErrorHandling errorHandling) {
@@ -233,6 +236,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"length > 0", "!self.isEof()", "self.isInitialized()"})
+        @TruffleBoundary
         static PBytes doit(NativeZlibCompObject self, int length,
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
@@ -293,6 +297,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class UnusedDataNode extends PythonUnaryBuiltinNode {
         @Specialization(guards = "self.isInitialized()")
+        @TruffleBoundary
         static PBytes doit(NativeZlibCompObject self,
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
@@ -318,6 +323,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class UnconsumedTailNode extends PythonUnaryBuiltinNode {
         @Specialization(guards = "self.isInitialized()")
+        @TruffleBoundary
         static PBytes doit(NativeZlibCompObject self,
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
@@ -348,6 +354,7 @@ public final class ZlibDecompressBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"!self.isEof()", "self.isInitialized()"})
+        @TruffleBoundary
         boolean getit(NativeZlibCompObject self) {
             synchronized (self) {
                 assert self.isInitialized();

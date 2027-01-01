@@ -152,6 +152,7 @@ import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.object.IDUtils;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.truffle.api.Assumption;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -164,8 +165,10 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
@@ -213,16 +216,22 @@ public abstract class ObjectNodes {
                         @Shared @Cached HiddenAttr.WriteNode writeNode) {
             Object objectId = readNode.execute(inliningTarget, self, HiddenAttr.OBJECT_ID, null);
             if (objectId == null) {
-                synchronized (self) {
-                    objectId = readNode.execute(inliningTarget, self, HiddenAttr.OBJECT_ID, null);
-                    if (objectId == null) {
-                        objectId = PythonContext.get(readNode).getNextObjectId();
-                        writeNode.execute(inliningTarget, self, HiddenAttr.OBJECT_ID, objectId);
-                    }
-                }
+                objectId = getOrAssignSynchronizedId(inliningTarget, self, readNode, writeNode);
             }
             assert objectId instanceof Long : "internal object id hidden key must be a long at this point";
             return (long) objectId;
+        }
+
+        @TruffleBoundary
+        private static Object getOrAssignSynchronizedId(Node inliningTarget, PythonAbstractObject self, HiddenAttr.ReadNode readNode, HiddenAttr.WriteNode writeNode) {
+            synchronized (self) {
+                Object objectId = readNode.execute(inliningTarget, self, HiddenAttr.OBJECT_ID, null);
+                if (objectId == null) {
+                    objectId = PythonContext.get(readNode).getNextObjectId();
+                    writeNode.execute(inliningTarget, self, HiddenAttr.OBJECT_ID, objectId);
+                }
+                return objectId;
+            }
         }
     }
 
@@ -647,6 +656,8 @@ public abstract class ObjectNodes {
                 return ExternalFunctionInvoker.invokeCHECK_BASICSIZE_FOR_GETSTATE(
                                 CApiContext.getNativeSymbol(inliningTarget, FUN_CHECK_BASICSIZE_FOR_GETSTATE).getAddress(), typePointer,
                                 slotNum) == 0;
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable t) {
                 throw com.oracle.truffle.api.CompilerDirectives.shouldNotReachHere(t);
             } finally {
@@ -761,6 +772,7 @@ public abstract class ObjectNodes {
     public abstract static class GetFullyQualifiedNameNode extends PNodeWithContext {
         public abstract TruffleString execute(Object cls);
 
+        @TruffleBoundary
         public static TruffleString executeUncached(Object cls) {
             return GetFullyQualifiedNameNodeGen.getUncached().execute(cls);
         }
@@ -930,6 +942,7 @@ public abstract class ObjectNodes {
             }
         }
 
+        @TruffleBoundary
         public static GenericSetAttrNode getUncached() {
             return ObjectNodesFactory.GenericSetAttrNodeGen.getUncached();
         }
@@ -1010,6 +1023,7 @@ public abstract class ObjectNodes {
             }
         }
 
+        @TruffleBoundary
         public static GenericSetAttrNode getUncached() {
             return ObjectNodesFactory.GenericSetAttrNodeGen.getUncached();
         }

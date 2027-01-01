@@ -667,7 +667,7 @@ public final class ForeignNumberBuiltins extends PythonBuiltins {
                     try {
                         return lib.asInt(object);
                     } catch (UnsupportedMessageException e) {
-                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                        CompilerDirectives.transferToInterpreter();
                         throw new IllegalStateException("foreign value claims it fits into index-sized int, but doesn't");
                     }
                 }
@@ -675,7 +675,7 @@ public final class ForeignNumberBuiltins extends PythonBuiltins {
                     try {
                         return lib.asLong(object);
                     } catch (UnsupportedMessageException e) {
-                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                        CompilerDirectives.transferToInterpreter();
                         throw new IllegalStateException("foreign value claims it fits into index-sized long, but doesn't");
                     }
                 }
@@ -684,7 +684,7 @@ public final class ForeignNumberBuiltins extends PythonBuiltins {
                         var big = lib.asBigInteger(object);
                         return PFactory.createInt(PythonLanguage.get(inliningTarget), big);
                     } catch (UnsupportedMessageException e) {
-                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                        CompilerDirectives.transferToInterpreter();
                         throw new IllegalStateException("foreign value claims to be a big integer but isn't");
                     }
                 }

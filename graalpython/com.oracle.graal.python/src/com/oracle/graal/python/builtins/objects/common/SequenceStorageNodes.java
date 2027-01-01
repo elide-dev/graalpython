@@ -172,6 +172,7 @@ import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 import com.oracle.truffle.api.nodes.UnexpectedResultException;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -237,9 +238,14 @@ public abstract class SequenceStorageNodes {
             return PGuards.isPSlice(index) || indexCheckNode.execute(inliningTarget, index);
         }
 
+        @TruffleBoundary
+        private static boolean isValidIndexUncached(Object index) {
+            return isValidIndex(null, index, PyIndexCheckNode.getUncached());
+        }
+
         public final Object execute(VirtualFrame frame, Node inliningTarget, SequenceStorage storage, Object index,
                         TruffleString indexBoundsErrorMessage, StorageWrapperFactory factory) {
-            assert isValidIndex(null, index, PyIndexCheckNode.getUncached());
+            assert isValidIndexUncached(index);
             return executeImpl(frame, inliningTarget, storage, index, indexBoundsErrorMessage, factory);
         }
 
@@ -489,10 +495,16 @@ public abstract class SequenceStorageNodes {
                         @Cached LenOfRangeNode sliceLen) {
             SliceInfo info = compute.execute(frame, sliceCast.execute(inliningTarget, slice), storage.length());
             if (factoryMethod != null) {
-                return factoryMethod.apply(getGetItemSliceNode().execute(storage, info.start, info.stop, info.step, sliceLen.len(inliningTarget, info)), PythonLanguage.get(inliningTarget));
+                return applyFactoryMethod(factoryMethod, getGetItemSliceNode().execute(storage, info.start, info.stop, info.step, sliceLen.len(inliningTarget, info)),
+                                PythonLanguage.get(inliningTarget));
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IllegalStateException();
+        }
+
+        @TruffleBoundary
+        private static Object applyFactoryMethod(BiFunction<SequenceStorage, PythonLanguage, Object> factoryMethod, SequenceStorage storage, PythonLanguage language) {
+            return factoryMethod.apply(storage, language);
         }
 
         private GetItemScalarNode getGetItemScalarNode() {
@@ -550,6 +562,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract Object execute(Node inliningTarget, SequenceStorage s, int key);
 
+        @TruffleBoundary
         public static Object executeUncached(SequenceStorage s, int key) {
             return GetItemDynamicNodeGen.getUncached().execute(null, s, key);
         }
@@ -574,6 +587,7 @@ public abstract class SequenceStorageNodes {
             return execute(null, s, idx);
         }
 
+        @TruffleBoundary
         public static Object executeUncached(SequenceStorage s, int idx) {
             return GetItemScalarNodeGen.getUncached().execute(null, s, idx);
         }
@@ -901,6 +915,7 @@ public abstract class SequenceStorageNodes {
             return GetItemSliceNodeGen.create();
         }
 
+        @TruffleBoundary
         public static GetItemSliceNode getUncached() {
             return GetItemSliceNodeGen.getUncached();
         }
@@ -930,7 +945,7 @@ public abstract class SequenceStorageNodes {
                 try {
                     setItemScalarNode.execute(inliningTarget, generalized, normalized, value);
                 } catch (SequenceStoreException e1) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw new IllegalStateException();
                 }
                 return generalized;
@@ -1018,6 +1033,7 @@ public abstract class SequenceStorageNodes {
             }
         }
 
+        @TruffleBoundary
         public static SetItemDynamicNode getUncached() {
             return SetItemDynamicNodeGen.getUncached();
         }
@@ -1039,6 +1055,7 @@ public abstract class SequenceStorageNodes {
         }
 
         @Specialization(replaces = "doCached")
+        @TruffleBoundary
         static SequenceStorage doUncached(GenNodeSupplier supplier, SequenceStorage storage, Object value) {
             return supplier.getUncached().executeCached(storage, value);
         }
@@ -1104,7 +1121,7 @@ public abstract class SequenceStorageNodes {
                 try {
                     setItemScalarNode.execute(inliningTarget, generalized, normalized, value);
                 } catch (SequenceStoreException e1) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw new IllegalStateException();
                 }
                 return generalized;
@@ -1393,7 +1410,7 @@ public abstract class SequenceStorageNodes {
                 try {
                     setItemScalarNode.execute(inliningTarget, generalized, idx, value);
                 } catch (SequenceStoreException e1) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw new IllegalStateException();
                 }
                 return generalized;
@@ -1498,6 +1515,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract void execute(Node inliningTarget, SequenceStorage s, int distPos, int srcPos, int length);
 
+        @TruffleBoundary
         public static void executeUncached(SequenceStorage s, int distPos, int srcPos, int length) {
             MemMoveNodeGen.getUncached().execute(null, s, distPos, srcPos, length);
         }
@@ -1914,6 +1932,7 @@ public abstract class SequenceStorageNodes {
             return executeBytes(inliningTarget, obj, length, true);
         }
 
+        @TruffleBoundary
         public static NativeSequenceStorage executeUncached(Object obj, int length) {
             return StorageToNativeNodeGen.getUncached().execute(null, obj, length);
         }
@@ -2204,6 +2223,7 @@ public abstract class SequenceStorageNodes {
                         @Shared("getItemNode") @Cached GetItemScalarNode getItemNode,
                         @Shared @Cached CastToJavaByteNode castToByteNode,
                         @Cached(value = "s.length()") int cachedLen) {
+            CompilerAsserts.partialEvaluationConstant(cachedLen);
             byte[] barr = new byte[cachedLen];
             for (int i = 0; i < cachedLen; i++) {
                 barr[i] = castToByteNode.execute(inliningTarget, getItemNode.execute(inliningTarget, s, i));
@@ -2232,6 +2252,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract byte[] execute(Node inliningTarget, SequenceStorage s);
 
+        @TruffleBoundary
         public static byte[] executeUncached(SequenceStorage s) {
             return ToByteArrayNodeGen.getUncached().execute(null, s);
         }
@@ -2456,18 +2477,27 @@ public abstract class SequenceStorageNodes {
                         @Cached ConcatBaseNode concatStoragesNode) {
             SequenceStorage right = getStorageNode.execute(inliningTarget, seq);
             int lenResult = lengthResult(left.length(), right.length());
-            while (true) {
-                // unbounded loop should not be a problem for PE because generalizeStore() in the
-                // catch block immediately de-opts in the first iteration, i.e. if the storages are
-                // compatible and SequenceStoreException does not happen, then this compiles as if
-                // the while loop was not here at all
-                try {
-                    // EnsureCapacityNode handles the overflow and raises an error
-                    ensureCapacityNode.execute(inliningTarget, left, lenResult);
-                    return concatStoragesNode.execute(left, left, right);
-                } catch (SequenceStoreException e) {
-                    left = generalizeStore(left, e.getIndicationValue());
+            int loopCount = 0;
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    // unbounded loop should not be a problem for PE because generalizeStore() in the
+                    // catch block immediately de-opts in the first iteration, i.e. if the storages are
+                    // compatible and SequenceStoreException does not happen, then this compiles as if
+                    // the while loop was not here at all
+                    try {
+                        // EnsureCapacityNode handles the overflow and raises an error
+                        ensureCapacityNode.execute(inliningTarget, left, lenResult);
+                        return concatStoragesNode.execute(left, left, right);
+                    } catch (SequenceStoreException e) {
+                        left = generalizeStore(left, e.getIndicationValue());
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -3080,6 +3110,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract SequenceStorage execute(Node inliningTarget, SequenceStorage s, Object val, GenNodeSupplier genNodeSupplier);
 
+        @TruffleBoundary
         public static SequenceStorage executeUncached(SequenceStorage s, Object val, GenNodeSupplier genNodeSupplier) {
             return AppendNodeGen.getUncached().execute(null, s, val, genNodeSupplier);
         }
@@ -3123,7 +3154,7 @@ public abstract class SequenceStorageNodes {
                 setLenNode.execute(inliningTarget, generalized, len + 1);
                 return generalized;
             } catch (SequenceStoreException e1) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException();
             }
         }
@@ -3133,6 +3164,7 @@ public abstract class SequenceStorageNodes {
             return AppendNodeGen.create();
         }
 
+        @TruffleBoundary
         public static AppendNode getUncached() {
             return AppendNodeGen.getUncached();
         }
@@ -3370,6 +3402,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract SequenceStorage execute(Node inliningTarget, SequenceStorage s);
 
+        @TruffleBoundary
         public static SequenceStorage executeUncached(SequenceStorage s) {
             return SequenceStorageNodesFactory.CopyNodeGen.getUncached().execute(null, s);
         }
@@ -3463,6 +3496,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract Object[] execute(Node node, SequenceStorage s);
 
+        @TruffleBoundary
         public static Object[] executeUncached(SequenceStorage s) {
             return SequenceStorageNodesFactory.CopyInternalArrayNodeGen.getUncached().execute(null, s);
         }
@@ -3676,7 +3710,7 @@ public abstract class SequenceStorageNodes {
             try {
                 deleteSliceNode.execute(inliningTarget, storage, info);
             } catch (SequenceStoreException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException();
             }
         }
@@ -3922,8 +3956,13 @@ public abstract class SequenceStorageNodes {
 
         @Fallback
         static StorageType type(SequenceStorage s) {
-            assert s.getElementType() == StorageType.Generic : s + ": " + s.getElementType();
+            assert s.getElementType() == StorageType.Generic : unexpectedElementTypeMessage(s);
             return StorageType.Generic;
+        }
+
+        @TruffleBoundary
+        private static String unexpectedElementTypeMessage(SequenceStorage s) {
+            return s + ": " + s.getElementType();
         }
     }
 
@@ -4009,6 +4048,7 @@ public abstract class SequenceStorageNodes {
 
         public abstract Object[] execute(Node inliningTarget, SequenceStorage s);
 
+        @TruffleBoundary
         public static Object[] executeUncached(SequenceStorage s) {
             return SequenceStorageNodesFactory.GetInternalObjectArrayNodeGen.getUncached().execute(null, s);
         }
@@ -4072,6 +4112,7 @@ public abstract class SequenceStorageNodes {
     public abstract static class ToArrayNode extends Node {
         public abstract Object[] execute(Node inliningTarget, SequenceStorage s);
 
+        @TruffleBoundary
         public static Object[] executeUncached(SequenceStorage s) {
             return ToArrayNodeGen.getUncached().execute(null, s);
         }
@@ -4212,6 +4253,7 @@ public abstract class SequenceStorageNodes {
     @GenerateCached(false)
     @ImportStatic(SequenceStorageBaseNode.class)
     public abstract static class InsertItemNode extends Node {
+        @TruffleBoundary
         public static SequenceStorage executeUncached(SequenceStorage storage, int index, Object value) {
             return InsertItemNodeGen.getUncached().execute(null, storage, index, value);
         }
@@ -4427,13 +4469,19 @@ public abstract class SequenceStorageNodes {
             }
         }
 
-        private SequenceStorage genericFallback(VirtualFrame frame, Object iterator, Object array, int count, Object result, PyIterNextNode nextNode,
-                        Node inliningTarget, InlinedCountingConditionProfile growArrayProfile) {
+        @TruffleBoundary
+        private static Object[] copyToObjectArray(Object array, int count) {
             Object[] elements = new Object[Array.getLength(array) * 2];
-            int i = 0;
-            for (; i < count; i++) {
+            for (int i = 0; i < count; i++) {
                 elements[i] = Array.get(array, i);
             }
+            return elements;
+        }
+
+        private SequenceStorage genericFallback(VirtualFrame frame, Object iterator, Object array, int count, Object result, PyIterNextNode nextNode,
+                        Node inliningTarget, InlinedCountingConditionProfile growArrayProfile) {
+            Object[] elements = copyToObjectArray(array, count);
+            int i = count;
             elements[i++] = result;
             while (true) {
                 Object value;
@@ -4501,14 +4549,23 @@ public abstract class SequenceStorageNodes {
                 StorageType actualElementType = getElementType.execute(inliningTarget, storage);
                 if (expectedElementType != actualElementType) {
                     CompilerDirectives.transferToInterpreterAndInvalidate();
-                    expectedElementType = actualElementType;
+                    if (expectedElementType == Uninitialized || expectedElementType == Empty) {
+                        expectedElementType = actualElementType;
+                    } else {
+                        expectedElementType = StorageType.Generic;
+                    }
                 }
                 return storage;
             }
         }
 
-        private static final class CreateStorageFromIteratorUncachedNode extends CreateStorageFromIteratorNode {
+        private static final class CreateStorageFromIteratorUncachedNode extends CreateStorageFromIteratorNode implements UnadoptableNode {
             public static final CreateStorageFromIteratorUncachedNode INSTANCE = new CreateStorageFromIteratorUncachedNode();
+
+            @Override
+            public boolean isAdoptable() {
+                return false;
+            }
 
             @Override
             public SequenceStorage execute(VirtualFrame frame, Object iterator, int len) {

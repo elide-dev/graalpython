@@ -94,6 +94,8 @@ import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.EncapsulatingNodeReference;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -150,10 +152,8 @@ public final class TokenizerIterBuiltins extends PythonBuiltins {
                         @Shared @Cached TypeNodes.GetInstanceShape getInstanceShape,
                         @Cached PRaiseNode raiseNode,
                         @Cached PyBufferRelease releaseBuffer) {
-            Charset charset;
-            try {
-                charset = getCharset(Tokenizer.getNormalName(encoding.toJavaStringUncached()));
-            } catch (Exception e) {
+            Charset charset = getCharset(encoding);
+            if (charset == null) {
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.LookupError, UNKNOWN_ENCODING, encoding);
             }
 
@@ -191,13 +191,20 @@ public final class TokenizerIterBuiltins extends PythonBuiltins {
         }
 
         @TruffleBoundary
-        private static Charset getCharset(String s) {
-            TruffleString normalized = com.oracle.graal.python.util.CharsetMapping.normalizeUncached(TruffleString.fromJavaStringUncached(s, TS_ENCODING));
-            com.oracle.graal.python.util.CharsetMapping.CharsetWrapper wrapper = com.oracle.graal.python.util.CharsetMapping.getSourceCharsetNormalized(normalized);
-            if (wrapper != null) {
-                return wrapper.charset();
+        private static Charset getCharset(TruffleString encoding) {
+            try {
+                String s = Tokenizer.getNormalName(encoding.toJavaStringUncached());
+                TruffleString normalized = com.oracle.graal.python.util.CharsetMapping.normalizeUncached(TruffleString.fromJavaStringUncached(s, TS_ENCODING));
+                com.oracle.graal.python.util.CharsetMapping.CharsetWrapper wrapper = com.oracle.graal.python.util.CharsetMapping.getSourceCharsetNormalized(normalized);
+                if (wrapper != null) {
+                    return wrapper.charset();
+                }
+                return Charset.forName(s);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
+            } catch (Exception e) {
+                return null;
             }
-            return Charset.forName(s);
         }
 
         private static int[] getCodePoints(TruffleString ts) {

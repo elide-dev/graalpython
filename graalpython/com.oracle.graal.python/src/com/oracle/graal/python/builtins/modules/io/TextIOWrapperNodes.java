@@ -105,6 +105,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -116,6 +117,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -378,83 +380,96 @@ public abstract class TextIOWrapperNodes {
             TruffleStringBuilderUTF32 chunks = null;
             TruffleString remaining = null;
             int[] consumed = new int[1];
+            int loopCount = 0;
 
-            while (true) {
-                /* First, get some data if necessary */
-                boolean res = true;
-                while (!self.hasDecodedCharsAvailable()) {
-                    res = readChunkNode.execute(frame, inliningTarget, self, 0);
-                    /*
-                     * if (res < 0) { / * NOTE: PyErr_SetFromErrno() calls PyErr_CheckSignals() when
-                     * EINTR occurs so we needn't do it ourselves. / // TODO:_PyIO_trap_eintr() }
-                     */
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    /* First, get some data if necessary */
+                    boolean res = true;
+                    while (!self.hasDecodedCharsAvailable()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        res = readChunkNode.execute(frame, inliningTarget, self, 0);
+                        /*
+                         * if (res < 0) { / * NOTE: PyErr_SetFromErrno() calls PyErr_CheckSignals() when
+                         * EINTR occurs so we needn't do it ourselves. / // TODO:_PyIO_trap_eintr() }
+                         */
+                        if (!res) {
+                            break;
+                        }
+                    }
                     if (!res) {
+                        /* end of file */
+                        self.clearDecodedChars();
+                        self.clearSnapshot();
+                        start = endpos = offsetToBuffer = 0;
                         break;
                     }
-                }
-                if (!res) {
-                    /* end of file */
-                    self.clearDecodedChars();
-                    self.clearSnapshot();
-                    start = endpos = offsetToBuffer = 0;
-                    break;
-                }
 
-                if (remaining == null) {
-                    line = self.getDecodedChars();
-                    start = self.getDecodedCharsUsed();
-                    offsetToBuffer = 0;
-                } else {
-                    assert (self.getDecodedCharsUsed() == 0);
-                    line = concatNode.execute(remaining, self.getDecodedChars(), TS_ENCODING, false);
-                    start = 0;
-                    offsetToBuffer = codePointLengthNode.execute(remaining, TS_ENCODING);
-                    remaining = null;
-                    // TODO: PyUnicode_READY(line)?
-                }
+                    if (remaining == null) {
+                        line = self.getDecodedChars();
+                        start = self.getDecodedCharsUsed();
+                        offsetToBuffer = 0;
+                    } else {
+                        assert (self.getDecodedCharsUsed() == 0);
+                        line = concatNode.execute(remaining, self.getDecodedChars(), TS_ENCODING, false);
+                        start = 0;
+                        offsetToBuffer = codePointLengthNode.execute(remaining, TS_ENCODING);
+                        remaining = null;
+                        // TODO: PyUnicode_READY(line)?
+                    }
 
-                endpos = findLineEndingNode.execute(inliningTarget, self, line, start, consumed);
-                /*
-                 * ptr = PyUnicode_DATA(line); kind = PyUnicode_KIND(line); endpos =
-                 * _PyIO_find_line_ending( self.readtranslate, self.readuniversal, self.getReadnl(),
-                 * kind, ptr + kind * start, ptr + kind * lineLen, consumed);
-                 *
-                 */
-                if (endpos >= 0) {
-                    endpos += start;
+                    endpos = findLineEndingNode.execute(inliningTarget, self, line, start, consumed);
+                    /*
+                     * ptr = PyUnicode_DATA(line); kind = PyUnicode_KIND(line); endpos =
+                     * _PyIO_find_line_ending( self.readtranslate, self.readuniversal, self.getReadnl(),
+                     * kind, ptr + kind * start, ptr + kind * lineLen, consumed);
+                     *
+                     */
+                    if (endpos >= 0) {
+                        endpos += start;
+                        if (limit >= 0 && (endpos - start) + chunked >= limit) {
+                            endpos = start + limit - chunked;
+                        }
+                        break;
+                    }
+
+                    /* We can put aside up to `endpos` */
+                    endpos = consumed[0] + start;
                     if (limit >= 0 && (endpos - start) + chunked >= limit) {
+                        /* Didn't find line ending, but reached length limit */
                         endpos = start + limit - chunked;
+                        break;
                     }
-                    break;
-                }
 
-                /* We can put aside up to `endpos` */
-                endpos = consumed[0] + start;
-                if (limit >= 0 && (endpos - start) + chunked >= limit) {
-                    /* Didn't find line ending, but reached length limit */
-                    endpos = start + limit - chunked;
-                    break;
-                }
-
-                if (endpos > start) {
-                    /* No line ending seen yet - put aside current data */
-                    if (chunks == null) {
-                        chunks = TruffleStringBuilder.createUTF32();
+                    if (endpos > start) {
+                        /* No line ending seen yet - put aside current data */
+                        if (chunks == null) {
+                            chunks = TruffleStringBuilder.createUTF32();
+                        }
+                        TruffleString s = substringNode.execute(line, start, endpos - start, TS_ENCODING, true);
+                        appendStringNode.execute(chunks, s);
+                        chunked += endpos - start;
                     }
-                    TruffleString s = substringNode.execute(line, start, endpos - start, TS_ENCODING, true);
-                    appendStringNode.execute(chunks, s);
-                    chunked += endpos - start;
+                    /*
+                     * There may be some remaining bytes we'll have to prepend to the next chunk of data
+                     */
+                    int lineLen = codePointLengthNode.execute(line, TS_ENCODING);
+                    if (endpos < lineLen) {
+                        remaining = substringNode.execute(line, endpos, lineLen - endpos, TS_ENCODING, true);
+                    }
+                    line = null;
+                    /* We have consumed the buffer */
+                    self.clearDecodedChars();
                 }
-                /*
-                 * There may be some remaining bytes we'll have to prepend to the next chunk of data
-                 */
-                int lineLen = codePointLengthNode.execute(line, TS_ENCODING);
-                if (endpos < lineLen) {
-                    remaining = substringNode.execute(line, endpos, lineLen - endpos, TS_ENCODING, true);
-                }
-                line = null;
-                /* We have consumed the buffer */
-                self.clearDecodedChars();
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             if (line != null) {
@@ -855,7 +870,7 @@ public abstract class TextIOWrapperNodes {
             if (encoding == null && !self.hasEncoding()) {
                 try {
                     self.setEncoding(getEncodingNode.execute(frame));
-                } catch (Exception e) {
+                } catch (PException e) {
                     self.setEncoding(T_ASCII);
                 }
             }

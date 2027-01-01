@@ -144,8 +144,10 @@ import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.library.CachedLibrary;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
@@ -690,6 +692,8 @@ public final class SSLContextBuiltins extends PythonBuiltins {
                     return null;
                 }
                 return file;
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Exception e) {
                 return null;
             }
@@ -711,6 +715,8 @@ public final class SSLContextBuiltins extends PythonBuiltins {
                         @Cached PConstructAndRaiseNode.Lazy constructAndRaiseNode) {
             try {
                 return doStoreStats(self, language);
+            } catch (ControlFlowException | AbstractTruffleException ex) {
+                throw ex;
             } catch (Exception ex) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseSSLError(frame, SSLErrorCode.ERROR_SSL, ex);
             }
@@ -803,6 +809,8 @@ public final class SSLContextBuiltins extends PythonBuiltins {
                         PConstructAndRaiseNode.Lazy constructAndRaiseNode) throws PException {
             try {
                 return getContext().getEnv().getPublicTruffleFile(toJavaStringNode.execute(asPath.execute(frame, fileObject)));
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Exception e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, e);
             }
@@ -941,6 +949,8 @@ public final class SSLContextBuiltins extends PythonBuiltins {
                     throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.ENOENT);
                 }
                 return file;
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Exception e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, e);
             }

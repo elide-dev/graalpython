@@ -38,6 +38,7 @@ import com.oracle.graal.python.nodes.interop.PForeignToPTypeNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.GilNode;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.util.LazyCyclicAssumption;
 import com.oracle.graal.python.util.SuppressFBWarnings;
 import com.oracle.truffle.api.Assumption;
@@ -64,7 +65,6 @@ import com.oracle.truffle.api.strings.TruffleString;
 public final class PythonClass extends PythonManagedClass {
 
     private static final int MRO_SHAPE_INVALIDATIONS_MAX = 5;
-    private static final int TYPE_STABLE_INVALIDATIONS_MAX = Integer.getInteger("org.graalvm.python.internal.typeStableInvalidationsMax", 10);
 
     /**
      * MroShape is only set if all base classes in MRO have mroShape set.
@@ -126,7 +126,7 @@ public final class PythonClass extends PythonManagedClass {
             return;
         }
         assert PythonContext.get(null).ownsGil();
-        typeStableAssumption.invalidate(TYPE_STABLE_INVALIDATIONS_MAX);
+        typeStableAssumption.invalidate(PythonLanguage.get(null).getEngineOption(PythonOptions.TypeStableInvalidationsMax));
     }
 
     public static void invalidateTypeStableAssumption(PythonAbstractClass klass) {

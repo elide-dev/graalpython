@@ -54,15 +54,17 @@ import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.util.BiFunction;
 import com.oracle.graal.python.util.OverflowException;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.profiles.BranchProfile;
+import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 
 @GenerateInline(false)
 @ImportStatic(PGuards.class)
@@ -70,7 +72,7 @@ public abstract class CastToByteNode extends Node {
     // Custom handlers and coercion are constructor state, so the DSL cannot generate an uncached
     // instance. Reuse the generic specializations without installing profiles or child nodes.
     @SuppressWarnings("TruffleStaticContextState")
-    public static final CastToByteNode UNCACHED_INSTANCE = new CastToByteNode(null, null, false, BranchProfile.getUncached()) {
+    public static final CastToByteNode UNCACHED_INSTANCE = new CastToByteNode(null, null, false) {
         @Override
         public boolean isAdoptable() {
             return false;
@@ -81,29 +83,22 @@ public abstract class CastToByteNode extends Node {
         public byte execute(VirtualFrame frame, Object value) {
             return switch (value) {
                 case Byte b -> doByte(b);
-                case Short s -> doShortOvf(s);
-                case Integer i -> doIntOvf(i);
-                case Long l -> doLongOvf(l);
-                case PInt i -> doPIntOvf(i);
+                case Short s -> doShortOvf(s, null, InlinedBranchProfile.getUncached());
+                case Integer i -> doIntOvf(i, null, InlinedBranchProfile.getUncached());
+                case Long l -> doLongOvf(l, null, InlinedBranchProfile.getUncached());
+                case PInt i -> doPIntOvf(i, null, InlinedBranchProfile.getUncached());
                 case Boolean b -> doBoolean(b);
-                case PBytesLike b -> super.doError(b);
-                default -> doObject(frame, value, null, PyIndexCheckNode.getUncached(), PyNumberIndexNodeGen.getUncached(), this);
+                case PBytesLike b -> super.doError(null, InlinedBranchProfile.getUncached(), b);
+                default -> doObject(frame, value, null, PyIndexCheckNode.getUncached(), PyNumberIndexNodeGen.getUncached(), this, InlinedBranchProfile.getUncached());
             };
         }
     };
-
-    private final BranchProfile errorProfile;
 
     private final BiFunction<Node, Object, Byte> rangeErrorHandler;
     private final BiFunction<Node, Object, Byte> typeErrorHandler;
     protected final boolean coerce;
 
     protected CastToByteNode(BiFunction<Node, Object, Byte> rangeErrorHandler, BiFunction<Node, Object, Byte> typeErrorHandler, boolean coerce) {
-        this(rangeErrorHandler, typeErrorHandler, coerce, BranchProfile.create());
-    }
-
-    private CastToByteNode(BiFunction<Node, Object, Byte> rangeErrorHandler, BiFunction<Node, Object, Byte> typeErrorHandler, boolean coerce, BranchProfile errorProfile) {
-        this.errorProfile = errorProfile;
         this.rangeErrorHandler = rangeErrorHandler;
         this.typeErrorHandler = typeErrorHandler;
         this.coerce = coerce;
@@ -122,11 +117,13 @@ public abstract class CastToByteNode extends Node {
     }
 
     @Specialization(replaces = "doShort")
-    protected byte doShortOvf(short value) {
+    protected byte doShortOvf(short value,
+                    @Bind Node inliningTarget,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         try {
             return PInt.byteValueExact(value);
         } catch (OverflowException e) {
-            return handleRangeError(value);
+            return handleRangeError(inliningTarget, errorProfile, value);
         }
     }
 
@@ -136,11 +133,13 @@ public abstract class CastToByteNode extends Node {
     }
 
     @Specialization(replaces = "doInt")
-    protected byte doIntOvf(int value) {
+    protected byte doIntOvf(int value,
+                    @Bind Node inliningTarget,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         try {
             return PInt.byteValueExact(value);
         } catch (OverflowException e) {
-            return handleRangeError(value);
+            return handleRangeError(inliningTarget, errorProfile, value);
         }
     }
 
@@ -150,11 +149,13 @@ public abstract class CastToByteNode extends Node {
     }
 
     @Specialization(replaces = "doLong")
-    protected byte doLongOvf(long value) {
+    protected byte doLongOvf(long value,
+                    @Bind Node inliningTarget,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         try {
             return PInt.byteValueExact(value);
         } catch (OverflowException e) {
-            return handleRangeError(value);
+            return handleRangeError(inliningTarget, errorProfile, value);
         }
     }
 
@@ -164,11 +165,13 @@ public abstract class CastToByteNode extends Node {
     }
 
     @Specialization(replaces = "doPInt")
-    protected byte doPIntOvf(PInt value) {
+    protected byte doPIntOvf(PInt value,
+                    @Bind Node inliningTarget,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         try {
             return PInt.byteValueExact(value.longValueExact());
         } catch (OverflowException | ArithmeticException e) {
-            return handleRangeError(value);
+            return handleRangeError(inliningTarget, errorProfile, value);
         }
     }
 
@@ -179,12 +182,14 @@ public abstract class CastToByteNode extends Node {
 
     @Specialization
     protected byte doBytes(PBytesLike value,
-                    @Cached SequenceStorageNodes.GetItemNode getItemNode) {
+                    @Bind Node inliningTarget,
+                    @Cached SequenceStorageNodes.GetItemNode getItemNode,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         // Workaround GR-26346
         if (coerce) {
-            return doIntOvf(getItemNode.executeKnownInt(value.getSequenceStorage(), 0));
+            return doIntOvf(getItemNode.executeKnownInt(value.getSequenceStorage(), 0), inliningTarget, errorProfile);
         } else {
-            return doError(value);
+            return doError(inliningTarget, errorProfile, value);
         }
     }
 
@@ -194,29 +199,35 @@ public abstract class CastToByteNode extends Node {
                     @Bind Node inliningTarget,
                     @Cached PyIndexCheckNode indexCheckNode,
                     @Cached PyNumberIndexNode indexNode,
-                    @Cached CastToByteNode recursive) {
+                    @Cached CastToByteNode recursive,
+                    @Shared @Cached InlinedBranchProfile errorProfile) {
         if (indexCheckNode.execute(inliningTarget, value)) {
             return recursive.execute(frame, indexNode.execute(frame, inliningTarget, value));
         }
-        return doError(value);
+        return doError(inliningTarget, errorProfile, value);
     }
 
-    private byte doError(Object val) {
-        errorProfile.enter();
+    private byte doError(Node inliningTarget, InlinedBranchProfile errorProfile, Object val) {
+        errorProfile.enter(inliningTarget);
         if (typeErrorHandler != null) {
-            return typeErrorHandler.apply(this, val);
+            return applyErrorHandler(typeErrorHandler, val);
         } else {
             throw PRaiseNode.raiseStatic(this, TypeError, ErrorMessages.INTEGER_REQUIRED_GOT, val);
         }
     }
 
-    private byte handleRangeError(Object val) {
-        errorProfile.enter();
+    private byte handleRangeError(Node inliningTarget, InlinedBranchProfile errorProfile, Object val) {
+        errorProfile.enter(inliningTarget);
         if (rangeErrorHandler != null) {
-            return rangeErrorHandler.apply(this, val);
+            return applyErrorHandler(rangeErrorHandler, val);
         } else {
             throw PRaiseNode.raiseStatic(this, ValueError, ErrorMessages.BYTE_MUST_BE_IN_RANGE);
         }
+    }
+
+    @TruffleBoundary
+    private byte applyErrorHandler(BiFunction<Node, Object, Byte> handler, Object val) {
+        return handler.apply(this, val);
     }
 
     public static CastToByteNode getUncached() {

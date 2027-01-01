@@ -62,7 +62,7 @@ public final class IntArrayBuilder {
             try {
                 data = arrayCopyOf(data, PythonUtils.multiplyExact(size, 2));
             } catch (OverflowException e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new OutOfMemoryError();
             }
         }

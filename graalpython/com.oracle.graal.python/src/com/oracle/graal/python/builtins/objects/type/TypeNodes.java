@@ -226,6 +226,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -265,6 +266,7 @@ public abstract class TypeNodes {
 
         public abstract long execute(Node inliningTarget, Object clazz);
 
+        @TruffleBoundary
         public static long executeUncached(Object clazz) {
             return GetTypeFlagsNodeGen.getUncached().execute(null, clazz);
         }
@@ -292,6 +294,7 @@ public abstract class TypeNodes {
 
         public abstract void execute(Node inliningTarget, Object clazz, long flags);
 
+        @TruffleBoundary
         public static void executeUncached(Object clazz, long flags) {
             SetTypeFlagsNodeGen.getUncached().execute(null, clazz, flags);
         }
@@ -318,6 +321,7 @@ public abstract class TypeNodes {
             return execute(this, obj);
         }
 
+        @TruffleBoundary
         public static PythonAbstractClass[] executeUncached(Object obj) {
             return TypeNodesFactory.GetMroNodeGen.getUncached().execute(null, obj);
         }
@@ -346,6 +350,7 @@ public abstract class TypeNodes {
             return execute(this, obj);
         }
 
+        @TruffleBoundary
         public static MroSequenceStorage executeUncached(Object obj) {
             return GetMroStorageNodeGen.getUncached().execute(null, obj);
         }
@@ -453,6 +458,7 @@ public abstract class TypeNodes {
             return GetMroStorageNodeGen.create();
         }
 
+        @TruffleBoundary
         public static GetMroStorageNode getUncached() {
             return GetMroStorageNodeGen.getUncached();
         }
@@ -469,6 +475,7 @@ public abstract class TypeNodes {
 
         public abstract TruffleString execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary
         public static TruffleString executeUncached(Object obj) {
             return GetNameNodeGen.getUncached().execute(null, obj);
         }
@@ -505,6 +512,7 @@ public abstract class TypeNodes {
 
         public abstract TruffleString execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary
         public static TruffleString executeUncached(Object obj) {
             return GetTpNameNodeGen.getUncached().execute(null, obj);
         }
@@ -539,6 +547,7 @@ public abstract class TypeNodes {
     public abstract static class GetQualNameNode extends Node {
         public abstract TruffleString execute(Node inliningTarget, Object type);
 
+        @TruffleBoundary
         public static TruffleString executeUncached(Object type) {
             return GetQualNameNodeGen.getUncached().execute(null, type);
         }
@@ -718,6 +727,7 @@ public abstract class TypeNodes {
         // TODO(fa): this should not return a Java array; maybe a SequenceStorage would fit
         public abstract PythonAbstractClass[] execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary
         public static PythonAbstractClass[] executeUncached(Object obj) {
             return GetBaseClassesNodeGen.getUncached().execute(null, obj);
         }
@@ -781,6 +791,7 @@ public abstract class TypeNodes {
 
         public abstract Object execute(Node inliningTarget, Object obj);
 
+        @TruffleBoundary
         public static Object executeUncached(Object obj) {
             return GetBaseClassNodeGen.getUncached().execute(null, obj);
         }
@@ -805,10 +816,11 @@ public abstract class TypeNodes {
             } else if (PGuards.isPythonClass(result)) {
                 return result;
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(inliningTarget, SystemError, ErrorMessages.INVALID_BASE_TYPE_OBJ_FOR_CLASS, obj, result);
         }
 
+        @TruffleBoundary
         public static GetBaseClassNode getUncached() {
             return GetBaseClassNodeGen.getUncached();
         }
@@ -881,6 +893,7 @@ public abstract class TypeNodes {
     public abstract static class GetIndexedSlotsCountNode extends Node {
         public abstract int execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static int executeUncached(Object cls) {
             return GetIndexedSlotsCountNodeGen.getUncached().execute(null, cls);
         }
@@ -933,19 +946,32 @@ public abstract class TypeNodes {
             Object newBase = newB;
             Object oldBase = oldB;
 
-            Object newParent = getBaseClassNode.execute(inliningTarget, newBase);
-            while (newParent != null && compatibleWithBase(frame, newBase, newParent)) {
-                newBase = newParent;
-                newParent = getBaseClassNode.execute(inliningTarget, newBase);
-            }
+            int loopCount = 0;
+            try {
+                Object newParent = getBaseClassNode.execute(inliningTarget, newBase);
+                while (newParent != null && compatibleWithBase(frame, newBase, newParent)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    newBase = newParent;
+                    newParent = getBaseClassNode.execute(inliningTarget, newBase);
+                }
 
-            Object oldParent = getBaseClassNode.execute(inliningTarget, oldBase);
-            while (oldParent != null && compatibleWithBase(frame, oldBase, oldParent)) {
-                oldBase = oldParent;
-                oldParent = getBaseClassNode.execute(inliningTarget, oldBase);
-            }
+                Object oldParent = getBaseClassNode.execute(inliningTarget, oldBase);
+                while (oldParent != null && compatibleWithBase(frame, oldBase, oldParent)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    oldBase = oldParent;
+                    oldParent = getBaseClassNode.execute(inliningTarget, oldBase);
+                }
 
-            return isSameTypeNode.execute(inliningTarget, newBase, oldBase) || (isSameTypeNode.execute(inliningTarget, newParent, oldParent) && sameSlotsAdded(frame, newBase, oldBase));
+                return isSameTypeNode.execute(inliningTarget, newBase, oldBase) || (isSameTypeNode.execute(inliningTarget, newParent, oldParent) && sameSlotsAdded(frame, newBase, oldBase));
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
         }
 
         /**
@@ -1070,6 +1096,7 @@ public abstract class TypeNodes {
     abstract static class InstancesOfTypeHaveDictNode extends PNodeWithContext {
         public abstract boolean execute(Object type);
 
+        @TruffleBoundary
         public static boolean executeUncached(Object type) {
             return InstancesOfTypeHaveDictNodeGen.getUncached().execute(type);
         }
@@ -1106,6 +1133,7 @@ public abstract class TypeNodes {
     abstract static class InstancesOfTypeHaveWeakrefsNode extends PNodeWithContext {
         public abstract boolean execute(VirtualFrame frame, Node inliningTarget, Object type);
 
+        @TruffleBoundary
         public static boolean executeUncached(Object type) {
             return InstancesOfTypeHaveWeakrefsNodeGen.getUncached().execute(null, null, type);
         }
@@ -1161,6 +1189,7 @@ public abstract class TypeNodes {
 
         abstract Object execute(Node inliningTarget, Object type);
 
+        @TruffleBoundary
         static Object executeUncached(Object type) {
             return GetSolidBaseNodeGen.getUncached().execute(null, type);
         }
@@ -1172,39 +1201,55 @@ public abstract class TypeNodes {
                         @Cached InlinedBranchProfile typeIsNotBase,
                         @Cached InlinedBranchProfile hasBase,
                         @Cached InlinedBranchProfile hasNoBase) {
-            return solidBase(type, inliningTarget, getBaseClassNode, PythonContext.get(inliningTarget), readAttr, typeIsNotBase, hasBase,
-                            hasNoBase, 0);
-        }
-
-        @TruffleBoundary
-        protected static Object solidBaseTB(Object type, Node inliningTarget, GetBaseClassNode getBaseClassNode, PythonContext context, int depth) {
-            return solidBase(type, inliningTarget, getBaseClassNode, context, ReadAttributeFromObjectNode.getUncached(), InlinedBranchProfile.getUncached(),
-                            InlinedBranchProfile.getUncached(), InlinedBranchProfile.getUncached(), depth);
-        }
-
-        protected static Object solidBase(Object type, Node inliningTarget, GetBaseClassNode getBaseClassNode, PythonContext context, ReadAttributeFromObjectNode readAttr,
-                        InlinedBranchProfile typeIsNotBase, InlinedBranchProfile hasBase, InlinedBranchProfile hasNoBase, int depth) {
-            CompilerAsserts.partialEvaluationConstant(depth);
-            Object base = getBaseClassNode.execute(inliningTarget, type);
-            if (base != null) {
-                hasBase.enter(inliningTarget);
-                if (depth > 3) {
-                    base = solidBaseTB(base, inliningTarget, getBaseClassNode, context, depth);
-                } else {
-                    base = solidBase(base, inliningTarget, getBaseClassNode, context, readAttr, typeIsNotBase, hasBase,
-                                    hasNoBase, depth + 1);
-                }
-            } else {
+            PythonContext context = PythonContext.get(inliningTarget);
+            Object b0 = getBaseClassNode.execute(inliningTarget, type);
+            if (b0 == null) {
                 hasNoBase.enter(inliningTarget);
-                base = context.lookupType(PythonBuiltinClassType.PythonObject);
+                return finishSolidBase(type, context.lookupType(PythonBuiltinClassType.PythonObject), inliningTarget, readAttr, typeIsNotBase);
             }
+            hasBase.enter(inliningTarget);
+            Object b1 = getBaseClassNode.execute(inliningTarget, b0);
+            if (b1 == null) {
+                hasNoBase.enter(inliningTarget);
+                Object solid = finishSolidBase(b0, context.lookupType(PythonBuiltinClassType.PythonObject), inliningTarget, readAttr, typeIsNotBase);
+                return finishSolidBase(type, solid, inliningTarget, readAttr, typeIsNotBase);
+            }
+            Object b2 = getBaseClassNode.execute(inliningTarget, b1);
+            final Object b1Solid;
+            if (b2 == null) {
+                hasNoBase.enter(inliningTarget);
+                b1Solid = finishSolidBase(b1, context.lookupType(PythonBuiltinClassType.PythonObject), inliningTarget, readAttr, typeIsNotBase);
+            } else {
+                b1Solid = finishSolidBase(b1, solidBaseTB(b2, context), inliningTarget, readAttr, typeIsNotBase);
+            }
+            Object b0Solid = finishSolidBase(b0, b1Solid, inliningTarget, readAttr, typeIsNotBase);
+            return finishSolidBase(type, b0Solid, inliningTarget, readAttr, typeIsNotBase);
+        }
 
+        private static Object finishSolidBase(Object type, Object base, Node inliningTarget, ReadAttributeFromObjectNode readAttr, InlinedBranchProfile typeIsNotBase) {
             if (type == base) {
                 return type;
             }
             typeIsNotBase.enter(inliningTarget);
-
             if (shapeDiffers(type, base, readAttr)) {
+                return type;
+            } else {
+                return base;
+            }
+        }
+
+        @TruffleBoundary
+        protected static Object solidBaseTB(Object type, PythonContext context) {
+            Object base = GetBaseClassNode.executeUncached(type);
+            if (base != null) {
+                base = solidBaseTB(base, context);
+            } else {
+                base = context.lookupType(PythonBuiltinClassType.PythonObject);
+            }
+            if (type == base) {
+                return type;
+            }
+            if (shapeDiffers(type, base, ReadAttributeFromObjectNode.getUncached())) {
                 return type;
             } else {
                 return base;
@@ -1279,10 +1324,12 @@ public abstract class TypeNodes {
             return execute(this, left, right);
         }
 
+        @TruffleBoundary
         public static boolean executeUncached(Object left, Object right) {
             return getUncached().execute(null, left, right);
         }
 
+        @TruffleBoundary
         public static IsSameTypeNode getUncached() {
             return IsSameTypeNodeGen.getUncached();
         }
@@ -1388,7 +1435,6 @@ public abstract class TypeNodes {
             if (object.getPtr() == cachedObject.getPtr()) {
                 return cachedObject;
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw NotSameTypeException.INSTANCE;
         }
 
@@ -1399,7 +1445,6 @@ public abstract class TypeNodes {
             if (object == cachedObject || isNode.execute(object, cachedObject)) {
                 return cachedObject;
             }
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw NotSameTypeException.INSTANCE;
         }
 
@@ -1498,6 +1543,7 @@ public abstract class TypeNodes {
             return currentMRO;
         }
 
+        @TruffleBoundary
         private static PythonAbstractClass[] mroCheck(Node node, Object cls, Object[] mro, SequenceStorage storage) {
             List<PythonAbstractClass> resultMro = new ArrayList<>(storage.length());
             Object solid = GetSolidBaseNode.executeUncached(cls);
@@ -1517,6 +1563,7 @@ public abstract class TypeNodes {
             return resultMro.toArray(new PythonAbstractClass[resultMro.size()]);
         }
 
+        @TruffleBoundary
         private static PythonAbstractClass[] mergeMROs(Node node, MROMergeState[] toMerge, List<PythonAbstractClass> mro) {
             int idx;
             scan: for (idx = 0; idx < toMerge.length; idx++) {
@@ -1576,6 +1623,7 @@ public abstract class TypeNodes {
             return execute(this, obj);
         }
 
+        @TruffleBoundary
         public static boolean executeUncached(Object obj) {
             return IsTypeNodeGen.getUncached().execute(null, obj);
         }
@@ -1672,6 +1720,7 @@ public abstract class TypeNodes {
 
         public abstract Shape execute(Object clazz);
 
+        @TruffleBoundary
         public static Shape executeUncached(Object clazz) {
             return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached().execute(clazz);
         }
@@ -1735,6 +1784,7 @@ public abstract class TypeNodes {
             throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.SystemError, ErrorMessages.CANNOT_GET_SHAPE_OF_NATIVE_CLS);
         }
 
+        @TruffleBoundary
         public static GetInstanceShape getUncached() {
             return TypeNodesFactory.GetInstanceShapeNodeGen.getUncached();
         }
@@ -1877,22 +1927,31 @@ public abstract class TypeNodes {
             HashingStorage storage = namespace.getDictStorage();
             HashingStorageIterator it = getIterator.execute(inliningTarget, storage);
             boolean warnedAboutNonStringKey = false;
-            while (itNext.execute(inliningTarget, storage, it)) {
-                Object key = itKey.execute(inliningTarget, storage, it);
-                if (!warnedAboutNonStringKey && !stringCheck.execute(inliningTarget, key)) {
-                    warnNode.warnFormat(frame, PythonBuiltinClassType.RuntimeWarning, ErrorMessages.NON_STRING_KEY_IN_DICT_OF_CLASS_N, newType);
-                    warnedAboutNonStringKey = true;
-                }
-                Object value = itValue.execute(inliningTarget, storage, it);
-                Object setName = getSetNameNode.execute(frame, getClassNode.execute(inliningTarget, value), value);
-                if (setName != PNone.NO_VALUE) {
-                    try {
-                        callSetNameNode.execute(frame, setName, value, newType, key);
-                    } catch (PException e) {
-                        formatNoteNode.execute(frame, inliningTarget, e, ErrorMessages.ERROR_CALLING_SET_NAME, value, key, newType);
-                        throw e;
+            int loopCount = 0;
+            try {
+                while (itNext.execute(inliningTarget, storage, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object key = itKey.execute(inliningTarget, storage, it);
+                    if (!warnedAboutNonStringKey && !stringCheck.execute(inliningTarget, key)) {
+                        warnNode.warnFormat(frame, PythonBuiltinClassType.RuntimeWarning, ErrorMessages.NON_STRING_KEY_IN_DICT_OF_CLASS_N, newType);
+                        warnedAboutNonStringKey = true;
+                    }
+                    Object value = itValue.execute(inliningTarget, storage, it);
+                    Object setName = getSetNameNode.execute(frame, getClassNode.execute(inliningTarget, value), value);
+                    if (setName != PNone.NO_VALUE) {
+                        try {
+                            callSetNameNode.execute(frame, setName, value, newType, key);
+                        } catch (PException e) {
+                            formatNoteNode.execute(frame, inliningTarget, e, ErrorMessages.ERROR_CALLING_SET_NAME, value, key, newType);
+                            throw e;
+                        }
                     }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             // Call __init_subclass__ on the parent of a newly generated type
@@ -1924,7 +1983,7 @@ public abstract class TypeNodes {
             } else if (globals instanceof PDict) {
                 nameAttr = getItem.execute(frame, inliningTarget, (PDict) globals, SpecialAttributeNames.T___NAME__);
             } else {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw new IllegalStateException("invalid globals object");
             }
             if (nameAttr == null || nameAttr == PNone.NO_VALUE) {
@@ -2290,74 +2349,83 @@ public abstract class TypeNodes {
             PDict typeDict = null;
             HashingStorage namespaceStorage = namespace.getDictStorage();
             HashingStorageIterator it = getHashingStorageIterator.execute(inliningTarget, namespaceStorage);
-            while (hashingStorageItNext.execute(inliningTarget, namespaceStorage, it)) {
-                Object keyObj = hashingStorageItKey.execute(inliningTarget, namespaceStorage, it);
-                Object value = hashingStorageItValue.execute(inliningTarget, namespaceStorage, it);
-                if (stringCheck.execute(inliningTarget, keyObj)) {
-                    TruffleString key = castToStringNode.execute(inliningTarget, keyObj);
-                    if (equalNode.execute(T___SLOTS__, key, TS_ENCODING)) {
-                        ctx.slotsObject = value;
-                        continue;
+            int loopCount = 0;
+            try {
+                while (hashingStorageItNext.execute(inliningTarget, namespaceStorage, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    if (equalNode.execute(T___NEW__, key, TS_ENCODING)) {
-                        // see CPython: if it's a plain function, make it a static function
-                        if (value instanceof PFunction) {
-                            pythonClass.setAttribute(key, PFactory.createStaticmethodFromCallableObj(language, value));
-                        } else {
-                            pythonClass.setAttribute(key, value);
+                    Object keyObj = hashingStorageItKey.execute(inliningTarget, namespaceStorage, it);
+                    Object value = hashingStorageItValue.execute(inliningTarget, namespaceStorage, it);
+                    if (stringCheck.execute(inliningTarget, keyObj)) {
+                        TruffleString key = castToStringNode.execute(inliningTarget, keyObj);
+                        if (equalNode.execute(T___SLOTS__, key, TS_ENCODING)) {
+                            ctx.slotsObject = value;
+                            continue;
                         }
-                        continue;
-                    }
-                    if (equalNode.execute(T___INIT_SUBCLASS__, key, TS_ENCODING) || equalNode.execute(T___CLASS_GETITEM__, key, TS_ENCODING)) {
-                        // see CPython: Special-case __init_subclass__ and
-                        // __class_getitem__: if they are plain functions, make them
-                        // classmethods
-                        if (value instanceof PFunction) {
-                            pythonClass.setAttribute(key, PFactory.createClassmethodFromCallableObj(language, value));
-                        } else {
-                            pythonClass.setAttribute(key, value);
-                        }
-                        continue;
-                    }
-                    if (equalNode.execute(T___DOC__, key, TS_ENCODING)) {
-                        // CPython sets tp_doc to a copy of dict['__doc__'], if that is a string. It
-                        // forcibly encodes the string as UTF-8, and raises an error if that is not
-                        // possible.
-                        try {
-                            TruffleString doc = castToStringNode.execute(inliningTarget, value);
-                            if (!isValidNode.execute(doc, TS_ENCODING)) {
-                                throw constructAndRaiseNode.get(inliningTarget).raiseUnicodeEncodeError(frame, "utf-8", doc, 0, codePointLengthNode.execute(doc, TS_ENCODING),
-                                                "can't encode docstring");
+                        if (equalNode.execute(T___NEW__, key, TS_ENCODING)) {
+                            // see CPython: if it's a plain function, make it a static function
+                            if (value instanceof PFunction) {
+                                pythonClass.setAttribute(key, PFactory.createStaticmethodFromCallableObj(language, value));
+                            } else {
+                                pythonClass.setAttribute(key, value);
                             }
-                        } catch (CannotCastException e) {
-                            // ignore
+                            continue;
                         }
-                        pythonClass.setAttribute(key, value);
-                        continue;
-                    }
-                    if (equalNode.execute(T___QUALNAME__, key, TS_ENCODING)) {
-                        try {
-                            pythonClass.setQualName(castToStringNode.execute(inliningTarget, value));
-                            ctx.qualnameSet = true;
-                        } catch (CannotCastException e) {
-                            throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.MUST_BE_S_NOT_P, "type __qualname__", "str", value);
+                        if (equalNode.execute(T___INIT_SUBCLASS__, key, TS_ENCODING) || equalNode.execute(T___CLASS_GETITEM__, key, TS_ENCODING)) {
+                            // see CPython: Special-case __init_subclass__ and
+                            // __class_getitem__: if they are plain functions, make them
+                            // classmethods
+                            if (value instanceof PFunction) {
+                                pythonClass.setAttribute(key, PFactory.createClassmethodFromCallableObj(language, value));
+                            } else {
+                                pythonClass.setAttribute(key, value);
+                            }
+                            continue;
                         }
-                        continue;
+                        if (equalNode.execute(T___DOC__, key, TS_ENCODING)) {
+                            // CPython sets tp_doc to a copy of dict['__doc__'], if that is a string. It
+                            // forcibly encodes the string as UTF-8, and raises an error if that is not
+                            // possible.
+                            try {
+                                TruffleString doc = castToStringNode.execute(inliningTarget, value);
+                                if (!isValidNode.execute(doc, TS_ENCODING)) {
+                                    throw constructAndRaiseNode.get(inliningTarget).raiseUnicodeEncodeError(frame, "utf-8", doc, 0, codePointLengthNode.execute(doc, TS_ENCODING),
+                                                    "can't encode docstring");
+                                }
+                            } catch (CannotCastException e) {
+                                // ignore
+                            }
+                            pythonClass.setAttribute(key, value);
+                            continue;
+                        }
+                        if (equalNode.execute(T___QUALNAME__, key, TS_ENCODING)) {
+                            try {
+                                pythonClass.setQualName(castToStringNode.execute(inliningTarget, value));
+                                ctx.qualnameSet = true;
+                            } catch (CannotCastException e) {
+                                throw raise.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.MUST_BE_S_NOT_P, "type __qualname__", "str", value);
+                            }
+                            continue;
+                        }
+                        if (equalNode.execute(T___CLASSCELL__, key, TS_ENCODING)) {
+                            // don't populate this attribute
+                            continue;
+                        }
+                        if (typeDict == null && keyObj instanceof TruffleString) {
+                            pythonClass.setAttribute(key, value);
+                            continue;
+                        }
                     }
-                    if (equalNode.execute(T___CLASSCELL__, key, TS_ENCODING)) {
-                        // don't populate this attribute
-                        continue;
-                    }
-                    if (typeDict == null && keyObj instanceof TruffleString) {
-                        pythonClass.setAttribute(key, value);
-                        continue;
-                    }
+                    // Creates DynamicObjectStorage which ignores non-string keys
+                    typeDict = getOrCreateDictNode.execute(inliningTarget, pythonClass);
+                    // Writing a non string key converts DynamicObjectStorage to EconomicMapStorage
+                    long keyHash = hashingStorageItKeyHash.execute(frame, inliningTarget, namespaceStorage, it);
+                    setHashingStorageItem.execute(frame, inliningTarget, typeDict, keyObj, keyHash, value);
                 }
-                // Creates DynamicObjectStorage which ignores non-string keys
-                typeDict = getOrCreateDictNode.execute(inliningTarget, pythonClass);
-                // Writing a non string key converts DynamicObjectStorage to EconomicMapStorage
-                long keyHash = hashingStorageItKeyHash.execute(frame, inliningTarget, namespaceStorage, it);
-                setHashingStorageItem.execute(frame, inliningTarget, typeDict, keyObj, keyHash, value);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
 
@@ -2409,6 +2477,7 @@ public abstract class TypeNodes {
     public abstract static class GetBasicSizeNode extends Node {
         public abstract long execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static long executeUncached(Object cls) {
             return GetBasicSizeNodeGen.getUncached().execute(null, cls);
         }
@@ -2426,6 +2495,7 @@ public abstract class TypeNodes {
     public abstract static class SetBasicSizeNode extends Node {
         public abstract void execute(Node inliningTarget, PythonManagedClass cls, long value);
 
+        @TruffleBoundary
         public static void executeUncached(PythonManagedClass cls, long value) {
             TypeNodesFactory.SetBasicSizeNodeGen.getUncached().execute(null, cls, value);
         }
@@ -2443,6 +2513,7 @@ public abstract class TypeNodes {
     public abstract static class GetItemSizeNode extends Node {
         public abstract long execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static long executeUncached(Object cls) {
             return TypeNodesFactory.GetItemSizeNodeGen.getUncached().execute(null, cls);
         }
@@ -2460,6 +2531,7 @@ public abstract class TypeNodes {
     public abstract static class SetItemSizeNode extends Node {
         public abstract void execute(Node inliningTarget, PythonManagedClass cls, long value);
 
+        @TruffleBoundary
         public static void executeUncached(PythonManagedClass cls, long value) {
             TypeNodesFactory.SetItemSizeNodeGen.getUncached().execute(null, cls, value);
         }
@@ -2479,6 +2551,7 @@ public abstract class TypeNodes {
 
         public abstract long execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static long executeUncached(Object cls) {
             return TypeNodesFactory.GetDictOffsetNodeGen.getUncached().execute(null, cls);
         }
@@ -2501,6 +2574,7 @@ public abstract class TypeNodes {
     public abstract static class SetDictOffsetNode extends Node {
         public abstract void execute(Node inliningTarget, PythonManagedClass cls, long value);
 
+        @TruffleBoundary
         public static void executeUncached(PythonManagedClass cls, long value) {
             TypeNodesFactory.SetDictOffsetNodeGen.getUncached().execute(null, cls, value);
         }
@@ -2518,6 +2592,7 @@ public abstract class TypeNodes {
     public abstract static class GetWeakListOffsetNode extends Node {
         public abstract long execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static long executeUncached(Object cls) {
             return TypeNodesFactory.GetWeakListOffsetNodeGen.getUncached().execute(null, cls);
         }
@@ -2535,6 +2610,7 @@ public abstract class TypeNodes {
     public abstract static class SetWeakListOffsetNode extends Node {
         public abstract void execute(Node inliningTarget, PythonManagedClass cls, long value);
 
+        @TruffleBoundary
         public static void executeUncached(PythonManagedClass cls, long value) {
             TypeNodesFactory.SetWeakListOffsetNodeGen.getUncached().execute(null, cls, value);
         }
@@ -2557,6 +2633,7 @@ public abstract class TypeNodes {
     public abstract static class NeedsNativeAllocationNode extends Node {
         public abstract boolean execute(Node inliningTarget, Object cls);
 
+        @TruffleBoundary
         public static boolean executeUncached(Object cls) {
             return TypeNodesFactory.NeedsNativeAllocationNodeGen.getUncached().execute(null, cls);
         }

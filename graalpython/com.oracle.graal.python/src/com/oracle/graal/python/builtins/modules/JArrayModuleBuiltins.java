@@ -68,6 +68,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -186,7 +187,7 @@ public final class JArrayModuleBuiltins extends PythonBuiltins {
                 try {
                     Object clazz = lib.asHostObject(classObj);
                     if (clazz instanceof Class) {
-                        Object array = Array.newInstance((Class<?>) clazz, length);
+                        Object array = newArrayInstance((Class<?>) clazz, length);
                         return PythonContext.get(inliningTarget).getEnv().asGuestValue(array);
                     }
                 } catch (HeapIsolationException e) {
@@ -196,6 +197,11 @@ public final class JArrayModuleBuiltins extends PythonBuiltins {
                 }
             }
             throw raiseNode.raise(inliningTarget, TypeError, ErrorMessages.SECOND_ARG_MUST_BE_STR_OR_JAVA_CLS, classObj);
+        }
+
+        @TruffleBoundary
+        private static Object newArrayInstance(Class<?> clazz, int length) {
+            return Array.newInstance(clazz, length);
         }
 
         @Override

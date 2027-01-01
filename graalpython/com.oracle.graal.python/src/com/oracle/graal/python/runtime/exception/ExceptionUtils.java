@@ -47,6 +47,7 @@ import static com.oracle.graal.python.builtins.modules.io.IONodes.T_WRITE;
 import static com.oracle.graal.python.nodes.StringLiterals.T_NEWLINE;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -101,10 +102,24 @@ public final class ExceptionUtils {
     private ExceptionUtils() {
     }
 
+    // Host stderr fallback only when invoked outside any entered PythonContext.
+    @SuppressWarnings("TruffleRestrictedApi")
+    private static OutputStream getErrorStream() {
+        try {
+            PythonContext context = PythonContext.get(null);
+            if (context != null && context.getEnv() != null) {
+                return context.getEnv().err();
+            }
+        } catch (IllegalStateException ignored) {
+            // Fall back to System.err when no context is entered on the current thread.
+        }
+        return System.err;
+    }
+
     @TruffleBoundary
     public static void printPythonLikeStackTrace() {
         CompilerAsserts.neverPartOfCompilation("printPythonLikeStackTrace is a debug method");
-        printStack(new PrintWriter(System.err, true), getStackTraceElements());
+        printStack(new PrintWriter(getErrorStream(), true), getStackTraceElements());
     }
 
     @TruffleBoundary
@@ -158,7 +173,7 @@ public final class ExceptionUtils {
 
     @TruffleBoundary
     public static void printToStdErr(String message, Object... args) {
-        PrintWriter printWriter = new PrintWriter(System.err, true);
+        PrintWriter printWriter = new PrintWriter(getErrorStream(), true);
         printWriter.printf(message, args);
     }
 
@@ -168,7 +183,7 @@ public final class ExceptionUtils {
      */
     @TruffleBoundary
     public static void printPythonLikeStackTrace(Throwable e) {
-        printPythonLikeStackTrace(new PrintWriter(System.err, true), e);
+        printPythonLikeStackTrace(new PrintWriter(getErrorStream(), true), e);
     }
 
     /**
@@ -271,7 +286,7 @@ public final class ExceptionUtils {
     }
 
     /** Convert an unhandled SystemExit to a process exit, independently of source parsing mode. */
-    @TruffleBoundary
+    @TruffleBoundary(transferToInterpreterOnException = false)
     public static void handleSystemExit(Node location, PythonContext context, PBaseException exception) {
         try {
             Object[] attributes = exception.getExceptionAttributes();

@@ -416,7 +416,7 @@ public class ObjectHashMap extends HashingStorage {
     private static void ensureArraySizesFit(int bucketsCount, int entryCapacity) {
         long metadataLength = getMetadataLengthLong(bucketsCount, entryCapacity);
         if (metadataLength > Integer.MAX_VALUE || ((long) entryCapacity << 1) > Integer.MAX_VALUE) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new OutOfMemoryError();
         }
     }
@@ -733,6 +733,7 @@ public class ObjectHashMap extends HashingStorage {
             return executeAssumingStableStorage(frame, inliningTarget, map, key, keyHash, value);
         }
 
+        @TruffleBoundary
         public static ObjectHashMap putUncachedAssumingStableStorage(ObjectHashMap map, Object key, long keyHash, Object value) {
             return PutNodeGen.getUncached().executeAssumingStableStorage(null, null, map, key, keyHash, value);
         }

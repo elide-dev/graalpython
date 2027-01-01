@@ -269,6 +269,7 @@ public class StructBuiltins extends PythonBuiltins {
             setFormatDefEntry(table, format, label, size, 0, numBytes);
         }
 
+        @TruffleBoundary
         static void setFormatDefEntry(FormatDef[] table, char format, TruffleString label, int size, int alignment, Set<Integer> numBytes) {
             table[format] = new FormatDef(format, label, size, alignment);
             numBytes.add(size);

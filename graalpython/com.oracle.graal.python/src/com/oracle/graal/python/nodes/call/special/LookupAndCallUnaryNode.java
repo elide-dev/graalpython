@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -75,7 +76,7 @@ public abstract class LookupAndCallUnaryNode extends UnaryOpNode {
     public abstract Object executeObject(VirtualFrame frame, Object receiver) throws SpecialMethodNotFound;
 
     @Override
-    public Object execute(VirtualFrame frame, Object receiver) {
+    public final Object execute(VirtualFrame frame, Object receiver) {
         return executeObject(frame, receiver);
     }
 
@@ -172,6 +173,7 @@ public abstract class LookupAndCallUnaryNode extends UnaryOpNode {
             return PNone.NO_VALUE;
         }
 
+        @TruffleBoundary
         public static LookupAndCallUnaryDynamicNode getUncached() {
             return LookupAndCallUnaryNodeGen.LookupAndCallUnaryDynamicNodeGen.getUncached();
         }

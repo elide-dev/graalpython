@@ -119,7 +119,6 @@ import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.profiles.BranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -222,17 +221,18 @@ public final class SuperBuiltins extends PythonBuiltins {
     @SlotSignature(minNumOfPositionalArgs = 1, takesVarArgs = true, takesVarKeywordArgs = true, callerFlags = CallerFlags.NEEDS_LOCALS)
     @GenerateNodeFactory
     public abstract static class SuperInitNode extends PythonVarargsBuiltinNode {
+        protected static final Object UNEXPECTED_KEYWORDS = new Object();
+        protected static final Object TOO_MANY_ARGS = new Object();
+
         @Child private IsSubtypeNode isSubtypeNode;
         @Child private GetClassNode getClassNode;
         @Child private PyObjectLookupAttr getAttrNode;
         @Child private TypeNodes.IsTypeNode isTypeNode;
-        private final BranchProfile errorProfile = BranchProfile.create();
 
         @Override
         public final Object execute(VirtualFrame frame, Object self, Object[] arguments, PKeyword[] keywords) {
             if (keywords.length != 0) {
-                errorProfile.enter();
-                throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.UNEXPECTED_KEYWORD_ARGS, "super()");
+                return execute(frame, self, UNEXPECTED_KEYWORDS, PNone.NO_VALUE);
             }
             if (arguments.length == 0) {
                 return execute(frame, self, PNone.NO_VALUE, PNone.NO_VALUE);
@@ -241,14 +241,25 @@ public final class SuperBuiltins extends PythonBuiltins {
             } else if (arguments.length == 2) {
                 return execute(frame, self, arguments[0], arguments[1]);
             } else {
-                errorProfile.enter();
-                throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.TOO_MANY_ARG, "super()");
+                return execute(frame, self, TOO_MANY_ARGS, PNone.NO_VALUE);
             }
         }
 
         protected abstract Object execute(VirtualFrame frame, Object self, Object cls, Object obj);
 
-        @Specialization(guards = "!isNoValue(cls)")
+        @Specialization(guards = "cls == UNEXPECTED_KEYWORDS")
+        static PNone unexpectedKeywords(@SuppressWarnings("unused") Object self, @SuppressWarnings("unused") Object cls, @SuppressWarnings("unused") Object obj,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, RuntimeError, ErrorMessages.UNEXPECTED_KEYWORD_ARGS, "super()");
+        }
+
+        @Specialization(guards = "cls == TOO_MANY_ARGS")
+        static PNone tooManyArgs(@SuppressWarnings("unused") Object self, @SuppressWarnings("unused") Object cls, @SuppressWarnings("unused") Object obj,
+                        @Bind Node inliningTarget) {
+            throw PRaiseNode.raiseStatic(inliningTarget, RuntimeError, ErrorMessages.TOO_MANY_ARG, "super()");
+        }
+
+        @Specialization(guards = {"!isNoValue(cls)", "cls != UNEXPECTED_KEYWORDS", "cls != TOO_MANY_ARGS"})
         PNone init(VirtualFrame frame, SuperObject self, Object cls, Object obj,
                         @Bind Node inliningTarget,
                         @Cached @Exclusive PRaiseNode raiseNode) {

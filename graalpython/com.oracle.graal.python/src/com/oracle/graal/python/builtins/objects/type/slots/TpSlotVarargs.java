@@ -137,7 +137,9 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.ReportPolymorphism;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
@@ -436,6 +438,8 @@ public final class TpSlotVarargs {
             CApiTiming.enter();
             try {
                 return ExternalFunctionInvoker.invokeVECTORCALL(vectorcallPointer, callable, args, nargs, keywordNames);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable exception) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 GilNode.uncachedAcquire();

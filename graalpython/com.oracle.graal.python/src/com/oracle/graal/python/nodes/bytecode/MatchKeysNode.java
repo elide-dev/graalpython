@@ -88,7 +88,7 @@ public abstract class MatchKeysNode extends PNodeWithContext {
         Object[] values = new Object[keysLen];
         Object dummy = new Object();
         Object[] seen = new Object[keysLen];
-        for (int i = 0; i < values.length; i++) {
+        for (int i = 0; i < keysLen; i++) {
             Object key = keys[i];
             checkSeen(frame, inliningTarget, raise, seen, key, compareNode);
             seen[i] = key;
@@ -103,6 +103,7 @@ public abstract class MatchKeysNode extends PNodeWithContext {
 
     @ExplodeLoop
     private static void checkSeen(VirtualFrame frame, Node inliningTarget, PRaiseNode raise, Object[] seen, Object key, PyObjectRichCompareBool compareNode) {
+        CompilerAsserts.partialEvaluationConstant(seen.length);
         for (int i = 0; i < seen.length; i++) {
             if (seen[i] != null && compareNode.executeEq(frame, inliningTarget, seen[i], key)) {
                 raise.raise(inliningTarget, ValueError, ErrorMessages.MAPPING_PATTERN_CHECKS_DUPE_KEY_S, key);

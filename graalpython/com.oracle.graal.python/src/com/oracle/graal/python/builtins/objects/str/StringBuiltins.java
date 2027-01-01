@@ -174,6 +174,7 @@ import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -269,7 +270,7 @@ public final class StringBuiltins extends PythonBuiltins {
                 try {
                     return asPString(cls, castToTruffleStringNode.execute(inliningTarget, result), inliningTarget, isPrimitiveProfile, getInstanceShape);
                 } catch (CannotCastException e) {
-                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    CompilerDirectives.transferToInterpreter();
                     throw new IllegalStateException("asPstring result not castable to String");
                 }
             }
@@ -1035,19 +1036,36 @@ public final class StringBuiltins extends PythonBuiltins {
             HashingStorage storage = PDict.createNewStorage(fromLen);
             TruffleStringIterator fromIt = createCodePointIteratorNode.execute(fromStr, TS_ENCODING);
             TruffleStringIterator toIt = createCodePointIteratorNode.execute(toStr, TS_ENCODING);
-            while (fromIt.hasNext()) {
-                assert toIt.hasNext();
-                int key = nextNode.execute(fromIt, TS_ENCODING);
-                int value = nextNode.execute(toIt, TS_ENCODING);
-                storage = setHashingStorageItem.execute(frame, inliningTarget, storage, key, value);
+            int fromLoopCount = 0;
+            try {
+                while (fromIt.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && fromLoopCount < Integer.MAX_VALUE) {
+                        fromLoopCount++;
+                    }
+                    assert toIt.hasNext();
+                    int key = nextNode.execute(fromIt, TS_ENCODING);
+                    int value = nextNode.execute(toIt, TS_ENCODING);
+                    storage = setHashingStorageItem.execute(frame, inliningTarget, storage, key, value);
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, fromLoopCount);
             }
-            LoopNode.reportLoopCount(inliningTarget, fromLen);
             assert !toIt.hasNext();
             if (hasZ) {
                 TruffleStringIterator zIt = createCodePointIteratorNode.execute(zString, TS_ENCODING);
-                while (zIt.hasNext()) {
-                    int key = nextNode.execute(zIt, TS_ENCODING);
-                    storage = setHashingStorageItem.execute(frame, inliningTarget, storage, key, PNone.NONE);
+                int zLoopCount = 0;
+                try {
+                    while (zIt.hasNext()) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && zLoopCount < Integer.MAX_VALUE) {
+                            zLoopCount++;
+                        }
+                        int key = nextNode.execute(zIt, TS_ENCODING);
+                        storage = setHashingStorageItem.execute(frame, inliningTarget, storage, key, PNone.NONE);
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, zLoopCount);
                 }
             }
             return PFactory.createDict(PythonLanguage.get(inliningTarget), storage);
@@ -1070,19 +1088,28 @@ public final class StringBuiltins extends PythonBuiltins {
             HashingStorage srcStorage = from.getDictStorage();
             HashingStorage destStorage = PDict.createNewStorage(lenNode.execute(inliningTarget, srcStorage));
             HashingStorageIterator it = getIter.execute(inliningTarget, srcStorage);
-            while (iterHasNext.execute(inliningTarget, srcStorage, it)) {
-                Object currentKey = iterKey.execute(inliningTarget, srcStorage, it);
-                Object currentValue = iterValue.execute(inliningTarget, srcStorage, it);
-                if (PGuards.isInteger(currentKey) || PGuards.isPInt(currentKey)) {
-                    destStorage = setHashingStorageItem.execute(frame, inliningTarget, destStorage, currentKey, currentValue);
-                } else {
-                    TruffleString strKey = cast.cast(inliningTarget, currentKey, ErrorMessages.KEYS_IN_TRANSLATE_TABLE_MUST_BE_STRINGS_OR_INTEGERS);
-                    if (codePointLengthNode.execute(strKey, TS_ENCODING) != 1) {
-                        throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.STRING_KEYS_MUST_BE_LENGTH_1);
+            int loopCount = 0;
+            try {
+                while (iterHasNext.execute(inliningTarget, srcStorage, it)) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    int codePoint = codePointAtIndexNode.execute(strKey, 0);
-                    destStorage = setHashingStorageItem.execute(frame, inliningTarget, destStorage, codePoint, currentValue);
+                    Object currentKey = iterKey.execute(inliningTarget, srcStorage, it);
+                    Object currentValue = iterValue.execute(inliningTarget, srcStorage, it);
+                    if (PGuards.isInteger(currentKey) || PGuards.isPInt(currentKey)) {
+                        destStorage = setHashingStorageItem.execute(frame, inliningTarget, destStorage, currentKey, currentValue);
+                    } else {
+                        TruffleString strKey = cast.cast(inliningTarget, currentKey, ErrorMessages.KEYS_IN_TRANSLATE_TABLE_MUST_BE_STRINGS_OR_INTEGERS);
+                        if (codePointLengthNode.execute(strKey, TS_ENCODING) != 1) {
+                            throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.STRING_KEYS_MUST_BE_LENGTH_1);
+                        }
+                        int codePoint = codePointAtIndexNode.execute(strKey, 0);
+                        destStorage = setHashingStorageItem.execute(frame, inliningTarget, destStorage, codePoint, currentValue);
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return PFactory.createDict(PythonLanguage.get(inliningTarget), destStorage);
         }
@@ -1101,6 +1128,7 @@ public final class StringBuiltins extends PythonBuiltins {
     public abstract static class TranslateNode extends PythonBuiltinNode {
         @Specialization
         static TruffleString doStringString(TruffleString self, TruffleString table,
+                        @Bind Node inliningTarget,
                         @Cached TruffleString.CodePointLengthNode codePointLengthNode,
                         @Cached TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode,
                         @Shared("createCpIterator") @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
@@ -1110,12 +1138,21 @@ public final class StringBuiltins extends PythonBuiltins {
             int tableLen = codePointLengthNode.execute(table, TS_ENCODING);
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(self.byteLength(TS_ENCODING));
-            while (it.hasNext()) {
-                int cp = nextNode.execute(it, TS_ENCODING);
-                if (cp >= 0 && cp < tableLen) {
-                    cp = codePointAtIndexNode.execute(table, cp);
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int cp = nextNode.execute(it, TS_ENCODING);
+                    if (cp >= 0 && cp < tableLen) {
+                        cp = codePointAtIndexNode.execute(table, cp);
+                    }
+                    appendCodePointNode.execute(sb, cp, 1, true);
                 }
-                appendCodePointNode.execute(sb, cp, 1, true);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return toStringNode.execute(sb);
         }
@@ -1135,21 +1172,30 @@ public final class StringBuiltins extends PythonBuiltins {
             TruffleString selfStr = castSelfNode.cast(inliningTarget, self, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "translate", self);
             TruffleStringBuilderUTF32 sb = TruffleStringBuilder.createUTF32(selfStr.byteLength(TS_ENCODING));
             TruffleStringIterator it = createCodePointIteratorNode.execute(selfStr, TS_ENCODING);
-            while (it.hasNext()) {
-                int original = nextNode.execute(it, TS_ENCODING);
-                Object translated = null;
-                try {
-                    translated = getItemNode.execute(frame, inliningTarget, table, original);
-                } catch (PException e) {
-                    if (!isSubtypeNode.execute(getClassNode.execute(inliningTarget, e.getUnreifiedException()), PythonBuiltinClassType.LookupError)) {
-                        throw e;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int original = nextNode.execute(it, TS_ENCODING);
+                    Object translated = null;
+                    try {
+                        translated = getItemNode.execute(frame, inliningTarget, table, original);
+                    } catch (PException e) {
+                        if (!isSubtypeNode.execute(getClassNode.execute(inliningTarget, e.getUnreifiedException()), PythonBuiltinClassType.LookupError)) {
+                            throw e;
+                        }
+                    }
+                    if (translated != null) {
+                        spliceNode.execute(sb, translated);
+                    } else {
+                        appendCodePointNode.execute(sb, original, 1, true);
                     }
                 }
-                if (translated != null) {
-                    spliceNode.execute(sb, translated);
-                } else {
-                    appendCodePointNode.execute(sb, original, 1, true);
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
 
             return toStringNode.execute(sb);
@@ -1308,16 +1354,20 @@ public final class StringBuiltins extends PythonBuiltins {
             int selfLen = codePointLengthNode.execute(self, TS_ENCODING);
             int separator = codePointAtIndexNode.execute(sep, 0);
             ObjectSequenceStorage parts = new ObjectSequenceStorage();
-            while (splits < limit && lastEnd < selfLen) {
-                int nextIndex = indexOfCodePointNode.execute(self, separator, lastEnd, selfLen, TS_ENCODING);
-                if (nextIndex < 0) {
-                    break;
+            try {
+                while (splits < limit && lastEnd < selfLen) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    int nextIndex = indexOfCodePointNode.execute(self, separator, lastEnd, selfLen, TS_ENCODING);
+                    if (nextIndex < 0) {
+                        break;
+                    }
+                    parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
+                    lastEnd = nextIndex + 1;
+                    splits++;
                 }
-                parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
-                lastEnd = nextIndex + 1;
-                splits++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, splits);
             }
-            LoopNode.reportLoopCount(inliningTarget, splits);
             parts.appendItem(substringNode.execute(self, lastEnd, selfLen - lastEnd, TS_ENCODING, false));
             return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
         }
@@ -1338,16 +1388,20 @@ public final class StringBuiltins extends PythonBuiltins {
             int lastEnd = 0;
             int selfLen = codePointLengthNode.execute(self, TS_ENCODING);
             int sepLen = codePointLengthNode.execute(sep, TS_ENCODING);
-            while (splits > 0 && lastEnd < selfLen) {
-                int nextIndex = StringUtils.indexOf(self, sep, lastEnd, selfLen, sepLen, indexOfStringNode);
-                if (nextIndex < 0) {
-                    break;
+            try {
+                while (splits > 0 && lastEnd < selfLen) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    int nextIndex = StringUtils.indexOf(self, sep, lastEnd, selfLen, sepLen, indexOfStringNode);
+                    if (nextIndex < 0) {
+                        break;
+                    }
+                    splits--;
+                    parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
+                    lastEnd = nextIndex + sepLen;
                 }
-                splits--;
-                parts.appendItem(substringNode.execute(self, lastEnd, nextIndex - lastEnd, TS_ENCODING, false));
-                lastEnd = nextIndex + sepLen;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, (maxsplit < 0 ? Integer.MAX_VALUE : maxsplit) - splits);
             }
-            LoopNode.reportLoopCount(inliningTarget, (maxsplit < 0 ? Integer.MAX_VALUE : maxsplit) - splits);
             parts.appendItem(substringNode.execute(self, lastEnd, selfLen - lastEnd, TS_ENCODING, false));
             return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
         }
@@ -1373,42 +1427,54 @@ public final class StringBuiltins extends PythonBuiltins {
             }
 
             // start is always the first character not consumed into a piece on the list
-            while (start < length) {
-                // Find the next occurrence of non-whitespace
+            int loopCount = 0;
+            try {
                 while (start < length) {
-                    if (!StringUtils.isSpace(codePointAtIndexNode.execute(s, start))) {
-                        // Break leaving start pointing at non-whitespace
-                        break;
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    start++;
-                }
-
-                if (start >= length) {
-                    // Only found whitespace so there is no next segment
-                    break;
-
-                } else if (splits >= maxsplit2) {
-                    // The next segment is the last and contains all characters up to the end
-                    index = length;
-
-                } else {
-                    // The next segment runs up to the next next whitespace or end
-                    for (index = start; index < length; index++) {
-                        if (StringUtils.isSpace(codePointAtIndexNode.execute(s, index))) {
-                            // Break leaving index pointing at whitespace
+                    // Find the next occurrence of non-whitespace
+                    while (start < length) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        if (!StringUtils.isSpace(codePointAtIndexNode.execute(s, start))) {
+                            // Break leaving start pointing at non-whitespace
                             break;
                         }
+                        start++;
                     }
+
+                    if (start >= length) {
+                        // Only found whitespace so there is no next segment
+                        break;
+
+                    } else if (splits >= maxsplit2) {
+                        // The next segment is the last and contains all characters up to the end
+                        index = length;
+
+                    } else {
+                        // The next segment runs up to the next next whitespace or end
+                        for (index = start; index < length; index++) {
+                            if (StringUtils.isSpace(codePointAtIndexNode.execute(s, index))) {
+                                // Break leaving index pointing at whitespace
+                                break;
+                            }
+                        }
+                    }
+
+                    // Make a piece from start up to index
+                    parts.appendItem(substringNode.execute(s, start, index - start, TS_ENCODING, false));
+                    splits++;
+
+                    // Start next segment search at that point
+                    start = index;
                 }
-
-                // Make a piece from start up to index
-                parts.appendItem(substringNode.execute(s, start, index - start, TS_ENCODING, false));
-                splits++;
-
-                // Start next segment search at that point
-                start = index;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
-            LoopNode.reportLoopCount(inliningTarget, splits);
             return PFactory.createList(PythonLanguage.get(inliningTarget), parts);
         }
     }
@@ -1446,18 +1512,22 @@ public final class StringBuiltins extends PythonBuiltins {
             int splits = 0;
             int end = codePointLengthNode.execute(self, TS_ENCODING);
             int sepLength = codePointLengthNode.execute(sep, TS_ENCODING);
-            while (splits < maxsplit && end > 0) {
-                int idx = StringUtils.lastIndexOf(self, sep, 0, end, sepLength, lastIndexOfStringNode);
+            try {
+                while (splits < maxsplit && end > 0) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    int idx = StringUtils.lastIndexOf(self, sep, 0, end, sepLength, lastIndexOfStringNode);
 
-                if (idx < 0) {
-                    break;
+                    if (idx < 0) {
+                        break;
+                    }
+
+                    appendNode.execute(list, substringNode.execute(self, idx + sepLength, end - (idx + sepLength), TS_ENCODING, false));
+                    end = idx;
+                    splits++;
                 }
-
-                appendNode.execute(list, substringNode.execute(self, idx + sepLength, end - (idx + sepLength), TS_ENCODING, false));
-                end = idx;
-                splits++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, splits);
             }
-            LoopNode.reportLoopCount(inliningTarget, splits);
 
             appendNode.execute(list, substringNode.execute(self, 0, end, TS_ENCODING, true));
             reverseNode.execute(frame, list);
@@ -1563,33 +1633,46 @@ public final class StringBuiltins extends PythonBuiltins {
                 PList list = PFactory.createList(PythonLanguage.get(inliningTarget));
                 int lastEnd = 0;
                 boolean matchFound;
-                do {
-                    Object regexResult = invokeExecMethodNode.execute(inliningTarget, lineBreakRegex, self, lastEnd);
-                    matchFound = readIsMatchNode.execute(inliningTarget, regexResult);
-                    // TRegex reports UTF-32 matches as int indices
-                    final int substringStartByteIndex = StringUtils.codepointIndexToByteIndex(lastEnd);
-                    final int substringByteLength;
-                    if (matchFound) {
-                        int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(regexResult, 0, inliningTarget, getEndNode);
-                        if (keepends) {
-                            substringByteLength = StringUtils.codepointIndexToByteIndex(end - lastEnd);
+                int loopCount = 0;
+                try {
+                    do {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object regexResult = invokeExecMethodNode.execute(inliningTarget, lineBreakRegex, self, lastEnd);
+                        matchFound = readIsMatchNode.execute(inliningTarget, regexResult);
+                        // TRegex reports UTF-32 matches as int indices
+                        final int substringStartByteIndex = StringUtils.codepointIndexToByteIndex(lastEnd);
+                        final int substringByteLength;
+                        if (matchFound) {
+                            int end = TRegexUtil.TRegexResultAccessor.captureGroupEnd(regexResult, 0, inliningTarget, getEndNode);
+                            if (keepends) {
+                                substringByteLength = StringUtils.codepointIndexToByteIndex(end - lastEnd);
+                            } else {
+                                int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(regexResult, 0, inliningTarget, getStartNode);
+                                substringByteLength = StringUtils.codepointIndexToByteIndex(start - lastEnd);
+                            }
+                            assert end > lastEnd : formatEndAssertion(end, lastEnd);
+                            lastEnd = end;
                         } else {
-                            int start = TRegexUtil.TRegexResultAccessor.captureGroupStart(regexResult, 0, inliningTarget, getStartNode);
-                            substringByteLength = StringUtils.codepointIndexToByteIndex(start - lastEnd);
+                            substringByteLength = self.byteLength(TS_ENCODING) - StringUtils.codepointIndexToByteIndex(lastEnd);
+                            if (substringByteLength == 0) {
+                                break;
+                            }
                         }
-                        assert end > lastEnd : String.format("end: %d, lastEnd: %d", end, lastEnd);
-                        lastEnd = end;
-                    } else {
-                        substringByteLength = self.byteLength(TS_ENCODING) - StringUtils.codepointIndexToByteIndex(lastEnd);
-                        if (substringByteLength == 0) {
-                            break;
-                        }
-                    }
-                    TruffleString line = substringNode.execute(self, substringStartByteIndex, substringByteLength, TS_ENCODING, false);
-                    appendNode.execute(list, line);
-                } while (matchFound);
-                LoopNode.reportLoopCount(inliningTarget, list.getSequenceStorage().length());
+                        TruffleString line = substringNode.execute(self, substringStartByteIndex, substringByteLength, TS_ENCODING, false);
+                        appendNode.execute(list, line);
+                    } while (matchFound);
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
+                }
                 return list;
+            }
+
+            @TruffleBoundary
+            private static String formatEndAssertion(int end, int lastEnd) {
+                return String.format("end: %d, lastEnd: %d", end, lastEnd);
             }
 
         }
@@ -1968,11 +2051,20 @@ public final class StringBuiltins extends PythonBuiltins {
                 return resultForEmpty();
             }
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
-            while (it.hasNext()) {
-                int codePoint = nextNode.execute(it, TS_ENCODING);
-                if (!isCategory(codePoint)) {
-                    return false;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int codePoint = nextNode.execute(it, TS_ENCODING);
+                    if (!isCategory(codePoint)) {
+                        return false;
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return true;
         }
@@ -2104,14 +2196,23 @@ public final class StringBuiltins extends PythonBuiltins {
             TruffleString self = castSelfNode.cast(inliningTarget, selfObj, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "islower", selfObj);
             boolean hasLower = false;
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
-            while (it.hasNext()) {
-                int codePoint = nextNode.execute(it, TS_ENCODING);
-                if (isUpper(codePoint)) {
-                    return false;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int codePoint = nextNode.execute(it, TS_ENCODING);
+                    if (isUpper(codePoint)) {
+                        return false;
+                    }
+                    if (!hasLower && isLower(codePoint)) {
+                        hasLower = true;
+                    }
                 }
-                if (!hasLower && isLower(codePoint)) {
-                    hasLower = true;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return hasLower;
         }
@@ -2156,28 +2257,38 @@ public final class StringBuiltins extends PythonBuiltins {
     abstract static class IsTitleNode extends PythonUnaryBuiltinNode {
         @Specialization
         static boolean doString(TruffleString self,
+                        @Bind Node inliningTarget,
                         @Shared("createCpIterator") @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Shared("next") @Cached TruffleStringIterator.NextNode nextNode) {
             boolean cased = false;
             boolean previousIsCased = false;
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
-            while (it.hasNext()) {
-                int codePoint = nextNode.execute(it, TS_ENCODING);
-                if (isUpper(codePoint)) {
-                    if (previousIsCased) {
-                        return false;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    previousIsCased = true;
-                    cased = true;
-                } else if (isLower(codePoint)) {
-                    if (!previousIsCased) {
-                        return false;
+                    int codePoint = nextNode.execute(it, TS_ENCODING);
+                    if (isUpper(codePoint)) {
+                        if (previousIsCased) {
+                            return false;
+                        }
+                        previousIsCased = true;
+                        cased = true;
+                    } else if (isLower(codePoint)) {
+                        if (!previousIsCased) {
+                            return false;
+                        }
+                        previousIsCased = true;
+                        cased = true;
+                    } else {
+                        previousIsCased = false;
                     }
-                    previousIsCased = true;
-                    cased = true;
-                } else {
-                    previousIsCased = false;
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return cased;
         }
@@ -2198,7 +2309,7 @@ public final class StringBuiltins extends PythonBuiltins {
                         @Cached CastToTruffleStringChecked2Node castSelfNode,
                         @Shared("createCpIterator") @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Shared("next") @Cached TruffleStringIterator.NextNode nextNode) {
-            return doString(castSelfNode.cast(inliningTarget, self, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "istitle", self), createCodePointIteratorNode, nextNode);
+            return doString(castSelfNode.cast(inliningTarget, self, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "istitle", self), inliningTarget, createCodePointIteratorNode, nextNode);
         }
     }
 
@@ -2207,18 +2318,28 @@ public final class StringBuiltins extends PythonBuiltins {
     abstract static class IsUpperNode extends PythonUnaryBuiltinNode {
         @Specialization
         static boolean doString(TruffleString self,
+                        @Bind Node inliningTarget,
                         @Shared("createCpIterator") @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Shared("next") @Cached TruffleStringIterator.NextNode nextNode) {
             boolean hasUpper = false;
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
-            while (it.hasNext()) {
-                int codePoint = nextNode.execute(it, TS_ENCODING);
-                if (isLower(codePoint)) {
-                    return false;
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    int codePoint = nextNode.execute(it, TS_ENCODING);
+                    if (isLower(codePoint)) {
+                        return false;
+                    }
+                    if (!hasUpper && isUpper(codePoint)) {
+                        hasUpper = true;
+                    }
                 }
-                if (!hasUpper && isUpper(codePoint)) {
-                    hasUpper = true;
-                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return hasUpper;
         }
@@ -2239,7 +2360,7 @@ public final class StringBuiltins extends PythonBuiltins {
                         @Cached CastToTruffleStringChecked2Node castSelfNode,
                         @Shared("createCpIterator") @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Shared("next") @Cached TruffleStringIterator.NextNode nextNode) {
-            return doString(castSelfNode.cast(inliningTarget, self, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "isupper", self), createCodePointIteratorNode, nextNode);
+            return doString(castSelfNode.cast(inliningTarget, self, ErrorMessages.REQUIRES_STR_OBJECT_BUT_RECEIVED_P, "isupper", self), inliningTarget, createCodePointIteratorNode, nextNode);
         }
     }
 
@@ -2297,6 +2418,7 @@ public final class StringBuiltins extends PythonBuiltins {
 
         @Specialization
         static TruffleString doString(TruffleString self,
+                        @Bind Node inliningTarget,
                         @Bind PythonLanguage language,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode,
@@ -2310,19 +2432,23 @@ public final class StringBuiltins extends PythonBuiltins {
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
             int start = 0;
             int end = 0;
-            while (it.hasNext()) {
-                final int cp = nextNode.execute(it, TS_ENCODING);
-                if (notUpperOrLowerCase(cp)) {
-                    if (start == end) {
-                        appendCodePointNode.execute(sb, cp, 1, true);
-                    } else {
-                        appendSegment(self, language, appendStringNode, substringNode, toJavaStringNode, fromJavaStringNode, sb, start, end);
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    final int cp = nextNode.execute(it, TS_ENCODING);
+                    if (notUpperOrLowerCase(cp)) {
+                        if (start == end) {
+                            appendCodePointNode.execute(sb, cp, 1, true);
+                        } else {
+                            appendSegment(self, language, appendStringNode, substringNode, toJavaStringNode, fromJavaStringNode, sb, start, end);
+                        }
+                        start = end + 1;
                     }
-                    start = end + 1;
+                    end++;
                 }
-                end++;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, end);
             }
-            LoopNode.reportLoopCount(nextNode, end);
             if (start != end) {
                 appendSegment(self, language, appendStringNode, substringNode, toJavaStringNode, fromJavaStringNode, sb, start, end - 1);
             }
@@ -2672,6 +2798,7 @@ public final class StringBuiltins extends PythonBuiltins {
     public abstract static class ExpandTabsNode extends PythonBinaryClinicBuiltinNode {
         @Specialization
         static TruffleString doString(TruffleString self, int tabsize,
+                        @Bind Node inliningTarget,
                         @Cached TruffleString.CreateCodePointIteratorNode createCodePointIteratorNode,
                         @Cached TruffleStringIterator.NextNode nextNode,
                         @Cached TruffleStringBuilder.AppendCodePointNode appendCodePointNode,
@@ -2680,22 +2807,31 @@ public final class StringBuiltins extends PythonBuiltins {
             int linePos = 0;
             TruffleStringIterator it = createCodePointIteratorNode.execute(self, TS_ENCODING);
             // It's ok to iterate with charAt, we just pass surrogates through
-            while (it.hasNext()) {
-                int cp = nextNode.execute(it, TS_ENCODING);
-                if (cp == '\t') {
-                    int incr = tabsize - (linePos % tabsize);
-                    if (incr > 0) {
-                        appendCodePointNode.execute(sb, ' ', incr, true);
+            int loopCount = 0;
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
                     }
-                    linePos += incr;
-                } else {
-                    if (cp == '\n' || cp == '\r') {
-                        linePos = 0;
+                    int cp = nextNode.execute(it, TS_ENCODING);
+                    if (cp == '\t') {
+                        int incr = tabsize - (linePos % tabsize);
+                        if (incr > 0) {
+                            appendCodePointNode.execute(sb, ' ', incr, true);
+                        }
+                        linePos += incr;
                     } else {
-                        linePos++;
+                        if (cp == '\n' || cp == '\r') {
+                            linePos = 0;
+                        } else {
+                            linePos++;
+                        }
+                        appendCodePointNode.execute(sb, cp, 1, true);
                     }
-                    appendCodePointNode.execute(sb, cp, 1, true);
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
             return toStringNode.execute(sb);
         }

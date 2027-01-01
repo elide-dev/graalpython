@@ -41,6 +41,7 @@
 package com.oracle.graal.python.builtins.objects.ssl;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,13 +53,14 @@ Generated using: OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)
 Class containing mappings of OpenSSL cipher strings to lists of ciphers.
 **/
 public abstract class SSLCipherStringMapping {
-    private static final Map<String, List<SSLCipher>> mapping = new HashMap<>();
+    private static final Map<String, List<SSLCipher>> mapping = createMapping();
 
     public static List<SSLCipher> get(String cipherString) {
         return mapping.get(cipherString);
     }
 
-    static {
+    private static Map<String, List<SSLCipher>> createMapping() {
+        Map<String, List<SSLCipher>> mapping = new HashMap<>();
         mapping.put("ADH", Arrays.asList(SSLCipher.TLS_DH_anon_WITH_AES_256_GCM_SHA384, SSLCipher.TLS_DH_anon_WITH_AES_128_GCM_SHA256, SSLCipher.TLS_DH_anon_WITH_AES_256_CBC_SHA256,
                         SSLCipher.TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA256, SSLCipher.TLS_DH_anon_WITH_AES_128_CBC_SHA256, SSLCipher.TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA256,
                         SSLCipher.TLS_DH_anon_WITH_AES_256_CBC_SHA, SSLCipher.TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA, SSLCipher.TLS_DH_anon_WITH_AES_128_CBC_SHA,
@@ -672,5 +674,6 @@ public abstract class SSLCipherStringMapping {
                         SSLCipher.TLS_RSA_PSK_WITH_NULL_SHA));
         mapping.put("kSRP", Arrays.asList(SSLCipher.TLS_SRP_SHA_DSS_WITH_AES_256_CBC_SHA, SSLCipher.TLS_SRP_SHA_RSA_WITH_AES_256_CBC_SHA, SSLCipher.TLS_SRP_SHA_WITH_AES_256_CBC_SHA,
                         SSLCipher.TLS_SRP_SHA_DSS_WITH_AES_128_CBC_SHA, SSLCipher.TLS_SRP_SHA_RSA_WITH_AES_128_CBC_SHA, SSLCipher.TLS_SRP_SHA_WITH_AES_128_CBC_SHA));
+        return Collections.unmodifiableMap(mapping);
     }
 }

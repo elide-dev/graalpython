@@ -67,8 +67,10 @@ import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.attributes.ReadAttributeFromPythonObjectNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
 import com.oracle.graal.python.runtime.PythonOptions;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -175,6 +177,7 @@ public final class DynamicObjectStorage extends HashingStorage {
                         @SuppressWarnings("unused") @Cached("self.store.getShape()") Shape cachedShape,
                         @Cached(value = "keyArray(self)", dimensions = 1) Object[] keys,
                         @Shared @Cached(inline = false) ReadAttributeFromPythonObjectNode readNode) {
+            CompilerAsserts.partialEvaluationConstant(keys.length);
             int len = 0;
             for (Object key : keys) {
                 len = incrementLen(self, readNode, len, key);
@@ -315,6 +318,7 @@ public final class DynamicObjectStorage extends HashingStorage {
          */
         abstract Object execute(Frame frame, Node inliningTarget, DynamicObjectStorage self, Object key, long keyHash, PHashingCollection owner) throws StorageChangedException;
 
+        @TruffleBoundary
         public static Object executeSlowPath(DynamicObjectStorage storage, TruffleString key, Object defaultValue) {
             return DynamicObject.GetNode.getUncached().execute(storage.store, key, defaultValue);
         }
@@ -369,6 +373,7 @@ public final class DynamicObjectStorage extends HashingStorage {
                 if (owner != null) {
                     owner.checkStorage(self);
                 }
+                CompilerAsserts.partialEvaluationConstant(keyList.length);
                 for (Object currentKey : keyList) {
                     if (currentKey instanceof TruffleString) {
                         long keyHash = hashNode.execute(frame, inliningTarget, currentKey);
@@ -398,20 +403,27 @@ public final class DynamicObjectStorage extends HashingStorage {
                     owner.checkStorage(self);
                 }
                 Iterator<Object> keys = getKeysIterator(self.store.getShape());
-                while (hasNext(keys)) {
-                    Object currentKey = getNext(keys);
-                    if (currentKey instanceof TruffleString) {
-                        long keyHash = hashNode.execute(frame, inliningTarget, currentKey);
-                        if (keyHash == hash) {
-                            boolean equal = eqNode.executeEq(frame, inliningTarget, key, currentKey);
-                            if (owner != null) {
-                                owner.checkStorage(self);
-                            }
-                            if (equal) {
-                                return string(inliningTarget, self, (TruffleString) currentKey, -1, owner, readKey, noValueProfile);
+                int loopCount = 0;
+                try {
+                    while (hasNext(keys)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        loopCount++;
+                        Object currentKey = getNext(keys);
+                        if (currentKey instanceof TruffleString) {
+                            long keyHash = hashNode.execute(frame, inliningTarget, currentKey);
+                            if (keyHash == hash) {
+                                boolean equal = eqNode.executeEq(frame, inliningTarget, key, currentKey);
+                                if (owner != null) {
+                                    owner.checkStorage(self);
+                                }
+                                if (equal) {
+                                    return string(inliningTarget, self, (TruffleString) currentKey, -1, owner, readKey, noValueProfile);
+                                }
                             }
                         }
                     }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
                 return null;
             }

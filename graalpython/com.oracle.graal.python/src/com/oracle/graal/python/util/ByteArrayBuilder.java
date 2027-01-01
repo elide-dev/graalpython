@@ -109,7 +109,7 @@ public final class ByteArrayBuilder {
                 data = arrayCopyOf(data, newSize);
             }
         } catch (OverflowException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new OutOfMemoryError();
         }
     }

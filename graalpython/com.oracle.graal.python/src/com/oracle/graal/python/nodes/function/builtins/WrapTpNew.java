@@ -51,12 +51,15 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.classes.IsSubtypeNode;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 
@@ -107,9 +110,16 @@ public final class WrapTpNew extends SlotWrapper {
             if (staticBaseNew instanceof TpSlotPythonSingle) {
                 staticBase = getBase1.execute(inliningTarget, staticBase);
                 staticBaseNew = getSlotsBase1.execute(inliningTarget, staticBase).tp_new();
-                while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
-                    staticBase = getBase2.execute(inliningTarget, staticBase);
-                    staticBaseNew = getSlotsBase2.execute(inliningTarget, staticBase).tp_new();
+                int loopCount = 0;
+                try {
+                    while (loopProfile.profile(inliningTarget, staticBaseNew instanceof TpSlotPythonSingle)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        loopCount++;
+                        staticBase = getBase2.execute(inliningTarget, staticBase);
+                        staticBaseNew = getSlotsBase2.execute(inliningTarget, staticBase).tp_new();
+                    }
+                } finally {
+                    LoopNode.reportLoopCount(inliningTarget, loopCount);
                 }
             }
             if (staticBaseNew != owner.getSlots().tp_new()) {
@@ -133,8 +143,7 @@ public final class WrapTpNew extends SlotWrapper {
             // should always succeed, since the signature check was already done
             cls = PArguments.getArgument(frame, 1);
         } catch (ArrayIndexOutOfBoundsException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            throw new IllegalStateException(owner.getName() + ".__new__ called without arguments");
+            throw newCalledWithoutArguments();
         }
         if (cls != owner) {
             if (checkNode == null) {
@@ -144,5 +153,10 @@ public final class WrapTpNew extends SlotWrapper {
             checkNode.execute(owner, cls);
         }
         return super.execute(frame);
+    }
+
+    @TruffleBoundary
+    private IllegalStateException newCalledWithoutArguments() {
+        return new IllegalStateException(owner.getName() + ".__new__ called without arguments");
     }
 }

@@ -43,6 +43,7 @@ package com.oracle.graal.python.builtins.objects.ssl;
 import static com.oracle.graal.python.util.PythonUtils.toTruffleStringUncached;
 import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -76,9 +77,10 @@ public class ASN1Helper {
     static final byte[] OID_CA_ISSUERS = new byte[]{/* 1, 3, 6, */ 1, 5, 5, 7, 48, 2};
     static final String OID_AUTHORITY_INFO_ACCESS = "1.3.6.1.5.5.7.1.1";
 
-    private static final Map<String, TruffleString> javaToName = new HashMap<>();
+    private static final Map<String, TruffleString> javaToName = createJavaToName();
 
-    static {
+    private static Map<String, TruffleString> createJavaToName() {
+        Map<String, TruffleString> javaToName = new HashMap<>();
         javaToName.put("CN", T_JAVA_X509_COMMON_NAME);
         javaToName.put("C", T_JAVA_X509_COUNTRY_NAME);
         javaToName.put("L", T_JAVA_X509_LOCALITY_NAME);
@@ -167,6 +169,7 @@ public class ASN1Helper {
         javaToName.put("OID.1.3.6.1.4.1.311.60.2.1.2", tsLiteral("jurisdictionStateOrProvinceName"));
         javaToName.put("OID.1.3.6.1.4.1.311.60.2.1.3", tsLiteral("jurisdictionCountryName"));
 
+        return Collections.unmodifiableMap(javaToName);
     }
 
     @TruffleBoundary

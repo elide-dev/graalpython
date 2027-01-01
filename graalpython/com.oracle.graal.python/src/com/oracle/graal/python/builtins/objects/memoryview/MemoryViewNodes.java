@@ -77,9 +77,11 @@ import com.oracle.graal.python.runtime.nativeaccess.NativeMemory;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.BufferFormat;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.CompilerDirectives.ValueType;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -118,7 +120,7 @@ public class MemoryViewNodes {
              * such resizing illegal in the first place, but we don't prevent it due to absence of
              * reference counting.
              */
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(node, IndexError, ErrorMessages.INVALID_BUFFER_ACCESS);
         }
     }
@@ -434,6 +436,7 @@ public class MemoryViewNodes {
                         @Shared @Cached SequenceNodes.GetSequenceStorageNode getSequenceStorageNode,
                         @Shared @Cached SequenceStorageNodes.GetItemScalarNode getItemNode,
                         @Shared @Cached PRaiseNode raiseNode) {
+            CompilerAsserts.partialEvaluationConstant(cachedDimensions);
             SequenceStorage indicesStorage = getSequenceStorageNode.execute(inliningTarget, indices);
             checkTupleLength(inliningTarget, indicesStorage, cachedDimensions, raiseNode);
             MemoryPointer ptr = new MemoryPointer(self.getBufferPointer(), self.getOffset());
@@ -556,9 +559,40 @@ public class MemoryViewNodes {
         }
 
         protected void convert(Node inliningTarget, byte[] dest, PMemoryView self, int ndim, ReadBytesAtNode readBytesAtNode) {
-            recursive(inliningTarget, dest, 0, self, 0, ndim, self.getBufferPointer(), self.getOffset(), readBytesAtNode);
+            if (ndim == 1) {
+                convert1D(inliningTarget, dest, self, readBytesAtNode);
+            } else {
+                recursive(inliningTarget, dest, 0, self, 0, ndim, self.getBufferPointer(), self.getOffset(), readBytesAtNode);
+            }
         }
 
+        static void convert1D(Node inliningTarget, byte[] dest, PMemoryView self, ReadBytesAtNode readBytesAtNode) {
+            int offset = self.getOffset();
+            int destOffset = 0;
+            long ptr = self.getBufferPointer();
+            int loopCount = 0;
+            try {
+                for (int i = 0; i < self.getBufferShape()[0]; i++) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    long xptr = ptr;
+                    int xoffset = offset;
+                    if (self.getBufferSuboffsets() != null && self.getBufferSuboffsets()[0] >= 0) {
+                        xptr = addSuboffset(ptr, offset, self.getBufferSuboffsets()[0]);
+                        xoffset = 0;
+                    }
+                    readBytesAtNode.execute(inliningTarget, dest, destOffset, self.getItemSize(), self, xptr, xoffset);
+                    destOffset += self.getItemSize();
+                    offset += self.getBufferStrides()[0];
+                }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
+        }
+
+        @TruffleBoundary
         private static int recursive(Node inliningTarget, byte[] dest, int initialDestOffset, PMemoryView self, int dim, int ndim, long ptr, int initialOffset,
                         ReadBytesAtNode readBytesAtNode) {
             int offset = initialOffset;
@@ -592,9 +626,14 @@ public class MemoryViewNodes {
     public abstract static class ToJavaBytesFortranOrderNode extends ToJavaBytesNode {
         @Override
         protected void convert(Node inliningTarget, byte[] dest, PMemoryView self, int ndim, ReadBytesAtNode readBytesAtNode) {
-            recursive(inliningTarget, dest, 0, self.getItemSize(), self, 0, ndim, self.getBufferPointer(), self.getOffset(), readBytesAtNode);
+            if (ndim == 1) {
+                convert1D(inliningTarget, dest, self, readBytesAtNode);
+            } else {
+                recursive(inliningTarget, dest, 0, self.getItemSize(), self, 0, ndim, self.getBufferPointer(), self.getOffset(), readBytesAtNode);
+            }
         }
 
+        @TruffleBoundary
         private static void recursive(Node inliningTarget, byte[] dest, int initialDestOffset, int destStride, PMemoryView self, int dim, int ndim, long ptr, int initialOffset,
                         ReadBytesAtNode readBytesAtNode) {
             int offset = initialOffset;
@@ -661,6 +700,7 @@ public class MemoryViewNodes {
 
         public abstract void execute(VirtualFrame frame, Node inliningTarget, BufferLifecycleManager buffer);
 
+        @TruffleBoundary
         public static void executeUncached(BufferLifecycleManager buffer) {
             MemoryViewNodesFactory.ReleaseBufferNodeGen.getUncached().execute(null, null, buffer);
         }

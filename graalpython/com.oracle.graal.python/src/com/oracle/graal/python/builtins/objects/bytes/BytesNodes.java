@@ -113,6 +113,7 @@ import com.oracle.graal.python.util.TwoWaySearch;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -624,7 +625,7 @@ public abstract class BytesNodes {
                     try {
                         return new byte[size];
                     } catch (OutOfMemoryError error) {
-                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                        CompilerDirectives.transferToInterpreter();
                         throw raiseNode.raise(inliningTarget, MemoryError);
                     }
                 } catch (PException e) {
@@ -789,18 +790,23 @@ public abstract class BytesNodes {
             int len = lenghtHintNode.execute(frame, inliningTarget, iterable);
             byte[] arr = new byte[len < 16 && len > 0 ? len : 16];
             int i = 0;
-            while (true) {
-                Object next;
-                try {
-                    next = nextNode.execute(frame, inliningTarget, it);
-                } catch (IteratorExhausted e) {
-                    return resize(arr, i);
+            try {
+                while (true) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    Object next;
+                    try {
+                        next = nextNode.execute(frame, inliningTarget, it);
+                    } catch (IteratorExhausted e) {
+                        return resize(arr, i);
+                    }
+                    byte item = castToByteNode.execute(frame, next);
+                    if (i >= arr.length) {
+                        arr = resize(arr, arr.length * 2);
+                    }
+                    arr[i++] = item;
                 }
-                byte item = castToByteNode.execute(frame, next);
-                if (i >= arr.length) {
-                    arr = resize(arr, arr.length * 2);
-                }
-                arr[i++] = item;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, i);
             }
         }
 
@@ -855,6 +861,7 @@ public abstract class BytesNodes {
     public abstract static class HashBufferNode extends PNodeWithContext {
         public abstract long execute(Node inliningTarget, Object buffer);
 
+        @TruffleBoundary
         public static long executeUncached(Object buffer) {
             return BytesNodesFactory.HashBufferNodeGen.getUncached().execute(null, buffer);
         }
@@ -940,11 +947,16 @@ public abstract class BytesNodes {
                         @Shared @Cached PRaiseNode raiseNode) {
             TruffleStringIterator it = createCodePointIteratorNode.execute(str, TS_ENCODING);
             int i = 0;
-            while (it.hasNext()) {
-                if (nextNode.execute(it, TS_ENCODING) > 127) {
-                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, NON_HEX_NUMBER_IN_FROMHEX, i);
+            try {
+                while (it.hasNext()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (nextNode.execute(it, TS_ENCODING) > 127) {
+                        throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.ValueError, NON_HEX_NUMBER_IN_FROMHEX, i);
+                    }
+                    ++i;
                 }
-                ++i;
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, i);
             }
             throw shouldNotReachHere();
         }
@@ -956,6 +968,7 @@ public abstract class BytesNodes {
     public abstract static class GetBytesStorage extends Node {
         public abstract SequenceStorage execute(Node inliningTarget, Object bytes);
 
+        @TruffleBoundary
         public static SequenceStorage executeUncached(Object bytes) {
             return BytesNodesFactory.GetBytesStorageNodeGen.getUncached().execute(null, bytes);
         }

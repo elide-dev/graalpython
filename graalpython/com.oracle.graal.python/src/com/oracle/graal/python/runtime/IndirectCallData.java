@@ -49,6 +49,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.UnadoptableNode;
 
 /**
  * Classes {@link InteropCallData} and {@link BoundaryCallData} mark a point where we transition
@@ -178,13 +179,18 @@ public abstract class IndirectCallData {
 
         public MaterializeFrameNode getMaterializeFrameNode() {
             if (isUncached()) {
-                return MaterializeFrameNode.getUncached();
+                return getUncachedMaterializeFrameNode();
             }
             if (materializeFrameNode == null) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
                 materializeFrameNode = insert(MaterializeFrameNode.create());
             }
             return materializeFrameNode;
+        }
+
+        @TruffleBoundary
+        private static MaterializeFrameNode getUncachedMaterializeFrameNode() {
+            return MaterializeFrameNode.getUncached();
         }
     }
 
@@ -196,9 +202,20 @@ public abstract class IndirectCallData {
      * <p>
      * This scheme is used also for our interop buffer Truffle libraries.
      */
-    public static final class InteropCallData extends IndirectCallDataBase {
+    public static sealed class InteropCallData extends IndirectCallDataBase permits InteropCallData.Uncached {
 
-        private static final InteropCallData UNCACHED = new InteropCallData(CallerFlagsAssumptionSet.UNCACHED);
+        private static final class Uncached extends InteropCallData implements UnadoptableNode {
+            private Uncached() {
+                super(CallerFlagsAssumptionSet.UNCACHED);
+            }
+
+            @Override
+            public boolean isAdoptable() {
+                return false;
+            }
+        }
+
+        private static final Uncached UNCACHED = new Uncached();
 
         public InteropCallData() {
             this(new CallerFlagsAssumptionSet());
@@ -208,7 +225,8 @@ public abstract class IndirectCallData {
             super(flags);
         }
 
-        public boolean isUncached() {
+        @Override
+        public final boolean isUncached() {
             return this == UNCACHED;
         }
 
@@ -231,9 +249,20 @@ public abstract class IndirectCallData {
      * situation we still need to maintain a mapping of this node and its parent like for
      * {@link InteropCallData}.
      */
-    public static final class BoundaryCallData extends IndirectCallDataBase {
+    public static sealed class BoundaryCallData extends IndirectCallDataBase permits BoundaryCallData.Uncached {
 
-        private static final BoundaryCallData UNCACHED = new BoundaryCallData(CallerFlagsAssumptionSet.UNCACHED);
+        private static final class Uncached extends BoundaryCallData implements UnadoptableNode {
+            private Uncached() {
+                super(CallerFlagsAssumptionSet.UNCACHED);
+            }
+
+            @Override
+            public boolean isAdoptable() {
+                return false;
+            }
+        }
+
+        private static final Uncached UNCACHED = new Uncached();
 
         public BoundaryCallData() {
             this(new CallerFlagsAssumptionSet());
@@ -243,7 +272,8 @@ public abstract class IndirectCallData {
             super(flags);
         }
 
-        public boolean isUncached() {
+        @Override
+        public final boolean isUncached() {
             return this == UNCACHED;
         }
 

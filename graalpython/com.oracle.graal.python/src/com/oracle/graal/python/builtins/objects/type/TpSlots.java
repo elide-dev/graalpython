@@ -125,6 +125,7 @@ import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -1112,7 +1113,7 @@ public record TpSlots(TpSlot nb_bool, //
      * This should mirror the {@code slotdefs} in CPython <b>including the order</b>. Unlike CPython
      * we group the definitions to simplify the iteration over definitions for the same tp slot.
      */
-    private static final LinkedHashMap<TpSlotMeta, TpSlotDef[]> SLOTDEFS;
+    private static final Map<TpSlotMeta, TpSlotDef[]> SLOTDEFS;
     private static final Map<TruffleString, List<TpSlotMeta>> SPECIAL2SLOT;
 
     private static final Map<TruffleString, Set<Entry<TpSlotMeta, TpSlotDef[]>>> SPECIAL2SLOTDEF;
@@ -1243,7 +1244,7 @@ public record TpSlots(TpSlot nb_bool, //
         addSlotDef(s, TpSlotMeta.AM_ANEXT, TpSlotDef.withSimpleFunction(T___ANEXT__, PExternalFunctionWrapper.UNARYFUNC));
         addSlotDef(s, TpSlotMeta.AM_AITER, TpSlotDef.withSimpleFunction(T___AITER__, PExternalFunctionWrapper.UNARYFUNC));
 
-        SLOTDEFS = s;
+        SLOTDEFS = Collections.unmodifiableMap(s);
         SPECIAL2SLOT = new HashMap<>(SLOTDEFS.size() * 2);
         SPECIAL2SLOTDEF = new HashMap<>(SLOTDEFS.size() * 2);
         for (var e : SLOTDEFS.entrySet()) {
@@ -2007,6 +2008,7 @@ public record TpSlots(TpSlot nb_bool, //
     public abstract static class GetTpSlotsNode extends Node {
         public abstract TpSlots execute(Node inliningTarget, Object pythonClass);
 
+        @TruffleBoundary
         public static TpSlots executeUncached(Object pythonClass) {
             return GetTpSlotsNodeGen.getUncached().execute(null, pythonClass);
         }
@@ -2091,6 +2093,7 @@ public record TpSlots(TpSlot nb_bool, //
     public abstract static class GetObjectSlotsNode extends Node {
         public abstract TpSlots execute(Node inliningTarget, Object pythonObject);
 
+        @TruffleBoundary
         public static TpSlots executeUncached(Object pythonObject) {
             return GetObjectSlotsNodeGen.getUncached().execute(null, pythonObject);
         }

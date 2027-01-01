@@ -509,6 +509,18 @@ public final class PythonOptions {
     @EngineOption @Option(category = OptionCategory.INTERNAL, help = "", stability = OptionStability.EXPERIMENTAL) //
     public static final OptionKey<Integer> UncachedInterpreterThreshold = new OptionKey<>(-1);
 
+    @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Enable C API handle table and slot debug checks.", stability = OptionStability.EXPERIMENTAL) //
+    public static final OptionKey<Boolean> DebugCAPI = new OptionKey<>(false);
+
+    @EngineOption @Option(category = OptionCategory.INTERNAL, help = "Maximum invalidations before a PythonClass type-stable assumption stays permanently invalid.", stability = OptionStability.EXPERIMENTAL) //
+    public static final OptionKey<Integer> TypeStableInvalidationsMax = new OptionKey<>(10);
+
+    @EngineOption @Option(category = OptionCategory.INTERNAL, help = "Maximum invalidations before an MRO lookup-stable assumption stays permanently invalid.", stability = OptionStability.EXPERIMENTAL) //
+    public static final OptionKey<Integer> LookupStableInvalidationsMax = new OptionKey<>(3);
+
+    @EngineOption @Option(category = OptionCategory.INTERNAL, usageSyntax = "true|false", help = "Record stack traces for temporary locals during bytecode compilation.", stability = OptionStability.EXPERIMENTAL) //
+    public static final OptionKey<Boolean> TrackTempLocals = new OptionKey<>(false);
+
     public static final OptionDescriptors DESCRIPTORS = new PythonOptionsOptionDescriptors();
 
     @CompilationFinal(dimensions = 1) private static final OptionKey<?>[] ENGINE_OPTION_KEYS;
@@ -581,7 +593,7 @@ public final class PythonOptions {
                 return (T) optionValuesStorage[i];
             }
         }
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw new IllegalStateException("Using Python options with a non-Python option key");
     }
 

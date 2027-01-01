@@ -191,7 +191,7 @@ public abstract class TpSlot {
         final Object safeGetOrRaise(TruffleWeakReference<Object> weakRef, Node inliningTarget, TruffleString attributeName) {
             Object result = safeGet(weakRef);
             if (result == null) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(inliningTarget, PythonBuiltinClassType.AttributeError, attributeName);
             }
             return result;
@@ -421,6 +421,8 @@ public abstract class TpSlot {
      * tend to be complex or need thread state/frame/etc., we prefer to call the PE'd call target as
      * opposed to doing boundary call with appropriate call context to the uncached node.
      */
+    // Populated during static initialization of builtin slots and frozen before context creation.
+    @SuppressWarnings("TruffleBuildTimeMutableStatic")
     abstract static class TpSlotBuiltinCallTargetRegistry {
         private static final AtomicInteger globalIndex = new AtomicInteger();
         private static boolean countRead = false;

@@ -45,6 +45,7 @@ import static com.oracle.graal.python.builtins.objects.decimal.DecimalUtils.pow1
 
 import java.math.BigInteger;
 
+import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.decimal.DecimalUtils.Value;
 import com.oracle.graal.python.builtins.objects.decimal.PDecimal.Kind;
 
@@ -56,7 +57,7 @@ import com.oracle.graal.python.builtins.objects.decimal.PDecimal.Kind;
 final class DecimalPowerMath {
     private static final BigInteger HUNDRED = BigInteger.valueOf(100);
     private static final BigInteger THOUSAND = BigInteger.valueOf(1000);
-    private static String logTenDigits = "23025850929940456840179914546843642076011014886";
+    private static final String INITIAL_LOG_TEN_DIGITS = "23025850929940456840179914546843642076011014886";
 
     private DecimalPowerMath() {
     }
@@ -120,7 +121,14 @@ final class DecimalPowerMath {
 
     private static BigInteger logTen(long places) {
         int p = Math.toIntExact(places);
-        String logTenDigits = DecimalPowerMath.logTenDigits;
+        PythonLanguage language = null;
+        String logTenDigits = INITIAL_LOG_TEN_DIGITS;
+        try {
+            language = PythonLanguage.get(null);
+            logTenDigits = language.getDecimalLogTenDigits();
+        } catch (IllegalStateException ignored) {
+            // Fall back to initial digits if called without an active language context.
+        }
         if (p >= logTenDigits.length()) {
             for (int extra = 3;; extra += 3) {
                 long scaleExponent = (long) p + extra + 2;
@@ -132,7 +140,9 @@ final class DecimalPowerMath {
                         end--;
                     }
                     logTenDigits = approximation.substring(0, end - 1);
-                    DecimalPowerMath.logTenDigits = logTenDigits;
+                    if (language != null) {
+                        language.setDecimalLogTenDigits(logTenDigits);
+                    }
                     break;
                 }
             }

@@ -127,7 +127,7 @@ public abstract class PyTraceBackPrint {
 
     public static void fileWriteString(VirtualFrame frame, Node inliningTarget, Object file, TruffleString data, PyObjectGetAttr getAttr, CallNode callNode) {
         if (file == PNone.NO_VALUE) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.getUncached().raiseBadInternalCall(inliningTarget);
         }
         final Object writeMethod = getAttr.execute(frame, inliningTarget, file, T_WRITE);

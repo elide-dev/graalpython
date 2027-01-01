@@ -880,14 +880,13 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 re.printStackTrace(new PrintWriter(sw));
                 sb.append(sw);
             } else {
-                return "Run with -Dorg.graalvm.python.trackTempLocals=true to get a stack trace.";
+                return "Run with --python.TrackTempLocals=true to get a stack trace.";
             }
         }
         return sb.toString();
     }
 
     private static final boolean TEMP_LOCAL_TRACKING_ENABLED = PythonOptions.detailedAssertionsEnabled();
-    private static final boolean TRACK_TEMP_LOCALS = Boolean.getBoolean("org.graalvm.python.trackTempLocals");
 
     private HashMap<BytecodeLocal, Object> temporaryLocalsTraces = TEMP_LOCAL_TRACKING_ENABLED ? new HashMap<>() : null;
     private HashSet<BytecodeLocal> temporaryLocals = new HashSet<>();
@@ -897,7 +896,8 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         temporaryLocals.add(local);
         assert isTemporaryLocal(local);
         if (TEMP_LOCAL_TRACKING_ENABLED) {
-            Object previous = temporaryLocalsTraces.put(local, TRACK_TEMP_LOCALS ? new RuntimeException() : local);
+            boolean trackTempLocals = ctx.language.getEngineOption(PythonOptions.TrackTempLocals);
+            Object previous = temporaryLocalsTraces.put(local, trackTempLocals ? new RuntimeException() : local);
             if (previous != null) {
                 throw new AssertionError();
             }

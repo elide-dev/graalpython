@@ -401,6 +401,7 @@ public final class CodeBuiltins extends PythonBuiltins {
             return PFactory.createSequenceIterator(language, tuple);
         }
 
+        @TruffleBoundary
         private static List<PTuple> computeLinesForBytecodeDSLInterpreter(PBytecodeDSLRootNode root) {
             BytecodeNode bytecodeNode = root.getBytecodeNode().ensureSourceInformation();
             List<int[]> triples = new ArrayList<>();
@@ -440,6 +441,7 @@ public final class CodeBuiltins extends PythonBuiltins {
          * The node itself covers the ranges [0, 4], [9, 15], and [18, 20]. These ranges are
          * assigned the line number of the node.
          */
+        @TruffleBoundary
         private static void traverseSourceInformationTree(SourceInformationTree tree, List<int[]> triples) {
             int startIndex = tree.getStartBytecodeIndex();
             SourceSection section = tree.getSourceSection();
@@ -465,6 +467,7 @@ public final class CodeBuiltins extends PythonBuiltins {
          * instrumented. We create new triples with stable instruction indices by walking the
          * instructions. We also coalesce triples with the same line numbers.
          */
+        @TruffleBoundary
         private static List<PTuple> convertTripleBcisToInstructionIndices(BytecodeNode bytecodeNode, PythonLanguage language, List<int[]> triples) {
             List<PTuple> result = new ArrayList<>(triples.size());
             int tripleIndex = 0;

@@ -108,7 +108,9 @@ import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.strings.TruffleString;
 
@@ -121,9 +123,8 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
     static final String J_DEFAULT_CIPHER_STRING = "DEFAULT:!aNULL:!eNULL:!MD5:!3DES:!DES:!RC4:!IDEA:!SEED:!aDSS:!SRP:!PSK";
     static final TruffleString T_DEFAULT_CIPHER_STRING = tsLiteral(J_DEFAULT_CIPHER_STRING);
 
-    private static List<SSLProtocol> supportedProtocols;
-    private static SSLProtocol minimumVersion;
-    private static SSLProtocol maximumVersion;
+    public record SSLProtocolDefaults(List<SSLProtocol> supportedProtocols, SSLProtocol minimumVersion, SSLProtocol maximumVersion) {
+    }
 
     public static final SSLCipher[] defaultCiphers;
 
@@ -143,17 +144,21 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
      */
     public static final int HOSTFLAG_NEVER_CHECK_SUBJECT = 0x20;
 
+    @TruffleBoundary
     public static List<SSLProtocol> getSupportedProtocols() {
+        List<SSLProtocol> supportedProtocols = ensureDefaults(PythonContext.get(null)).supportedProtocols();
         assert supportedProtocols != null : "Uninitialized protocols";
         return supportedProtocols;
     }
 
+    @TruffleBoundary
     public static SSLProtocol getMinimumVersion() {
-        return minimumVersion;
+        return ensureDefaults(PythonContext.get(null)).minimumVersion();
     }
 
+    @TruffleBoundary
     public static SSLProtocol getMaximumVersion() {
-        return maximumVersion;
+        return ensureDefaults(PythonContext.get(null)).maximumVersion();
     }
 
     static {
@@ -212,11 +217,18 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
         }
     }
 
-    private static synchronized void loadDefaults(PythonContext pythonContext) {
+    private static synchronized SSLProtocolDefaults ensureDefaults(PythonContext pythonContext) {
+        SSLProtocolDefaults existing = pythonContext.getSSLProtocolDefaults();
+        if (existing != null) {
+            return existing;
+        }
         if (pythonContext.getEnv().isPreInitialization()) {
             // The values are dependent on system properties, don't bake them into the image
             throw new AssertionError("SSL module initialized during pre-initialization");
         }
+        List<SSLProtocol> supportedProtocols;
+        SSLProtocol minimumVersion = null;
+        SSLProtocol maximumVersion = null;
         try (ProtocolProbeRandom random = new ProtocolProbeRandom(pythonContext)) {
             SSLContext context = SSLContext.getInstance("TLS");
             context.init(null, null, random.asSecureRandom());
@@ -234,8 +246,11 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
         } catch (NoSuchAlgorithmException | KeyManagementException | PException e) {
             // This module is not essential for the interpreter to function, so don't fail
             // at startup, let it fail, when it gets used
-            supportedProtocols = new ArrayList<>();
+            supportedProtocols = Collections.emptyList();
         }
+        SSLProtocolDefaults defaults = new SSLProtocolDefaults(supportedProtocols, minimumVersion, maximumVersion);
+        pythonContext.setSSLProtocolDefaults(defaults);
+        return defaults;
     }
 
     /**
@@ -267,7 +282,7 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
     @Override
     public void postInitialize(Python3Core core) {
         super.postInitialize(core);
-        loadDefaults(core.getContext());
+        List<SSLProtocol> supportedProtocols = ensureDefaults(core.getContext()).supportedProtocols();
         PythonModule module = core.lookupBuiltinModule(T__SSL);
         module.setAttribute(tsLiteral("OPENSSL_VERSION_NUMBER"), 0);
         PTuple versionInfo = PFactory.createTuple(core.getLanguage(), new int[]{9, 9, 9, 9, 9});
@@ -502,13 +517,16 @@ public final class SSLModuleBuiltins extends PythonBuiltins {
 
         private TruffleFile toTruffleFile(VirtualFrame frame, Node inliningTarget, PyUnicodeFSDecoderNode asPath, Object fileObject, TruffleString.ToJavaStringNode toJavaStringNode,
                         PConstructAndRaiseNode.Lazy constructAndRaiseNode) throws PException {
+            String path = toJavaStringNode.execute(asPath.execute(frame, fileObject));
             TruffleFile file;
             try {
-                file = getContext().getEnv().getPublicTruffleFile(toJavaStringNode.execute(asPath.execute(frame, fileObject)));
+                file = getContext().getEnv().getPublicTruffleFile(path);
                 if (!file.exists()) {
                     throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, OSErrorEnum.ENOENT);
                 }
                 return file;
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Exception e) {
                 throw constructAndRaiseNode.get(inliningTarget).raiseOSError(frame, e);
             }

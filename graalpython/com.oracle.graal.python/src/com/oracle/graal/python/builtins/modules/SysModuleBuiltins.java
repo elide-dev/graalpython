@@ -760,8 +760,9 @@ public final class SysModuleBuiltins extends PythonBuiltins {
         sys.setAttribute(tsInternedLiteral("_base_executable"), baseExecutable.isEmpty() ? executable : baseExecutable);
 
         TruffleString pycachePrefix = context.getOption(PythonOptions.PyCachePrefix);
-        if (pycachePrefix.isEmpty() && System.getenv("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX") != null) {
-            pycachePrefix = PythonUtils.toTruffleStringUncached(System.getenv("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX"));
+        String envPycachePrefix = context.getEnv().getEnvironment().get("GRAALPY_BYTECODE_DSL_PYTHONPYCACHEPREFIX");
+        if (pycachePrefix.isEmpty() && envPycachePrefix != null) {
+            pycachePrefix = PythonUtils.toTruffleStringUncached(envPycachePrefix);
         }
         sys.setAttribute(tsInternedLiteral("pycache_prefix"), pycachePrefix.isEmpty() ? PNone.NONE : pycachePrefix);
 
@@ -1425,6 +1426,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
     public abstract static class AuditNode extends Node {
         protected abstract void executeInternal(VirtualFrame frame, Node inliningTarget, TruffleString event, Object[] arguments);
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         public static void auditUncached(TruffleString event, Object... arguments) {
             SysModuleBuiltinsFactory.AuditNodeGen.getUncached().executeInternal(null, null, event, arguments);
         }
@@ -1893,6 +1895,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         private static SyntaxErrData parseSyntaxError(Object err) {
             Object v, msg;
             TruffleString fileName = null, text = null;
@@ -2053,6 +2056,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             fileWriteString(file, string);
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         protected void printException(Node inliningTarget, TracebackBuiltins.GetTracebackFrameNode getTbFrameNode, TracebackBuiltins.MaterializeTruffleStacktraceNode materializeStNode,
                         PythonModule sys, Object out, Object excValue, ExceptionPrintContext ctx, IteratorNodes.ToArrayNode toArrayNode) {
             Object value = excValue;
@@ -2157,6 +2161,7 @@ public final class SysModuleBuiltins extends PythonBuiltins {
             }
         }
 
+        @TruffleBoundary(transferToInterpreterOnException = false)
         protected void printExceptionGroup(Node inliningTarget, TracebackBuiltins.GetTracebackFrameNode getTbFrameNode, TracebackBuiltins.MaterializeTruffleStacktraceNode materializeStNode,
                         PythonModule sys, Object out, Object excValue, Set<Object> seen, ExceptionPrintContext ctx, IteratorNodes.ToArrayNode toArrayNode) {
             Object value = excValue;

@@ -88,7 +88,7 @@ abstract class CastToJavaLongNode extends PNodeWithContext {
     @InliningCutoff
     static long doNativeObject(Node inliningTarget, PythonAbstractNativeObject x) {
         if (PyLongCheckNode.doNative(x)) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError, ErrorMessages.CASTING_A_NATIVE_INT_OBJECT_IS_NOT_IMPLEMENTED_YET);
         }
         // the object's type is not a subclass of 'int'

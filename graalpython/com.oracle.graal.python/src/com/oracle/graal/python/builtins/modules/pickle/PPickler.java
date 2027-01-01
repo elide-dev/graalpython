@@ -136,6 +136,7 @@ import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -144,7 +145,7 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.Shape;
-import com.oracle.truffle.api.profiles.BranchProfile;
+import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedIntValueProfile;
 import com.oracle.truffle.api.strings.TranscodingErrorHandler;
@@ -617,7 +618,6 @@ public class PPickler extends PythonBuiltinObject {
 
         @CompilationFinal private long seenTypes;
 
-        private final BranchProfile storageChangedProfile = BranchProfile.create();
         private final int depth;
         // Keep recursive profiles separate for each role in the pickle stream.
         @Child private SaveNode dictKeySaveNode;
@@ -738,12 +738,21 @@ public class PPickler extends PythonBuiltinObject {
             HashingStorageIteratorNext nextNode = ensureHashingStorageIteratorNext();
             HashingStorageIteratorKey getKeyNode = ensureHashingStorageIteratorKey();
             HashingStorageIteratorValue getValueNode = ensureHashingStorageIteratorValue();
-            while (nextNode.executeCached(storage, it)) {
-                Object value = getValueNode.executeCached(storage, it);
-                Object key = getKeyNode.executeCached(storage, it);
-                if (checkModule(frame, getLookupGlobalAttrNode(), moduleName, value, global, dottedPath)) {
-                    return asStringStrict(key);
+            int loopCount = 0;
+            try {
+                while (nextNode.executeCached(storage, it)) {
+                    TruffleSafepoint.poll(this);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object value = getValueNode.executeCached(storage, it);
+                    Object key = getKeyNode.executeCached(storage, it);
+                    if (checkModule(frame, getLookupGlobalAttrNode(), moduleName, value, global, dottedPath)) {
+                        return asStringStrict(key);
+                    }
                 }
+            } finally {
+                LoopNode.reportLoopCount(this, loopCount);
             }
             return T___MAIN__;
         }
@@ -1155,7 +1164,7 @@ public class PPickler extends PythonBuiltinObject {
         }
 
         // collections
-        private void saveHashingStorageBatched(VirtualFrame frame, PPickler pickler, PHashingCollection collection,
+        private void saveHashingStorageBatched(VirtualFrame frame, Node inliningTarget, InlinedBranchProfile storageChangedProfile, PPickler pickler, PHashingCollection collection,
                         byte opcodeBatch, TruffleString name, boolean saveValues) {
             HashingStorage storage = collection.getDictStorage();
             int initialSize = getHashingStorageLength(storage);
@@ -1167,42 +1176,61 @@ public class PPickler extends PythonBuiltinObject {
                 getValueNode = ensureHashingStorageIteratorValue();
             }
             int i;
-            do {
-                i = 0;
-                pickler.write(this, PickleUtils.OPCODE_MARK);
-                while (nextNode.executeCached(storage, it)) {
-                    Object key = getKeyNode.executeCached(storage, it);
-                    if (saveValues) {
-                        Object value = getValueNode.executeCached(storage, it);
-                        saveDictKey(frame, pickler, key);
-                        saveDictValue(frame, pickler, value);
-                    } else {
-                        saveSetElement(frame, pickler, key);
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    i = 0;
+                    pickler.write(this, PickleUtils.OPCODE_MARK);
+                    while (nextNode.executeCached(storage, it)) {
+                        TruffleSafepoint.poll(inliningTarget);
+                        if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                            loopCount++;
+                        }
+                        Object key = getKeyNode.executeCached(storage, it);
+                        if (saveValues) {
+                            Object value = getValueNode.executeCached(storage, it);
+                            saveDictKey(frame, pickler, key);
+                            saveDictValue(frame, pickler, value);
+                        } else {
+                            saveSetElement(frame, pickler, key);
+                        }
+                        HashingStorage current = collection.getDictStorage();
+                        if (current != storage) {
+                            storageChangedProfile.enter(inliningTarget);
+                            it.checkStorageTransition(storage, current);
+                            storage = current;
+                        }
+                        if (++i == PickleUtils.BATCHSIZE) {
+                            break;
+                        }
                     }
-                    HashingStorage current = collection.getDictStorage();
-                    if (current != storage) {
-                        storageChangedProfile.enter();
-                        it.checkStorageTransition(storage, current);
-                        storage = current;
+                    pickler.write(this, opcodeBatch);
+                    if (getHashingStorageLength(collection.getDictStorage()) != initialSize) {
+                        throw raise(PythonBuiltinClassType.RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, name);
                     }
-                    if (++i == PickleUtils.BATCHSIZE) {
-                        break;
-                    }
-                }
-                pickler.write(this, opcodeBatch);
-                if (getHashingStorageLength(collection.getDictStorage()) != initialSize) {
-                    throw raise(PythonBuiltinClassType.RuntimeError, ErrorMessages.CHANGED_SIZE_DURING_ITERATION, name);
-                }
-            } while (i == PickleUtils.BATCHSIZE);
+                } while (i == PickleUtils.BATCHSIZE);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
         }
 
         private void saveSetHashingStorage(VirtualFrame frame, PPickler pickler, HashingStorage storage) {
             HashingStorageIterator it = getHashingStorageIterator(storage);
             HashingStorageIteratorNext next = ensureHashingStorageIteratorNext();
             HashingStorageIteratorKey getKeyNode = ensureHashingStorageIteratorKey();
-            while (next.executeCached(storage, it)) {
-                Object item = getKeyNode.executeCached(storage, it);
-                saveSetElement(frame, pickler, item);
+            int loopCount = 0;
+            try {
+                while (next.executeCached(storage, it)) {
+                    TruffleSafepoint.poll(this);
+                    if (CompilerDirectives.hasNextTier() && loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object item = getKeyNode.executeCached(storage, it);
+                    saveSetElement(frame, pickler, item);
+                }
+            } finally {
+                LoopNode.reportLoopCount(this, loopCount);
             }
         }
 
@@ -1825,7 +1853,7 @@ public class PPickler extends PythonBuiltinObject {
             memoPut(pickler, proto, fastMode, obj);
         }
 
-        private void batchDictExact(VirtualFrame frame, PPickler pickler, PDict dict) {
+        private void batchDictExact(VirtualFrame frame, Node inliningTarget, InlinedBranchProfile storageChangedProfile, PPickler pickler, PDict dict) {
             final HashingStorage storage = dict.getDictStorage();
             final int length = getHashingStorageLength(storage);
             // Special-case len(d) == 1 to save space.
@@ -1842,7 +1870,7 @@ public class PPickler extends PythonBuiltinObject {
                 pickler.write(this, PickleUtils.OPCODE_SETITEM);
             } else {
                 // Write in batches of BATCHSIZE.
-                saveHashingStorageBatched(frame, pickler, dict, PickleUtils.OPCODE_SETITEMS, T_DICTIONARY, true);
+                saveHashingStorageBatched(frame, inliningTarget, storageChangedProfile, pickler, dict, PickleUtils.OPCODE_SETITEMS, T_DICTIONARY, true);
             }
         }
 
@@ -1857,7 +1885,8 @@ public class PPickler extends PythonBuiltinObject {
             }
         }
 
-        private void saveDict(VirtualFrame frame, Node inliningTarget, PyObjectCallMethodObjArgs callMethod, PPickler pickler, int proto, boolean fastMode, PDict obj) {
+        private void saveDict(VirtualFrame frame, Node inliningTarget, InlinedBranchProfile storageChangedProfile, PyObjectCallMethodObjArgs callMethod, PPickler pickler, int proto,
+                        boolean fastMode, PDict obj) {
             if (fastMode) {
                 fastSaveEnter(pickler, obj);
             }
@@ -1873,7 +1902,7 @@ public class PPickler extends PythonBuiltinObject {
 
             if (getHashingStorageLength(obj.getDictStorage()) > 0) {
                 if (proto > 0) {
-                    batchDictExact(frame, pickler, obj);
+                    batchDictExact(frame, inliningTarget, storageChangedProfile, pickler, obj);
                 } else {
                     final Object items = callMethod.execute(frame, inliningTarget, obj, T_ITEMS);
                     batchDict(frame, pickler, proto, getIter(frame, items));
@@ -1885,7 +1914,7 @@ public class PPickler extends PythonBuiltinObject {
             }
         }
 
-        private void saveSet(VirtualFrame frame, PythonContext ctx, PPickler pickler, int proto, boolean fastMode, PSet obj) {
+        private void saveSet(VirtualFrame frame, Node inliningTarget, InlinedBranchProfile storageChangedProfile, PythonContext ctx, PPickler pickler, int proto, boolean fastMode, PSet obj) {
             Object reduceValue;
             if (proto < 4) {
                 Object items = createList(frame, obj);
@@ -1904,7 +1933,7 @@ public class PPickler extends PythonBuiltinObject {
             }
 
             // Write in batches of BATCHSIZE.
-            saveHashingStorageBatched(frame, pickler, obj, PickleUtils.OPCODE_ADDITEMS, T_SET, false);
+            saveHashingStorageBatched(frame, inliningTarget, storageChangedProfile, pickler, obj, PickleUtils.OPCODE_ADDITEMS, T_SET, false);
         }
 
         private void saveFrozenset(VirtualFrame frame, PythonContext ctx, PPickler pickler, int proto, boolean fastMode, PFrozenSet obj) {
@@ -2510,7 +2539,8 @@ public class PPickler extends PythonBuiltinObject {
                         @Cached CallNode callNode,
                         @Cached PyObjectCallMethodObjArgs callMethod,
                         @Cached InlinedIntValueProfile protoProfile,
-                        @Cached InlinedConditionProfile fastModeProfile) {
+                        @Cached InlinedConditionProfile fastModeProfile,
+                        @Cached InlinedBranchProfile storageChangedProfile) {
             Object obj = objArg;
             int proto = protoProfile.profile(inliningTarget, pickler.getProto());
             boolean fastMode = fastModeProfile.profile(inliningTarget, pickler.isFast());
@@ -2585,11 +2615,11 @@ public class PPickler extends PythonBuiltinObject {
                 return;
             } else if (obj instanceof PDict dict && PGuards.isBuiltinDict(dict)) {
                 profileSeen(SEEN_DICT);
-                saveDict(frame, inliningTarget, callMethod, pickler, proto, fastMode, dict);
+                saveDict(frame, inliningTarget, storageChangedProfile, callMethod, pickler, proto, fastMode, dict);
                 return;
             } else if (obj instanceof PSet set && PGuards.isBuiltinSet(set)) {
                 profileSeen(SEEN_SET);
-                saveSet(frame, ctx, pickler, proto, fastMode, set);
+                saveSet(frame, inliningTarget, storageChangedProfile, ctx, pickler, proto, fastMode, set);
                 return;
             } else if (obj instanceof PFrozenSet frozenSet && PGuards.isBuiltinFrozenSet(frozenSet)) {
                 profileSeen(SEEN_FROZENSET);

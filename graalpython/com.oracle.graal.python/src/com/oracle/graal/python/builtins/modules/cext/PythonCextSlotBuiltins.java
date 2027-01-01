@@ -119,6 +119,7 @@ import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.sequence.storage.NativeByteSequenceStorage;
 import com.oracle.graal.python.runtime.sequence.storage.NativeObjectSequenceStorage;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -163,8 +164,7 @@ public final class PythonCextSlotBuiltins {
             } else if (object instanceof PBuiltinFunction builtinFunction) {
                 resolved = builtinFunction;
             } else {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw CompilerDirectives.shouldNotReachHere("requesting PyMethodDef for an incompatible function/method type: " + object.getClass().getSimpleName());
+                throw incompatibleMethodDefType("requesting", object);
             }
             long methodDefPtr = readNode.execute(inliningTarget, resolved, METHOD_DEF_PTR, NULLPTR);
             if (methodDefPtr != NULLPTR) {
@@ -187,12 +187,16 @@ public final class PythonCextSlotBuiltins {
             } else if (object instanceof PBuiltinFunction builtinFunction) {
                 resolved = builtinFunction;
             } else {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
-                throw CompilerDirectives.shouldNotReachHere("writing PyMethodDef for an incompatible function/method type: " + object.getClass().getSimpleName());
+                throw incompatibleMethodDefType("writing", object);
             }
             writeNode.execute(inliningTarget, resolved, METHOD_DEF_PTR, methodDefPtr);
             return NULLPTR;
         }
+    }
+
+    @TruffleBoundary
+    private static RuntimeException incompatibleMethodDefType(String operation, Object object) {
+        throw CompilerDirectives.shouldNotReachHere(operation + " PyMethodDef for an incompatible function/method type: " + object.getClass().getSimpleName());
     }
 
     @CApiBuiltin(ret = PyObject, args = {PyCFunctionObject}, call = Ignored, retConversion = ToNativeBorrowedNode.class, argConversions = {NativeToPythonNode.class})

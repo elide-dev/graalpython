@@ -72,6 +72,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.EarlyInline;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -267,6 +268,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Shared @Cached PRaiseNode raise,
                         @Shared @Cached TruffleString.EqualNode equalNode,
                         @Cached("co_kwonlyargcount") int cachedKwOnlyArgCount) {
+            CompilerAsserts.partialEvaluationConstant(cachedKwOnlyArgCount);
             int kwonly_given = 0;
             for (int i = 0; i < cachedKwOnlyArgCount; i++) {
                 if (PArguments.getArgument(pArguments, co_argcount + i) != null) {
@@ -358,6 +360,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             }
         }
 
+        @TruffleBoundary
         protected static HandleTooManyArgumentsNode getUncached() {
             return HandleTooManyArgumentsNodeGen.getUncached();
         }
@@ -378,7 +381,6 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Cached(inline = false) IsSubtypeNode isSubtypeMRONode,
                         @Cached PRaiseNode raiseNode) {
             if (!isSubtypeMRONode.execute(getClassNode.execute(inliningTarget, self), callable.getEnclosingType())) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.TypeError, ErrorMessages.DESCR_S_FOR_P_OBJ_DOESNT_APPLY_TO_P,
                                 callable.getName(), callable.getEnclosingType(), self);
             }
@@ -412,6 +414,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             int take = Math.min(num_args, co_argcount - upfront);
             // Direct stores let Graal eliminate the temporary argument array even for indirect calls. Workaround for GR-82219
             if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(take) && take <= 8) {
+                CompilerAsserts.partialEvaluationConstant(take);
                 for (int i = 0; i < take; i++) {
                     PArguments.setArgument(pArguments, upfront + i, args_w[i]);
                 }
@@ -427,6 +430,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             return co_argcount;
         }
 
+        @TruffleBoundary
         protected static ApplyPositionalArguments getUncached() {
             return ApplyPositionalArgumentsNodeGen.getUncached();
         }
@@ -581,6 +585,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
 
             @Idempotent // I think this is true, I would just like the assertion
             protected static boolean nameIsAtIndex(TruffleString[] parameters, TruffleString name, int index) {
+                CompilerAsserts.neverPartOfCompilation();
                 return uncached(parameters, name, TruffleString.EqualNode.getUncached()) == index;
             }
 
@@ -599,6 +604,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             static int cached(TruffleString[] parameters, TruffleString name,
                             @Cached("parameters.length") int cachedLen,
                             @Shared @Cached TruffleString.EqualNode equalNode) {
+                CompilerAsserts.partialEvaluationConstant(cachedLen);
                 int idx = -1;
                 for (int i = 0; i < cachedLen; i++) {
                     if (equalNode.execute(parameters[i], name, TS_ENCODING)) {
@@ -686,6 +692,8 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                         @Cached("input_argcount") int cachedInputArgcount,
                         @Cached("co_argcount") int cachedArgcount,
                         @Shared @Cached InlinedConditionProfile missingProfile) {
+            CompilerAsserts.partialEvaluationConstant(cachedInputArgcount);
+            CompilerAsserts.partialEvaluationConstant(cachedArgcount);
             TruffleString[] missingNames = null;
             int firstDefaultArgIdx = cachedArgcount - defaults.length;
             int missingCnt = 0;
@@ -843,11 +851,13 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
             return PythonLanguage.get(this).isSingleContext();
         }
 
+        @TruffleBoundary
         protected static boolean kwIsCorrect(PKeyword[] kwdefaults, TruffleString kwname, PKeyword result) {
             return doUncached(kwdefaults, kwname, TruffleString.EqualNode.getUncached()) == result;
         }
 
         protected static TruffleString.EqualNode getUncachedEqualNode() {
+            CompilerAsserts.neverPartOfCompilation();
             return TruffleString.EqualNode.getUncached();
         }
 
@@ -866,6 +876,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
         static PKeyword doCached(PKeyword[] kwdefaults, TruffleString kwname,
                         @Cached("kwdefaults.length") int cachedLength,
                         @Shared @Cached TruffleString.EqualNode equalNode) {
+            CompilerAsserts.partialEvaluationConstant(cachedLength);
             for (int j = 0; j < cachedLength; j++) {
                 if (equalNode.execute(kwdefaults[j].getName(), kwname, TS_ENCODING)) {
                     return kwdefaults[j];
@@ -940,7 +951,7 @@ public abstract class CreateArgumentsNode extends PNodeWithContext {
                 return getter.fromPFunction((PFunction) function);
             }
         }
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw new IllegalStateException("cannot create arguments for non-function-or-method");
     }
 

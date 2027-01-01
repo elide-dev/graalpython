@@ -572,6 +572,7 @@ public final class TimeModuleBuiltins extends PythonBuiltins {
             return PythonUtils.formatJString(format, arg1);
         }
 
+        @TruffleBoundary
         private static String dateFormat(int[] date) {
             return PythonUtils.formatJString("%02d/%02d/", date[TM_MON], date[TM_MDAY]) + truncYear(date[TM_YEAR]);
         }

@@ -2203,6 +2203,8 @@ public final class EmulatedPosixSupport extends PosixResources {
             this.startMillis = System.currentTimeMillis();
         }
 
+        // Host daemon timer thread so pending alarms never require guest thread permission or block context close.
+        @SuppressWarnings("TruffleRestrictedApi")
         void start() {
             thread = new Thread(() -> {
                 try {
@@ -2713,7 +2715,7 @@ public final class EmulatedPosixSupport extends PosixResources {
         throw shouldNotReachHere("Execv must not return normally");
     }
 
-    @TruffleBoundary
+    @TruffleBoundary(transferToInterpreterOnException = false)
     private void execvInternal(String[] cmd) throws IOException {
         TruffleProcessBuilder builder = context.getEnv().newProcessBuilder(cmd);
         builder.clearEnvironment(true);
@@ -2745,6 +2747,8 @@ public final class EmulatedPosixSupport extends PosixResources {
     }
 
     @Override
+    // Host stream-pump threads for child process stdio pipes (must work even when guest threads are disabled).
+    @SuppressWarnings("TruffleRestrictedApi")
     @TruffleBoundary
     public int system(Object commandObj) {
         if (PythonImageBuildOptions.WITHOUT_PLATFORM_ACCESS) {

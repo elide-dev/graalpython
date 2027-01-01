@@ -75,6 +75,8 @@ public final class ProcessWrapper extends Process {
     private final ChannelPump outThread;
     private final ChannelPump errThread;
 
+    // Host stream-pump threads bridge child Process streams to NIO Pipe channels outside any guest context.
+    @SuppressWarnings("TruffleRestrictedApi")
     public ProcessWrapper(Process process, boolean pipeStdin, boolean pipeStdout, boolean pipeStderr) throws IOException {
         this.process = process;
         if (pipeStdin) {

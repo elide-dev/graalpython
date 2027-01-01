@@ -43,6 +43,8 @@ import com.oracle.truffle.api.TruffleSafepoint;
  * already on a platform thread and do not cross the queue again.
  */
 public final class NativeThreadAffinity {
+    // Scoped worker-thread handoff set before TruffleContext.enter() and cleared in finally.
+    @SuppressWarnings("TruffleStaticContextState")
     private static final ThreadLocal<NativeThreadAffinity> CURRENT = new ThreadLocal<>();
     private final WeakReference<Thread> owner;
     private final PythonContext context;

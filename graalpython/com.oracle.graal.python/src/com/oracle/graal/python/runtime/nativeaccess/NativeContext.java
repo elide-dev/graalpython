@@ -50,6 +50,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.PythonOS;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -76,6 +77,7 @@ public final class NativeContext {
     private final ThreadLocal<Object> callState;
     final Object arena;
 
+    @TruffleBoundary
     public static NativeContext create() {
         return new NativeContext();
     }
@@ -100,6 +102,11 @@ public final class NativeContext {
             if (result != 0) {
                 // TODO(native-access) log error
             }
+        }
+        if (windowsLookupArena != null) {
+            NativeAccessSupport.closeArena(windowsLookupArena);
+            windowsLookupArena = null;
+            windowsLookup = null;
         }
         NativeAccessSupport.closeArena(arena);
     }
@@ -146,7 +153,6 @@ public final class NativeContext {
         return defaultLibrary;
     }
 
-    @SuppressWarnings("static-method")
     long lookupOptionalSymbol(long library, String name) {
         // TODO(native-access) if logging enabled, keep track of ptr->name mappings
         long nativeName = NativeMemory.javaStringToNativeUtf8(name);
@@ -183,19 +189,19 @@ public final class NativeContext {
     private static final MethodHandle DLERROR = NativeAccessSupport.createDowncallHandle(false, false, SINT64);
     private static final MethodHandle LOAD_LIBRARY_EX_CAPTURED = isWindows() ? NativeAccessSupport.createDowncallHandle(false, true, SINT64, POINTER, POINTER, SINT32) : null;
 
-    private static long dlopenPtr;
-    private static long dlclosePtr;
-    private static long dlsymPtr;
-    private static long dlerrorPtr;
-    private static long loadLibraryExPtr;
-    private static long freeLibraryPtr;
-    private static long getProcAddressPtr;
-    private static long setLastErrorPtr;
-    private static long formatMessagePtr;
-    private static Object windowsLookupArena;
-    private static NativeLibraryLookup windowsLookup;
+    private long dlopenPtr;
+    private long dlclosePtr;
+    private long dlsymPtr;
+    private long dlerrorPtr;
+    private long loadLibraryExPtr;
+    private long freeLibraryPtr;
+    private long getProcAddressPtr;
+    private long setLastErrorPtr;
+    private long formatMessagePtr;
+    private Object windowsLookupArena;
+    private NativeLibraryLookup windowsLookup;
 
-    private static void ensureLoader() throws UnsupportedOperationException {
+    private void ensureLoader() throws UnsupportedOperationException {
         if (isWindows()) {
             if (loadLibraryExPtr != 0) {
                 assert freeLibraryPtr != 0;
@@ -216,6 +222,9 @@ public final class NativeContext {
             formatMessagePtr = NativeAccessSupport.lookupSymbol(windowsLookup, "FormatMessageW");
             return;
         }
+        if (dlopenPtr != 0) {
+            return;
+        }
         dlopenPtr = NativeAccessSupport.lookupDefault("dlopen");
         dlclosePtr = NativeAccessSupport.lookupDefault("dlclose");
         dlsymPtr = NativeAccessSupport.lookupDefault("dlsym");
@@ -227,7 +236,7 @@ public final class NativeContext {
     }
 
     @TruffleBoundary
-    private static NativeLibraryLoadException createLoadLibraryException(int windowsErrorCode) {
+    private NativeLibraryLoadException createLoadLibraryException(int windowsErrorCode) {
         if (isWindows()) {
             String detail = formatWindowsError(windowsErrorCode);
             if (detail == null || detail.isBlank()) {
@@ -245,6 +254,13 @@ public final class NativeContext {
     @TruffleBoundary
     public static void setLastError(int errorCode) {
         assert isWindows();
+        PythonContext context = PythonContext.get(null);
+        if (context.isNativeAccessAllowed()) {
+            context.ensureNativeContext().setLastErrorInternal(errorCode);
+        }
+    }
+
+    private void setLastErrorInternal(int errorCode) {
         ensureLoader();
         try {
             SET_LAST_ERROR.invokeExact(setLastErrorPtr, errorCode);
@@ -253,7 +269,7 @@ public final class NativeContext {
         }
     }
 
-    private static String getDlError() {
+    private String getDlError() {
         try {
             long ptr = (long) DLERROR.invokeExact(dlerrorPtr);
             if (ptr == 0) {
@@ -265,7 +281,7 @@ public final class NativeContext {
         }
     }
 
-    private static String formatWindowsError(int errorCode) {
+    private String formatWindowsError(int errorCode) {
         long buffer = NativeMemory.callocShortArray(FORMAT_MESSAGE_BUFFER_CHARS);
         try {
             int result;

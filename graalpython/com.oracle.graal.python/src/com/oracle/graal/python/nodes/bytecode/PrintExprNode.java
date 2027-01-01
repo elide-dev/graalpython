@@ -51,6 +51,7 @@ import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -74,7 +75,7 @@ public abstract class PrintExprNode extends PNodeWithContext {
         PythonModule sysModule = getContext().getSysModule();
         Object displayhook = lookupAttr.execute(frame, inliningTarget, sysModule, BuiltinNames.T_DISPLAYHOOK);
         if (displayhook == PNone.NO_VALUE) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw PRaiseNode.raiseStatic(this, RuntimeError, ErrorMessages.LOST_SYSDISPLAYHOOK);
         }
         callNode.execute(frame, displayhook, object);
@@ -85,6 +86,7 @@ public abstract class PrintExprNode extends PNodeWithContext {
         return PrintExprNodeGen.create();
     }
 
+    @TruffleBoundary
     public static PrintExprNode getUncached() {
         return PrintExprNodeGen.getUncached();
     }

@@ -714,21 +714,28 @@ public final class NativePosixSupport extends EncodedPosixSupport {
 
     long getConstant(NativePosixConstants constant) {
         if (constantValues == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            long[] values = new long[NativePosixConstants.values().length];
-            long nativeValues = NativeMemory.mallocLongArray(values.length);
-            try {
-                int result = posixNativeFunctionInvoker.init_constants(nativeValues, values.length);
-                if (result != 0) {
-                    throw CompilerDirectives.shouldNotReachHere("Mismatched build of posix native library");
-                }
-                NativeMemory.readLongArrayElements(nativeValues, 0, values, 0, values.length);
-                constantValues = values;
-            } finally {
-                NativeMemory.free(nativeValues);
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
             }
+            constantValues = loadConstantValues();
         }
         return constantValues[constant.ordinal()];
+    }
+
+    @TruffleBoundary
+    private long[] loadConstantValues() {
+        long[] values = new long[NativePosixConstants.values().length];
+        long nativeValues = NativeMemory.mallocLongArray(values.length);
+        try {
+            int result = posixNativeFunctionInvoker.init_constants(nativeValues, values.length);
+            if (result != 0) {
+                throw CompilerDirectives.shouldNotReachHere("Mismatched build of posix native library");
+            }
+            NativeMemory.readLongArrayElements(nativeValues, 0, values, 0, values.length);
+            return values;
+        } finally {
+            NativeMemory.free(nativeValues);
+        }
     }
 
     @Override
@@ -2866,7 +2873,7 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     public byte mmapReadByte(Object mmap, long index) {
         MMapHandle handle = (MMapHandle) mmap;
         if (index < 0 || index >= handle.length) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IndexOutOfBoundsException();
         }
         return UNSAFE.getByte(handle.pointer + index);
@@ -2910,7 +2917,6 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     public void mmapUnmap(Object mmap, long length) throws PosixException {
         MMapHandle handle = (MMapHandle) mmap;
         if (length != handle.length) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw new IllegalArgumentException();
         }
         int result = posixNativeFunctionInvoker.call_munmap(handle.pointer, length);
@@ -2928,11 +2934,11 @@ public final class NativePosixSupport extends EncodedPosixSupport {
 
     private static void checkIndexAndLen(MMapHandle handle, long index, long length) {
         if (length < 0) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IllegalArgumentException();
         }
         if (index < 0 || index + length > handle.length) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IndexOutOfBoundsException();
         }
     }
@@ -3385,7 +3391,6 @@ public final class NativePosixSupport extends EncodedPosixSupport {
     @TruffleBoundary
     public Object inet_ntop(int family, byte[] src) throws PosixException {
         if ((family == AF_INET.value && src.length < 4) || (family == AF_INET6.value && src.length < 16)) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             throw new IllegalArgumentException("Invalid length of IPv4/6 address");
         }
         Buffer buf = Buffer.allocate(INET6_ADDRSTRLEN.value);
@@ -4526,11 +4531,11 @@ public final class NativePosixSupport extends EncodedPosixSupport {
 
     private static void checkBounds(byte[] buf, int offset, int length) {
         if (length < 0) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IllegalArgumentException();
         }
         if (offset < 0 || offset + length > buf.length) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IndexOutOfBoundsException();
         }
     }

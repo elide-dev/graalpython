@@ -125,10 +125,11 @@ public abstract class AbstractObjectIsSubclassNode extends PNodeWithContext {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             observedSizeArray[0] = basesAry.length;
         }
-        if (observedSizeArray[0] > 0 && observedSizeArray[0] < (32 >> depth) && observedSizeArray[0] == basesAry.length) {
+        int observedSize = observedSizeArray[0];
+        if (observedSize > 0 && observedSize < (32 >> depth) && observedSize == basesAry.length) {
             // we observe a short constant size
-            return loopBases(frame, cachedCls, basesAry, isSubclassNode, depth);
-        } else if (observedSizeArray[0] > 0) {
+            return loopBases(frame, cachedCls, basesAry, observedSize, isSubclassNode, depth);
+        } else if (observedSize > 0) {
             // the observed size is too large or not constant, disable explosion
             CompilerDirectives.transferToInterpreterAndInvalidate();
             observedSizeArray[0] = -1;
@@ -148,8 +149,9 @@ public abstract class AbstractObjectIsSubclassNode extends PNodeWithContext {
     }
 
     @ExplodeLoop
-    private static boolean loopBases(VirtualFrame frame, Object cachedCls, Object[] bases, AbstractObjectIsSubclassNode isSubclassNode, int depth) {
-        for (int i = 0; i < bases.length; i++) {
+    private static boolean loopBases(VirtualFrame frame, Object cachedCls, Object[] bases, int observedSize, AbstractObjectIsSubclassNode isSubclassNode, int depth) {
+        CompilerAsserts.partialEvaluationConstant(observedSize);
+        for (int i = 0; i < observedSize; i++) {
             if (isSubclassNode.executeInternal(frame, bases[i], cachedCls, depth + 1)) {
                 return true;
             }

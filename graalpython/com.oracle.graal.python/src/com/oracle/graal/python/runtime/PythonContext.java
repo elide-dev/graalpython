@@ -71,7 +71,6 @@ import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.security.ProviderException;
 import java.security.SecureRandom;
@@ -108,6 +107,7 @@ import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.graal.python.builtins.Python3Core;
 import com.oracle.graal.python.builtins.modules.MarshalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.MathGuards;
+import com.oracle.graal.python.builtins.modules.SSLModuleBuiltins.SSLProtocolDefaults;
 import com.oracle.graal.python.builtins.modules.SignalModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.SysModuleBuiltins;
 import com.oracle.graal.python.builtins.modules.io.PendingWriter;
@@ -229,15 +229,19 @@ public final class PythonContext extends Python3Core {
     public static final PNone NATIVE_NULL = PNone.NO_VALUE;
 
     public static final TruffleString T_IMPLEMENTATION = tsLiteral("implementation");
-    public static final boolean DEBUG_CAPI = Boolean.getBoolean("python.DebugCAPI");
+    @Deprecated public static final boolean DEBUG_CAPI = false;
     public static final Unsafe UNSAFE = PythonUtils.initUnsafe();
 
     private static final TruffleLogger LOGGER = PythonLanguage.getLogger(PythonContext.class);
     private static final long SIZEOF_INT64 = 8;
 
-    public final HandleContext handleContext = HandleContext.create(DEBUG_CAPI);
+    public final HandleContext handleContext;
     public final NativeBufferContext nativeBufferContext = new NativeBufferContext();
     public final ArrowSupport arrowSupport = new ArrowSupport(this);
+
+    public boolean isDebugCAPI() {
+        return getOption(PythonOptions.DebugCAPI);
+    }
 
     /**
      * List of native memory that should be free'd if this context is finalized.
@@ -315,7 +319,7 @@ public final class PythonContext extends Python3Core {
 
     public void ensureNativeAccess() {
         if (!nativeAccessAllowed) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new RuntimeException("Native access not allowed, cannot manipulate native memory");
         }
     }
@@ -539,6 +543,9 @@ public final class PythonContext extends Python3Core {
 
         /* Per-thread scratch buffers for .pyc loading and source hash validation. */
         WeakReference<BytecodeLoadScratch> bytecodeLoadScratch;
+
+        /* Per-thread reusable scratch buffer for JSONWriter. */
+        private byte[] jsonWriterBuffer;
 
         /* The event currently being traced, only useful if tracing is true. */
         TraceEvent tracingWhat;
@@ -793,7 +800,7 @@ public final class PythonContext extends Python3Core {
             try {
                 PBytecodeDSLRootNode.updateAllToTracingConfig(language);
             } catch (MarshalModuleBuiltins.ReparseError e) {
-                CompilerDirectives.transferToInterpreterAndInvalidate();
+                CompilerDirectives.transferToInterpreter();
                 throw PRaiseNode.raiseStatic(location, SystemError, ErrorMessages.FAILED_TO_REPARSE_BYTECODE_FILE);
             }
         }
@@ -825,6 +832,16 @@ public final class PythonContext extends Python3Core {
                 bytecodeLoadScratch = new WeakReference<>(scratch);
             }
             return scratch;
+        }
+
+        public byte[] takeJsonWriterBuffer() {
+            byte[] buf = jsonWriterBuffer;
+            jsonWriterBuffer = null;
+            return buf;
+        }
+
+        public void releaseJsonWriterBuffer(byte[] buf) {
+            jsonWriterBuffer = buf;
         }
 
         public Object getProfileFun() {
@@ -899,6 +916,8 @@ public final class PythonContext extends Python3Core {
             return GetThreadStateNodeGen.create();
         }
 
+        @TruffleBoundary
+        @NeverDefault
         public static GetThreadStateNode getUncached() {
             return GetThreadStateNodeGen.getUncached();
         }
@@ -978,6 +997,16 @@ public final class PythonContext extends Python3Core {
     // This is just a shortcut to the module state of _decimal module.
     // It's used all the time in decimal builtins and needs to be fast.
     @CompilationFinal private DecimalModuleState decimalModuleState;
+
+    private volatile SSLProtocolDefaults sslProtocolDefaults;
+
+    public SSLProtocolDefaults getSSLProtocolDefaults() {
+        return sslProtocolDefaults;
+    }
+
+    public void setSSLProtocolDefaults(SSLProtocolDefaults sslProtocolDefaults) {
+        this.sslProtocolDefaults = sslProtocolDefaults;
+    }
 
     // if set to 0 the VM will set it to whatever it likes
     private final AtomicLong pythonThreadStackSize = new AtomicLong(0);
@@ -1120,6 +1149,8 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    // Scoped host-to-context bootstrap handoff before TruffleContext exists; cleared in finally.
+    @SuppressWarnings("TruffleStaticContextState")
     private static final ThreadLocal<PosixBinding> INITIAL_BACKEND = new ThreadLocal<>();
     @CompilationFinal private ElidePosixSupport hostPosix;
 
@@ -1133,6 +1164,8 @@ public final class PythonContext extends Python3Core {
         }
     }
 
+    // Scoped host-to-context bootstrap handoff before TruffleContext exists; cleared in finally.
+    @SuppressWarnings("TruffleStaticContextState")
     private static final ThreadLocal<ClockBinding> INITIAL_CLOCK = new ThreadLocal<>();
     @CompilationFinal private PythonClock clock;
     @CompilationFinal private LongSupplier randomSeeds;
@@ -1380,6 +1413,7 @@ public final class PythonContext extends Python3Core {
         this.handler = new AsyncHandler(this);
         this.sharedFinalizer = new AsyncHandler.SharedFinalizer(this);
         this.optionValues = PythonOptions.createOptionValuesStorage(env);
+        this.handleContext = HandleContext.create(getOption(PythonOptions.DebugCAPI));
         this.in = env.in();
         this.out = env.out();
         this.err = env.err();
@@ -1549,29 +1583,36 @@ public final class PythonContext extends Python3Core {
     public SecureRandom getSecureRandom() {
         assert !env.isPreInitialization();
         if (secureRandom == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            /*
-             * Be careful with what we initialize here. Doing stuff likes Security.getAlgorithms may
-             * eagerly initialize bouncycastle and bloat the heap. Run the heap:post-startup
-             * benchmark when making changes.
-             */
-            try {
-                secureRandom = SecureRandom.getInstance("NATIVEPRNGNONBLOCKING");
-            } catch (NoSuchAlgorithmException e) {
-                secureRandom = new SecureRandom();
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
             }
+            secureRandom = createSecureRandom();
         }
         return secureRandom;
+    }
+
+    @TruffleBoundary
+    private static SecureRandom createSecureRandom() {
+        /*
+         * Be careful with what we initialize here. Doing stuff likes Security.getAlgorithms may
+         * eagerly initialize bouncycastle and bloat the heap. Run the heap:post-startup
+         * benchmark when making changes.
+         */
+        try {
+            return SecureRandom.getInstance("NATIVEPRNGNONBLOCKING");
+        } catch (NoSuchAlgorithmException e) {
+            return new SecureRandom();
+        }
     }
 
     public void fillInitializationEntropyBytes(byte[] bytes) {
         getInitializationEntropySource().nextBytes(bytes);
     }
 
+    @TruffleBoundary
     private InitializationEntropySource getInitializationEntropySource() {
         assert !env.isPreInitialization();
         if (initializationEntropySource == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             initializationEntropySource = createInitializationEntropySource(getOption(PythonOptions.InitializationEntropySource));
         }
         return initializationEntropySource;
@@ -1586,7 +1627,7 @@ public final class PythonContext extends Python3Core {
             if (path.isEmpty()) {
                 throw new IllegalArgumentException("python.InitializationEntropySource device path must not be empty");
             }
-            return new DeviceInitializationEntropySource(path);
+            return new DeviceInitializationEntropySource(env, path);
         }
         if (spec.startsWith("fixed:")) {
             String seed = spec.substring("fixed:".length());
@@ -1999,10 +2040,10 @@ public final class PythonContext extends Python3Core {
     private static final class DeviceInitializationEntropySource implements InitializationEntropySource {
         private final InputStream inputStream;
 
-        DeviceInitializationEntropySource(String path) {
+        DeviceInitializationEntropySource(TruffleLanguage.Env env, String path) {
             try {
-                inputStream = java.nio.file.Files.newInputStream(Path.of(path));
-            } catch (IOException e) {
+                inputStream = env.getPublicTruffleFile(path).newInputStream();
+            } catch (IOException | SecurityException | UnsupportedOperationException e) {
                 throw new IllegalArgumentException("failed to open initialization entropy device: " + path, e);
             }
         }
@@ -2435,7 +2476,7 @@ public final class PythonContext extends Python3Core {
         }
     }
 
-    @TruffleBoundary
+    @TruffleBoundary(transferToInterpreterOnException = false)
     @SuppressWarnings("try")
     public void finalizeContext() {
         boolean cancelling = env.getContext().isCancelling();
@@ -3383,7 +3424,9 @@ public final class PythonContext extends Python3Core {
     public NativeContext ensureNativeContext() {
         if (nativeContext == null) {
             ensureNativeAccess();
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
             nativeContext = NativeContext.create();
         }
         return nativeContext;
@@ -3480,7 +3523,7 @@ public final class PythonContext extends Python3Core {
     }
 
     public TruffleString getExtensionSuffix() {
-        return PythonLanguage.getPlatformInfo().extensionSuffix();
+        return getLanguage().ensurePlatformInfo().extensionSuffix();
     }
 
     public Thread getMainThread() {
@@ -3525,7 +3568,7 @@ public final class PythonContext extends Python3Core {
         if (isNativeAccessAllowed()) {
             return UnsafeWrapper.UNSAFE;
         }
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw new RuntimeException("Native access not allowed, cannot manipulate native memory");
     }
 

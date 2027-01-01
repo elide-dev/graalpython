@@ -155,6 +155,7 @@ import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
 import com.oracle.graal.python.util.OverflowException;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
@@ -1364,6 +1365,7 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
             return object instanceof PBuiltinMethod || object instanceof PBuiltinFunction;
         }
 
+        @TruffleBoundary
         public static PExecuteNode getUncached() {
             return PythonAbstractObjectFactory.PExecuteNodeGen.getUncached();
         }
@@ -1386,6 +1388,7 @@ public abstract class PythonAbstractObject extends DynamicObject implements Truf
         static Object[] cached(Object[] arguments,
                         @Shared @Cached(inline = false) PForeignToPTypeNode fromForeign,
                         @Cached("arguments.length") int cachedLen) {
+            CompilerAsserts.partialEvaluationConstant(cachedLen);
             Object[] convertedArgs = new Object[cachedLen];
             for (int i = 0; i < cachedLen; i++) {
                 convertedArgs[i] = fromForeign.executeConvert(arguments[i]);

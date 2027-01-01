@@ -49,6 +49,7 @@ import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PNodeWithContext;
 import com.oracle.graal.python.nodes.PRaiseNode;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Fallback;
@@ -66,6 +67,7 @@ import com.oracle.truffle.api.nodes.Node;
 @GenerateCached(false)
 @GenerateInline
 public abstract class PyLongAsDoubleNode extends PNodeWithContext {
+    @TruffleBoundary
     public static double executeUncached(Object object) {
         return PyLongAsDoubleNodeGen.getUncached().execute(null, object);
     }
@@ -96,7 +98,7 @@ public abstract class PyLongAsDoubleNode extends PNodeWithContext {
     @InliningCutoff
     static double doNative(Node inliningTarget, @SuppressWarnings("unused") PythonAbstractNativeObject self,
                     @SuppressWarnings("unused") @Cached PyLongCheckNode check) {
-        CompilerDirectives.transferToInterpreterAndInvalidate();
+        CompilerDirectives.transferToInterpreter();
         throw PRaiseNode.raiseStatic(inliningTarget, NotImplementedError, ErrorMessages.CASTING_A_NATIVE_INT_OBJECT_IS_NOT_IMPLEMENTED_YET);
     }
 

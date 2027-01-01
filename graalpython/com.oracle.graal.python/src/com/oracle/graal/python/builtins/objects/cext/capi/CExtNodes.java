@@ -151,6 +151,7 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLogger;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -161,9 +162,12 @@ import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.EncapsulatingNodeReference;
+import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedExactClassProfile;
@@ -201,6 +205,8 @@ public abstract class CExtNodes {
             long result;
             try {
                 result = ExternalFunctionInvoker.invokeFLOAT_SUBTYPE_NEW(callable.getAddress(), toNativeNode.execute(inliningTarget, object), arg);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
@@ -227,6 +233,8 @@ public abstract class CExtNodes {
                                 toNativeNode.execute(inliningTarget, object),
                                 toNativeNode.execute(inliningTarget, arg));
                 return toJavaNode.executeTransfer(inliningTarget, result);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
@@ -253,6 +261,8 @@ public abstract class CExtNodes {
                                 toNativeNode.execute(inliningTarget, promotedArg));
                 Reference.reachabilityFence(promotedArg);
                 return toJavaNode.executeTransfer(inliningTarget, result);
+            } catch (ControlFlowException | AbstractTruffleException e) {
+                throw e;
             } catch (Throwable e) {
                 throw CompilerDirectives.shouldNotReachHere(e);
             }
@@ -369,6 +379,7 @@ public abstract class CExtNodes {
             return mem;
         }
 
+        @TruffleBoundary
         public static AsCharPointerNode getUncached() {
             return AsCharPointerNodeGen.getUncached();
         }
@@ -711,27 +722,34 @@ public abstract class CExtNodes {
             Object current = cls;
             boolean isBasicsizeOrWeaklistoffset = nativeMember == CFields.PyTypeObject__tp_basicsize || nativeMember == CFields.PyTypeObject__tp_weaklistoffset;
             long indexedSlotsSize = isBasicsizeOrWeaklistoffset && cls instanceof PythonManagedClass pmc ? pmc.getIndexedSlotCount() * SIZEOF_PY_OBJECT_PTR : 0;
-            do {
-                if (current instanceof PythonBuiltinClassType pbct) {
-                    current = PythonContext.get(inliningTarget).lookupType(pbct);
-                }
-                if (builtinCallback != null && current instanceof PythonBuiltinClass builtinClass) {
-                    return builtinCallback.apply(builtinClass.getType());
-                } else if (PGuards.isManagedClass(current)) {
-                    Object attr = readAttrNode.execute(inliningTarget, (PythonObject) current, managedMemberName, null);
-                    if (attr != null) {
-                        return asSizeNode.executeExact(null, inliningTarget, attr);
-                    } else if (indexedSlotsSize != 0) {
-                        // managed class with __slots__, but no precomputed
-                        // basicsize/dictoffset/weaklistoffset
-                        break;
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    loopCount++;
+                    if (current instanceof PythonBuiltinClassType pbct) {
+                        current = PythonContext.get(inliningTarget).lookupType(pbct);
                     }
-                } else {
-                    assert PGuards.isNativeClass(current) : "invalid class inheritance structure; expected native class";
-                    return readLongField(((PythonNativeClass) current).getPtr(), nativeMember);
-                }
-                current = getBaseClassNode.execute(inliningTarget, current);
-            } while (current != null);
+                    if (builtinCallback != null && current instanceof PythonBuiltinClass builtinClass) {
+                        return builtinCallback.apply(builtinClass.getType());
+                    } else if (PGuards.isManagedClass(current)) {
+                        Object attr = readAttrNode.execute(inliningTarget, (PythonObject) current, managedMemberName, null);
+                        if (attr != null) {
+                            return asSizeNode.executeExact(null, inliningTarget, attr);
+                        } else if (indexedSlotsSize != 0) {
+                            // managed class with __slots__, but no precomputed
+                            // basicsize/dictoffset/weaklistoffset
+                            break;
+                        }
+                    } else {
+                        assert PGuards.isNativeClass(current) : "invalid class inheritance structure; expected native class";
+                        return readLongField(((PythonNativeClass) current).getPtr(), nativeMember);
+                    }
+                    current = getBaseClassNode.execute(inliningTarget, current);
+                } while (current != null);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
             // return the value from PyBaseObject - assumed to be 0 for vectorcall_offset
             if (isBasicsizeOrWeaklistoffset) {
                 // Hardcode sizeof(PyObject) because the C API might not be loaded yet
@@ -825,6 +843,7 @@ public abstract class CExtNodes {
     public abstract static class XDecRefPointerNode extends PNodeWithContext {
         private static final CApiTiming C_API_TIMING = CApiTiming.create(true, FUN_PY_DEALLOC);
 
+        @TruffleBoundary
         public static void executeUncached(long pointer) {
             CExtNodesFactory.XDecRefPointerNodeGen.getUncached().execute(null, pointer);
         }
@@ -836,7 +855,8 @@ public abstract class CExtNodes {
                         @Cached CApiTransitions.NativeToPythonInternalNode toPythonNode,
                         @Cached InlinedBranchProfile isWrapperProfile,
                         @Cached InlinedBranchProfile isSpecialSingletonProfile,
-                        @Cached UpdateNativeOwnershipNode updateRefNode) {
+                        @Cached UpdateNativeOwnershipNode updateRefNode,
+                        @Cached("createFor($node)") BoundaryCallData boundaryCallData) {
             if (pointer == NULLPTR) {
                 return;
             }
@@ -850,7 +870,7 @@ public abstract class CExtNodes {
                 if (CApiTransitions.subNativeRefCount(pointer, 1) == 0) {
                     PythonContext context = PythonContext.get(inliningTarget);
                     var callable = CApiContext.getNativeSymbol(inliningTarget, FUN_PY_DEALLOC);
-                    ExternalFunctionInvoker.invokePY_DEALLOC(null, C_API_TIMING, context.ensureNativeContext(), BoundaryCallData.getUncached(),
+                    ExternalFunctionInvoker.invokePY_DEALLOC(null, C_API_TIMING, context.ensureNativeContext(), boundaryCallData,
                                     context.getThreadState(PythonLanguage.get(inliningTarget)), callable, pointer);
                 }
             } else if (CApiContext.isSpecialSingleton(object)) {
@@ -1468,6 +1488,7 @@ public abstract class CExtNodes {
         }
 
         @NeverDefault
+        @TruffleBoundary
         public static EnsurePythonObjectNode getUncached() {
             return EnsurePythonObjectNodeGen.getUncached();
         }

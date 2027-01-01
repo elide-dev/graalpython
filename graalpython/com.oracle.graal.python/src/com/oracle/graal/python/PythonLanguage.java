@@ -47,6 +47,8 @@ import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 import org.graalvm.collections.EconomicMap;
@@ -117,6 +119,7 @@ import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.runtime.platform.GraalPyPlatformInfoProvider;
 import com.oracle.graal.python.runtime.platform.GraalPyPlatformInfoProvider.PlatformInfo;
+import com.oracle.graal.python.util.CharsetMapping;
 import com.oracle.graal.python.util.Function;
 import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.graal.python.util.Supplier;
@@ -272,27 +275,65 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
-        if (ImageInfo.inImageBuildtimeCode()) {
-            PLATFORM_INFO = getPlatformInfo();
-        }
     }
 
-    private static PlatformInfo PLATFORM_INFO;
+    @CompilationFinal private PlatformInfo platformInfo;
+    private final AtomicInteger nextContextVarId = new AtomicInteger();
+    private volatile String decimalLogTenDigits = "23025850929940456840179914546843642076011014886";
+    private final ConcurrentMap<String, CharsetMapping.CharsetWrapper> javaCharsets = new ConcurrentHashMap<>();
+
+    public int nextContextVarId() {
+        return nextContextVarId.getAndIncrement();
+    }
+
+    public String getDecimalLogTenDigits() {
+        return decimalLogTenDigits;
+    }
+
+    public void setDecimalLogTenDigits(String digits) {
+        this.decimalLogTenDigits = digits;
+    }
+
+    public ConcurrentMap<String, CharsetMapping.CharsetWrapper> getJavaCharsets() {
+        return javaCharsets;
+    }
 
     @TruffleBoundary
-    public static PlatformInfo getPlatformInfo() {
-        if (PLATFORM_INFO == null) {
-            if (ImageInfo.inImageRuntimeCode()) {
-                throw new IllegalStateException("GraalPy platform metadata must be initialized while building a native image");
-            }
+    private static PlatformInfo computePlatformInfo() {
+        if (!ImageInfo.inImageRuntimeCode()) {
             ModuleLayer layer = PythonLanguage.class.getModule().getLayer();
             ServiceLoader<GraalPyPlatformInfoProvider> providers = layer != null
                             ? ServiceLoader.load(layer, GraalPyPlatformInfoProvider.class)
                             : ServiceLoader.load(GraalPyPlatformInfoProvider.class, PythonLanguage.class.getClassLoader());
-            PLATFORM_INFO = providers.findFirst().map(GraalPyPlatformInfoProvider::getPlatformInfo).orElseGet(
-                            () -> new PlatformInfo(BUILD_PLATFORM_GRAALPY_SOABI, BUILD_PLATFORM_GRAALPY_EXT_SUFFIX, BUILD_PLATFORM_GRAALPY_MULTIARCH));
+            var provider = providers.findFirst();
+            if (provider.isPresent()) {
+                return provider.get().getPlatformInfo();
+            }
         }
-        return PLATFORM_INFO;
+        return new PlatformInfo(BUILD_PLATFORM_GRAALPY_SOABI, BUILD_PLATFORM_GRAALPY_EXT_SUFFIX, BUILD_PLATFORM_GRAALPY_MULTIARCH);
+    }
+
+    @TruffleBoundary
+    public PlatformInfo ensurePlatformInfo() {
+        PlatformInfo info = this.platformInfo;
+        if (info == null) {
+            info = computePlatformInfo();
+            this.platformInfo = info;
+        }
+        return info;
+    }
+
+    @TruffleBoundary
+    public static PlatformInfo getPlatformInfo() {
+        try {
+            PythonLanguage language = REFERENCE.get(null);
+            if (language != null) {
+                return language.ensurePlatformInfo();
+            }
+        } catch (IllegalStateException ignored) {
+            // Fall back to direct lookup when no context is active on the current thread.
+        }
+        return computePlatformInfo();
     }
 
     public static final int RELEASE_SERIAL = 0;
@@ -475,8 +516,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
 
     @Override
     protected PythonContext createContext(Env env) {
-        getPlatformInfo();
-        final PythonContext context = new PythonContext(this, env);
+        ensurePlatformInfo();
 
         Object[] engineOptionsUnroll = this.engineOptionsStorage;
         if (engineOptionsUnroll == null) {
@@ -493,7 +533,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
         }
         this.useNativePrimitiveStorage = getEngineOption(PythonOptions.UseNativePrimitiveStorageStrategy);
 
-        return context;
+        return new PythonContext(this, env);
     }
 
     @Idempotent
@@ -807,7 +847,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
                 return new ForeignLanguageView(value);
             }
         } catch (UnsupportedMessageException e) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
+            CompilerDirectives.transferToInterpreter();
             throw new IllegalStateException(e);
         }
     }
@@ -1087,10 +1127,17 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     public Object getCachedTRegexLineBreakRegex(Node location, PythonContext context) {
         CompilerAsserts.partialEvaluationConstant(this);
         if (cachedTRegexLineBreakRegex == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            cachedTRegexLineBreakRegex = context.getEnv().parseInternal(LINEBREAK_REGEX_SOURCE).call(location);
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
+            cachedTRegexLineBreakRegex = parseLineBreakRegex(location, context);
         }
         return cachedTRegexLineBreakRegex;
+    }
+
+    @TruffleBoundary
+    private static Object parseLineBreakRegex(Node location, PythonContext context) {
+        return context.getEnv().parseInternal(LINEBREAK_REGEX_SOURCE).call(location);
     }
 
     @CompilationFinal private CaseMap.Title cachedICUTitleCaser;
@@ -1098,31 +1145,45 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
     public CaseMap.Title getCachedICUTitleCaser() {
         CompilerAsserts.partialEvaluationConstant(this);
         if (cachedICUTitleCaser == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            cachedICUTitleCaser = CaseMap.toTitle().wholeString().noBreakAdjustment();
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
+            cachedICUTitleCaser = createICUTitleCaser();
         }
         return cachedICUTitleCaser;
+    }
+
+    @TruffleBoundary
+    private static CaseMap.Title createICUTitleCaser() {
+        return CaseMap.toTitle().wholeString().noBreakAdjustment();
     }
 
     @CompilationFinal private WindowsVersion windowsVersion;
 
     public WindowsVersion getWindowsVersion(Node node) {
         if (windowsVersion == null) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            assert !ImageInfo.inImageBuildtimeCode();
-            try {
-                windowsVersion = PythonContext.get(node).getPosixSupport().getWindowsVersion();
-            } catch (PosixException e) {
-                EncapsulatingNodeReference encapsulating = EncapsulatingNodeReference.getCurrent();
-                Node previousNode = encapsulating.set(node);
-                try {
-                    throw PConstructAndRaiseNode.getUncached().raiseOSErrorFromPosixException(null, e);
-                } finally {
-                    encapsulating.set(previousNode);
-                }
+            if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
             }
+            windowsVersion = computeWindowsVersion(node);
         }
         return windowsVersion;
+    }
+
+    @TruffleBoundary(transferToInterpreterOnException = false)
+    private static WindowsVersion computeWindowsVersion(Node node) {
+        assert !ImageInfo.inImageBuildtimeCode();
+        try {
+            return PythonContext.get(node).getPosixSupport().getWindowsVersion();
+        } catch (PosixException e) {
+            EncapsulatingNodeReference encapsulating = EncapsulatingNodeReference.getCurrent();
+            Node previousNode = encapsulating.set(node);
+            try {
+                throw PConstructAndRaiseNode.getUncached().raiseOSErrorFromPosixException(null, e);
+            } finally {
+                encapsulating.set(previousNode);
+            }
+        }
     }
 
     @Override

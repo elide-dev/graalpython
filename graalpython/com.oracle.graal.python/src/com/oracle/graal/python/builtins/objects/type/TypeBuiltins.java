@@ -168,8 +168,10 @@ import com.oracle.graal.python.runtime.exception.PythonErrorType;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -188,7 +190,6 @@ import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.object.DynamicObject.GetKeyArrayNode;
 import com.oracle.truffle.api.object.DynamicObject.GetNode;
-import com.oracle.truffle.api.profiles.BranchProfile;
 import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
@@ -336,16 +337,14 @@ public final class TypeBuiltins extends PythonBuiltins {
     public abstract static class TypeNode extends PythonVarargsBuiltinNode {
         @Child private IsSubtypeNode isSubtypeNode;
         @Child private TypeNodes.IsAcceptableBaseNode isAcceptableBaseNode;
-        private final BranchProfile errorProfile = BranchProfile.create();
 
         public abstract Object execute(VirtualFrame frame, Object cls, Object name, Object bases, Object dict, PKeyword[] kwds);
 
         @Override
         public final Object execute(VirtualFrame frame, Object self, Object[] arguments, PKeyword[] keywords) {
-            if (arguments.length == 3) {
+            if (CompilerDirectives.injectBranchProbability(CompilerDirectives.LIKELY_PROBABILITY, arguments.length == 3)) {
                 return execute(frame, self, arguments[0], arguments[1], arguments[2], keywords);
             } else {
-                errorProfile.enter();
                 throw PRaiseNode.raiseStatic(this, TypeError, ErrorMessages.TAKES_EXACTLY_D_ARGUMENTS_D_GIVEN, "type.__new__", 3, arguments.length);
             }
         }
@@ -525,6 +524,7 @@ public final class TypeBuiltins extends PythonBuiltins {
         }
 
         public static Object executeUncached(VirtualFrame frame, Object self, Object[] arguments, PKeyword[] keywords) {
+            CompilerAsserts.neverPartOfCompilation();
             return call(frame, self, arguments, keywords,
                             null, IsSameTypeNode.getUncached(), GetClassNode.getUncached(), PRaiseNode.getUncached(), TypeBuiltinsFactory.CreateInstanceNodeGen.getUncached());
         }
@@ -802,12 +802,21 @@ public final class TypeBuiltins extends PythonBuiltins {
 
         private static boolean typeIsSubtypeBaseChain(Node inliningTarget, Object a, Object b, GetBaseClassNode getBaseNode, IsSameTypeNode isSameTypeNode) {
             Object base = a;
-            do {
-                if (isSameTypeNode.execute(inliningTarget, base, b)) {
-                    return true;
-                }
-                base = getBaseNode.execute(inliningTarget, base);
-            } while (base != null);
+            int loopCount = 0;
+            try {
+                do {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    if (isSameTypeNode.execute(inliningTarget, base, b)) {
+                        return true;
+                    }
+                    base = getBaseNode.execute(inliningTarget, base);
+                } while (base != null);
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
+            }
 
             return (isSameTypeNode.execute(inliningTarget, b, PythonBuiltinClassType.PythonObject));
         }
@@ -1311,24 +1320,33 @@ public final class TypeBuiltins extends PythonBuiltins {
                         @Cached ToArrayNode tupleToArrayNode) {
             ArrayBuilder<Object> worklist = new ArrayBuilder<>();
             worklist.add(klass);
+            int loopCount = 0;
 
-            while (!worklist.isEmpty()) {
-                Object currentType = worklist.pop();
-                Object ns = lookupDict.execute(frame, inliningTarget, currentType, T___DICT__);
-                addKeysToHashMap.execute(frame, inliningTarget, ns, dict);
-                Object basesAttr = lookupBases.execute(frame, inliningTarget, currentType, T___BASES__);
-                if (pyTupleCheckNode.execute(inliningTarget, basesAttr)) {
-                    PTuple basesTuple = constructTupleNode.execute(frame, basesAttr);
-                    Object[] bases = tupleToArrayNode.execute(inliningTarget, basesTuple.getSequenceStorage());
-                    // Push in reverse so the leftmost base is processed first. Later bases remain
-                    // pending and need not be added again if they are also bases of an earlier base.
-                    for (int i = bases.length - 1; i >= 0; i--) {
-                        Object base = bases[i];
-                        if (!worklist.containsIdentical(base)) {
-                            worklist.add(base);
+            try {
+                while (!worklist.isEmpty()) {
+                    TruffleSafepoint.poll(inliningTarget);
+                    if (loopCount < Integer.MAX_VALUE) {
+                        loopCount++;
+                    }
+                    Object currentType = worklist.pop();
+                    Object ns = lookupDict.execute(frame, inliningTarget, currentType, T___DICT__);
+                    addKeysToHashMap.execute(frame, inliningTarget, ns, dict);
+                    Object basesAttr = lookupBases.execute(frame, inliningTarget, currentType, T___BASES__);
+                    if (pyTupleCheckNode.execute(inliningTarget, basesAttr)) {
+                        PTuple basesTuple = constructTupleNode.execute(frame, basesAttr);
+                        Object[] bases = tupleToArrayNode.execute(inliningTarget, basesTuple.getSequenceStorage());
+                        // Push in reverse so the leftmost base is processed first. Later bases remain
+                        // pending and need not be added again if they are also bases of an earlier base.
+                        for (int i = bases.length - 1; i >= 0; i--) {
+                            Object base = bases[i];
+                            if (!worklist.containsIdentical(base)) {
+                                worklist.add(base);
+                            }
                         }
                     }
                 }
+            } finally {
+                LoopNode.reportLoopCount(inliningTarget, loopCount);
             }
         }
     }
@@ -1355,6 +1373,7 @@ public final class TypeBuiltins extends PythonBuiltins {
         @Specialization
         static void doDynamicObjectStorage(VirtualFrame frame, Node inliningTarget, DynamicObjectStorage storage, PDict dict,
                         @Cached GetKeyArrayNode keyDomKeyArrayNode,
+                        @Cached GetNode getNode,
                         @Cached TruffleString.HashCodeNode hashCodeNode,
                         @Cached InlinedConditionProfile mayHaveNoValueProfile,
                         @Cached InlinedLoopConditionProfile loopProfile,
@@ -1365,9 +1384,6 @@ public final class TypeBuiltins extends PythonBuiltins {
             loopProfile.profileCounted(inliningTarget, keys.length);
             ObjectHashMap map = (ObjectHashMap) dict.getDictStorage();
             map = map.ensureCapacity((long) map.size() + keys.length);
-            // The DOM access is almost always going to be polymorphic,
-            // so save the cache invalidation dance and cached node footprint
-            GetNode getNode = GetNode.getUncached();
             for (int i = 0; loopProfile.inject(inliningTarget, i < keys.length); i++) {
                 Object key = keys[i];
                 if (key instanceof TruffleString strKey && (!mayHaveNoValue || getNode.execute(storage.getStore(), strKey, NO_VALUE) != NO_VALUE)) {

@@ -46,7 +46,6 @@ import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 import com.oracle.graal.python.builtins.PythonBuiltinClassType;
 import com.oracle.graal.python.builtins.objects.PNone;
@@ -144,11 +143,6 @@ final class JSONWriter extends JSONText {
     private static final int INITIAL_DEPTH = 8;
     private static final int MIN_CAPACITY = 1024;
     private static final int MAX_SHARED_CAPACITY = 1 << 18;
-    /**
-     * The buffer of the last writer that finished. Taking it is atomic, because writers can run in
-     * several contexts at the same time.
-     */
-    private static final AtomicReference<byte[]> SHARED_BUFFER = new AtomicReference<>();
     /** Not all virtual machines support arrays that are larger than this. */
     private static final int MAX_CAPACITY = Integer.MAX_VALUE - Long.BYTES;
     private static final int KEY_CACHE_SIZE = 64;
@@ -272,8 +266,25 @@ final class JSONWriter extends JSONText {
     }
 
     private static byte[] takeBuffer() {
-        byte[] shared = SHARED_BUFFER.getAndSet(null);
-        return shared != null ? shared : new byte[MIN_CAPACITY];
+        try {
+            PythonContext context = PythonContext.get(null);
+            byte[] shared = context.getThreadState(context.getLanguage()).takeJsonWriterBuffer();
+            if (shared != null) {
+                return shared;
+            }
+        } catch (IllegalStateException ignored) {
+            // Allocate a fresh buffer when no context is active on the current thread.
+        }
+        return new byte[MIN_CAPACITY];
+    }
+
+    private static void releaseBuffer(byte[] buffer) {
+        try {
+            PythonContext context = PythonContext.get(null);
+            context.getThreadState(context.getLanguage()).releaseJsonWriterBuffer(buffer);
+        } catch (IllegalStateException ignored) {
+            // Nothing to release when no context is active on the current thread.
+        }
     }
 
     /** Implements {@code json.encoder.encode_basestring} and {@code encode_basestring_ascii}. */
@@ -301,7 +312,7 @@ final class JSONWriter extends JSONText {
             result = createString(wide, wideStride, wideLength, isWasteful(wide, wideLength << wideStride));
         }
         if (isShared) {
-            SHARED_BUFFER.setRelease(buffer);
+            releaseBuffer(buffer);
         }
         buffer = null;
         return result;

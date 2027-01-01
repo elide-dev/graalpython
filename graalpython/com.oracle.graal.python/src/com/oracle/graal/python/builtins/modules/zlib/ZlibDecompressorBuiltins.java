@@ -77,6 +77,7 @@ import com.oracle.graal.python.runtime.NativeZlibSupport;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateCached;
@@ -215,6 +216,7 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
             abstract byte[] execute(VirtualFrame frame, Node inliningTarget, Object self, byte[] bytes, int length, int maxLength);
 
             @Specialization(guards = {"self.isNativeDecompressor()"})
+            @TruffleBoundary
             static byte[] doNative(Node inliningTarget, ZlibDecompressorObject self, byte[] bytes, int length, int maxLength,
                             @Cached ZlibNodes.ZlibNativeDecompressor decompress) {
                 synchronized (self) {
@@ -242,6 +244,7 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
     @GenerateNodeFactory
     abstract static class UnusedDataNode extends PythonUnaryBuiltinNode {
         @Specialization(guards = {"self.isInitialized()", "self.isNativeDecompressor()"})
+        @TruffleBoundary
         static PBytes doit(ZlibDecompressorObject self,
                         @Bind Node inliningTarget,
                         @Bind PythonContext context,
@@ -272,6 +275,7 @@ public final class ZlibDecompressorBuiltins extends PythonBuiltins {
         }
 
         @Specialization(guards = {"!self.isEof()", "self.isInitialized()", "self.isNativeDecompressor()"})
+        @TruffleBoundary
         boolean doNative(ZlibDecompressorObject self) {
             synchronized (self) {
                 assert self.isInitialized();

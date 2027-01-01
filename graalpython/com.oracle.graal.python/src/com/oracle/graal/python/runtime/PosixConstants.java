@@ -46,6 +46,7 @@ import java.util.Map;
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.annotations.PythonOS;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.InternalResource;
 
 public final class PosixConstants {
 
@@ -1051,8 +1052,7 @@ public final class PosixConstants {
             if (IS_LINUX) {
                 PosixConstantsLinux.getConstants(registry);
                 // FIXME GR-51845 hardcoded constants that differ on aarch64
-                String arch = System.getProperty("os.arch");
-                if ("aarch64".equals(arch)) {
+                if (InternalResource.CPUArchitecture.getCurrent() == InternalResource.CPUArchitecture.AARCH64) {
                     registry.constants.put("O_DIRECT", 0x00010000);
                     registry.constants.put("O_DIRECTORY", 0x00004000);
                     registry.constants.put("O_TMPFILE", 0x00404000);
