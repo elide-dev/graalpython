@@ -172,7 +172,7 @@ public final class PFrame extends PythonBuiltinObject {
     // TODO: frames: this is a large object, think about how to make this
     // smaller
     public static final class Reference {
-        public static final Reference EMPTY = new Reference(null, null);
+        public static final Reference EMPTY = new Reference(null, null, false);
 
         // The Python-level frame
         private PFrame pyFrame = null;
@@ -183,14 +183,28 @@ public final class PFrame extends PythonBuiltinObject {
         // PFrame may be used without having the Truffle frame on the stack. This flag is also set
         // by a callee frame to inform the caller that it should materialize itself when it returns.
         private boolean escaped = false;
+        private boolean executing;
 
         private Reference callerInfo;
         private int lastCaughtBci = -1;
         private int overrideBci = -1;
 
         public Reference(RootNode rootNode, Reference callerInfo) {
+            this(rootNode, callerInfo, true);
+        }
+
+        public Reference(RootNode rootNode, Reference callerInfo, boolean executing) {
             this.rootNode = rootNode;
             this.callerInfo = callerInfo;
+            this.executing = executing;
+        }
+
+        public boolean isExecuting() {
+            return executing;
+        }
+
+        public void setExecuting(boolean executing) {
+            this.executing = executing;
         }
 
         public void setLastCaughtBci(int bci) {

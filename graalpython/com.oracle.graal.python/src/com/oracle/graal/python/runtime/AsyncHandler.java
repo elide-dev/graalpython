@@ -246,7 +246,7 @@ public class AsyncHandler {
         }
     }
 
-    private final ScheduledExecutorService executorService;
+    private volatile ScheduledExecutorService executorService;
     private final ArrayList<AsyncRunnable> registeredActions;
 
     private final WeakReference<PythonContext> context;
@@ -383,17 +383,24 @@ public class AsyncHandler {
         this.context = new WeakReference<>(context);
         this.rootNode = context.getLanguage().createCachedRootNode(CallRootNode::new, CallRootNode.class);
         if (PythonOptions.AUTOMATIC_ASYNC_ACTIONS) {
-            this.executorService = Executors.newScheduledThreadPool(6, runnable -> {
+            this.registeredActions = null;
+        } else {
+            this.registeredActions = new ArrayList<>();
+        }
+    }
+
+    private synchronized ScheduledExecutorService ensureExecutorService() {
+        ScheduledExecutorService service = this.executorService;
+        if (service == null) {
+            service = Executors.newScheduledThreadPool(6, runnable -> {
                 Thread t = Executors.defaultThreadFactory().newThread(runnable);
                 t.setDaemon(true);
                 t.setName(String.format("python-actions-%s", t.getName()));
                 return t;
             });
-            this.registeredActions = null;
-        } else {
-            this.executorService = null;
-            this.registeredActions = new ArrayList<>();
+            this.executorService = service;
         }
+        return service;
     }
 
     /**
@@ -410,7 +417,7 @@ public class AsyncHandler {
             return;
         }
         if (PythonOptions.AUTOMATIC_ASYNC_ACTIONS) {
-            executorService.scheduleWithFixedDelay(new AsyncRunnable(actionSupplier), ASYNC_ACTION_DELAY, ASYNC_ACTION_DELAY, TimeUnit.MILLISECONDS);
+            ensureExecutorService().scheduleWithFixedDelay(new AsyncRunnable(actionSupplier), ASYNC_ACTION_DELAY, ASYNC_ACTION_DELAY, TimeUnit.MILLISECONDS);
         } else {
             registeredActions.add(new AsyncRunnable(actionSupplier));
         }
@@ -467,12 +474,12 @@ public class AsyncHandler {
     void activateGIL() {
         CompilerAsserts.neverPartOfCompilation();
         final PythonContext ctx = context.get();
-        if (ctx == null) {
+        if (ctx == null || ctx.getEnv().isPreInitialization() || ctx.getOption(PythonOptions.NoAsyncActions)) {
             return;
         }
         final Runnable gilReleaseRunnable = new GilReleaseScheduler(ctx);
         if (PythonOptions.AUTOMATIC_ASYNC_ACTIONS) {
-            executorService.scheduleWithFixedDelay(gilReleaseRunnable, GIL_RELEASE_DELAY, GIL_RELEASE_DELAY, TimeUnit.MILLISECONDS);
+            ensureExecutorService().scheduleWithFixedDelay(gilReleaseRunnable, GIL_RELEASE_DELAY, GIL_RELEASE_DELAY, TimeUnit.MILLISECONDS);
         } else {
             // we will release the gil when polled to do so
             registeredActions.add(new AsyncRunnable(() -> {
@@ -493,6 +500,7 @@ public class AsyncHandler {
 
         private final PythonContext pythonContext;
         private final ReferenceQueue<Object> queue = new ReferenceQueue<>();
+        private final AtomicBoolean asyncActionRegistered = new AtomicBoolean(false);
 
         /**
          * This is a Set of references to keep them alive after their gc collected referents.
@@ -534,6 +542,7 @@ public class AsyncHandler {
             @TruffleBoundary
             private static void addLiveReference(SharedFinalizer sharedFinalizer, FinalizableReference ref) {
                 sharedFinalizer.liveReferencesSet.put(ref, ref);
+                sharedFinalizer.ensureAsyncActionRegistered();
             }
 
             /**
@@ -676,9 +685,18 @@ public class AsyncHandler {
          * isn't any enqueued references.
          */
         public void registerAsyncAction() {
-            if (pythonContext.getOption(PythonOptions.HoldCollectorActions)) {
-                // Do not even call release() on the polling thread. Some references free
-                // their resources immediately, others return an action for the main thread.
+            if (!liveReferencesSet.isEmpty()) {
+                ensureAsyncActionRegistered();
+            }
+        }
+
+        private void ensureAsyncActionRegistered() {
+            if (pythonContext.getEnv().isPreInitialization() ||
+                            pythonContext.getOption(PythonOptions.HoldCollectorActions) ||
+                            pythonContext.getOption(PythonOptions.NoAsyncActions)) {
+                return;
+            }
+            if (!asyncActionRegistered.compareAndSet(false, true)) {
                 return;
             }
             pythonContext.registerAsyncAction(() -> {
@@ -695,7 +713,6 @@ public class AsyncHandler {
                 }
                 return drainQueue(reference);
             });
-
         }
     }
 }

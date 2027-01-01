@@ -1159,6 +1159,31 @@ def test_repeat_maxsize_overflow():
         else:
             assert False, "expected MemoryError/OverflowError for sys.maxsize allocation"
 
+    half_size = sys.maxsize // 2
+    try:
+        _ = array.array('q', [0]) * half_size
+    except (MemoryError, OverflowError):
+        pass
+    else:
+        assert False, "expected MemoryError/OverflowError for overflowing byte-size repeat"
+
+    if sys.implementation.name == "graalpy":
+        import subprocess
+        probe = (
+            "import sys\n"
+            "h = sys.maxsize // 2\n"
+            "for fn in (lambda: list(range(h)), lambda: [0] * h, lambda: [0.0] * h, lambda: [None] * h, lambda: (None,) * h):\n"
+            "    try:\n"
+            "        fn()\n"
+            "    except (MemoryError, OverflowError):\n"
+            "        pass\n"
+            "    else:\n"
+            "        raise AssertionError('expected MemoryError under 2g heap cap')\n"
+        )
+        res = subprocess.run([sys.executable, "--vm.Xmx2g", "-c", probe], capture_output=True, text=True)
+        if res.returncode != 0 and "Unknown option" not in res.stderr:
+            raise AssertionError(f"sub-heap probe failed ({res.returncode}): {res.stderr}")
+
 
 def test_list_remove_shrinking_eq():
     class Shrinker:

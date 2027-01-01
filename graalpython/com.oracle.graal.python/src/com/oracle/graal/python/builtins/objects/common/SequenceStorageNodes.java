@@ -2561,12 +2561,26 @@ public abstract class SequenceStorageNodes {
             return createEmptyNode.execute(inliningTarget, s, 0, -1);
         }
 
-        private static int checkedRepeatLength(int length, int times) throws OverflowException {
+        private static int checkedRepeatLength(Node inliningTarget, PRaiseNode raiseNode, int length, int times, int elementBytes) throws OverflowException {
             int newLength = PythonUtils.multiplyExact(length, times);
             if (newLength > PythonUtils.MAX_ARRAY_SIZE) {
                 throw OverflowException.INSTANCE;
             }
+            if (!PythonUtils.canAllocateArrayBytes((long) newLength * elementBytes)) {
+                throw raiseNode.raise(inliningTarget, MemoryError);
+            }
             return newLength;
+        }
+
+        private static int elementBytesForStorage(SequenceStorage s) {
+            if (s instanceof BoolSequenceStorage || s instanceof ByteSequenceStorage) {
+                return java.lang.Byte.BYTES;
+            } else if (s instanceof LongSequenceStorage) {
+                return java.lang.Long.BYTES;
+            } else if (s instanceof DoubleSequenceStorage) {
+                return java.lang.Double.BYTES;
+            }
+            return Integer.BYTES;
         }
 
         /* special but common case: something like '[False] * n' */
@@ -2575,7 +2589,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                boolean[] repeated = new boolean[checkedRepeatLength(s.length(), times)];
+                boolean[] repeated = new boolean[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, java.lang.Byte.BYTES)];
                 Arrays.fill(repeated, s.getBoolItemNormalized(0));
                 return new BoolSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2591,7 +2605,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                byte[] repeated = new byte[checkedRepeatLength(s.length(), times)];
+                byte[] repeated = new byte[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, java.lang.Byte.BYTES)];
                 Arrays.fill(repeated, s.getByteItemNormalized(0));
                 return new ByteSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2607,7 +2621,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                int[] repeated = new int[checkedRepeatLength(s.length(), times)];
+                int[] repeated = new int[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, Integer.BYTES)];
                 Arrays.fill(repeated, s.getIntItemNormalized(0));
                 return new IntSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2623,7 +2637,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                long[] repeated = new long[checkedRepeatLength(s.length(), times)];
+                long[] repeated = new long[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, java.lang.Long.BYTES)];
                 Arrays.fill(repeated, s.getLongItemNormalized(0));
                 return new LongSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2639,7 +2653,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                double[] repeated = new double[checkedRepeatLength(s.length(), times)];
+                double[] repeated = new double[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, java.lang.Double.BYTES)];
                 Arrays.fill(repeated, s.getDoubleItemNormalized(0));
                 return new DoubleSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2655,7 +2669,7 @@ public abstract class SequenceStorageNodes {
                         @Bind Node inliningTarget,
                         @Shared @Cached PRaiseNode raiseNode) {
             try {
-                Object[] repeated = new Object[checkedRepeatLength(s.length(), times)];
+                Object[] repeated = new Object[checkedRepeatLength(inliningTarget, raiseNode, s.length(), times, Integer.BYTES)];
                 Arrays.fill(repeated, s.getObjectItemNormalized(0));
                 return new ObjectSequenceStorage(repeated);
             } catch (OutOfMemoryError e) {
@@ -2674,7 +2688,7 @@ public abstract class SequenceStorageNodes {
                 ArrayBasedSequenceStorage profiled = cachedClass.cast(s);
                 Object arr1 = profiled.getInternalArrayObject();
                 int len = profiled.length();
-                int newLength = checkedRepeatLength(len, times);
+                int newLength = checkedRepeatLength(inliningTarget, raiseNode, len, times, elementBytesForStorage(profiled));
                 ArrayBasedSequenceStorage repeated = profiled.createEmpty(newLength);
                 Object destArr = repeated.getInternalArrayObject();
                 repeat(inliningTarget, destArr, arr1, len, times);
@@ -2698,7 +2712,7 @@ public abstract class SequenceStorageNodes {
                         @Cached GetItemScalarNode getDestItemNode) {
             try {
                 int len = s.length();
-                int newLen = checkedRepeatLength(len, times);
+                int newLen = checkedRepeatLength(inliningTarget, raiseNode, len, times, elementBytesForStorage(s));
                 ArrayBasedSequenceStorage repeated = createEmptyNode.execute(inliningTarget, s, newLen, -1);
 
                 for (int i = 0; i < len; i++) {

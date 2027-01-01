@@ -618,7 +618,7 @@ public abstract class BytesNodes {
                     if (size < 0) {
                         throw raiseNode.raise(inliningTarget, ValueError, ErrorMessages.NEGATIVE_COUNT);
                     }
-                    if (size > PythonUtils.MAX_ARRAY_SIZE) {
+                    if (size > PythonUtils.MAX_ARRAY_SIZE || !PythonUtils.canAllocateArrayBytes(size)) {
                         throw raiseNode.raise(inliningTarget, MemoryError);
                     }
                     try {

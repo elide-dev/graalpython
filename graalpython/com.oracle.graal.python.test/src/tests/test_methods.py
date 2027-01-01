@@ -139,3 +139,84 @@ def test_method_getattribute_does_not_swallow_method_descriptor_attribute_error(
     assert func.name_calls == 1
     assert method.__class__ is types.MethodType
     assert method.__name__ == "fallback-name"
+
+
+def test_bound_descriptor_and_closure_dispatch():
+    import math
+    import time
+    import types
+
+    mod = types.ModuleType("dispatch_mod")
+    mod.f0 = lambda: "m0"
+    mod.f1 = lambda a: ("m1", a)
+    mod.f2 = lambda a, b: ("m2", a, b)
+    mod.f3 = lambda a, b, c: ("m3", a, b, c)
+
+    class Holder:
+        def __init__(self, tag):
+            self.tag = tag
+            self.cb0 = self._m0
+            self.cb1 = self._m1
+            self.cb2 = self._m2
+
+        def _m0(self, d=10, *, kw=20):
+            return (self.tag, d, kw)
+
+        def _m1(self, a):
+            return (self.tag, a)
+
+        def _m2(self, a, b):
+            return (self.tag, a, b)
+
+        @staticmethod
+        def sm0():
+            return "sm0"
+
+        @staticmethod
+        def sm2(a, b):
+            return ("sm2", a, b)
+
+        @classmethod
+        def cm1(cls, a):
+            return (cls, a)
+
+    # Run enough iterations to cover both uncached (1..4) and quickened/cached (5+) tiers
+    for i in range(12):
+        assert mod.f0() == "m0"
+        assert mod.f1(i) == ("m1", i)
+        assert mod.f2(i, i + 1) == ("m2", i, i + 1)
+        assert mod.f3(i, i + 1, i + 2) == ("m3", i, i + 1, i + 2)
+        assert time.perf_counter_ns() > 0
+        assert math.sqrt(9) == 3.0
+
+        h = Holder(i)
+        assert h._m0() == (i, 10, 20)
+        assert h.cb0() == (i, 10, 20)
+        assert h.cb1("x") == (i, "x")
+        assert h.cb2("x", "y") == (i, "x", "y")
+        assert h.sm0() == "sm0"
+        assert h.sm2(1, 2) == ("sm2", 1, 2)
+        assert h.cm1(7) == (Holder, 7)
+
+        # Fresh closure & bound closure instances sharing one code object (> inline cache limit)
+        def closure(x, y=i):
+            return x + y
+
+        def simple_closure(x):
+            return x + 1
+
+        assert closure(5) == 5 + i
+        assert simple_closure(i) == i + 1
+        bm = types.MethodType(lambda self_obj, x: (self_obj.tag, x), h)
+        assert bm(99) == (i, 99)
+
+    # MethodType bound to a module keeps Python positional count in TypeError diagnostics
+    mod_method = types.MethodType(lambda m: m.__name__, mod)
+    assert mod_method() == "dispatch_mod"
+    try:
+        mod_method("extra")
+    except TypeError as exc:
+        assert "takes 1 positional argument but 2 were given" in str(exc), str(exc)
+    else:
+        assert False, "expected TypeError"
+

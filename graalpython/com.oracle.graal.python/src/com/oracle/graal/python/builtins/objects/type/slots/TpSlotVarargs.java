@@ -313,18 +313,10 @@ public final class TpSlotVarargs {
                         @Cached MaybeBindDescriptorNode bindDescriptorNode,
                         @Cached(inline = false) CallNode callNode) {
             Object bound = bindDescriptorNode.execute(frame, inliningTarget, slot.getCallableOrRaise(inliningTarget), self, slot.getType());
-            Object callable;
-            Object[] callArgs;
             if (bound instanceof BoundDescriptor boundDescriptor) {
-                callable = boundDescriptor.descriptor;
-                callArgs = args;
-            } else {
-                callable = slot.getCallableOrRaise(inliningTarget);
-                callArgs = new Object[args.length + 1];
-                callArgs[0] = self;
-                PythonUtils.arraycopy(args, 0, callArgs, 1, args.length);
+                return callNode.execute(frame, boundDescriptor.descriptor, args, keywords);
             }
-            return callNode.execute(frame, callable, callArgs, keywords);
+            return callNode.executeWithSelf(frame, slot.getCallableOrRaise(inliningTarget), self, args, keywords);
         }
     }
 
@@ -599,7 +591,7 @@ public final class TpSlotVarargs {
                         @Cached BindNewMethodNode bindNew,
                         @Exclusive @Cached(inline = false) CallNode callNode) {
             Object callable = bindNew.execute(frame, inliningTarget, slot.getCallableOrRaise(inliningTarget), self);
-            return callNode.execute(frame, callable, PythonUtils.prependArgument(self, args), keywords);
+            return callNode.executeWithSelf(frame, callable, self, args, keywords);
         }
 
         @Specialization(replaces = "callPythonFast")
@@ -607,7 +599,7 @@ public final class TpSlotVarargs {
                         @Cached PyObjectGetAttr getNew,
                         @Exclusive @Cached(inline = false) CallNode callNode) {
             Object callable = getNew.execute(frame, inliningTarget, self, T___NEW__);
-            return callNode.execute(frame, callable, PythonUtils.prependArgument(self, args), keywords);
+            return callNode.executeWithSelf(frame, callable, self, args, keywords);
         }
 
         static boolean hasDefaultMetatype(Node inliningTarget, Object self, GetClassNode getClassNode) {

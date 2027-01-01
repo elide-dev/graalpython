@@ -520,23 +520,27 @@ public class CallDispatchers {
     @GenerateUncached
     @ImportStatic({CallDispatchers.class, PythonOptions.class})
     public abstract static class FunctionCachedCallNode extends PNodeWithContext {
-        public abstract Object execute(VirtualFrame frame, Node inliningTarget, PFunction callee, Object[] arguments, PKeyword[] keywords);
+        public final Object execute(VirtualFrame frame, Node inliningTarget, PFunction callee, Object[] arguments, PKeyword[] keywords) {
+            return executeWithSelf(frame, inliningTarget, callee, null, arguments, keywords);
+        }
+
+        public abstract Object executeWithSelf(VirtualFrame frame, Node inliningTarget, PFunction callee, Object self, Object[] arguments, PKeyword[] keywords);
 
         // We only have a single context and this function never changed its code
         @Specialization(guards = {"isSingleContext()", "callee == cachedCallee"}, limit = "getCallSiteInlineCacheMaxDepth()", assumptions = "cachedCallee.getCodeStableAssumption()")
-        static Object callFunctionCached(VirtualFrame frame, Node inliningTarget, @SuppressWarnings("unused") PFunction callee, Object[] arguments, PKeyword[] keywords,
+        static Object callFunctionCached(VirtualFrame frame, Node inliningTarget, @SuppressWarnings("unused") PFunction callee, Object self, Object[] arguments, PKeyword[] keywords,
                         @Cached(value = "callee", weak = true) PFunction cachedCallee,
                         @Exclusive @Cached CreateArgumentsNode createArgs,
                         @Cached("createDirectCallNodeFor(callee)") DirectCallNode callNode,
                         @Exclusive @Cached FunctionDirectInvokeNode invoke) {
-            Object[] pArguments = createArgs.execute(inliningTarget, cachedCallee, arguments, keywords, cachedCallee.getCode().getSignature(), null, null,
+            Object[] pArguments = createArgs.execute(inliningTarget, cachedCallee, arguments, keywords, cachedCallee.getCode().getSignature(), self, null,
                             cachedCallee.getDefaults(), cachedCallee.getKwDefaults(), false);
             return invoke.execute(frame, inliningTarget, callNode, cachedCallee, pArguments);
         }
 
         // We have multiple contexts, don't cache the objects so that contexts can be cleaned up
         @Specialization(guards = {"callee.getCode().getRootNode() == rootNode"}, limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callFunctionCached")
-        static Object callFunctionCachedCt(VirtualFrame frame, Node inliningTarget, PFunction callee, Object[] arguments, PKeyword[] keywords,
+        static Object callFunctionCachedCt(VirtualFrame frame, Node inliningTarget, PFunction callee, Object self, Object[] arguments, PKeyword[] keywords,
                         @SuppressWarnings("unused") @Cached(value = "callee.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
                         @Exclusive @Cached CreateArgumentsNode createArgs,
                         @Cached("createDirectCallNodeFor(callee)") DirectCallNode callNode,
@@ -551,7 +555,7 @@ public class CallDispatchers {
             } else {
                 signature = callee.getCode().getSignature();
             }
-            Object[] pArguments = createArgs.execute(inliningTarget, callee, arguments, keywords, signature, null, null,
+            Object[] pArguments = createArgs.execute(inliningTarget, callee, arguments, keywords, signature, self, null,
                             callee.getDefaults(), callee.getKwDefaults(), false);
             return invoke.execute(frame, inliningTarget, callNode, callee, pArguments);
         }
@@ -559,10 +563,10 @@ public class CallDispatchers {
         @Specialization(replaces = {"callFunctionCached", "callFunctionCachedCt"})
         @Megamorphic
         @InliningCutoff
-        static Object callFunctionMegamorphic(VirtualFrame frame, Node inliningTarget, PFunction callee, Object[] arguments, PKeyword[] keywords,
+        static Object callFunctionMegamorphic(VirtualFrame frame, Node inliningTarget, PFunction callee, Object self, Object[] arguments, PKeyword[] keywords,
                         @Exclusive @Cached CreateArgumentsNode createArgs,
                         @Cached FunctionIndirectInvokeNode invoke) {
-            Object[] pArguments = createArgs.execute(inliningTarget, callee, arguments, keywords, callee.getCode().getSignature(), null, null,
+            Object[] pArguments = createArgs.execute(inliningTarget, callee, arguments, keywords, callee.getCode().getSignature(), self, null,
                             callee.getDefaults(), callee.getKwDefaults(), false);
             return invoke.execute(frame, inliningTarget, callee, pArguments);
         }

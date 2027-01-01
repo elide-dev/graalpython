@@ -46,9 +46,11 @@ import com.oracle.graal.python.builtins.objects.function.PFunction;
 import com.oracle.graal.python.builtins.objects.function.PKeyword;
 import com.oracle.graal.python.builtins.objects.method.PBuiltinMethod;
 import com.oracle.graal.python.builtins.objects.method.PMethod;
+import com.oracle.graal.python.nodes.bytecode_dsl.PBytecodeDSLRootNode;
 import com.oracle.graal.python.nodes.call.BoundDescriptor;
 import com.oracle.graal.python.nodes.call.CallDispatchers;
 import com.oracle.graal.python.nodes.call.CallDispatchers.FunctionDirectInvokeNode;
+import com.oracle.graal.python.nodes.call.CallDispatchers.FunctionIndirectInvokeNode;
 import com.oracle.graal.python.nodes.call.CallNode;
 import com.oracle.graal.python.nodes.function.BuiltinFunctionRootNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -154,6 +156,19 @@ public abstract class CallUnaryMethodNode extends AbstractCallMethodNode {
         return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
     }
 
+    @Specialization(guards = {"func.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPFunction")
+    public static Object callPFunctionCt(VirtualFrame frame, PFunction func, Object arg,
+                    @Bind Node inliningTarget,
+                    @SuppressWarnings("unused") @Cached(value = "func.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 1)") boolean simpleSignature,
+                    @Cached("createDirectCallNodeFor(func)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        Object[] args = PArguments.create(1);
+        PArguments.setArgument(args, 0, arg);
+        return invokeNode.execute(frame, inliningTarget, callNode, func, args);
+    }
+
     @Specialization(guards = {"cachedFunc != null", "isSingleContext()", "isSameObject(getPFunctionNoCast(func), cachedFunc)", "hasSimpleSignature(cachedFunc, 2)"}, excludeForUncached = true, //
                     assumptions = "cachedFunc.getCodeStableAssumption()", limit = "getCallSiteInlineCacheMaxDepth()")
     public static Object callPMethod(VirtualFrame frame, PMethod func, Object arg,
@@ -167,16 +182,93 @@ public abstract class CallUnaryMethodNode extends AbstractCallMethodNode {
         return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
     }
 
-    @Specialization(replaces = {"callObjectSingle", "callObject", "callMethodSingleContext", "callSelfMethodSingleContext", "callMethod", "callSelfMethod", "callPFunction", "callPMethod"})
+    @Specialization(guards = {"cachedFunc != null", "cachedFunc.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callPMethod")
+    public static Object callPMethodCt(VirtualFrame frame, PMethod func, Object arg,
+                    @Bind Node inliningTarget,
+                    @Bind("getPFunction(func)") PFunction cachedFunc,
+                    @SuppressWarnings("unused") @Cached(value = "cachedFunc.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 2)") boolean simpleSignature,
+                    @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        Object[] args = PArguments.create(2);
+        PArguments.setArgument(args, 0, func.getSelf());
+        PArguments.setArgument(args, 1, arg);
+        return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, args);
+    }
+
+    @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "isSameObject(func.descriptor, cachedFunc)", "builtinNode != null", "takesSelfArg"}, //
+                    limit = "getCallSiteInlineCacheMaxDepth()")
+    public static Object callBoundSelfMethodSingleContext(VirtualFrame frame, @SuppressWarnings("unused") BoundDescriptor func, @SuppressWarnings("unused") Object receiver,
+                    @SuppressWarnings("unused") @Cached(value = "asPBuiltinMethodOrNull(func.descriptor)", weak = true) PBuiltinMethod cachedFunc,
+                    @SuppressWarnings("unused") @Cached("takesSelfArg(cachedFunc)") boolean takesSelfArg,
+                    @Cached("getBuiltin(frame, cachedFunc.getBuiltinFunction(), 1, $node)") PythonBuiltinBaseNode builtinNode) {
+        return callUnaryBuiltin(frame, builtinNode, cachedFunc.getSelf());
+    }
+
+    @Specialization(guards = {"cachedMethod != null", "builtinNode != null", "cachedMethod.getBuiltinFunction().getFunctionRootNode() == rootNode", "takesSelfArg"}, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callBoundSelfMethodSingleContext")
+    public static Object callBoundSelfMethod(VirtualFrame frame, BoundDescriptor func, @SuppressWarnings("unused") Object receiver,
+                    @Bind("asPBuiltinMethodOrNull(func.descriptor)") PBuiltinMethod cachedMethod,
+                    @SuppressWarnings("unused") @Cached(value = "cachedMethod.getBuiltinFunction().getFunctionRootNode()", adopt = false) BuiltinFunctionRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("takesSelfArg(cachedMethod)") boolean takesSelfArg,
+                    @Cached("getBuiltin(frame, cachedMethod.getBuiltinFunction(), 1, $node)") PythonBuiltinBaseNode builtinNode) {
+        return callUnaryBuiltin(frame, builtinNode, cachedMethod.getSelf());
+    }
+
+    @Specialization(guards = {"isSingleContext()", "cachedFunc != null", "hasSimpleSignature(cachedFunc, 0)", "isSameObject(func.descriptor, cachedFunc)"}, excludeForUncached = true, //
+                    assumptions = "cachedFunc.getCodeStableAssumption()", limit = "getCallSiteInlineCacheMaxDepth()")
+    public static Object callBoundPFunction(VirtualFrame frame, @SuppressWarnings("unused") BoundDescriptor func, @SuppressWarnings("unused") Object receiver,
+                    @Bind Node inliningTarget,
+                    @Cached(value = "asPFunctionOrNull(func.descriptor)", weak = true) PFunction cachedFunc,
+                    @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, PArguments.create(0));
+    }
+
+    @Specialization(guards = {"cachedFunc != null", "cachedFunc.getCode().getRootNode() == rootNode", "simpleSignature"}, excludeForUncached = true, //
+                    limit = "getCallSiteInlineCacheMaxDepth()", replaces = "callBoundPFunction")
+    public static Object callBoundPFunctionCt(VirtualFrame frame, BoundDescriptor func, @SuppressWarnings("unused") Object receiver,
+                    @Bind Node inliningTarget,
+                    @Bind("asPFunctionOrNull(func.descriptor)") PFunction cachedFunc,
+                    @SuppressWarnings("unused") @Cached(value = "cachedFunc.getCode().getRootNode()", adopt = false) PBytecodeDSLRootNode rootNode,
+                    @SuppressWarnings("unused") @Cached("hasSimpleSignature(rootNode, 0)") boolean simpleSignature,
+                    @Cached("createDirectCallNodeFor(cachedFunc)") DirectCallNode callNode,
+                    @Exclusive @Cached FunctionDirectInvokeNode invokeNode) {
+        return invokeNode.execute(frame, inliningTarget, callNode, cachedFunc, PArguments.create(0));
+    }
+
+    @Specialization(replaces = {"callObjectSingle", "callObject", "callMethodSingleContext", "callSelfMethodSingleContext", "callMethod", "callSelfMethod", //
+                    "callPFunction", "callPFunctionCt", "callPMethod", "callPMethodCt", //
+                    "callBoundSelfMethodSingleContext", "callBoundSelfMethod", "callBoundPFunction", "callBoundPFunctionCt"})
     @Megamorphic
     @InliningCutoff
     public static Object call(VirtualFrame frame, Object func, Object receiver,
                     @Bind Node inliningTarget,
+                    @Exclusive @Cached FunctionIndirectInvokeNode indirectInvoke,
                     @Cached CallNode callNode,
                     @Exclusive @Cached InlinedConditionProfile isBoundProfile) {
         if (isBoundProfile.profile(inliningTarget, func instanceof BoundDescriptor)) {
-            return callNode.execute(frame, ((BoundDescriptor) func).descriptor, PythonUtils.EMPTY_OBJECT_ARRAY, PKeyword.EMPTY_KEYWORDS);
+            Object target = ((BoundDescriptor) func).descriptor;
+            if (target instanceof PFunction fn && hasSimpleSignature(fn, 0)) {
+                return indirectInvoke.execute(frame, inliningTarget, fn, PArguments.create(0));
+            } else if (target instanceof PMethod method && method.getFunction() instanceof PFunction fn && hasSimpleSignature(fn, 1)) {
+                Object[] pArgs = PArguments.create(1);
+                PArguments.setArgument(pArgs, 0, method.getSelf());
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            }
+            return callNode.execute(frame, target, PythonUtils.EMPTY_OBJECT_ARRAY, PKeyword.EMPTY_KEYWORDS);
         } else {
+            if (func instanceof PFunction fn && hasSimpleSignature(fn, 1)) {
+                Object[] pArgs = PArguments.create(1);
+                PArguments.setArgument(pArgs, 0, receiver);
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            } else if (func instanceof PMethod method && method.getFunction() instanceof PFunction fn && hasSimpleSignature(fn, 2)) {
+                Object[] pArgs = PArguments.create(2);
+                PArguments.setArgument(pArgs, 0, method.getSelf());
+                PArguments.setArgument(pArgs, 1, receiver);
+                return indirectInvoke.execute(frame, inliningTarget, fn, pArgs);
+            }
             return callNode.execute(frame, func, new Object[]{receiver}, PKeyword.EMPTY_KEYWORDS);
         }
     }

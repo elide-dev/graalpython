@@ -303,6 +303,9 @@ public final class BytesCommonBuiltins extends PythonBuiltins {
                 if (newLen > PythonUtils.MAX_ARRAY_SIZE) {
                     throw OverflowException.INSTANCE;
                 }
+                if (!PythonUtils.canAllocateArrayBytes(newLen)) {
+                    throw raiseNode.raise(inliningTarget, PythonBuiltinClassType.MemoryError);
+                }
                 byte[] newBytes = new byte[newLen];
                 bufferLib.readIntoByteArray(selfBuffer, 0, newBytes, 0, len);
                 bufferLib.readIntoByteArray(otherBuffer, 0, newBytes, len, otherLen);

@@ -801,6 +801,13 @@ public final class CApiContext {
                 return;
             }
 
+            // skip GC and native RSS query if no new native weakrefs have been created.
+            int currentWeakrefCount = context.handleContext.nativeLookup.size();
+            if (currentWeakrefCount == 0 || currentWeakrefCount < this.previousWeakrefCount || this.previousWeakrefCount == -1) {
+                this.previousWeakrefCount = currentWeakrefCount;
+                return;
+            }
+
             long rss = currentRSS = getCurrentRSS();
             if (rss == 0) {
                 LOGGER.finer("We are unable to get resident set size (RSS) from the system. " +
@@ -815,20 +822,13 @@ public final class CApiContext {
                 return;
             }
 
-            // skip GC if no new native weakrefs have been created.
-            int currentWeakrefCount = context.handleContext.nativeLookup.size();
-            if (currentWeakrefCount < this.previousWeakrefCount || this.previousWeakrefCount == -1) {
-                this.previousWeakrefCount = currentWeakrefCount;
+            if (rss < gcRSSMinimum) {
                 return;
             }
 
-            double ratio = ((currentWeakrefCount - this.previousWeakrefCount) / (double) Math.max(1, this.previousWeakrefCount));
-            if (rss < gcRSSMinimum && ratio < gcGrowthThreshold) {
-                return;
-            }
-
-            ratio = ((rss - this.previousRSS) / (double) this.previousRSS);
-            if (ratio >= gcGrowthThreshold) {
+            double weakrefRatio = ((currentWeakrefCount - this.previousWeakrefCount) / (double) Math.max(1, this.previousWeakrefCount));
+            double ratio = ((rss - this.previousRSS) / (double) this.previousRSS);
+            if (ratio >= gcGrowthThreshold && weakrefRatio >= gcGrowthThreshold) {
                 this.previousWeakrefCount = currentWeakrefCount;
 
                 long start = System.nanoTime();

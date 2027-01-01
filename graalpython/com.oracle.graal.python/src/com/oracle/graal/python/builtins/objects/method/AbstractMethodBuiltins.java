@@ -80,7 +80,6 @@ import com.oracle.graal.python.runtime.ExecutionContext.BoundaryCallContext;
 import com.oracle.graal.python.runtime.IndirectCallData.BoundaryCallData;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.object.PFactory;
-import com.oracle.graal.python.util.PythonUtils;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
@@ -111,7 +110,7 @@ public final class AbstractMethodBuiltins extends PythonBuiltins {
         @Specialization
         static Object doItNonFunction(VirtualFrame frame, PMethod self, Object[] arguments, PKeyword[] keywords,
                         @Cached com.oracle.graal.python.nodes.call.CallNode callNode) {
-            return callNode.execute(frame, self.getFunction(), PythonUtils.prependArgument(self.getSelf(), arguments), keywords);
+            return callNode.executeWithSelf(frame, self.getFunction(), self.getSelf(), arguments, keywords);
         }
 
         @Specialization
