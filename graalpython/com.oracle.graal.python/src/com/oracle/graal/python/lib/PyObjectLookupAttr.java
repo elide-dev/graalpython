@@ -68,6 +68,7 @@ import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.runtime.PythonOptions;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
@@ -331,6 +332,16 @@ public abstract class PyObjectLookupAttr extends Node {
      * guaranteed to be a {@code java.lang.TruffleString}.
      */
     static Object readAttributeQuickly(Frame frame, Object type, TpSlots slots, Object receiver, TruffleString stringName,
+                    TruffleString.CodePointLengthNode codePointLengthNode,
+                    TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
+        // Uncached nodes can also be reachable from Native Image runtime compilation.
+        if (!CompilerDirectives.inInterpreter()) {
+            return null;
+        }
+        return readAttributeUncached(frame, type, slots, receiver, stringName, codePointLengthNode, codePointAtIndexNode);
+    }
+
+    private static Object readAttributeUncached(Frame frame, Object type, TpSlots slots, Object receiver, TruffleString stringName,
                     TruffleString.CodePointLengthNode codePointLengthNode,
                     TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
         CompilerAsserts.neverPartOfCompilation();
