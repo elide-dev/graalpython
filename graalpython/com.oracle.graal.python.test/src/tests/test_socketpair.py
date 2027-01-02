@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+# Copyright (c) 2026, 2027, Oracle and/or its affiliates. All rights reserved.
 # DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
 #
 # The Universal Permissive License (UPL), Version 1.0
@@ -98,3 +98,13 @@ def test_socketpair_module_default_af_unix():
     finally:
         s1.close()
         s2.close()
+
+
+@unittest.skipUnless(sys.implementation.name == "graalpy" and __graalpython__.posix_module_backend() == "java",
+                     "requires Java POSIX backend")
+def test_java_socketpair_fallback():
+    assert not hasattr(_socket, "socketpair")
+    a, b = socket.socketpair()
+    with a, b:
+        a.sendall(b"w")
+        assert b.recv(1) == b"w"

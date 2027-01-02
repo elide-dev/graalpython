@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2027, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -293,6 +293,8 @@ public final class SocketModuleBuiltins extends PythonBuiltins {
         module.setModuleState(-1L);
         if (PythonLanguage.getPythonOS() == PythonOS.PLATFORM_WIN32 || !core.getContext().getPosixSupport().getCapabilities().unixSockets()) {
             module.setAttribute(toTruffleStringUncached(PosixConstants.AF_UNIX.name), PNone.NO_VALUE);
+            // Let socket.py use its loopback fallback when the backend lacks Unix sockets.
+            module.setAttribute(toTruffleStringUncached("socketpair"), PNone.NO_VALUE);
         }
     }
 
