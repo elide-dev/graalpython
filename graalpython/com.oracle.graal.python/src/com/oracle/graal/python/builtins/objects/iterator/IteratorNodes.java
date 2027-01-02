@@ -40,13 +40,10 @@
  */
 package com.oracle.graal.python.builtins.objects.iterator;
 
-import static com.oracle.graal.python.builtins.PythonBuiltinClassType.PIterator;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.TypeError;
 import static com.oracle.graal.python.builtins.PythonBuiltinClassType.ValueError;
 import static com.oracle.graal.python.nodes.SpecialMethodNames.T___LENGTH_HINT__;
 import static com.oracle.graal.python.util.PythonUtils.TS_ENCODING;
-
-import java.util.ArrayList;
 
 import com.oracle.graal.python.PythonLanguage;
 import com.oracle.graal.python.builtins.objects.PNone;
@@ -75,7 +72,6 @@ import com.oracle.graal.python.lib.PyIndexCheckNode;
 import com.oracle.graal.python.lib.PyIterNextNode;
 import com.oracle.graal.python.lib.PyNumberAsSizeNode;
 import com.oracle.graal.python.lib.PyObjectGetIter;
-import com.oracle.graal.python.lib.PyTupleCheckNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PGuards;
 import com.oracle.graal.python.nodes.PNodeWithContext;
@@ -85,11 +81,11 @@ import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.LookupSpecialMethodNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
-import com.oracle.graal.python.nodes.object.GetClassNode.GetPythonObjectClassNode;
 import com.oracle.graal.python.nodes.util.CastBuiltinStringToTruffleStringNode;
 import com.oracle.graal.python.runtime.exception.PException;
+import com.oracle.graal.python.runtime.sequence.PSequence;
 import com.oracle.graal.python.runtime.sequence.storage.SequenceStorage;
-import com.oracle.graal.python.util.PythonUtils;
+import com.oracle.graal.python.util.ArrayBuilder;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
@@ -229,6 +225,11 @@ public abstract class IteratorNodes {
         }
     }
 
+    public static boolean isSequenceStorageIterator(PBuiltinIterator iterator) {
+        return iterator instanceof PSequenceIterator || iterator instanceof PIntegerSequenceIterator || iterator instanceof PLongSequenceIterator ||
+                        iterator instanceof PDoubleSequenceIterator || iterator instanceof PObjectSequenceIterator;
+    }
+
     @ImportStatic(PGuards.class)
     @GenerateInline
     @GenerateCached(false)
@@ -245,7 +246,7 @@ public abstract class IteratorNodes {
          * or if the iterator is not pointing to the first item in the storage.
          */
         public final SequenceStorage execute(Node inliningTarget, PBuiltinIterator iterator) {
-            assert GetPythonObjectClassNode.executeUncached(iterator) == PIterator;
+            assert isSequenceStorageIterator(iterator);
             assert iterator.index == 0 && !iterator.isExhausted();
             return executeInternal(inliningTarget, iterator);
         }
@@ -297,7 +298,7 @@ public abstract class IteratorNodes {
          * available and rewrites itself to generic fallback that always returns {@code -1}.
          */
         public final int execute(Node inliningTarget, PBuiltinIterator iterator) {
-            assert GetPythonObjectClassNode.executeUncached(iterator) == PIterator;
+            assert iterator instanceof PBuiltinIterator;
             return executeInternal(inliningTarget, iterator);
         }
 
@@ -348,7 +349,13 @@ public abstract class IteratorNodes {
     public abstract static class ToArrayNode extends Node {
         public abstract Object[] execute(VirtualFrame frame, Object iterable);
 
-        @Specialization(guards = "isString(iterableObj)")
+        // A subclass can override __iter__, __len__ or __length_hint__, so like PySequence_Tuple
+        // only the exact builtin types skip the generic protocol.
+        static boolean isBuiltinString(Object obj) {
+            return obj instanceof TruffleString || obj instanceof PString string && PGuards.isBuiltinPString(string);
+        }
+
+        @Specialization(guards = "isBuiltinString(iterableObj)")
         static Object[] doString(Object iterableObj,
                         @Bind Node inliningTarget,
                         @Cached CastBuiltinStringToTruffleStringNode castToStringNode,
@@ -371,10 +378,9 @@ public abstract class IteratorNodes {
             return result;
         }
 
-        @Specialization(guards = "isPSequence(seq) || tupleCheckNode.execute(inliningTarget, seq)", limit = "1")
-        static Object[] doSequenceWithStorage(Object seq,
+        @Specialization(guards = "isBuiltinSequence(seq)")
+        static Object[] doSequenceWithStorage(PSequence seq,
                         @Bind Node inliningTarget,
-                        @SuppressWarnings("unused") @Cached PyTupleCheckNode tupleCheckNode,
                         @Cached GetSequenceStorageNode getStorageNode,
                         @Cached SequenceStorageNodes.ToArrayNode toArrayNode) {
             SequenceStorage storage = getStorageNode.execute(inliningTarget, seq);
@@ -385,9 +391,12 @@ public abstract class IteratorNodes {
         static Object[] doGeneric(VirtualFrame frame, Object iterable,
                         @Bind Node inliningTarget,
                         @Cached PyObjectGetIter getIter,
+                        @Cached GetLength lenNode,
                         @Cached PyIterNextNode nextNode) {
             Object it = getIter.execute(frame, inliningTarget, iterable);
-            ArrayList<Object> result = new ArrayList<>();
+            // an invalid length or length hint is reported before the first item is requested
+            lenNode.execute(frame, inliningTarget, iterable);
+            ArrayBuilder<Object> result = new ArrayBuilder<>();
             try {
                 while (true) {
                     TruffleSafepoint.poll(inliningTarget);
@@ -401,7 +410,7 @@ public abstract class IteratorNodes {
             } finally {
                 LoopNode.reportLoopCount(inliningTarget, result.size());
             }
-            return PythonUtils.toArray(result);
+            return result.toObjectArray();
         }
     }
 

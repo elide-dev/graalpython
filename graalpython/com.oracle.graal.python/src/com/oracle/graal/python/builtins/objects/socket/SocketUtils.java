@@ -44,7 +44,10 @@ import static com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.EAG
 import static com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.EINTR;
 import static com.oracle.graal.python.builtins.objects.exception.OSErrorEnum.EWOULDBLOCK;
 import static com.oracle.graal.python.builtins.objects.socket.PSocket.INVALID_FD;
+import static com.oracle.graal.python.nodes.BuiltinNames.T__SOCKET;
 import static com.oracle.graal.python.util.PythonUtils.EMPTY_INT_ARRAY;
+
+import java.util.Objects;
 
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PConstructAndRaiseNode;
@@ -56,9 +59,12 @@ import com.oracle.graal.python.runtime.PosixSupport.PosixException;
 import com.oracle.graal.python.runtime.PosixSupport.SelectResult;
 import com.oracle.graal.python.runtime.PosixSupport.Timeval;
 import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.TimeUtils;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.object.Shape;
 
 public class SocketUtils {
     @FunctionalInterface
@@ -167,6 +173,44 @@ public class SocketUtils {
         }
         long milliseconds = timeout.getSeconds() * 1000 + (timeout.getMicroseconds() + 999) / 1000;
         return milliseconds > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) milliseconds;
+    }
+
+    public static void initializeSocket(PythonContext context, PSocket socket, int fd, int family, int type, int proto) throws PosixException {
+        socket.setFd(fd);
+        socket.setFamily(family);
+        int cleanType = type;
+        boolean sockNonBlock = false;
+        if (PosixConstants.SOCK_CLOEXEC.defined) {
+            cleanType &= ~PosixConstants.SOCK_CLOEXEC.getValueIfDefined();
+        }
+        if (PosixConstants.SOCK_NONBLOCK.defined && (cleanType & PosixConstants.SOCK_NONBLOCK.getValueIfDefined()) != 0) {
+            cleanType &= ~PosixConstants.SOCK_NONBLOCK.getValueIfDefined();
+            sockNonBlock = true;
+        }
+        socket.setType(cleanType);
+        socket.setProto(proto);
+        long defaultTimeout = sockNonBlock ? 0L : Objects.requireNonNull(context.lookupBuiltinModule(T__SOCKET).getModuleState(Long.class));
+        socket.setTimeoutNs(defaultTimeout);
+        if (defaultTimeout >= 0) {
+            context.getPosixSupport().setBlocking(fd, false);
+        }
+    }
+
+    public static PSocket createSocketFromFd(PythonContext context, Object socketType, Shape instanceShape, int fd, int family, int type, int proto) throws PosixException {
+        PSocket socket = PFactory.createSocket(socketType, instanceShape);
+        initializeSocket(context, socket, fd, family, type, proto);
+        return socket;
+    }
+
+    @TruffleBoundary
+    public static void closeFdOnFailure(PythonContext context, int fd) {
+        if (fd != INVALID_FD) {
+            try {
+                context.getPosixSupport().close(fd);
+            } catch (PosixException e) {
+                // ignore
+            }
+        }
     }
 
     public static class TimeoutHelper {
