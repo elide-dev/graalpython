@@ -338,6 +338,12 @@ public abstract class PyObjectLookupAttr extends Node {
         if (!CompilerDirectives.inInterpreter()) {
             return null;
         }
+        return readAttributeUncached(frame, type, slots, receiver, stringName, codePointLengthNode, codePointAtIndexNode);
+    }
+
+    private static Object readAttributeUncached(Frame frame, Object type, TpSlots slots, Object receiver, TruffleString stringName,
+                    TruffleString.CodePointLengthNode codePointLengthNode,
+                    TruffleString.CodePointAtIndexUTF32Node codePointAtIndexNode) {
         CompilerAsserts.neverPartOfCompilation();
         if (slots.tp_getattro() == ObjectBuiltins.SLOTS.tp_getattro() && type instanceof PythonManagedClass) {
             PythonAbstractClass[] bases = ((PythonManagedClass) type).getBaseClasses();
