@@ -87,8 +87,9 @@ def analyze():
         "-XepOpt:NullAway:JSpecifyJDKModels=true",
         "-XepOpt:NullAway:TreatGeneratedAsUnannotated=true",
         f"-XepOpt:Trufflecheck:language.scope={PROJECT}",
-        # TruffleProcessBuilder requires the host Redirect enum for pipe and inherit modes.
-        "-XepOpt:Trufflecheck:hostinterop.allow+=org.graalvm.polyglot.io.ProcessHandler.Redirect",
+        # TruffleProcessBuilder requires the host Redirect enum for pipe and inherit modes,
+        # and TruffleLanguage.Env.getGuestClock() returns GuestClock.
+        "-XepOpt:Trufflecheck:hostinterop.allow+=org.graalvm.polyglot.io.ProcessHandler.Redirect,org.graalvm.polyglot.GuestClock",
         f"-XepOpt:Trufflecheck:classinit.native-image={SRC}",
     ])
     cp = os.pathsep.join([

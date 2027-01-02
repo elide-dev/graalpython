@@ -507,7 +507,7 @@ public final class PythonLanguage extends TruffleLanguage<PythonContext> {
             Python3Core.writeInfo("Cannot use preinitialized context.");
             return false;
         }
-        context.resetPerfCounter();
+        context.resetPerfCounter(newEnv);
         context.initializeHomeAndPrefixPaths(newEnv, getLanguageHome());
         Python3Core.writeInfo("Using preinitialized context.");
         context.patch(newEnv);

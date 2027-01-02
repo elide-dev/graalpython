@@ -41,10 +41,10 @@
 package com.oracle.graal.python.test.advanced;
 
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.GuestClock;
 import org.graalvm.polyglot.PolyglotException;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
-import com.oracle.graal.python.runtime.PythonClock;
 import com.oracle.graal.python.test.interop.TestElidePosixSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage;
@@ -161,7 +161,7 @@ public final class PreinitializedElidePosix {
             }
         }
         Host host = new Host();
-        PythonClock clock = new PythonClock() {
+        GuestClock clock = new GuestClock() {
             @Override
             public long epochNanos() {
                 return 1234;
@@ -180,10 +180,11 @@ public final class PreinitializedElidePosix {
         Context.Builder builder = fallback ? Context.newBuilder("python", js ? "js" : LATE) : Context.newBuilder("python").option("engine.RequirePreinitializedContext", "true");
         builder.allowExperimentalOptions(true).allowAllAccess(!restricted);
         builder.option("python.AllowSignalHandlers", "true").option("python.InstallSignalHandlers", "true");
+        builder.guestClock(clock).randomSeedSupplier(() -> 42L);
         if (js) {
             builder.option("js.polyglot-builtin", "true");
         }
-        try (Context context = ElidePosixSupport.createContext(builder, host, b -> clock.createContext(b, () -> 42L))) {
+        try (Context context = ElidePosixSupport.createContext(builder, host)) {
             if (failReplacement) {
                 throw new AssertionError("Replacement initialization should have failed");
             }

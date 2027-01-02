@@ -440,7 +440,7 @@ public class ElidePosixSupportTest {
         };
         PythonClockTest.Clock clock = new PythonClockTest.Clock(42);
         try (Engine engine = Engine.create();
-                        Context a = ElidePosixSupport.createContext(builder().engine(engine), first, clock::createContext);
+                        Context a = ElidePosixSupport.createContext(builder().engine(engine).guestClock(clock), first);
                         Context b = ElidePosixSupport.createContext(builder().engine(engine), second)) {
             b.eval("python", "import os, time; assert os.getpid() == 222; time.sleep(0.5)");
             a.eval("python", "import os, time; assert os.getpid() == 111; time.sleep(0.25)");

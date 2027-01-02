@@ -41,7 +41,6 @@
 package com.oracle.graal.python.test.interop;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.time.ZoneId;
@@ -49,14 +48,17 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.GuestClock;
 import org.junit.Test;
 
 import com.oracle.graal.python.runtime.ElidePosixSupport;
-import com.oracle.graal.python.runtime.PythonClock;
+import com.oracle.graal.python.runtime.PythonContext;
+import com.oracle.truffle.api.TruffleContext;
+import com.oracle.truffle.api.source.Source;
 
 public class PythonClockTest {
 
-    static final class Clock implements PythonClock {
+    static final class Clock implements GuestClock {
         long epoch;
         long elapsed;
         long cpu = -1;
@@ -94,7 +96,9 @@ public class PythonClockTest {
         b.cpu = 1250000000L;
         try (Engine engine = Engine.create()) {
             Context.Builder builder = Context.newBuilder("python").engine(engine).timeZone(ZoneId.of("UTC")).allowAllAccess(true);
-            try (Context first = a.createContext(builder); Context second = b.createContext(builder); Context normal = builder.build()) {
+            try (Context first = builder.guestClock(a).build();
+                            Context second = builder.guestClock(b).build();
+                            Context normal = builder.guestClock(null).build()) {
                 first.eval("python", """
                                 import time, datetime
                                 assert time.time_ns() == -1
@@ -123,7 +127,7 @@ public class PythonClockTest {
     @Test
     public void implicitSeedsOnly() {
         AtomicLong seeds = new AtomicLong(41);
-        try (Context context = new Clock(1).createContext(Context.newBuilder("python").allowAllAccess(true), seeds::getAndIncrement)) {
+        try (Context context = Context.newBuilder("python").allowAllAccess(true).randomSeedSupplier(seeds::getAndIncrement).build()) {
             context.eval("python", """
                             import random, _random
                             assert random.getstate() == random.Random(41).getstate()
@@ -160,8 +164,8 @@ public class PythonClockTest {
     public void composeWithPosix() {
         TestElidePosixSupport host = new TestElidePosixSupport(123);
         Clock clock = new Clock(700);
-        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true);
-        try (Context context = clock.createContext(builder, () -> 17L, b -> ElidePosixSupport.createContext(b, host))) {
+        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true).guestClock(clock).randomSeedSupplier(() -> 17L);
+        try (Context context = ElidePosixSupport.createContext(builder, host)) {
             context.eval("python", """
                             import _random, posix, time
                             assert posix.getpid() == 123
@@ -175,29 +179,47 @@ public class PythonClockTest {
     }
 
     @Test
-    public void restoreBindingsAfterNestedInitializationAndFailure() {
+    public void independentBuilderSettingsAndReset() {
         Clock outer = new Clock(101);
-        Clock nested = new Clock(202);
+        Clock other = new Clock(202);
         try (Engine engine = Engine.create()) {
             Context.Builder builder = Context.newBuilder("python").engine(engine).allowAllAccess(true);
-            try (Context context = outer.createContext(builder, () -> -12345678901L, b -> {
-                try (Context inner = nested.createContext(b, Context.Builder::build)) {
-                    assertEquals(202, inner.eval("python", "__import__('time').time_ns()").asLong());
-                }
-                assertThrows(IllegalStateException.class, () -> nested.createContext(b, () -> 23L, ignored -> {
-                    throw new IllegalStateException("build failed");
-                }));
-                return b.build();
-            })) {
-                context.eval("python", """
+            try (Context second = builder.guestClock(other).build();
+                            Context first = builder.guestClock(outer).randomSeedSupplier(() -> -12345678901L).build();
+                            Context normal = builder.guestClock(null).randomSeedSupplier(null).build()) {
+                assertEquals(202L, second.eval("python", "__import__('time').time_ns()").asLong());
+                first.eval("python", """
                                 import _random, time
                                 assert time.time_ns() == 101
                                 assert _random.Random().getstate() == _random.Random(-12345678901).getstate()
                                 """);
-            }
-            try (Context normal = builder.build()) {
                 assertTrue(normal.eval("python", "__import__('time').time_ns()").asLong() > 1000000000L);
             }
+        }
+    }
+
+    @Test
+    public void innerContextInheritsClockAndSeeds() throws Exception {
+        Clock clock = new Clock(900);
+        AtomicLong seeds = new AtomicLong(77);
+        try (Context outer = Context.newBuilder("python").allowAllAccess(true).guestClock(clock).randomSeedSupplier(seeds::getAndIncrement).build()) {
+            outer.eval("python", "import _random, time; assert time.time_ns() == 900; assert _random.Random().getstate() == _random.Random(77).getstate()");
+            outer.enter();
+            try {
+                try (TruffleContext inner = PythonContext.get(null).getEnv().newInnerContextBuilder("python").build()) {
+                    Source src = Source.newBuilder("python", """
+                                    import _random, time
+                                    time.sleep(0.25)
+                                    ok = (time.time_ns() == 250000900) and (_random.Random().getstate() == _random.Random(78).getstate())
+                                    ok
+                                    """, "inner_clock.py").build();
+                    assertEquals(Boolean.TRUE, inner.evalPublic(null, src));
+                }
+            } finally {
+                outer.leave();
+            }
+            assertEquals(250000900L, outer.eval("python", "__import__('time').time_ns()").asLong());
+            assertEquals(79L, seeds.get());
         }
     }
 
@@ -206,7 +228,7 @@ public class PythonClockTest {
         Clock clock = new Clock(0);
         try (Engine engine = Engine.create()) {
             Context.Builder builder = Context.newBuilder("python").engine(engine).allowAllAccess(true).option("python.PosixModuleBackend", "java");
-            try (Context first = clock.createContext(builder); Context other = builder.build()) {
+            try (Context first = builder.guestClock(clock).build(); Context other = builder.guestClock(null).build()) {
                 first.eval("python", """
                                 import asyncio, graalpy_asyncio
                                 policy = asyncio.get_event_loop_policy()
@@ -227,8 +249,8 @@ public class PythonClockTest {
     @Test(timeout = 30000)
     public void asyncioLazyInstallAndTimerDelivery() {
         Clock clock = new Clock(0);
-        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true).option("python.PosixModuleBackend", "java");
-        try (Context context = clock.createContext(builder)) {
+        Context.Builder builder = Context.newBuilder("python").allowAllAccess(true).option("python.PosixModuleBackend", "java").guestClock(clock);
+        try (Context context = builder.build()) {
             context.eval("python", """
                             import sys
                             # Importlib skips legacy entries without find_spec.

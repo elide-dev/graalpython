@@ -308,34 +308,35 @@ The context releases deferred resources when it closes.
 Explicit flushes and closes still work, as do the file ordering and pending writer limits described above.
 Close files explicitly during long replays to avoid running out of descriptors.
 
-## Control guest time in Elide GraalPy
+## Control guest time and random seeds in Elide GraalPy
 
-With Elide GraalPy 25.7.0-elide.7.2, add the Python language JAR to your compile classpath and implement
-`com.oracle.graal.python.runtime.PythonClock`. Call `clock.createContext(Context.newBuilder("python"))`
-to bind the clock during context initialization. Close the returned context when you finish.
-You can reuse the builder or share an engine across contexts with different clocks.
+Implement `org.graalvm.polyglot.GuestClock` and pass it to `Context.newBuilder("python").guestClock(clock)`
+to configure guest time on a polyglot context. Close the returned context when you finish.
+You can reuse the builder, reset the setting with `.guestClock(null)`, or share an engine across contexts with different clocks.
+Inner contexts inherit both the guest clock and any configured random seed supplier.
 
 Return Unix epoch nanoseconds from `epochNanos()` and a nondecreasing counter from `monotonicNanos()`.
 Python uses the first value for calendar time and the second for elapsed time.
-The performance counter starts when the context initializes. By default the process counter estimates elapsed time outside sleep.
+The performance counter starts when the context initializes (or when a preinitialized context is patched).
+By default the process counter estimates elapsed time outside sleep.
 Overlapping sleeps count once, so the estimate pauses while any thread sleeps.
-Starting with revision 3, override `processTimeNanos()` to supply an independent process CPU clock.
+Override `processTimeNanos()` to supply an independent process CPU clock.
 Return nonnegative, nondecreasing values for the lifetime of the context.
 Override `threadTimeNanos()` to model thread CPU usage separately.
 Implement `sleepNanos(long)` to advance virtual time or wait for your scheduler. Python releases the GIL during this callback.
 
-Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, native libraries and external processes
-continue to use their own clocks. Building a context normally retains the standard clock behavior.
+Make callbacks thread-safe and avoid reentering Python. Host I/O deadlines, engine timeouts, native libraries and external processes
+continue to use host time. Building a context without a guest clock retains the standard clock behavior.
 
-For deterministic development runs, pass a `java.util.function.LongSupplier` to `clock.createContext(builder, randomSeeds)`.
-GraalPy uses one supplied Python integer seed when the `random` module initializes its generator,
+For deterministic development runs, pass a `java.util.function.LongSupplier` to `builder.randomSeedSupplier(randomSeeds)`
+(independently of `guestClock`).
+GraalPy uses one supplied integer seed when the `random` module initializes its generator,
 when constructing `random.Random()`, or when calling `seed()` or `seed(None)`.
 Explicit seeds, draws, and state restoration leave the supplier untouched.
-System randomness, hash initialization, and TLS retain their existing sources.
+Cryptographic/secure randomness (`os.urandom`, `secrets`, `random.SystemRandom`), hash initialization, and TLS retain their existing sources.
+Pass `.randomSeedSupplier(null)` to restore default seeding on a reused builder.
 
-To share a context with another language initializer, call `clock.createContext(builder, randomSeeds, jsClock::createContext)`.
-Omit `randomSeeds` to retain normal seeding. The initializer must build the supplied builder once on the calling thread.
-Supply the clock and seed source when restoring a preinitialized context.
+Because `guestClock` and `randomSeedSupplier` live on `Context.Builder`, polyglot contexts share the same clock and seed source across participating languages and inner contexts, and compose directly with `ElidePosixSupport.createContext(builder, host)`.
 
 For a live context, keep the clock and seed supplier objects stable. If their host state needs
 replacement, pause guest execution and drain outstanding callbacks first. Preserve the monotonic
@@ -344,7 +345,7 @@ generators keep their state. The new seed source applies to future implicit seed
 
 ### Drive asyncio timers with the guest clock
 
-For a development context whose `PythonClock.sleepNanos` advances monotonic time, opt into a selector loop per run.
+For a development context whose `GuestClock.sleepNanos` advances monotonic time, opt into a selector loop per run.
 
 ```python
 import asyncio
