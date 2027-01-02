@@ -52,6 +52,7 @@ import com.oracle.graal.python.builtins.objects.str.PString;
 import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 
 /**
@@ -157,7 +158,7 @@ public abstract class NativeCompanions {
         assertCompanionPointer(pointer);
         Object object = load(context, pointer, false);
         if (object == null) {
-            throw CompilerDirectives.shouldNotReachHere("reference was collected: " + Long.toHexString(pointer));
+            throw CompilerDirectives.shouldNotReachHere(collectedReferenceMessage(pointer));
         }
         return object;
     }
@@ -170,9 +171,15 @@ public abstract class NativeCompanions {
             if (readIntField(context.getCApiContext().getGCState(), CFields.GCState__collecting) == 1) {
                 return PNone.NO_VALUE;
             }
-            throw CompilerDirectives.shouldNotReachHere("reference was collected: " + Long.toHexString(pointer));
+            throw CompilerDirectives.shouldNotReachHere(collectedReferenceMessage(pointer));
         }
         return object;
+    }
+
+    // Arguments are evaluated before shouldNotReachHere transfers to the interpreter.
+    @TruffleBoundary
+    private static String collectedReferenceMessage(long pointer) {
+        return "reference was collected: " + Long.toHexString(pointer);
     }
 
     /** GC traversal may encounter a companion whose referent has already died. */
