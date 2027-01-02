@@ -500,7 +500,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
         Object newConstant = null;
         switch (constantType) {
             case OBJECT:
-                newConstant = constants.toArray(new Object[0]);
+                newConstant = constants.toArray(PythonUtils.EMPTY_OBJECT_ARRAY);
                 break;
             case INT: {
                 int[] a = new int[constants.size()];
@@ -644,7 +644,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                             orderedTruffleStringArray(varnames),
                             orderedTruffleStringArray(cellvars),
                             orderedTruffleStringArray(freevars),
-                            orderedKeys(constants, new Object[0]),
+                            orderedKeys(constants, PythonUtils.EMPTY_OBJECT_ARRAY),
                             isEmptyModule(node) ? 0 : sourceRange.startLine,
                             sourceRange.startColumn,
                             sourceRange.endLine,
@@ -3385,10 +3385,15 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 case CODEPOINTS:
                     emitPythonConstant(internConstant(codePointsToTruffleString(value.getCodePoints())), b);
                     break;
-                case BYTES:
-                    addConstant(value.getBytes());
-                    b.emitLoadBytes(value.getBytes());
+                case BYTES: {
+                    byte[] bytes = value.getBytes();
+                    if (bytes.length == 0) {
+                        bytes = PythonUtils.EMPTY_BYTE_ARRAY;
+                    }
+                    addConstant(bytes);
+                    b.emitLoadBytes(bytes);
                     break;
+                }
                 case TUPLE: {
                     ConstantCollection constantCollection = tryCollectConstantCollection(value.getTupleElements());
                     if (constantCollection != null) {
@@ -5378,7 +5383,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                         args.kwDefaults[i].accept(this);
                     }
                 }
-                b.endMakeKeywords(keys.toArray(new TruffleString[0]));
+                b.endMakeKeywords(keys.toArray(PythonUtils.EMPTY_TRUFFLESTRING_ARRAY));
             }
         }
 
@@ -5668,7 +5673,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                     String[] parts = name.name.split("\\.");
 
                     // Register names in evaluation order before opening the nested operations.
-                    TruffleString[] importedNames = new TruffleString[parts.length];
+                    TruffleString[] importedNames = parts.length == 0 ? EMPTY_TRUFFLESTRING_ARRAY : new TruffleString[parts.length];
                     for (int i = 1; i < parts.length; i++) {
                         importedNames[i] = addName(parts[i]);
                     }
@@ -5710,7 +5715,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
             } else {
                 b.beginBlock();
 
-                TruffleString[] fromList = new TruffleString[node.names.length];
+                TruffleString[] fromList = node.names.length == 0 ? EMPTY_TRUFFLESTRING_ARRAY : new TruffleString[node.names.length];
                 for (int i = 0; i < fromList.length; i++) {
                     fromList[i] = toInternedTruffleStringUncached(node.names[i].name);
                 }
@@ -5719,7 +5724,7 @@ public final class RootNodeCompiler implements BaseBytecodeDSLVisitor<BytecodeDS
                 b.emitImport(tsModuleName, fromList, node.level);
                 StackValue module = b.endBindStackValue();
 
-                TruffleString[] importedNames = new TruffleString[node.names.length];
+                TruffleString[] importedNames = node.names.length == 0 ? EMPTY_TRUFFLESTRING_ARRAY : new TruffleString[node.names.length];
                 for (int i = 0; i < node.names.length; i++) {
                     AliasTy alias = node.names[i];
                     TruffleString name = addName(alias.name, fromList[i]);

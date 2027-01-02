@@ -399,6 +399,9 @@ public class TestElidePosixSupport extends ElidePosixSupport {
     @Override @TruffleBoundary public int socket(int domain, int type, int protocol) throws PosixException {
         throw new AssertionError("unexpected socket");
     }
+    @Override @TruffleBoundary public int[] socketpair(int domain, int type, int protocol) throws PosixException {
+        throw new AssertionError("unexpected socketpair");
+    }
     @Override @TruffleBoundary public AcceptResult accept(int sockfd) throws PosixException {
         throw new AssertionError("unexpected accept");
     }

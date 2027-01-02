@@ -1065,6 +1065,13 @@ public final class PreInitPosixSupport extends PosixSupport {
 
     @Override
     @TruffleBoundary
+    public final int[] socketpair(int domain, int type, int protocol) throws PosixException {
+        checkNotInPreInitialization();
+        return nativePosixSupport.socketpair(domain, type, protocol);
+    }
+
+    @Override
+    @TruffleBoundary
     public final AcceptResult accept(int sockfd) throws PosixException {
         checkNotInPreInitialization();
         return nativePosixSupport.accept(sockfd);

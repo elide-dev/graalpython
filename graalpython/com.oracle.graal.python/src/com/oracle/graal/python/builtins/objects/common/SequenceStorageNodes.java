@@ -4506,8 +4506,8 @@ public abstract class SequenceStorageNodes {
             private static final int MAX_PREALLOCATE_SIZE = 32;
             @CompilationFinal int startSizeProfiled = START_SIZE;
 
-            boolean isBuiltinIterator(GetClassNode getClass, Node inliningTarget, Object iterator) {
-                return iterator instanceof PBuiltinIterator && getClass.execute(inliningTarget, iterator) == PythonBuiltinClassType.PIterator;
+            boolean isBuiltinIterator(@SuppressWarnings("unused") GetClassNode getClass, @SuppressWarnings("unused") Node inliningTarget, Object iterator) {
+                return iterator instanceof PBuiltinIterator pbi && IteratorNodes.isSequenceStorageIterator(pbi);
             }
 
             static SequenceStorage getSequenceStorage(Node inliningTarget, GetInternalIteratorSequenceStorage node, PBuiltinIterator iterator) {
@@ -4575,7 +4575,7 @@ public abstract class SequenceStorageNodes {
             @TruffleBoundary
             private static SequenceStorage executeImpl(Object iterator, int len) {
                 if (iterator instanceof PBuiltinIterator pbi) {
-                    if (GetPythonObjectClassNode.executeUncached(pbi) == PythonBuiltinClassType.PIterator && pbi.index == 0 && !pbi.isExhausted()) {
+                    if (IteratorNodes.isSequenceStorageIterator(pbi) && pbi.index == 0 && !pbi.isExhausted()) {
                         SequenceStorage s = GetInternalIteratorSequenceStorage.executeUncached(pbi);
                         if (s != null) {
                             return CopyNode.executeUncached(s);

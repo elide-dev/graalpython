@@ -36,6 +36,7 @@ import static com.oracle.graal.python.util.PythonUtils.addExact;
 import static com.oracle.graal.python.util.PythonUtils.multiplyExact;
 import static com.oracle.graal.python.util.PythonUtils.negateExact;
 import static com.oracle.graal.python.util.PythonUtils.subtractExact;
+import static com.oracle.graal.python.util.PythonUtils.tsLiteral;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -67,6 +68,7 @@ import com.oracle.graal.python.lib.PySequenceGetItemNode;
 import com.oracle.graal.python.lib.PySequenceSizeNode;
 import com.oracle.graal.python.nodes.ErrorMessages;
 import com.oracle.graal.python.nodes.PRaiseNode;
+import com.oracle.graal.python.nodes.attributes.ReadAttributeFromPythonObjectNode;
 import com.oracle.graal.python.nodes.call.special.CallUnaryMethodNode;
 import com.oracle.graal.python.nodes.call.special.LookupSpecialMethodNode;
 import com.oracle.graal.python.nodes.function.PythonBuiltinBaseNode;
@@ -76,6 +78,7 @@ import com.oracle.graal.python.nodes.function.builtins.PythonUnaryBuiltinNode;
 import com.oracle.graal.python.nodes.object.BuiltinClassProfiles.IsBuiltinObjectProfile;
 import com.oracle.graal.python.nodes.object.GetClassNode;
 import com.oracle.graal.python.nodes.util.CastToTruffleStringNode;
+import com.oracle.graal.python.runtime.PythonContext;
 import com.oracle.graal.python.runtime.exception.PException;
 import com.oracle.graal.python.runtime.object.PFactory;
 import com.oracle.graal.python.util.OverflowException;
@@ -92,7 +95,7 @@ import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.strings.TruffleString;
 
-@CoreFunctions(extendClasses = PythonBuiltinClassType.PReverseIterator)
+@CoreFunctions(extendClasses = {PythonBuiltinClassType.PReverseIterator, PythonBuiltinClassType.PListReverseIterator})
 public final class ReversedBuiltins extends PythonBuiltins {
 
     /*
@@ -280,31 +283,38 @@ public final class ReversedBuiltins extends PythonBuiltins {
     @Builtin(name = J___REDUCE__, minNumOfPositionalArgs = 1)
     @GenerateNodeFactory
     public abstract static class ReduceNode extends PythonUnaryBuiltinNode {
+        private static final TruffleString T_REVERSED = tsLiteral(J_REVERSED);
 
         @Specialization
         static Object reduce(PStringReverseIterator self,
                         @Bind Node inliningTarget,
                         @Shared("getClassNode") @Cached GetClassNode getClassNode,
+                        @Shared("readAttrNode") @Cached ReadAttributeFromPythonObjectNode readAttrNode,
                         @Bind PythonLanguage language) {
             if (self.isExhausted()) {
-                return reduceInternal(inliningTarget, self, "", null, getClassNode, language);
+                return reduceInternal(inliningTarget, self, "", null, getClassNode, readAttrNode, language);
             }
-            return reduceInternal(inliningTarget, self, self.value, self.index, getClassNode, language);
+            return reduceInternal(inliningTarget, self, self.value, self.index, getClassNode, readAttrNode, language);
         }
 
         @Specialization
         static Object reduce(PSequenceReverseIterator self,
                         @Bind Node inliningTarget,
                         @Shared("getClassNode") @Cached GetClassNode getClassNode,
+                        @Shared("readAttrNode") @Cached ReadAttributeFromPythonObjectNode readAttrNode,
                         @Bind PythonLanguage language) {
             if (self.isExhausted()) {
-                return reduceInternal(inliningTarget, self, PFactory.createEmptyTuple(language), null, getClassNode, language);
+                return reduceInternal(inliningTarget, self, PFactory.createEmptyTuple(language), null, getClassNode, readAttrNode, language);
             }
-            return reduceInternal(inliningTarget, self, self.getObject(), self.index, getClassNode, language);
+            return reduceInternal(inliningTarget, self, self.getObject(), self.index, getClassNode, readAttrNode, language);
         }
 
-        private static PTuple reduceInternal(Node inliningTarget, Object self, Object arg, Object state, GetClassNode getClassNode, PythonLanguage language) {
-            Object revIter = getClassNode.execute(inliningTarget, self);
+        private static PTuple reduceInternal(Node inliningTarget, Object self, Object arg, Object state, GetClassNode getClassNode,
+                        ReadAttributeFromPythonObjectNode readAttrNode, PythonLanguage language) {
+            Object selfClass = getClassNode.execute(inliningTarget, self);
+            Object revIter = selfClass == PythonBuiltinClassType.PListReverseIterator
+                            ? readAttrNode.execute(PythonContext.get(inliningTarget).getBuiltins(), T_REVERSED)
+                            : selfClass;
             PTuple args = PFactory.createTuple(language, new Object[]{arg});
             // callable, args, state (optional)
             if (state != null) {

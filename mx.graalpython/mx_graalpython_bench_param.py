@@ -215,6 +215,7 @@ MICRO_BENCHMARKS_EXTENDED = {
     'class-value-object': ITER_10 + ['1_000_000'],
     'inherited-type-value-int': ITER_10 + ['1_000_000'],
     'inherited-type-value-object': ITER_10 + ['1_000_000'],
+    'set-difference-update': ITER_10 + ['32_768', '512'],
     'stringio-universal-newlines': ITER_10 + ['32_768'],
     'small-intersections': ITER_10 + ['32768', '256'],
     'virtualize-in-try-catch-oom': ITER_10,
